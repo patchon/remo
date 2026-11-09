@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- The Island prototype the maintainer chose from, 2026-10-26: docs/design/2026-10-26-island.md is the decision. -->
+<title>Remo Island</title>
+<style>
+/* Layout: a control strip, one scaled stage showing the mock at its real size, then the notes. */
+:root {
+  --bg: #f3f3f5; --fg: #18181c; --muted: #676772; --line: #e0e0e6; --card: #ffffff;
+  --seg: #e8e8ed; --seg-on: #ffffff; --seg-on-fg: #18181c;
+  --sans: ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #101013; --fg: #ececf1; --muted: #9b9ba7; --line: #2a2a31; --card: #18181c;
+  --seg: #222228; --seg-on: #34343c; --seg-on-fg: #ffffff; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #101013; --fg: #ececf1; --muted: #9b9ba7; --line: #2a2a31; --card: #18181c;
+  --seg: #222228; --seg-on: #34343c; --seg-on-fg: #ffffff; color-scheme: dark }
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); padding-block: 20px 48px }
+.wrap { max-width: 1240px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px }
+header.top h1 { margin: 0; font-size: 22px; letter-spacing: -0.01em; text-wrap: balance }
+header.top p { margin: 4px 0 0; color: var(--muted); font-size: 14px; max-width: 74ch; line-height: 1.5 }
+.controls { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: flex-end }
+.ctl { display: flex; flex-direction: column; gap: 6px; min-width: 0 }
+.ctl > span { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted) }
+.seg { display: inline-flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 10px; background: var(--seg) }
+.seg button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--muted); padding: 6px 11px; border-radius: 8px; cursor: pointer }
+.seg button[aria-pressed="true"] { background: var(--seg-on); color: var(--seg-on-fg); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,0.12) }
+.seg button:focus-visible, .chk:focus-within { outline: 2px solid var(--fg); outline-offset: 1px }
+.chk { display: inline-flex; gap: 8px; align-items: center; font-size: 13px; padding: 4px 2px }
+.desc { font-size: 13px; color: var(--muted); line-height: 1.5 }
+.stagebox { border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--card) }
+.stage { position: relative; overflow: hidden }
+.stage > .scaled { position: absolute; left: 0; top: 0; transform-origin: 0 0 }
+.notes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px }
+.notes section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0 }
+.notes h2 { margin: 0 0 8px; font-size: 14px }
+.notes ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; line-height: 1.45 }
+.notes .q { color: var(--muted) }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important } }
+
+/* ---------- The mock: one colour set per theme and mode ---------- */
+.mock { --m-bg: #ebeee6; --m-surface: #fbfcf9; --m-surface2: #f1f4ec; --m-line: #dbe0d2; --m-text: #1d2318; --m-text2: #626b58; --m-accent: #4f6f2b; --m-on-accent: #ffffff; --m-soft: #e0e9d2; --m-field: #ffffff; --m-field-line: #c5ccb9; --m-good: #3f8f3a; --m-warn: #a07006; --m-danger: #c2412d; --m-bar: #fbfcf9; --m-shadow: rgba(25,35,15,0.16) }
+.mock[data-look="moss"][data-mode="dark"] { --m-bg: #11140e; --m-surface: #1b2017; --m-surface2: #23291e; --m-line: #323b2a; --m-text: #eef2e8; --m-text2: #a3ad96; --m-accent: #a7c97a; --m-on-accent: #18210f; --m-soft: #2f3b23; --m-field: #161a12; --m-field-line: #3e4835; --m-good: #8fd47f; --m-warn: #e8b44a; --m-danger: #ff8a70; --m-bar: #1b2017; --m-shadow: rgba(0,0,0,0.55) }
+.mock[data-look="adwaita"][data-mode="light"] { --m-bg: #ececef; --m-surface: #ffffff; --m-surface2: #f4f4f7; --m-line: #dcdce0; --m-text: #232327; --m-text2: #6b6b73; --m-accent: #3584e4; --m-on-accent: #ffffff; --m-soft: #dfeafb; --m-field: #ffffff; --m-field-line: #c9c9cf; --m-good: #2ec27e; --m-warn: #b77800; --m-danger: #e01b24; --m-bar: #ffffff; --m-shadow: rgba(20,20,30,0.18) }
+.mock[data-look="adwaita"][data-mode="dark"] { --m-bg: #1d1d20; --m-surface: #2a2a2e; --m-surface2: #333338; --m-line: #3e3e44; --m-text: #f3f3f5; --m-text2: #a3a3ab; --m-accent: #78aeed; --m-on-accent: #0d1d33; --m-soft: #2b3e57; --m-field: #232326; --m-field-line: #4a4a51; --m-good: #57e389; --m-warn: #f5c84c; --m-danger: #ff7b63; --m-bar: #2a2a2e; --m-shadow: rgba(0,0,0,0.5) }
+.mock[data-look="silver"][data-mode="light"] { --m-bg: #e6e6e8; --m-surface: #f6f6f6; --m-surface2: #ffffff; --m-line: #dadadd; --m-text: #1d1d1f; --m-text2: #6e6e73; --m-accent: #007aff; --m-on-accent: #ffffff; --m-soft: #d9e9ff; --m-field: #ffffff; --m-field-line: #c7c7cc; --m-good: #28cd41; --m-warn: #b26f00; --m-danger: #ff3b30; --m-bar: #f6f6f6; --m-shadow: rgba(0,0,0,0.2) }
+.mock[data-look="silver"][data-mode="dark"] { --m-bg: #161617; --m-surface: #262628; --m-surface2: #2f2f31; --m-line: #3c3c3f; --m-text: #f5f5f7; --m-text2: #98989d; --m-accent: #0a84ff; --m-on-accent: #ffffff; --m-soft: #17375c; --m-field: #1e1e20; --m-field-line: #49494d; --m-good: #32d74b; --m-warn: #ffd60a; --m-danger: #ff453a; --m-bar: #262628; --m-shadow: rgba(0,0,0,0.6) }
+.mock[data-look="steel"][data-mode="light"] { --m-bg: #e3e5e7; --m-surface: #eff0f1; --m-surface2: #fcfcfc; --m-line: #cdd0d4; --m-text: #232629; --m-text2: #6b7680; --m-accent: #2b8fc4; --m-on-accent: #ffffff; --m-soft: #d3ecf9; --m-field: #fcfcfc; --m-field-line: #b9bdc2; --m-good: #27ae60; --m-warn: #c66100; --m-danger: #da4453; --m-bar: #eff0f1; --m-shadow: rgba(0,0,0,0.18) }
+.mock[data-look="steel"][data-mode="dark"] { --m-bg: #17191b; --m-surface: #202326; --m-surface2: #292c30; --m-line: #3c4147; --m-text: #fcfcfc; --m-text2: #a1a9b1; --m-accent: #3daee9; --m-on-accent: #ffffff; --m-soft: #1b3c4f; --m-field: #141618; --m-field-line: #4d545b; --m-good: #27ae60; --m-warn: #f67400; --m-danger: #da4453; --m-bar: #202326; --m-shadow: rgba(0,0,0,0.6) }
+.mock[data-look="graphite"][data-mode="light"] { --m-bg: #efefee; --m-surface: #ffffff; --m-surface2: #f6f6f5; --m-line: #e2e2e0; --m-text: #111111; --m-text2: #6e6e6b; --m-accent: #111111; --m-on-accent: #ffffff; --m-soft: #ebebe9; --m-field: #ffffff; --m-field-line: #cdcdca; --m-good: #1f9d55; --m-warn: #a86c12; --m-danger: #d23f31; --m-bar: #ffffff; --m-shadow: rgba(0,0,0,0.14) }
+.mock[data-look="graphite"][data-mode="dark"] { --m-bg: #0d0d0d; --m-surface: #1a1a1a; --m-surface2: #222222; --m-line: #2f2f2f; --m-text: #f2f2f2; --m-text2: #9a9a9a; --m-accent: #f2f2f2; --m-on-accent: #111111; --m-soft: #2b2b2b; --m-field: #141414; --m-field-line: #3b3b3b; --m-good: #3ecf7a; --m-warn: #e0a63a; --m-danger: #ff6b5e; --m-bar: #1a1a1a; --m-shadow: rgba(0,0,0,0.6) }
+.mock[data-look="plum"][data-mode="light"] { --m-bg: #efecf3; --m-surface: #ffffff; --m-surface2: #f6f3f9; --m-line: #e1dbe8; --m-text: #221b2b; --m-text2: #6f6578; --m-accent: #6d3fa0; --m-on-accent: #ffffff; --m-soft: #ebe1f6; --m-field: #ffffff; --m-field-line: #cdc4d8; --m-good: #2f9e6b; --m-warn: #a87310; --m-danger: #cf3a4a; --m-bar: #ffffff; --m-shadow: rgba(40,20,60,0.16) }
+.mock[data-look="plum"][data-mode="dark"] { --m-bg: #141118; --m-surface: #1f1a25; --m-surface2: #28222f; --m-line: #372f41; --m-text: #f2eef7; --m-text2: #a89fb4; --m-accent: #c3a0f0; --m-on-accent: #23143a; --m-soft: #35294b; --m-field: #18151d; --m-field-line: #463c52; --m-good: #6fd3a0; --m-warn: #ebb84f; --m-danger: #ff8592; --m-bar: #1f1a25; --m-shadow: rgba(0,0,0,0.55) }
+.mock[data-mode="dark"] { color-scheme: dark }
+
+/* ---------- Shape: ours (macOS a little rounder and roomier), and macOS to compare ---------- */
+.mock { --k-font: 13px; --k-card-r: 16px; --k-panel-r: 14px; --k-track-r: 9px; --k-tab-r: 7px; --k-tab-h: 28px; --k-field-h: 34px; --k-field-r: 8px;
+  --k-btn-h: 32px; --k-btn-r: 8px; --k-act-h: 30px; --k-act-r: 8px; --k-chip-r: 8px; --k-box-r: 12px; --k-row-h: 42px;
+  --k-sw-w: 36px; --k-sw-h: 21px; --k-knob: 17px; --k-rad: 16px; --k-bar-h: 32px; --k-bar-r: 10px; --k-bb-w: 30px; --k-bb-h: 26px; --k-bb-r: 7px; --k-side-r: 8px; --k-pad: 22px }
+.mock[data-shape="macos"] { --k-font: 13px; --k-card-r: 12px; --k-panel-r: 12px; --k-track-r: 7px; --k-tab-r: 5px; --k-tab-h: 24px; --k-field-h: 28px; --k-field-r: 6px;
+  --k-btn-h: 28px; --k-btn-r: 6px; --k-act-h: 26px; --k-act-r: 6px; --k-chip-r: 6px; --k-box-r: 10px; --k-row-h: 38px;
+  --k-sw-w: 32px; --k-sw-h: 19px; --k-knob: 15px; --k-rad: 15px; --k-bar-h: 28px; --k-bar-r: 8px; --k-bb-w: 28px; --k-bb-h: 22px; --k-bb-r: 5px; --k-side-r: 6px; --k-pad: 20px }
+
+.mock { font-family: var(--sans); color: var(--m-text); font-size: var(--k-font); line-height: 1.4 }
+.mock button { font: inherit; color: inherit; cursor: pointer }
+.mock :focus-visible { outline: 2px solid var(--m-accent); outline-offset: 2px }
+
+.m-page { position: absolute; inset: 0; background: var(--m-bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px }
+.m-word { font-size: 19px; font-weight: 700; letter-spacing: -0.01em; display: flex; align-items: center; gap: 10px }
+.m-word i { width: 22px; height: 16px; border-radius: 4px; border: 2px solid var(--m-accent); display: inline-block; position: relative }
+.m-word i::after { content: ""; position: absolute; left: 4px; right: 4px; bottom: -6px; height: 2px; background: var(--m-accent); border-radius: 2px }
+.island { background: var(--m-surface); border: 1px solid var(--m-line); border-radius: var(--k-card-r); box-shadow: 0 24px 60px var(--m-shadow); padding: var(--k-pad); display: flex; flex-direction: column; gap: 14px }
+@keyframes grow { from { transform: scale(0.94); opacity: 0.4 } to { transform: none; opacity: 1 } }
+.grow { animation: grow 0.22s cubic-bezier(0.2, 0, 0, 1) }
+/* The card has two sizes: the base for labels, buttons and chips, a step up for typed text. Labels stand back by colour. */
+.lbl { color: var(--m-text2) }
+.field { height: var(--k-field-h); border-radius: var(--k-field-r); background: var(--m-field); border: 1px solid var(--m-field-line); color: var(--m-text); font-size: 1.05em; padding: 0 12px; width: 100%; display: flex; align-items: center }
+/* 16 px at the 13 px base: the page's --t-s and --t-l */
+.field.big { height: calc(var(--k-field-h) + 8px); font-size: calc(1em * 16 / 13) }
+.field .ph { color: var(--m-text2); opacity: 0.75 }
+.primary { height: var(--k-btn-h); border-radius: var(--k-btn-r); border: 0; background: var(--m-accent); color: var(--m-on-accent) !important; font-weight: 600; padding: 0 20px }
+.primary.big { height: calc(var(--k-btn-h) + 6px); padding: 0 26px }
+.chip { height: var(--k-act-h); border-radius: var(--k-chip-r); border: 1px solid var(--m-line); background: var(--m-surface2); padding: 0 12px; display: inline-flex; align-items: center; gap: 8px }
+.chip.on { border-color: var(--m-accent); background: var(--m-soft) }
+/* Each saved connection's colour: one of sixteen, the person's pick or, until they pick, one taken from its id.
+   The hues go round the wheel at even steps; a theme sets one lightness and chroma for them all, so they sit together. */
+.tag { width: 8px; height: 8px; border-radius: 50%; flex: none; background: oklch(var(--dot-l) calc(var(--tag-c) * var(--dot-k)) var(--hue)) }
+.tag-0 { --hue: 15 } .tag-1 { --hue: 38 } .tag-2 { --hue: 60 } .tag-3 { --hue: 82 }
+.tag-4 { --hue: 105 } .tag-5 { --hue: 128 } .tag-6 { --hue: 150 } .tag-7 { --hue: 172 }
+.tag-8 { --hue: 195 } .tag-9 { --hue: 218 } .tag-10 { --hue: 240 } .tag-11 { --hue: 262 }
+.tag-12 { --hue: 285 } .tag-13 { --hue: 308 } .tag-14 { --hue: 330 } .tag-15 { --hue: 352 }
+/* Three strengths of one colour: the dot, soft; the edge; the tint, which the bar and the swatches share */
+.mock { --tag-c: 0.1; --dot-l: 0.76; --dot-k: 0.75; --edge-l: 0.86; --tint-l: 0.955; --tint-k: 0.45 }
+.mock[data-look="adwaita"] { --tag-c: 0.15 } .mock[data-look="silver"] { --tag-c: 0.17 } .mock[data-look="steel"] { --tag-c: 0.13 }
+.mock[data-look="graphite"] { --tag-c: 0.07 } .mock[data-look="plum"] { --tag-c: 0.12 }
+/* A chip is two buttons in one frame: its dot opens the colours, its name chooses it */
+.chip.split { padding: 0; gap: 0 }
+.dotbtn { align-self: stretch; flex: none; display: inline-flex; align-items: center; justify-content: center; padding: 0 5px 0 11px; border: 0; background: transparent; border-radius: 0 }
+.dotbtn .tag { transition: box-shadow 0.12s }
+.dotbtn:hover .tag, .dotbtn[aria-expanded="true"] .tag { box-shadow: 0 0 0 3px color-mix(in srgb, oklch(var(--dot-l) calc(var(--tag-c) * var(--dot-k)) var(--hue)) 40%, transparent) }
+.cname { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; padding: 0 12px 0 3px; border: 0; background: transparent; text-align: left }
+.srow .dotbtn { padding: 0 3px 0 13px }
+.srow .pick { padding-left: 7px }
+.who .dotbtn { padding: 4px; margin: -4px }
+/* The colours: sixteen swatches, then the bar as the pick will make it */
+.colourpop { width: 296px; gap: 10px }
+.swatchgrid { display: grid; grid-template-columns: repeat(8, 1fr); gap: 8px; padding: 2px 4px }
+/* A swatch is the bar's own tint, edged so the palest still show apart */
+.swatch16 { width: 26px; height: 26px; border-radius: 50%; border: 1.5px solid oklch(var(--dot-l) calc(var(--tag-c) * var(--dot-k)) var(--hue)); padding: 0; justify-self: center; background: oklch(var(--tint-l) calc(var(--tag-c) * var(--tint-k)) var(--hue)); position: relative }
+.swatch16[aria-checked="true"] { box-shadow: 0 0 0 2px var(--m-surface), 0 0 0 3.5px oklch(var(--dot-l) calc(var(--tag-c) * var(--dot-k)) var(--hue)) }
+.swatch16[aria-checked="true"]::after { content: ""; position: absolute; left: 8.5px; top: 5px; width: 5px; height: 9px; border: solid var(--m-text); border-width: 0 2px 2px 0; transform: rotate(45deg) }
+.cpreview { display: flex; align-items: center; gap: 7px; height: var(--k-bar-h); padding: 0 10px; border-radius: var(--k-bar-r); background: var(--m-bar); border: 1px solid var(--m-line); color: var(--m-text); font-size: 0.92em; font-weight: 600; min-width: 0 }
+.cpreview i { width: 8px; height: 8px; border-radius: 50%; background: var(--m-good); flex: none }
+.phone .colourpop { left: 10px; right: 10px; bottom: 10px; width: auto; z-index: 7 }
+/* Keys: characters sent as themselves, so the remote desktop's layout cannot move them; keys this computer would keep */
+.keygrid { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px }
+.mock .keycap { height: 34px; border-radius: var(--k-act-r); border: 1px solid var(--m-line); background: var(--m-surface2); font-family: var(--mono); font-size: 1.15em; padding: 0 }
+.keycap:hover { border-color: var(--m-accent) }
+.combogrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px }
+.combogrid .act { justify-content: center }
+.keysent { color: var(--m-good); font-weight: 500 }
+.mock[data-mode="dark"] { --dot-l: 0.72; --dot-k: 0.6; --edge-l: 0.45; --tint-l: 0.34; --tint-k: 0.55 }
+/* In a session the bar is a light tint of the machine's colour, so a glance says which computer this is.
+   Text and icons keep the theme's colours, Disconnect its red. In dark mode the tint is a deep, quiet one. */
+.machine { --m-bar: oklch(var(--tint-l) calc(var(--tag-c) * var(--tint-k)) var(--hue)); --m-line: oklch(var(--edge-l) calc(var(--tag-c) * 0.6) var(--hue)); --m-surface2: oklch(0.9 calc(var(--tag-c) * 0.6) var(--hue)) }
+.mock[data-mode="dark"] .machine { --m-surface2: oklch(0.38 calc(var(--tag-c) * 0.6) var(--hue)) }
+.who { display: flex; align-items: center; gap: 7px; min-width: 0 }
+/* Equal columns, so the rows line up whatever the names: three on the card, two on a phone */
+.chips { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
+.phone .chips { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+.chips .chip { min-width: 0; justify-content: flex-start; text-align: left }
+.chip .name, .one { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0 }
+/* .mock: outranks .mock button's font: inherit, so the link takes its label's size */
+.mock .alllink { margin-left: auto; border: 0; background: transparent; padding: 2px 2px 2px 6px; display: inline-flex; align-items: center; gap: 5px; font-weight: 500; color: var(--m-accent) !important }
+.alllink .chev { width: 6px; height: 10px; color: var(--m-accent) }
+.mock input.field { font: inherit; font-size: 1em; outline: none }
+.mock input.field:focus { border-color: var(--m-accent); box-shadow: 0 0 0 3px var(--m-soft) }
+.sub { font-size: 0.86em; color: var(--m-text2) }
+.ghead { display: flex; align-items: baseline; gap: 8px; font-size: 0.93em; font-weight: 600; margin: 2px 2px 7px }
+.scope { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--m-text2); border: 1px solid var(--m-line); border-radius: 999px; padding: 1px 8px; white-space: nowrap }
+.boxed { background: var(--m-surface2); border: 1px solid var(--m-line); border-radius: var(--k-box-r); overflow: hidden }
+.boxed > * + * { border-top: 1px solid var(--m-line) }
+.prow { display: flex; align-items: center; gap: 12px; padding: 7px 13px; min-height: var(--k-row-h) }
+.prow.tight { min-height: calc(var(--k-row-h) - 10px); padding: 4px 13px }
+.prow.link { width: 100%; border: 0; background: transparent; text-align: left; color: var(--m-text) !important }
+.prow.link svg.ic { width: 18px; height: 18px; color: var(--m-accent); flex: none }
+.chev { color: var(--m-text2); flex: none }
+.rowtext { display: flex; flex-direction: column; flex: 1; min-width: 0 }
+.sw { width: var(--k-sw-w); height: var(--k-sw-h); border-radius: 999px; background: var(--m-line); border: 1px solid var(--m-field-line); position: relative; flex: none; padding: 0 }
+.sw::after { content: ""; position: absolute; width: var(--k-knob); height: var(--k-knob); top: calc((var(--k-sw-h) - 2px - var(--k-knob)) / 2); left: calc((var(--k-sw-h) - 2px - var(--k-knob)) / 2); border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,0.3); transition: left 0.15s }
+.sw[aria-checked="true"] { background: var(--m-accent); border-color: var(--m-accent) }
+.sw[aria-checked="true"]::after { left: calc(var(--k-sw-w) - 2px - var(--k-knob) - (var(--k-sw-h) - 2px - var(--k-knob)) / 2) }
+.mock[data-look="graphite"][data-mode="dark"] .sw[aria-checked="true"]::after { background: #111 }
+.rad { width: var(--k-rad); height: var(--k-rad); border-radius: 50%; border: 1.5px solid var(--m-field-line); flex: none; padding: 0; background: transparent }
+.rad[aria-checked="true"] { border: calc(var(--k-rad) * 0.3) solid var(--m-accent) }
+.act { height: var(--k-act-h); border-radius: var(--k-act-r); border: 1px solid var(--m-line); background: var(--m-surface); padding: 0 12px; display: inline-flex; align-items: center; gap: 6px; white-space: nowrap }
+.act svg { width: 15px; height: 15px }
+.act.danger { border-color: var(--m-danger); color: var(--m-danger) !important }
+.act.solid { background: var(--m-accent); border-color: var(--m-accent); color: var(--m-on-accent) !important }
+.act.ghost { background: transparent }
+.warnline { color: var(--m-warn) }
+.fail { border: 1px solid var(--m-danger); border-radius: var(--k-box-r); padding: 10px 12px; display: flex; gap: 10px; align-items: center; background: color-mix(in srgb, var(--m-danger) 7%, var(--m-surface)) }
+.fail b { color: var(--m-danger); font-weight: 600 }
+/* Under the card, out of its flow, so a failure never moves the card */
+.holder { position: relative }
+.below { position: absolute; top: calc(100% + 8px); left: 0; right: 0; display: flex; flex-direction: column; gap: 14px }
+/* The note sits 8px under the card, a failure 14px */
+.below .fail { margin-top: 6px }
+.phone .below { position: static; margin-top: 8px }
+/* Centred under the card, the mark inline before the first word, so a note that wraps stays centred as a whole */
+.note { text-align: center; text-wrap: balance; padding: 0 4px; font-size: 9px; color: var(--m-text2) }
+.note svg { display: inline-block; width: 7px; height: 7px; margin-right: 5px; vertical-align: -0.4px }
+/* A phone: one line, as large as fits the card's width up to 11 px; the mark scales with the text */
+.phone .holder { container-type: inline-size }
+.phone .note { font-size: min(11px, calc((100cqi - 8px) / 32)); white-space: nowrap }
+.phone .note svg { width: 0.82em; height: 0.82em; margin-right: 0.45em }
+.note .disc { fill: var(--m-good) }
+.note .mk { fill: none; stroke: var(--m-surface); stroke-width: 2.3; stroke-linecap: round }
+.note .mkd { fill: var(--m-surface) }
+.field.focus { border-color: var(--m-accent); box-shadow: 0 0 0 3px var(--m-soft) }
+.caret { width: 1.5px; height: 1.15em; background: var(--m-text); animation: blink 1.1s steps(1) infinite }
+@keyframes blink { 50% { opacity: 0 } }
+/* A saved connection's row: the row chooses it, its buttons edit it */
+.srow { padding: 0 10px 0 0; gap: 8px }
+.srow:hover { background: color-mix(in srgb, var(--m-soft) 55%, transparent) }
+.srow:has(> .pick[aria-current="true"]) { background: var(--m-soft) }
+.pick { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 10px; padding: 7px 0 7px 13px; border: 0; background: transparent; text-align: left; color: var(--m-text) !important }
+
+.ib { width: 34px; height: 34px; border: 0; border-radius: var(--k-act-r); background: transparent; color: var(--m-text2) !important; display: inline-flex; align-items: center; justify-content: center; flex: none; padding: 0 }
+.ib svg { width: 18px; height: 18px }
+.loglines div { display: grid; grid-template-columns: 52px 46px minmax(0, 1fr); gap: 8px; padding: 5px 13px; font-family: var(--mono); font-size: 11.5px }
+.loglines span:first-child, .loglines span:nth-child(2) { color: var(--m-text2) }
+.loglines .err span:last-child { color: var(--m-danger) }
+.swatches { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding: 10px 13px }
+.swatch { border: 1px solid var(--m-line); border-radius: var(--k-box-r); background: var(--m-surface); padding: 8px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; text-align: left }
+.swatch[aria-checked="true"] { border-color: var(--m-accent); box-shadow: 0 0 0 1px var(--m-accent) }
+.swatch .sample { width: 100%; height: 30px; border-radius: calc(var(--k-box-r) - 5px); display: flex; overflow: hidden; border: 1px solid var(--m-line) }
+.swatch .sample span { flex: 1 }
+
+/* The two-pane window */
+.win2 { display: flex; background: var(--m-surface); border: 1px solid var(--m-line); border-radius: var(--k-card-r); box-shadow: 0 24px 60px var(--m-shadow); overflow: hidden }
+.side { width: 220px; flex: none; background: var(--m-surface2); border-right: 1px solid var(--m-line); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px }
+.side .sh { font-size: 11px; font-weight: 600; color: var(--m-text2); text-transform: uppercase; letter-spacing: 0.05em; padding: 12px 10px 4px }
+.nav { display: flex; align-items: center; gap: 10px; height: calc(var(--k-act-h) + 2px); padding: 0 10px; border: 0; border-radius: var(--k-side-r); background: transparent; text-align: left; color: var(--m-text) !important }
+.nav svg { width: 17px; height: 17px; flex: none; color: var(--m-text2) }
+.nav[aria-current="true"] { background: var(--m-accent); color: var(--m-on-accent) !important; font-weight: 500 }
+.nav[aria-current="true"] svg { color: var(--m-on-accent) }
+.main { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 18px var(--k-pad) var(--k-pad); gap: 14px }
+.main h2 { margin: 0; font-size: 1.45em; letter-spacing: -0.01em }
+.main .scroll { flex: 1 }
+
+/* The remote desktop, which is the server's picture: not themed */
+.desk { position: absolute; inset: 0; background: linear-gradient(160deg, #2c4f86, #1b2f52 70%); overflow: hidden }
+.desk .gtop { position: absolute; inset: 0 0 auto 0; background: #0d0d0d; color: #f2f2f2; display: flex; align-items: center; justify-content: space-between; padding: 0 12px }
+.desk .win { position: absolute; border-radius: 10px; overflow: hidden; box-shadow: 0 10px 28px rgba(0,0,0,0.4) }
+.desk .win .tb { display: flex; align-items: center; justify-content: center; font-weight: 600 }
+
+/* The bar */
+.bar { position: absolute; top: 0; left: 50%; transform: translateX(-50%); height: var(--k-bar-h); background: var(--m-bar); border: 1px solid var(--m-line); border-top: 0; border-radius: 0 0 var(--k-bar-r) var(--k-bar-r); box-shadow: 0 6px 18px var(--m-shadow); display: flex; align-items: center; padding: 0 4px; gap: 1px; z-index: 3 }
+.bb { width: var(--k-bb-w); height: var(--k-bb-h); border: 0; border-radius: var(--k-bb-r); background: transparent; color: var(--m-text2) !important; display: inline-flex; align-items: center; justify-content: center; position: relative; padding: 0 }
+.bb:hover, .bb[aria-expanded="true"], .bb[aria-pressed="true"] { background: var(--m-surface2); color: var(--m-text) !important }
+.bb svg { width: 16px; height: 16px }
+.bb.name { width: auto; padding: 0 10px 0 8px; gap: 7px; font-size: 0.92em; font-weight: 600; color: var(--m-text) !important }
+.bb.name i { width: 8px; height: 8px; border-radius: 50%; background: var(--m-good) }
+.bb.danger { color: var(--m-danger) !important }
+.bb .dot { position: absolute; top: 3px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--m-accent); border: 1.5px solid var(--m-bar) }
+.bb.warn { color: var(--m-warn) !important }
+.sep { width: 1px; height: 16px; background: var(--m-line); margin: 0 3px }
+.pop { position: absolute; z-index: 4; background: var(--m-surface); border: 1px solid var(--m-line); border-radius: var(--k-panel-r); box-shadow: 0 20px 50px var(--m-shadow); padding: 12px 16px 16px; display: flex; flex-direction: column; gap: 12px }
+.pop.flat { padding: 0; overflow: hidden }
+.panelhead { display: flex; align-items: center; gap: 10px; padding: 2px 4px }
+.panelhead i { width: 10px; height: 10px; border-radius: 50%; background: var(--m-good); flex: none }
+.x { width: 28px; height: 28px; border-radius: 50%; border: 0; background: var(--m-surface2); color: var(--m-text2) !important; margin-left: auto; flex: none }
+.back { border: 0; background: transparent; color: var(--m-accent) !important; padding: 0 4px; height: 30px; font-weight: 500 }
+/* A phone: every control at least 44 px tall, as today's page holds a touch screen to (--touch) */
+.phone { --k-field-h: 40px; --k-btn-h: 38px; --k-act-h: 44px; --k-row-h: 48px }
+.phone .prow.tight { min-height: 44px }
+.phone .back { height: 44px }
+.phone .x, .phone .ib { width: 44px; height: 44px }
+.phone .swatchgrid { gap: 4px; padding: 2px 0 } .phone .swatch16 { width: 34px; height: 34px }
+.prow.is-off { opacity: 0.55 }
+.tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px }
+.tile { height: 64px; border-radius: var(--k-box-r); border: 1px solid var(--m-line); background: var(--m-surface); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; font-size: 0.92em; padding: 0 }
+.tile svg { width: 20px; height: 20px }
+.tile[aria-pressed="true"] { background: var(--m-soft); border-color: var(--m-accent) }
+.actions { display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--m-line); padding-top: 12px; flex-wrap: wrap }
+.scroll { overflow: auto; display: flex; flex-direction: column; gap: 14px; padding-right: 2px; min-height: 0 }
+/* Without this a long list shrinks to fit and clips its rows instead of scrolling */
+.scroll > * { flex-shrink: 0 }
+.cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start }
+.cols > div { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
+.activity div { display: flex; gap: 12px; padding: 7px 13px; font-size: 0.93em }
+.activity time { color: var(--m-text2); font-variant-numeric: tabular-nums; min-width: 40px }
+
+/* Phones */
+.phone { position: absolute; width: 390px; height: 820px; border-radius: 44px; background: #0b0b0c; padding: 12px; box-shadow: 0 20px 50px rgba(0,0,0,0.35) }
+.phone .screen { position: relative; width: 100%; height: 100%; border-radius: 34px; overflow: hidden; background: var(--m-bg) }
+.sheet { position: absolute; inset: 0; z-index: 5; background: var(--m-bg); display: flex; flex-direction: column; gap: 12px; padding: 50px 14px 16px }
+.sheet h2 { margin: 0 4px; font-size: 1.6em; letter-spacing: -0.01em }
+.ppill { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); height: 40px; border-radius: 999px; background: var(--m-bar); border: 1px solid var(--m-line); box-shadow: 0 8px 22px var(--m-shadow); display: flex; align-items: center; gap: 4px; padding: 0 6px 0 14px; z-index: 3 }
+.ppill .bb { width: 36px; height: 32px }
+.ppill .bb.name { width: auto }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <h1>Remo Island</h1>
+    <p>Your picks. Before connecting: the Island, which opens into a two-pane window at More options. In a session: the bar, whose buttons open the same two-pane window. On a phone: the Island, and the sidebar as a list that opens each topic. The shape is macOS made a little rounder and roomier, and the colours are a theme you pick in Appearance, each with a light and a dark.</p>
+  </header>
+
+  <div class="controls" role="group" aria-label="Prototype controls">
+    <div class="ctl"><span>Screen</span><div class="seg" id="viewSeg">
+      <button type="button" data-view="start">Before connecting</button>
+      <button type="button" data-view="session">In a session</button>
+      <button type="button" data-view="phone">Phone</button></div></div>
+    <div class="ctl"><span>Theme</span><div class="seg" id="lookSeg"></div></div>
+    <div class="ctl"><span>Light or dark</span><div class="seg" id="modeSeg">
+      <button type="button" data-mode="light">Light</button>
+      <button type="button" data-mode="dark">Dark</button></div></div>
+    <div class="ctl"><span>Shape</span><div class="seg" id="shapeSeg">
+      <button type="button" data-shape="ours">Ours</button>
+      <button type="button" data-shape="macos">macOS</button></div></div>
+    <div class="ctl" id="savedCtl"><span>Saved connections</span><div class="seg" id="savedSeg">
+      <button type="button" data-saved="two">Two</button>
+      <button type="button" data-saved="long">A long name</button>
+      <button type="button" data-saved="fifty">Fifty</button></div></div>
+    <div class="ctl" id="failCtl"><span>Try</span>
+      <label class="chk"><input type="checkbox" id="demoFail"> A failed attempt</label></div>
+    <div class="ctl" id="demoCtl"><span>On the remote</span>
+      <div style="display:flex;gap:12px"><label class="chk"><input type="checkbox" id="demoFiles"> Files copied</label>
+      <label class="chk"><input type="checkbox" id="demoKeep"> Control characters kept</label></div></div>
+  </div>
+  <div class="desc" id="desc"></div>
+
+  <div class="stagebox"><div class="stage" id="stage"><div class="scaled" id="scaled">
+    <div class="mock" id="mock" style="position: relative"></div>
+  </div></div></div>
+
+  <div class="notes">
+    <section><h2>What you picked</h2><ul>
+      <li><b>Before connecting:</b> the Island card holds Connect alone. <b>More options</b>, today's words, opens it into the two-pane window, and Done closes it back. Connect is in the window as well.</li>
+      <li><b>In a session:</b> the bar's buttons open the two-pane window under it, at their topic, and the settings button opens it at Display, which has no button of its own. The bar: pin, the connection, Keys, Mute, the clipboard (only when needed), Settings, Full screen, Disconnect. The window's height follows its topic, 440 to 580 px.</li>
+      <li><b>Keys:</b> the bar's keyboard button opens hard-to-find characters, the keys this computer keeps for itself (Ctrl+Alt+Del, the Windows key, Alt+Tab) and a field that types text. Characters go as themselves (MS-RDPBCGR's Unicode keyboard event), so the remote desktop's layout can't move them. grd types what its own layout has without a dead key (the phone keyboard's spike). Swap Alt and Meta moved to Settings → Keyboard, the same for every connection, since it describes the keyboard in front of you.</li>
+      <li><b>Phone:</b> the sidebar becomes a list. A topic opens on its own page, with a back button.</li>
+      <li><b>Shape:</b> macOS with 2 to 4 px rounder corners and controls about 4 px taller. Switch to macOS to compare.</li>
+      <li><b>Saved connections:</b> a label over the chips, which sit on a grid of equal columns, three on the card and two on a phone, so the rows line up whatever the names. A long name is cut inside its chip with an ellipsis, and the full name and address show on hover. The card shows at most 6 chips (4 on a phone), the most recently used first and the chosen one among them. <b>All 50</b> is a link at the right end of the label, and opens Saved with a search field. Choosing a row there (or Enter in the search field, for the first match) closes the window back to the card with that connection filled in and the cursor in Password; if it was older than the chips shown, it takes the first chip. On a phone the row chooses and its pencil edits. The Connect to field still suggests every saved address as you type. Ordering by use needs each connection to remember when it was last used, a new stored field with nothing secret in it.</li>
+      <li><b>Earlier this round:</b> the card has no summary line and no Details. A failed attempt says what went wrong in a red box of its own under the card, with a Details button. The box hangs below the card, so the card doesn't move when it appears. The note about passwords sits 8 px under the card at 9 px, right-aligned, with a green mark, and the red box takes its place while it shows. The lines themselves are under <b>Debug</b> in the sidebar, with Copy and a switch that writes them to the browser's console as well.</li>
+    </ul></section>
+    <section><h2>Themes</h2><ul>
+      <li>Each theme is one set of colours with a light and a dark version. <b>Light or dark</b> (System, Light, Dark) picks which, so every theme follows the system or your choice.</li>
+      <li>Both are in Appearance, the same for every connection. Try them inside the frame: the picker there changes the whole page.</li>
+      <li>Moss is the default. Silver and Steel are the macOS and KDE colours under names of our own.</li>
+    </ul></section>
+    <section><h2>Decided 2026-10-26</h2><ul>
+      <li>A typed target that isn't saved is remembered with its settings after its first connection, so "Save as a connection" goes away.</li>
+      <li>A change made during a session is remembered for the connection. Pausing the clipboard stays for the session alone.</li>
+      <li>A new connection starts with the settings of the one used last.</li>
+      <li><b>Single-target mode</b> is designed separately, later: a proxy allowed exactly one computer (testhost's, <code>--allow 127.0.0.1:3389</code>) would tell the page so before connecting, and the card would ask for the user and password alone. It touches the proxy's PRX-02 stance.</li>
+      <li class="q">New words: "Settings", "Saved", "Connection", "Debug", "Keys" as headings; "This connection" and "Every connection" on groups; "Theme" now names the colours and "Light or dark" takes the System, Light and Dark that "Theme" holds today.</li>
+    </ul></section>
+  </div>
+</div>
+
+<script>
+(function () {
+  const svg = p => `<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
+  const ICON = {
+    pin: svg('<path d="M7.5 2.5h5l-.6 5 2.5 2.5H5.6l2.5-2.5z"/><path d="M10 10v7.5"/>'),
+    kbd: svg('<rect x="2" y="5" width="16" height="10" rx="2"/><path d="M5 8.5h1M8.5 8.5h1M12 8.5h1M7 12h6"/>'),
+    vol: svg('<path d="M4 8h3l4-3v10l-4-3H4z"/><path d="M14 7.5a3.5 3.5 0 0 1 0 5"/>'),
+    mute: svg('<path d="M4 8h3l4-3v10l-4-3H4z"/><path d="M14 8l4 4M18 8l-4 4"/>'),
+    disp: svg('<rect x="2" y="3" width="16" height="11" rx="1.5"/><path d="M10 14v3M7 17h6"/>'),
+    gear: svg('<path d="M3 6h8M15 6h2M3 14h2M9 14h8"/><circle cx="13" cy="6" r="2"/><circle cx="7" cy="14" r="2"/>'),
+    full: svg('<path d="M3 7.5V3h4.5M12.5 3H17v4.5M17 12.5V17h-4.5M7.5 17H3v-4.5"/>'),
+    off: svg('<path d="M5 5l10 10M15 5L5 15"/>'),
+    clip: svg('<rect x="4" y="4" width="12" height="13" rx="1.5"/><path d="M8 3h4v2H8z"/><path d="M7 9h6M7 12.5h4"/>'),
+    plug: svg('<path d="M7 2.5v4M13 2.5v4M5 6.5h10v3a5 5 0 0 1-10 0z"/><path d="M10 14.5v3"/>'),
+    star: svg('<path d="M10 3l2.1 4.4 4.8.6-3.5 3.3.9 4.8L10 13.8 5.7 16.1l.9-4.8L3.1 8l4.8-.6z"/>'),
+    person: svg('<circle cx="10" cy="7" r="3"/><path d="M4 17a6 6 0 0 1 12 0"/>'),
+    paint: svg('<circle cx="10" cy="10" r="7"/><circle cx="7" cy="8" r="0.8"/><circle cx="11.5" cy="6.5" r="0.8"/><circle cx="13.5" cy="10.5" r="0.8"/>'),
+    pulse: svg('<path d="M2 10h4l2-5 4 10 2-5h4"/>'),
+    pencil: svg('<path d="M13.5 3.5l3 3-9 9h-3v-3z"/><path d="M11.5 5.5l3 3"/>'),
+    bug: svg('<rect x="6" y="6" width="8" height="11" rx="4"/><path d="M10 6V4M7.5 4l1.5 2M12.5 4L11 6M3 10.5h3M14 10.5h3M4 15.5l2.2-1.2M16 15.5l-2.2-1.2"/>'),
+    chev: '<svg class="chev" width="8" height="14" viewBox="0 0 8 14" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 2l4 5-4 5"/></svg>'
+  };
+  // A theme's swatch: its background, surface and accent, light then dark.
+  const THEMES = {
+    moss: ['Moss', '#ebeee6', '#fbfcf9', '#4f6f2b', '#11140e', '#1b2017', '#a7c97a'],
+    adwaita: ['Adwaita', '#ececef', '#ffffff', '#3584e4', '#1d1d20', '#2a2a2e', '#78aeed'],
+    silver: ['Silver', '#e6e6e8', '#f6f6f6', '#007aff', '#161617', '#262628', '#0a84ff'],
+    steel: ['Steel', '#e3e5e7', '#eff0f1', '#2b8fc4', '#17191b', '#202326', '#3daee9'],
+    graphite: ['Graphite', '#efefee', '#ffffff', '#111111', '#0d0d0d', '#1a1a1a', '#f2f2f2'],
+    plum: ['Plum', '#efecf3', '#ffffff', '#6d3fa0', '#141118', '#1f1a25', '#c3a0f0']
+  };
+  const S = { view: 'start', look: 'moss', shape: 'ours', mode: 'light', system: 'light',
+    expanded: false, topic: 'display', panel: null, ptab: 'display',
+    muted: false, pinned: false, files: false, keep: false, clipPop: false, failed: false, saved: 'two', filter: '', chosen: 0, justChose: false, colours: {}, colourFor: null, keysPop: false, keysSent: '',
+    pStart: false, pStartTopic: null, pPanel: false, pTopic: null,
+    sw: { density: true, audio: false, share: true, sessionShare: true, controls: true, bidi: false, auto: false, clear: true, bundle: true, swap: false, reconnect: true, keepBar: false, line: false, ask: false, fullToo: false, consoleLog: false },
+    rad: { size: 'Looks like 1280 × 800', dir: 'Both ways', archive: 'Zip', lightdark: 'System', edge: 'Top' } };
+  try { const d = matchMedia('(prefers-color-scheme: dark)').matches; const t = document.documentElement.dataset.theme; S.system = t === 'dark' || (t !== 'light' && d) ? 'dark' : 'light'; S.mode = S.system; } catch (e) {}
+
+  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+  const sw = (key, title, sub, warn) => `<div class="prow"><span class="rowtext"><span>${esc(title)}</span>${sub ? `<span class="sub${warn ? ' warnline' : ''}">${esc(sub)}</span>` : ''}</span><button type="button" class="sw" role="switch" aria-checked="${S.sw[key]}" aria-label="${esc(title)}" data-sw="${key}"></button></div>`;
+  const radios = (key, label, items, sub) => `<div role="radiogroup" aria-label="${esc(label)}">${sub ? `<div class="prow tight"><span class="sub">${esc(sub)}</span></div>` : ''}${items.map(i => `<div class="prow tight"><button type="button" class="rad" role="radio" aria-checked="${S.rad[key] === i}" aria-label="${esc(i)}" data-rad="${key}" data-val="${esc(i)}"></button><span>${esc(i)}</span></div>`).join('')}</div>`;
+  const group = (head, scope, inner) => `<div><h3 class="ghead">${esc(head)}${scope ? `<span class="scope">${scope === 'conn' ? 'This connection' : 'Every connection'}</span>` : ''}</h3><div class="boxed">${inner}</div></div>`;
+  const SIZES = ['Fit to browser window', 'Looks like 1280 × 800', 'Looks like 1440 × 900', 'Looks like 1920 × 1080', 'Two monitors in this window', 'Use all screens'];
+  const ctrlSub = () => S.sw.controls ? 'Text copied from the remote desktop can\'t carry escape sequences that run commands in a terminal' : 'Text copied from the remote desktop can run commands when pasted into a terminal';
+  const TITLES = { connect: 'Connect', saved: 'Saved', display: 'Display', clipboard: 'Clipboard', keyboard: 'Keyboard', signin: 'Sign-in', appearance: 'Appearance', connection: 'Connection', settings: 'Settings', debug: 'Debug' };
+  const TICON = { connect: 'plug', saved: 'star', display: 'disp', clipboard: 'clip', keyboard: 'kbd', signin: 'person', appearance: 'paint', connection: 'pulse', debug: 'bug' };
+  const CARD_TOPICS = ['display', 'clipboard', 'keyboard', 'signin', 'appearance', 'debug'];
+  const CONN_TOPICS = ['display', 'clipboard', 'signin'];
+  const SESSION_TOPICS = ['connection', 'display', 'clipboard', 'keyboard', 'appearance', 'debug'];
+  const LINES_OK = [['0.00 s', 'page', 'Connecting to 127.0.0.1:3389'], ['0.03 s', 'proxy', 'connected to 127.0.0.1:3389 in 2 ms'], ['0.11 s', 'tls', 'certificate accepted by its pin'], ['0.42 s', 'core', '[client] signed in'], ['0.95 s', 'page', 'Connected as user@testhost']];
+  const LINES_FAIL = [['0.00 s', 'page', 'Connecting to 127.0.0.1:3389'], ['0.02 s', 'proxy', 'resolved 127.0.0.1 in 0 ms'], ['3.01 s', 'proxy', 'connect to 127.0.0.1:3389 failed: connection refused'], ['3.02 s', 'page', 'target unavailable', 1]];
+  const NOTE = '<div class="note"><svg viewBox="0 0 20 20" aria-hidden="true"><circle class="disc" cx="10" cy="10" r="10"/><path class="mk" d="M10 5.2v6"/><circle class="mkd" cx="10" cy="14.7" r="1.3"/></svg><span>No password is stored here. Your browser may offer to keep it.</span></div>';
+  // A failure takes the note's place until the next attempt
+  const below = phone => `<div class="below">${S.failed ? failure(phone) : NOTE}</div>`;
+  const failure = phone => `<div class="fail" role="alert"><span class="rowtext"><b>The server can't be reached</b><span class="sub">Check the host and port. The server may be down, or a firewall may be in the way.</span></span><button type="button" class="act" data-details="${phone ? 'phone' : 'desk'}">Details</button></div>`;
+
+  function themePicker() {
+    const m = S.mode === 'dark' ? 4 : 1;
+    return `<div class="swatches" role="radiogroup" aria-label="Theme">${Object.entries(THEMES).map(([k, t]) => `<button type="button" class="swatch" role="radio" aria-checked="${S.look === k}" data-look-pick="${k}">
+      <span class="sample"><span style="background:${t[m]}"></span><span style="background:${t[m + 1]}"></span><span style="background:${t[m + 2]}"></span></span><span>${t[0]}</span></button>`).join('')}</div>`;
+  }
+
+  // One topic's settings. where: card | session | narrow | narrowSession
+  function topicBody(t, where) {
+    const inSession = where === 'session' || where === 'narrowSession';
+    const narrow = where.startsWith('narrow');
+    if (t === 'display') return [
+      group('Desktop size', 'conn', radios('size', 'Desktop size', inSession || narrow ? SIZES.slice(0, 4) : SIZES) + (narrow
+        // Today's words on a touch screen, where the picture is fitted whole
+        ? '<div class="prow is-off"><span class="rowtext"><span>Use full resolution</span><span class="sub">Not on a touch screen, where the desktop is shown whole</span></span><button type="button" class="sw" role="switch" aria-checked="false" aria-disabled="true" disabled></button></div>'
+        : sw('density', 'Use full resolution', 'Sharper text on high-resolution screens'))),
+      inSession ? '' : group('Sound', 'conn', sw('audio', 'Play remote audio', 'Plays the remote desktop\'s sound in this browser')),
+      inSession || narrow ? '' : group('Use all screens', 'all', sw('fullToo', 'Full screen in this window too', ''))
+    ].join('');
+    if (t === 'clipboard') {
+      const left = [
+        inSession ? group('On the remote clipboard', '', `<div class="prow"><span class="rowtext"><span>${S.files ? '2 files, 2.1 MB' : 'Text, 1.2 KB'}</span><span class="sub">${S.files ? 'report.pdf, notes.txt' : 'Copied on the remote desktop'}</span></span>${S.files ? '<button type="button" class="act solid">Save</button>' : ''}</div>`) : '',
+        group('Clipboard', 'conn',
+          (inSession ? sw('sessionShare', 'Share clipboard', 'For this session; the connection\'s setting is unchanged') : sw('share', 'Share clipboard', 'Copy and paste text and images with the remote desktop')) +
+          radios('dir', 'Direction', ['Both ways', 'Only to the remote desktop', 'Only from the remote desktop']) +
+          sw('controls', 'Remove control characters', ctrlSub(), !S.sw.controls) +
+          (S.sw.controls ? sw('bidi', 'Also remove direction overrides', 'Text can\'t show in a different order than it was written. Some right-to-left text may change.') : '') +
+          (inSession ? '' : sw('auto', 'Sync automatically (Chrome)', 'Copies cross without a key press while this tab has focus')))
+      ].join('');
+      const right = group('Files', 'conn',
+        sw('clear', 'Clear files once saved or dragged out', 'A file you save or drag into a folder leaves the clipboard here and on the remote desktop') +
+        sw('bundle', 'Bundle several files into one', 'Several files or a folder come as one archive, so the browser asks you once') +
+        `<div class="prow" style="flex-wrap:wrap"><span class="rowtext"><span>Archive format</span><span class="sub">Zip opens anywhere. Tar keeps Unix permissions and long names.</span></span><span style="display:flex;gap:14px">${['Zip', 'Tar'].map(a => `<span style="display:flex;gap:6px;align-items:center"><button type="button" class="rad" role="radio" aria-checked="${S.rad.archive === a}" aria-label="${a}" data-rad="archive" data-val="${a}"></button>${a}</span>`).join('')}</span></div>`);
+      return narrow ? left + right : `<div class="cols"><div>${left}</div><div>${right}</div></div>`;
+    }
+    if (t === 'keyboard') return group('Keyboard', 'all', sw('swap', 'Swap Alt and Meta', 'For a Mac keyboard: Cmd works as Alt, Option as the Windows key'));
+    if (t === 'signin') return group('Sign-in', 'conn', `<div class="prow"><span class="rowtext"><span>Domain</span></span><span class="field" style="width:${narrow ? 150 : 200}px"><span class="ph">Optional</span></span></div>`) +
+      group('Reconnect', 'conn', sw('reconnect', 'Reconnect automatically', 'When the connection drops, but not after you disconnect or sign out'));
+    if (t === 'debug') {
+      const lines = !inSession && S.failed ? LINES_FAIL : LINES_OK;
+      return group('Debug', 'all', sw('consoleLog', 'Write details to the browser console', 'Each step of connecting and of the session also goes to the console, which F12 opens')) +
+        group(inSession ? 'This session' : 'Last attempt', '', `<div class="loglines">${lines.map(([a, b, c, err]) => `<div${err ? ' class="err"' : ''}><span>${a}</span><span>${b}</span><span>${esc(c)}</span></div>`).join('')}</div><div class="prow tight"><span class="sub" style="flex:1">Example lines</span><button type="button" class="act">Copy</button></div>`);
+    }
+    if (t === 'connection') return group('Activity', '', `<div class="activity"><div><time>21:40</time>Text from the remote desktop, 1.2 KB</div><div><time>21:31</time>Resized to 1280 × 800</div><div><time>21:28</time>Connected as user@testhost</div></div><div class="prow tight"><span class="sub" style="flex:1">With the network and what the page sees of its window</span><button type="button" class="act">Copy details</button></div>`) +
+      group('Reconnect', 'conn', sw('reconnect', 'Reconnect automatically', 'When the connection drops, but not after you disconnect or sign out'));
+    if (t === 'appearance') return group('Theme', 'all', themePicker()) + group('Light or dark', 'all', radios('lightdark', 'Light or dark', ['System', 'Light', 'Dark'])) +
+      group('Session bar', 'all', radios('edge', 'Edge', ['Top', 'Bottom', 'Left', 'Right'], 'Where the bar sits and hides. You can also drag it there.') +
+        sw('keepBar', 'Keep the session bar on screen', 'The bar never hides. Drag it to where it covers nothing you need.') +
+        sw('line', 'Show where it hides', 'A thin line on the edge while the bar is tucked away') +
+        sw('ask', 'Ask before disconnecting', 'Disconnect asks first, so a press by mistake ends nothing'));
+    if (t === 'saved') {
+      const all = savedEntries();
+      const search = all.length > 8 ? `<input id="savedFilter" class="field" type="search" placeholder="Find a connection" aria-label="Find a connection" value="${esc(S.filter)}" data-narrow="${narrow}">` : '';
+      return `<span class="sub">Choose one to connect to it. Each computer you connect to is kept here with its settings, the most recently used first. Passwords never are.</span>${search}
+        <div class="boxed" id="savedRows">${savedRows(narrow)}</div>`;
+    }
+    return '';
+  }
+
+  const LONG = 'Office workstation on the third floor, next to the printer that never works';
+  const slug = n => n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24);
+  function savedEntries() {
+    const used = i => i === 0 ? 'Used today' : i === 1 ? 'Used yesterday' : `Used ${i + 1} days ago`;
+    let names;
+    if (S.saved === 'two') names = ['Workstation', 'Build box'];
+    else if (S.saved === 'long') names = [LONG, 'Workstation', 'Build box'];
+    else {
+      const base = ['Workstation', 'Build box', LONG, 'Media server', 'Office desktop', 'Home theatre PC', 'Backup NAS', 'Game server', 'Raspberry Pi in the garage', 'Kitchen tablet', 'Print server', 'Old laptop'];
+      names = base.concat(Array.from({ length: 50 - base.length }, (_, i) => i % 2 ? `Lab VM ${(i + 1) / 2}` : `CI runner ${String(i / 2 + 1).padStart(2, '0')}`));
+    }
+    return names.map((n, i) => ({ i, n, t: n === 'Workstation' ? 'user@testhost' : `user@${slug(n)}.example.com`, u: used(i) }));
+  }
+  // The person's pick, else one from the entry's stored id (the prototype has only names)
+  const HUES = 16;
+  const COLOUR_NAMES = ['Red', 'Vermilion', 'Orange', 'Amber', 'Yellow', 'Lime', 'Green', 'Emerald', 'Teal', 'Cyan', 'Sky', 'Blue', 'Indigo', 'Violet', 'Magenta', 'Pink'];
+  const tagOf = e => { if (S.colours[e.i] !== undefined) return S.colours[e.i]; let h = 0; for (const c of e.n) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % HUES; };
+  const dotBtn = (e, where) => `<button type="button" class="dotbtn" aria-label="Colour for ${esc(e.n)}" title="Colour" aria-expanded="${!!S.colourFor && S.colourFor.i === e.i && S.colourFor.where === where}" data-colour-for="${e.i}" data-where="${where}" data-anchor-id="dot-${where}-${e.i}"><b class="tag tag-${tagOf(e)}"></b></button>`;
+  function colourPop(where) {
+    const c = S.colourFor; if (!c || c.where !== where) return '';
+    const e = savedEntries()[c.i]; if (!e) return '';
+    const cur = tagOf(e);
+    return `<div class="pop grow colourpop"${where.startsWith('phone') ? '' : ` data-anchor="dot-${where}-${c.i}"`} role="dialog" aria-label="Colour for ${esc(e.n)}">
+      <div class="panelhead"><span style="font-weight:600">Colour</span><span class="sub one" style="flex:1">${esc(e.n)}</span><button type="button" class="x" aria-label="Close" data-close="colour">×</button></div>
+      <div class="swatchgrid" role="radiogroup" aria-label="Colour">${Array.from({ length: HUES }, (_, k) => `<button type="button" class="swatch16 tag-${k}" role="radio" aria-checked="${k === cur}" aria-label="${COLOUR_NAMES[k]}" title="${COLOUR_NAMES[k]}" data-pick-colour="${k}"></button>`).join('')}</div>
+      <span class="sub">The bar in a session</span><div class="cpreview machine tag-${cur}"><i></i><span class="one">${esc(e.t)}</span></div></div>`;
+  }
+  const chosenEntry = () => savedEntries()[S.chosen] || savedEntries()[0];
+  function savedRows(narrow) {
+    const f = S.filter.trim().toLowerCase();
+    const rows = savedEntries().filter(e => !f || (e.n + ' ' + e.t).toLowerCase().includes(f));
+    if (!rows.length) return '<div class="prow"><span class="sub">No saved connection matches</span></div>';
+    return rows.map(e => `<div class="prow srow">${dotBtn(e, narrow ? 'phone' : 'desk')}<button type="button" class="pick" data-choose="${e.i}" data-from="list" aria-current="${e.i === S.chosen}"><span class="rowtext"><span class="one" style="font-weight:600" title="${esc(e.n)}">${esc(e.n)}</span><span class="sub one">${esc(e.t)} · ${e.u}</span></span></button>${narrow ? `<button type="button" class="ib" aria-label="Edit ${esc(e.n)}">${ICON.pencil}</button>` : '<span style="display:flex;gap:6px;flex:none"><button type="button" class="act ghost">Rename</button><button type="button" class="act danger">Delete</button></span>'}</div>`).join('');
+  }
+  function savedChips(phone) {
+    const all = savedEntries(), max = phone ? 4 : 6;
+    // The chosen one is always shown: first, when it is older than the chips the card has room for
+    const shown = S.chosen < max ? all.slice(0, max) : [all[S.chosen], ...all.slice(0, max - 1)];
+    const chips = shown.map(e => `<div class="chip split${e.i === S.chosen ? ' on' : ''}">${dotBtn(e, phone ? 'phone' : 'desk')}<button type="button" class="cname" title="${esc(e.n)} · ${esc(e.t)}" data-choose="${e.i}"><span class="name">${esc(e.n)}</span></button></div>`).join('');
+    const more = all.length > max ? `<button type="button" class="alllink" data-all-saved="${phone ? 'phone' : 'desk'}">All ${all.length}${ICON.chev}</button>` : '';
+    return `<div style="display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--m-line);padding-top:12px"><div style="display:flex;align-items:center;min-height:20px"><span class="lbl">Saved connections</span>${more}</div><div class="chips">${chips}</div></div>`;
+  }
+  function connectForm(compact, phone) {
+    const target = chosenEntry().t;
+    return `<div style="display:flex;flex-direction:column;gap:6px"><span class="lbl">Connect to</span><span class="field big"><span class="one">${esc(target)}</span><span class="ph" style="margin-left:1px">:3389</span></span></div>
+      <div style="display:flex;flex-direction:column;gap:6px"><span class="lbl">Password</span>${S.justChose ? '<span class="field big focus"><span class="caret"></span></span>' : '<span class="field big"><span class="ph">••••••••</span></span>'}</div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><button type="button" class="primary big">Connect</button>${compact ? `<button type="button" class="act" style="height:calc(var(--k-btn-h) + 6px)" data-more="${phone ? 'phone' : 'desk'}">More options</button>` : ''}</div>
+      ${savedChips(phone)}`;
+  }
+  const navItem = (name, k, cur) => `<button type="button" class="nav" aria-current="${k === cur}" data-nav="${name}" data-key="${k}">${ICON[TICON[k]]}<span>${TITLES[k]}</span></button>`;
+
+  // Before connecting: the Island, or the window it opens into
+  function startView() {
+    if (!S.expanded) return `<div class="m-page"><div class="m-word"><i></i>remo</div><div class="holder"><section class="island" aria-label="Connect" style="width:500px">${connectForm(true)}</section>${below(false)}</div></div>`;
+    const cur = S.topic;
+    const body = cur === 'connect' ? `<div style="max-width:440px;display:flex;flex-direction:column;gap:14px"><div style="display:flex;flex-direction:column;gap:12px">${connectForm(false)}</div>${S.failed ? failure(false) : ''}</div>` : topicBody(cur, 'card');
+    const sub = CONN_TOPICS.includes(cur) ? `<span class="sub one">For ${esc(chosenEntry().n)}, remembered as you change them</span>` : cur === 'appearance' || cur === 'debug' || cur === 'keyboard' ? '<span class="sub">The same for every connection</span>' : '';
+    return `<div class="m-page"><section class="win2 grow" aria-label="remo" style="width:960px;height:620px">
+      <nav class="side"><div class="m-word" style="font-size:17px;padding:4px 10px 10px"><i></i>remo</div>
+        ${navItem('start', 'connect', cur)}${navItem('start', 'saved', cur)}<div class="sh">Settings</div>${CARD_TOPICS.map(k => navItem('start', k, cur)).join('')}</nav>
+      <div class="main"><div style="display:flex;align-items:flex-start;gap:12px"><div style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0"><h2>${TITLES[cur]}</h2>${sub}</div><button type="button" class="act solid" data-done="1">Done</button></div>
+        <div class="scroll">${body}</div>
+        ${cur === 'connect' ? '' : `<div class="actions" style="justify-content:flex-end"><button type="button" class="primary">Connect</button></div>`}</div></section></div>`;
+  }
+
+  // In a session: the bar, and the window its buttons open
+  function sessionWindow(w) {
+    if (!S.panel) return '';
+    return `<section class="pop flat grow" aria-label="Session settings" style="left:${(w - 880) / 2}px;top:calc(var(--k-bar-h) + 10px);width:880px;min-height:440px;max-height:580px">
+      <div class="win2" style="border:0;box-shadow:none;border-radius:0;flex:1;min-height:0">
+        <nav class="side"><div class="panelhead" style="padding:4px 8px 4px"><i></i><span style="font-weight:600">Connected</span></div><div class="sub who" style="padding:0 10px 2px">${dotBtn(chosenEntry(), 'session')}<span class="one" style="color:var(--m-text);font-weight:500">${esc(chosenEntry().n)}</span></div><div class="sub one" style="padding:0 10px 10px">${esc(chosenEntry().t)} · since 21:28</div>
+          ${SESSION_TOPICS.map(k => navItem('session', k, S.ptab)).join('')}<span style="flex:1"></span>
+          <button type="button" class="act danger" style="margin:0 4px">${ICON.off}Disconnect</button></nav>
+        <div class="main"><div style="display:flex;align-items:center"><h2>${TITLES[S.ptab]}</h2><button type="button" class="x" aria-label="Close" data-close="panel">×</button></div>
+          <div class="scroll">${topicBody(S.ptab, 'session')}</div></div></div></section>`;
+  }
+  function bar() {
+    const clipBtn = (S.files || S.keep) ? `<button type="button" class="bb${S.keep && !S.files ? ' warn' : ''}" aria-label="${S.files ? 'Files from the remote desktop' : 'Control characters are kept'}" aria-expanded="${S.clipPop}" data-bar="clip" data-anchor-id="b-clip">${ICON.clip}${S.files ? '<span class="dot"></span>' : ''}</button>` : '';
+    const open = k => String(S.panel === k);
+    const m = chosenEntry();
+    return `<div class="bar machine tag-${tagOf(m)}" role="toolbar" aria-label="Session">
+      <button type="button" class="bb" aria-label="Keep the session bar on screen" aria-pressed="${S.pinned}" data-bar="pin">${ICON.pin}</button>
+      <button type="button" class="bb name" aria-label="Connection" aria-expanded="${open('connection')}" data-bar="connection"><i></i>${esc(m.t)}</button>
+      <span class="sep"></span>
+      <button type="button" class="bb" aria-label="Keys" title="Keys" aria-expanded="${S.keysPop}" data-bar="keys" data-anchor-id="b-keys">${ICON.kbd}</button>
+      <button type="button" class="bb" aria-label="${S.muted ? 'Unmute' : 'Mute'}" aria-pressed="${S.muted}" data-bar="mute">${S.muted ? ICON.mute : ICON.vol}</button>
+      ${clipBtn}
+      <button type="button" class="bb" aria-label="Settings" aria-expanded="${open('settings')}" data-bar="settings">${ICON.gear}</button>
+      <span class="sep"></span>
+      <button type="button" class="bb" aria-label="Full screen" data-bar="full">${ICON.full}</button>
+      <button type="button" class="bb danger" aria-label="Disconnect" data-bar="off">${ICON.off}</button></div>`;
+  }
+  const KEY_CHARS = ['|', '\\', '@', '~', '`', '^', '{', '}', '[', ']', '<', '>', '#', '$', '€', '&'];
+  const KEY_COMBOS = ['Ctrl+Alt+Del', 'Windows key', 'Alt+Tab', 'Alt+F4', 'Print Screen', 'Esc'];
+  function keysPop() {
+    if (!S.keysPop) return '';
+    return `<div class="pop grow" data-anchor="b-keys" style="width:380px" role="dialog" aria-label="Keys">
+      <div class="panelhead"><span style="font-weight:600">Keys</span><span class="sub" style="flex:1">Typed where the remote desktop's cursor is</span><button type="button" class="x" aria-label="Close" data-close="keys">×</button></div>
+      <div><h3 class="ghead">Characters</h3><div class="keygrid">${KEY_CHARS.map(c => `<button type="button" class="keycap" data-type-char="${esc(c)}" aria-label="Type ${esc(c)}">${esc(c)}</button>`).join('')}</div></div>
+      <div><h3 class="ghead">Keys this computer keeps for itself</h3><div class="combogrid">${KEY_COMBOS.map(k => `<button type="button" class="act" data-send-key="${k}">${k}</button>`).join('')}</div></div>
+      <div><h3 class="ghead">Type text</h3><div style="display:flex;gap:8px"><input class="field" id="typeText" placeholder="Any text" aria-label="Text to type on the remote desktop" autocomplete="off"><button type="button" class="act solid" data-type-text="1">Type</button></div></div>
+      ${S.keysSent ? `<span class="sub keysent" role="status">Sent ${esc(S.keysSent)}</span>` : ''}
+      <span class="sub">A character the remote desktop's keyboard layout lacks, or puts behind a dead key, can't be typed. On a Swedish layout that is ~, \` and ^.</span>
+      <button type="button" class="act" style="align-self:flex-start" data-open-kbd-settings="1">Keyboard settings</button></div>`;
+  }
+  function clipPop() {
+    if (!S.clipPop || !(S.files || S.keep)) return '';
+    const files = S.files ? `<div class="boxed"><div class="prow"><span class="rowtext"><span>2 files, 2.1 MB</span><span class="sub">report.pdf, notes.txt</span></span><button type="button" class="act solid">Save</button></div><div class="prow tight"><span class="sub">Or drag this row into a folder</span></div></div>` : '';
+    const keep = S.keep ? `<div class="boxed"><div class="prow"><span class="rowtext"><span>Control characters are kept</span><span class="sub warnline">Text copied from the remote desktop can run commands when pasted into a terminal</span></span></div></div>` : '';
+    return `<div class="pop grow" data-anchor="b-clip" style="width:360px" role="dialog" aria-label="Clipboard"><div class="panelhead"><span style="font-weight:600">From the remote desktop</span><button type="button" class="x" aria-label="Close" data-close="clip">×</button></div>${files}${keep}
+      <button type="button" class="act" style="align-self:flex-start" data-open-clip-settings="1">Clipboard settings</button></div>`;
+  }
+
+  // Phone: the sidebar as a list, each topic on its own page
+  function phoneList(topics, which) {
+    return `<div class="boxed">${topics.map(k => `<button type="button" class="prow link" data-ptopic="${which}" data-key="${k}">${ICON[TICON[k]].replace('<svg', '<svg class="ic"')}<span class="rowtext"><span>${TITLES[k]}</span></span>${ICON.chev}</button>`).join('')}</div>`;
+  }
+  function phoneStart() {
+    let sheet = '';
+    if (S.pStart) {
+      const t = S.pStartTopic;
+      sheet = t ? `<div class="sheet grow"><div style="display:flex;align-items:center"><button type="button" class="back" data-pback="start">‹ More options</button></div><h2>${TITLES[t]}</h2><div class="scroll">${topicBody(t, 'narrow')}</div></div>`
+        : `<div class="sheet grow"><div style="display:flex;align-items:center;gap:10px"><span class="sub one">For ${esc(chosenEntry().n)}</span><button type="button" class="act solid" style="margin-left:auto" data-pdone="start">Done</button></div><h2>More options</h2>${phoneList(['saved'], 'start')}<h3 class="ghead" style="margin:8px 4px 0">Settings</h3>${phoneList(CARD_TOPICS.filter(k => k !== 'keyboard'), 'start')}</div>`;
+    }
+    return `<div class="m-page" style="justify-content:flex-start;padding-top:60px"><div class="m-word"><i></i>remo</div><div class="holder" style="width:342px"><section class="island" aria-label="Connect">${connectForm(true, true)}</section>${below(true)}</div></div>${sheet}`;
+  }
+  function phoneSession() {
+    let sheet = '';
+    if (S.pPanel) {
+      const t = S.pTopic;
+      sheet = t ? `<div class="sheet grow"><div style="display:flex;align-items:center"><button type="button" class="back" data-pback="session">‹ Session</button></div><h2>${TITLES[t]}</h2><div class="scroll">${topicBody(t, 'narrowSession')}</div></div>`
+        : `<div class="sheet grow"><div class="panelhead"><i></i><span style="font-weight:600">Connected</span><span class="sub who">${dotBtn(chosenEntry(), 'phonesession')}<span class="one">${esc(chosenEntry().n)}</span></span><button type="button" class="x" aria-label="Close" data-pclose="1">×</button></div>
+          ${phoneList(['connection', 'display', 'clipboard', 'appearance', 'debug'], 'session')}
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:auto"><div class="tiles"><button type="button" class="tile" aria-label="Show the keyboard">${ICON.kbd}<span>Keyboard</span></button><button type="button" class="tile" data-act="mute" aria-pressed="${S.muted}">${S.muted ? ICON.mute : ICON.vol}<span>${S.muted ? 'Unmute' : 'Mute'}</span></button><button type="button" class="tile">${ICON.full}<span>Full screen</span></button></div><button type="button" class="act danger" style="justify-content:center;height:44px">${ICON.off}Disconnect</button></div></div>`;
+    }
+    return `<div style="position:absolute;left:0;right:0;top:300px;height:229px">${desk(366, 229, 0.42)}</div>
+      ${S.pPanel ? '' : `<div class="ppill machine tag-${tagOf(chosenEntry())}" role="toolbar" aria-label="Session"><span style="width:8px;height:8px;border-radius:50%;background:var(--m-good);flex:none"></span><button type="button" class="bb name" data-popen="1" style="max-width:170px"><span class="one">${esc(chosenEntry().t)}</span></button><button type="button" class="bb" aria-label="Keyboard">${ICON.kbd}</button><button type="button" class="bb" aria-label="Settings" data-popen="1">${ICON.gear}</button></div>`}${sheet}`;
+  }
+
+  function desk(w, h, k) {
+    k = k || 1;
+    return `<div class="desk"><div class="gtop" style="font-size:${13 * k}px;height:${26 * k}px"><span>Activities</span><span>Sun 25 Oct  21:40</span><span></span></div>
+      <div class="win" style="left:${w * 0.06}px;top:${h * 0.12}px;width:${w * 0.42}px;height:${h * 0.55}px;background:#fafafa;color:#2e3436"><div class="tb" style="background:#ebebeb;height:${36 * k}px;font-size:${13 * k}px">Home</div>
+        <div style="display:flex;gap:${18 * k}px;padding:${14 * k}px;font-size:${13 * k}px;flex-wrap:wrap"><span>Documents</span><span>Downloads</span><span>Projects</span><span>notes.txt</span></div></div>
+      <div class="win" style="left:${w * 0.52}px;top:${h * 0.5}px;width:${w * 0.42}px;height:${h * 0.38}px;background:#1e1e1e;color:#d3d7cf;font-family:var(--mono);font-size:${13 * k}px"><div class="tb" style="background:#303030;color:#e6e6e6;font-family:var(--sans);height:${36 * k}px;font-size:${13 * k}px">user@testhost: ~</div>
+        <div style="padding:${12 * k}px;display:flex;flex-direction:column;gap:${6 * k}px"><span style="color:#8ae234">$ cargo build --release</span><span>    Finished release profile in 41.2s</span></div></div></div>`;
+  }
+
+  // ---------- Render ----------
+  const mock = document.getElementById('mock');
+  const stage = document.getElementById('stage'), scaled = document.getElementById('scaled');
+  let dims = [1240, 780];
+  function fit(w, h) {
+    if (w) dims = [w, h];
+    const k = Math.min(1, stage.clientWidth / dims[0]);
+    scaled.style.transform = `scale(${k})`;
+    scaled.style.left = Math.max(0, (stage.clientWidth - dims[0] * k) / 2) + 'px';
+    stage.style.height = Math.ceil(dims[1] * k) + 'px';
+  }
+  function placeAnchored() {
+    const k = parseFloat((scaled.style.transform.match(/scale\(([\d.]+)\)/) || [0, 1])[1]);
+    const mr = mock.getBoundingClientRect(); // already includes the centring offset
+    mock.querySelectorAll('.pop[data-anchor]').forEach(p => {
+      const a = mock.querySelector(`[data-anchor-id="${p.dataset.anchor}"]`); if (!a) return;
+      const r = a.getBoundingClientRect(), pw = p.offsetWidth, ph = p.offsetHeight;
+      const left = Math.max(12, Math.min(dims[0] - pw - 12, (r.left - mr.left) / k + r.width / k / 2 - pw / 2));
+      // Under its button, or over it when there is no room below
+      let top = (r.bottom - mr.top) / k + 8;
+      if (top + ph > dims[1] - 12) top = (r.top - mr.top) / k - ph - 8;
+      p.style.left = left + 'px'; p.style.top = top + 'px';
+    });
+  }
+  document.getElementById('lookSeg').innerHTML = Object.entries(THEMES).map(([k, t]) => `<button type="button" data-look="${k}">${t[0]}</button>`).join('');
+  function render() {
+    Object.assign(mock.dataset, { look: S.look, shape: S.shape, mode: S.mode });
+    let html, w = 1240, h = 760;
+    if (S.view === 'start') html = startView() + colourPop('desk');
+    else if (S.view === 'session') { h = 780; html = desk(w, h) + bar() + clipPop() + keysPop() + sessionWindow(w) + colourPop('session'); }
+    else { w = 900; h = 860;
+      html = `<div class="phone" style="left:40px;top:20px"><div class="screen">${phoneStart()}${colourPop('phone')}</div></div><div class="phone" style="left:470px;top:20px"><div class="screen" style="background:#000">${phoneSession()}${colourPop('phonesession')}</div></div>`; }
+    mock.style.width = w + 'px'; mock.style.height = h + 'px';
+    mock.innerHTML = html;
+    fit(w, h); placeAnchored();
+    document.getElementById('demoCtl').hidden = S.view !== 'session';
+    document.getElementById('failCtl').hidden = S.view === 'session';
+    document.getElementById('savedCtl').hidden = S.view === 'session';
+    for (const [id, attr] of [['viewSeg', 'view'], ['lookSeg', 'look'], ['modeSeg', 'mode'], ['shapeSeg', 'shape'], ['savedSeg', 'saved']])
+      document.querySelectorAll(`#${id} button`).forEach(b => b.setAttribute('aria-pressed', String(b.dataset[attr] === S[attr])));
+    document.getElementById('desc').textContent = S.view === 'start' ? (S.expanded ? 'Done closes the window back into the Island, and so does choosing a connection under Saved.' : 'Press More options to open the Island into the two-pane window. With Fifty saved, All 50 opens the list: choose one to fill in the card.')
+      : S.view === 'session' ? 'The keyboard button opens Keys. The other buttons open the window at their topic. Tick the boxes above to make the clipboard button appear.'
+      : 'Press More options on the left phone, or the pill on the right one.';
+  }
+  try { new ResizeObserver(() => { fit(); placeAnchored(); }).observe(stage); } catch (e) { addEventListener('resize', () => { fit(); placeAnchored(); }); }
+
+  const setLightDark = v => { S.rad.lightdark = v; S.mode = v === 'System' ? S.system : v.toLowerCase(); };
+  document.querySelector('.wrap').addEventListener('click', e => {
+    const b = e.target.closest('.controls button'); if (!b) return;
+    const d = b.dataset;
+    if (d.view) { S.view = d.view; S.panel = null; S.clipPop = false; S.keysPop = false; }
+    if (d.look) S.look = d.look;
+    if (d.mode) { S.mode = d.mode; S.rad.lightdark = d.mode === S.system ? 'System' : d.mode[0].toUpperCase() + d.mode.slice(1); }
+    if (d.shape) S.shape = d.shape;
+    if (d.saved) { S.saved = d.saved; S.filter = ''; S.chosen = 0; S.colours = {}; }
+    S.justChose = false; S.colourFor = null;
+    render();
+  });
+  document.getElementById('demoFail').addEventListener('change', e => { S.failed = e.target.checked; render(); });
+  document.getElementById('demoFiles').addEventListener('change', e => { S.files = e.target.checked; if (!S.files && !S.keep) S.clipPop = false; render(); });
+  document.getElementById('demoKeep').addEventListener('change', e => { S.keep = e.target.checked; S.sw.controls = !S.keep; if (!S.files && !S.keep) S.clipPop = false; render(); });
+
+  mock.addEventListener('input', e => {
+    if (e.target.id !== 'savedFilter') return;
+    S.filter = e.target.value;
+    const box = mock.querySelector('#savedRows');
+    if (box) box.innerHTML = savedRows(e.target.dataset.narrow === 'true');
+  });
+  // Enter in Type text types it
+  mock.addEventListener('keydown', e => { if (e.target.id === 'typeText' && e.key === 'Enter') mock.querySelector('[data-type-text]').click(); });
+  // Enter in Find a connection chooses the first match
+  mock.addEventListener('keydown', e => {
+    if (e.target.id !== 'savedFilter' || e.key !== 'Enter') return;
+    const first = mock.querySelector('#savedRows [data-choose]');
+    if (first) first.click();
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.colourFor) { S.colourFor = null; render(); } });
+  mock.addEventListener('click', e => {
+    // The colours stay open while you pick: only × or a click outside them closes them
+    const inColour = !!e.target.closest('.colourpop');
+    const b = e.target.closest('button');
+    if (!b) { if (S.colourFor && !inColour) { S.colourFor = null; render(); } return; }
+    const d = b.dataset;
+    S.justChose = false;
+    // A click outside the colours closes them; a dot's opens them, a second click on it closes them
+    const prevColour = S.colourFor;
+    S.colourFor = null;
+    if ('colourFor' in d) { const i = +d.colourFor; if (!(prevColour && prevColour.i === i && prevColour.where === d.where)) S.colourFor = { i, where: d.where }; }
+    else if ('pickColour' in d) { if (prevColour) { S.colours[prevColour.i] = +d.pickColour; S.colourFor = prevColour; } }
+    else if ('choose' in d) {
+      S.chosen = +d.choose; S.justChose = true;
+      // Choosing from the list ends the detour: back to the card, the cursor in Password
+      if (d.from === 'list') { S.expanded = false; S.pStart = false; S.pStartTopic = null; S.filter = ''; }
+    }
+    else if (d.sw) { S.sw[d.sw] = !S.sw[d.sw]; if (d.sw === 'controls') { S.keep = !S.sw.controls; document.getElementById('demoKeep').checked = S.keep; } }
+    else if (d.rad) { if (d.rad === 'lightdark') setLightDark(d.val); else S.rad[d.rad] = d.val; }
+    else if (d.lookPick) S.look = d.lookPick;
+    else if (d.more === 'desk') { S.expanded = true; S.topic = 'display'; }
+    else if (d.more === 'phone') { S.pStart = true; S.pStartTopic = null; }
+    else if (d.done) S.expanded = false;
+    else if (d.details === 'desk') { S.expanded = true; S.topic = 'debug'; }
+    else if (d.allSaved === 'desk') { S.expanded = true; S.topic = 'saved'; }
+    else if (d.allSaved === 'phone') { S.pStart = true; S.pStartTopic = 'saved'; }
+    else if (d.details === 'phone') { S.pStart = true; S.pStartTopic = 'debug'; }
+    else if (d.nav === 'start') S.topic = d.key;
+    else if (d.nav === 'session') { S.ptab = d.key; S.panel = d.key; }
+    else if (d.ptopic === 'start') S.pStartTopic = d.key;
+    else if (d.ptopic === 'session') S.pTopic = d.key;
+    else if (d.pback === 'start') S.pStartTopic = null;
+    else if (d.pback === 'session') S.pTopic = null;
+    else if (d.pdone) S.pStart = false;
+    else if (d.popen) { S.pPanel = true; S.pTopic = null; }
+    else if (d.pclose) S.pPanel = false;
+    else if (d.close === 'panel') S.panel = null;
+    else if (d.close === 'clip') S.clipPop = false;
+    else if (d.close === 'keys') S.keysPop = false;
+    else if ('typeChar' in d) S.keysSent = d.typeChar;
+    else if (d.sendKey) S.keysSent = d.sendKey;
+    // In the page the text goes as characters and is never kept or written anywhere
+    else if (d.typeText) { const f = mock.querySelector('#typeText'); const n = f ? [...f.value].length : 0; if (!n) return; S.keysSent = n === 1 ? '1 character' : `${n} characters`; }
+    else if (d.openKbdSettings) { S.keysPop = false; S.panel = 'keyboard'; S.ptab = 'keyboard'; }
+    else if (d.openClipSettings) { S.clipPop = false; S.panel = 'clipboard'; S.ptab = 'clipboard'; }
+    else if (d.act === 'mute') S.muted = !S.muted;
+    else if (d.bar) {
+      const k = d.bar;
+      if (k === 'pin') S.pinned = !S.pinned;
+      else if (k === 'mute') S.muted = !S.muted;
+      else if (k === 'clip') { S.clipPop = !S.clipPop; S.keysPop = false; S.panel = null; }
+      else if (k === 'keys') { S.keysPop = !S.keysPop; S.keysSent = ''; S.clipPop = false; S.panel = null; }
+      else if (k === 'full' || k === 'off') return;
+      // Settings opens the window at Display, which has no button of its own; every other button at its own topic
+      else { S.clipPop = false; S.keysPop = false; S.panel = S.panel === k ? null : k; S.ptab = k === 'settings' ? 'display' : k; }
+    } else if (!prevColour) return;
+    render();
+  });
+  render();
+})();
+</script>

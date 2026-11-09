@@ -1,0 +1,43 @@
+[package]
+name = "remo-live"
+version.workspace = true
+edition.workspace = true
+description = "The checks against a real RDP server (make live_login, make live_clipboard)"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+remo-core = { path = "../remo-core" }
+# The server's certificate check, the one every client shares; `native` is
+# its tokio handshake on aws-lc-rs.
+remo-tls = { path = "../remo-tls", features = ["native"] }
+tokio = { workspace = true, features = ["net", "io-util", "time"] }
+async-trait = { workspace = true }
+log = { workspace = true }
+zeroize = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+# `cargo metadata`'s output, which the verifier guard reads the manifests
+# from (remo-tls/tests/support/manifests.rs, BT-D3).
+serde_json = { workspace = true }
+# The fixture TLS servers the transport's tests hand a handshake to, on
+# aws-lc-rs, the provider remo-tls's `native` dials with, and without
+# their default features, so that no other is built (TLS-03).
+rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12"] }
+# Small socket buffers for the transport's congestion tests.
+socket2 = { version = "0.6", features = ["all"] }
+# `testing::marker_forms`, the forms a clipboard marker is searched for in a
+# log, which the live clipboard check takes from core rather than keeping a
+# copy of.
+remo-core = { path = "../remo-core", features = ["testing"] }
+# The live clipboard check installs the proxy's logger, with its cap on
+# libraries, in front of its capture.
+remo-log = { path = "../remo-log" }
+tokio = { workspace = true, features = ["full"] }

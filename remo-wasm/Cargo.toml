@@ -1,0 +1,80 @@
+[package]
+name = "remo-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[features]
+# A microbenchmark entry for the browser's hot decompression path, off the
+# shipped bundle (`make wasm` never asks for it). `tools/wasm_zgfx_bench.mjs`
+# times it to resolve a wasm codegen change (a build profile, `+simd128`) too
+# small for the session harness to see (docs/audit/2026-10-30-full-review/). `make check`'s
+# check_wasm builds it so it cannot rot, as the fuzz crate is built (D-16).
+bench = []
+
+[lints]
+workspace = true
+
+[dependencies]
+remo-core = { path = "../remo-core" }
+# The browser's own TLS to the RDP server: `web::Client` on ring, which the
+# transport runs through its `Tunnel` by the policy frame the proxy sends
+# (docs/design/2026-10-09-browser-tls.md). `web` alone, and never `native`
+# or `testing`: the base names no provider, and the one this crate builds
+# is the one it names here. No rustls entry of this crate's own:
+# tests/wasm_one_verifier.rs fails the build on one.
+remo-tls = { path = "../remo-tls", default-features = false, features = ["web"] }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = { workspace = true }
+# Only the interfaces the crate names: the socket and its two typed events,
+# and `window().location().search()` for the page's query string. Everything
+# else it needs comes through another crate's own web-sys features, `console`
+# through console_log (remo-wasm/tests/web_sys_features.rs).
+web-sys = { version = "0.3", features = [
+    "WebSocket", "BinaryType", "MessageEvent", "CloseEvent",
+    "Window", "Location", "ImageData", "AbortSignal",
+] }
+futures-channel = "0.3"
+futures-util = "0.3"
+log = { workspace = true }
+console_log = "1"
+async-trait = { workspace = true }
+
+# Native only: proptest and criterion pull `wait-timeout`, which has no
+# wasm32 backend, so a plain `[dev-dependencies]` table made every `cargo
+# build --target wasm32-unknown-unknown --tests` fail in a crate whose whole
+# point is wasm.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+proptest = { workspace = true }
+# `cargo metadata`'s output, which the verifier guard reads the manifests
+# from (remo-tls/tests/support/manifests.rs, BT-D10).
+serde_json = { workspace = true }
+criterion = { workspace = true }
+# The scripted RDP peer `tests/session_loop.rs` drives the session loop
+# against. Native only: the browser tests have a real proxy on the other end
+# and core is built without the feature for wasm32.
+remo-core = { path = "../remo-core", features = ["testing"] }
+# `testing::FixtureServer`, the TLS peer `tests/wasm_page_tunnel.rs` drives
+# the tunnel against without naming rustls. It implies `native`, so it is
+# native only, as rule 8 of remo-tls/tests/one_provider.rs asks.
+remo-tls = { path = "../remo-tls", features = ["web", "testing"] }
+
+# Browser only: the glue this crate exists for runs nowhere else, so its
+# tests are `wasm-bindgen-test` suites. See the crate docs for the command.
+[target.'cfg(target_arch = "wasm32")'.dev-dependencies]
+wasm-bindgen-test = "0.3"
+
+[[bench]]
+name = "transport"
+harness = false
+
+[[bench]]
+name = "avc"
+harness = false

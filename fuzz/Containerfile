@@ -1,0 +1,36 @@
+# The nightly toolchain `make fuzz` runs cargo-fuzz on, in a container.
+#
+# Why nightly: cargo-fuzz compiles every target with `-Z sanitizer=address`
+# (and passes `-Z build-std` for some setups). `-Z` flags are rejected out of
+# hand by a stable rustc, so a libFuzzer target cannot be built on one at all.
+# This host runs Fedora's packaged rustc/cargo with no rustup, so there is no
+# way to select a nightly toolchain on it and no wish to install a second one
+# next to the packaged one. The image carries nightly and cargo-fuzz and
+# nothing about the host changes.
+#
+# Pinned by tag. The digest and compiler this setup was built and verified
+# against, so a later rebuild can be compared with it:
+#   docker.io/rustlang/rust:nightly-bookworm-slim
+#   sha256:106488d27e5d7693c43ba7a69937dab0ee9ff5f8b10cb2cbf1983d69fa970bc1
+#   rustc 1.100.0-nightly (bba531001 2026-09-20)
+FROM docker.io/rustlang/rust:nightly-bookworm-slim
+
+# libfuzzer-sys compiles LLVM's libFuzzer from the C++ sources it vendors, and
+# the slim image ships gcc but no g++. That is the whole of the system
+# dependency list, because the only crates fuzzed from here are remo-core
+# and remo-spki, neither of which links a system library. remo-proxy
+# (generated assets) is deliberately out of scope for this image.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends g++ \
+ && rm -rf /var/lib/apt/lists/*
+
+# Pinned as well: a cargo-fuzz that moved under us would change what
+# `make fuzz` runs without anything in this tree changing.
+RUN cargo install cargo-fuzz --version 0.13.2 --locked \
+ && rm -rf "$CARGO_HOME/registry" "$CARGO_HOME/git"
+
+# The repository is bind-mounted at /work and the fuzz crate's target/
+# directory is a named volume on top of /work/fuzz/target; see the `fuzz`
+# target in the Makefile.
+WORKDIR /work/fuzz
+ENV CARGO_TERM_COLOR=never

@@ -1,0 +1,16 @@
+# The Fedora job of .github/workflows/check.yml, run here by `make ci`
+# (CLAUDE.md, Quality gates): testhost's distribution, packaged rustc and cargo
+# with no rustup, lld for .cargo/config.toml, a clang that targets wasm32.
+# Keep the package list and the environment the workflow's. lsof is what
+# the serve targets stop the old proxy with, and tools/makefile_test.py runs
+# that stop for real only where lsof is there; REMO_REQUIRE_LSOF=1 makes it
+# fail rather than skip without it, so an image that lost lsof cannot pass
+# make ci two tests short, as this one did before it was listed (Q1-18,
+# docs/audit/2026-11-06-release-review/).
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf install -y --setopt=install_weak_deps=False \
+        git make gcc gcc-c++ clang lld \
+        cargo rustc rustfmt clippy rust-std-static-wasm32-unknown-unknown \
+        nodejs nodejs-full-i18n python3 time lsof \
+    && dnf clean all
+ENV CARGO_TERM_COLOR=always CARGO_INCREMENTAL=0 REMO_REQUIRE_LSOF=1

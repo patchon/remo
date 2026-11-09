@@ -1,4 +1,7 @@
 /target
 /static/pkg
-/rustrdp-proxy/assets
-Cargo.lock
+/remo-proxy/assets
+/remo-proxy/certs
+__pycache__/
+/.env
+/.claude/worktrees/

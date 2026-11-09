@@ -1,0 +1,24 @@
+[package]
+name = "remo-log"
+version.workspace = true
+edition.workspace = true
+description = "Shared logger setup for the remo native binary"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+log = { workspace = true }
+# Without the default `regex` feature, which is 1.4 MB of the proxy's binary
+# (RD-5, docs/audit/2026-11-06-release-review/): RUST_LOG's `/text` is then
+# looked for in each message as written. `humantime` writes the timestamp;
+# `auto-color` keeps the writer the log has always had, anstream's, which
+# the PX-51 escaping is tested through.
+env_logger = { version = "0.11", default-features = false, features = ["humantime", "auto-color"] }
+
+[dev-dependencies]
+proptest = { workspace = true }

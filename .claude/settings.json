@@ -1,0 +1,17 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=$(jq -r '.tool_input.file_path // .tool_response.filePath // \"\"'); case \"$f\" in *.rs) command -v cargo-fmt >/dev/null 2>&1 && cd \"$(dirname \"$f\")\" && cargo fmt --all --quiet 2>/dev/null;; esac; true",
+            "timeout": 30,
+            "statusMessage": "cargo fmt"
+          }
+        ]
+      }
+    ]
+  }
+}

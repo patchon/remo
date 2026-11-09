@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 576b0ccfea436d90069a2ca7332e18f871c5c7df1ec6168be3120819831db54f # shrinks to chunks = [], text = Some("ERROR:  "), close = WsClose { code: 0, reason: "" }
+cc 43ef546f71ccae77cbd4fc1d7aa86442809b9e13dba3f95bed38e84678c1d60f # shrinks to chunks = [], text = Some("ERROR: A\u{b}¡"), close = WsClose { code: 0, reason: "" }

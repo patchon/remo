@@ -1,0 +1,2573 @@
+// What the page remembers between visits, and the pure functions that read and
+// write it. No DOM in here, so store.test.mjs can exercise every branch outside
+// a browser; index.html keeps the wiring.
+//
+// localStorage rather than cookies: a cookie rides on every request to the
+// proxy, caps out around 4 KB, and none of this is the server's business.
+// Every read and write is wrapped, because storage throws rather than returns
+// null in a private window or with site data blocked, and a settings file the
+// user cannot see must never be what stops the page from loading.
+
+import {
+  backlogText, formatBytes, zoomed, ZOOM_ADVICE, SITE_BLOCKED, RESET_ADVICE, withResetAdvice,
+  TAB_FULLSCREEN, normaliseAllScreensTab,
+  CLIPBOARD_BOTH, CLIPBOARD_TO_REMOTE, CLIPBOARD_TO_LOCAL, CLIPBOARD_PAUSED, clipboardToLocal,
+  CONTROLS_STRIP, CONTROLS_STRIP_BIDI, CONTROLS_KEEP, CLIPBOARD_MARKER_TITLE, CLIPBOARD_REFUSED_TITLE,
+  CLIPBOARD_PENDING_TITLE, normaliseBarEdge, BAR_HINT_SESSIONS,
+} from './input.mjs';
+
+/// The one key these settings live under. localStorage is shared by everything
+/// on this origin, which is also the origin the proxy serves /ws from.
+export const PREFS_KEY = 'remo.prefs';
+
+/// Bumped when a stored value changes its meaning. A version this code does
+/// not know is replaced with the defaults rather than read as if it were this
+/// one. A field added with its default is not a bump: `parsePrefs` has no
+/// migration, so a bump would reset every field in every browser, where an
+/// object stored before the field simply reads it as its default.
+export const PREFS_VERSION = 1;
+
+/// The themes, each a set of colours with a light and a dark version
+/// (docs/design/2026-10-26-island.md, Look), with their words. Moss is the
+/// default.
+export const THEME_OPTIONS = [
+  { value: 'moss', label: 'Moss' }, { value: 'adwaita', label: 'Adwaita' }, { value: 'silver', label: 'Silver' },
+  { value: 'steel', label: 'Steel' }, { value: 'graphite', label: 'Graphite' }, { value: 'plum', label: 'Plum' },
+];
+export const THEMES = THEME_OPTIONS.map((o) => o.value);
+
+/// A stored theme, or Moss for anything this build does not recognise: an
+/// older or newer value, a hand-edited one, or a type that is not a string.
+export function normaliseTheme(value) {
+  return THEMES.indexOf(value) === -1 ? THEMES[0] : value;
+}
+
+/// Light or dark: `auto` follows the system through `prefers-color-scheme`;
+/// the other two are the person overriding it. Until 2026-10-26 these were
+/// the values of `theme`, which `parsePrefs` moves here.
+export const LIGHT_DARK = ['auto', 'light', 'dark'];
+
+/// A stored Light or dark, or `auto` for anything else.
+export function normaliseLightDark(value) {
+  return LIGHT_DARK.indexOf(value) === -1 ? 'auto' : value;
+}
+
+/// The archives several files copied on the remote desktop can come here
+/// as (docs/design/2026-10-24-file-transfer-settings.md, 6), each with its
+/// words in the window's Archive format: a zip, which opens on any
+/// computer, first and the default, or a tar, for Linux and macOS tools.
+/// Neither keeps more than the other: both keep the folders and long
+/// UTF-8 names, and RDP sends no Unix permissions for a tar to keep, so it
+/// writes 0644 and 0755 (the maintainer, 2026-10-27).
+export const FILE_ARCHIVE_OPTIONS = [{ value: 'zip', label: 'Zip' }, { value: 'tar', label: 'Tar' }];
+export const FILE_ARCHIVES = FILE_ARCHIVE_OPTIONS.map((o) => o.value);
+
+/// What a browser that has never been here uses: follow the system, swap
+/// nothing, Use all screens as its platform has it, reconnect by itself after
+/// a lost connection (docs/design/2026-10-19-reconnect.md), no connection
+/// chosen yet, and files brought here cleared once saved, several of them
+/// bundled into one zip (docs/design/2026-10-24-file-transfer-settings.md, 6).
+///
+/// Every function here that reads or writes the prefs takes the platform as
+/// its last argument, `mac` (the page's `isMac`), false when left out, since
+/// `allScreensTab`'s default is the platform's (`normaliseAllScreensTab`).
+/// What may be stored of what shows where the session bar hides; nothing
+/// stored is the default, the tab, on every screen (barMarkShown in
+/// input.mjs, docs/design/2026-10-29-hide-the-bar.md).
+const BAR_MARKS = ['line', 'none'];
+
+export function defaultPrefs(mac) {
+  return {
+    v: PREFS_VERSION, theme: THEMES[0], lightDark: 'auto', swapAltMeta: false,
+    allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false,
+    debugNewest: false, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
+  };
+}
+
+/// A stored archive format, a zip for anything that is not one of
+/// FILE_ARCHIVES exactly.
+function normaliseFileArchive(value) {
+  return FILE_ARCHIVES.includes(value) ? value : FILE_ARCHIVES[0];
+}
+
+/// The session bar's place along its edge, 0 to 1, the middle for anything
+/// that is not a finite number.
+function normaliseBarAlong(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0.5;
+}
+
+/// The tab's own place along its edge, a share 0 to 1 of the room it slides
+/// in, once it has been moved; null, the middle of the bar's stretch, for
+/// anything else (docs/design/2026-10-29-hide-the-bar.md, "The tab,
+/// smaller, and a handle").
+function normaliseBarTabAt(value) {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : null;
+}
+
+/// How many sessions have shown the bar's hint, 0 for anything that is not
+/// a whole number, at most BAR_HINT_SESSIONS.
+function normaliseBarHints(value) {
+  return Number.isInteger(value) ? Math.min(BAR_HINT_SESSIONS, Math.max(0, value)) : 0;
+}
+
+/// Parse what `serialisePrefs` wrote. Never throws and never returns a partial
+/// object: anything unreadable, of the wrong version, or carrying a field of
+/// the wrong type comes back as the defaults with each field repaired, so the
+/// caller can use the result without checking it. An `allScreensTab` left
+/// out, as `serialisePrefs` leaves the platform's default, reads as that.
+export function parsePrefs(text, mac) {
+  if (typeof text !== 'string') return defaultPrefs(mac);
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (_) {
+    return defaultPrefs(mac);
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultPrefs(mac);
+  if (raw.v !== PREFS_VERSION) return defaultPrefs(mac);
+  return {
+    v: PREFS_VERSION,
+    theme: normaliseTheme(raw.theme),
+    // An older build's theme was System, Light or Dark, so with no
+    // lightDark of its own that is what it chose here.
+    lightDark: normaliseLightDark('lightDark' in raw ? raw.lightDark : raw.theme),
+    // Only true is on: `Boolean('false')` would be (BR-41).
+    swapAltMeta: raw.swapAltMeta === true,
+    allScreensTab: normaliseAllScreensTab(raw.allScreensTab, mac),
+    lastUsed: Number.isInteger(raw.lastUsed) ? raw.lastUsed : null,
+    barEdge: normaliseBarEdge(raw.barEdge),
+    barAlong: normaliseBarAlong(raw.barAlong),
+    barTabAt: normaliseBarTabAt(raw.barTabAt),
+    // The tab's size, Normal unless Small was chosen
+    // (docs/design/2026-10-29-hide-the-bar.md, "The tab's two sizes").
+    barTabSize: raw.barTabSize === 'small' ? 'small' : 'normal',
+    barHints: normaliseBarHints(raw.barHints),
+    // What shows where the bar hides: the line, nothing, or the default, the
+    // tab (null); an older build's switch on was the line.
+    barMark: BAR_MARKS.includes(raw.barMark) ? raw.barMark : (raw.barLine === true ? 'line' : null),
+    // Hide the session bar, off by default; an older build's barKeep, the
+    // other way round, is not read (docs/design/2026-10-29-hide-the-bar.md).
+    barHide: raw.barHide === true,
+    // When the clipboard button shows: for files, for every copy, or always
+    // (docs/design/2026-10-29-clipboard-button.md); an older build's true,
+    // the settings on the bar, is always.
+    barClipboard: raw.barClipboard === 'copies' ? 'copies' : raw.barClipboard === 'always' || raw.barClipboard === true ? 'always' : 'files',
+    // Ask before disconnecting (docs/design/2026-10-22-bar-popovers.md, 7).
+    askDisconnect: raw.askDisconnect === true,
+    // Logs' lines newest first (the maintainer's ask of 2026-10-28).
+    debugNewest: raw.debugNewest === true,
+    // Logs' long lines wrapped unless switched off, one line each then
+    // (the same day's).
+    debugWrap: raw.debugWrap !== false,
+    // The decoder this browser asks for (docs/design/2026-10-30-decoder-setting.md).
+    decoder: normaliseDecoder(raw.decoder),
+    // Monitor's crosshair and tooltip on every chart unless set to the chart
+    // under the pointer alone (the maintainer's asks of 2026-11-05).
+    monitorTipAll: raw.monitorTipAll !== false,
+    // Correct the § and < keys, on unless switched off
+    // (docs/design/2026-11-05-mac-iso-keys.md).
+    fixIsoKeys: raw.fixIsoKeys !== false,
+  };
+}
+
+/// Reconnect automatically and the three file transfer settings were this
+/// browser's until 2026-10-26 and are each connection's now
+/// (docs/design/2026-10-26-island.md, Settings). What an older build left
+/// in the stored prefs `text`, each read as it was read then (on unless
+/// false, a zip unless tar), for the page to give every saved entry once;
+/// null when there is none, or nothing readable.
+export function settingsLeftInPrefs(text) {
+  let raw;
+  try {
+    raw = typeof text === 'string' ? JSON.parse(text) : null;
+  } catch (_) {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.v !== PREFS_VERSION) return null;
+  const left = {};
+  if ('reconnect' in raw) left.reconnect = raw.reconnect !== false;
+  if ('filesClearAfter' in raw) left.filesClearAfter = raw.filesClearAfter !== false;
+  if ('filesBundle' in raw) left.filesBundle = raw.filesBundle !== false;
+  if ('filesArchive' in raw) left.filesArchive = normaliseFileArchive(raw.filesArchive);
+  return Object.keys(left).length ? left : null;
+}
+
+/// The stored form of `prefs`: the known fields and nothing else, whatever
+/// the caller passes. A stray field here is a field that outlives the code that
+/// understood it, and this object is one the page hands to the browser to keep.
+///
+/// `allScreensTab` is written only when it is not the platform's default, so
+/// a browser that never chose follows its platform's default when a desk
+/// pass changes it. Written at every save, it would pin the old default into
+/// nearly every browser, since the prefs are saved whenever the theme, Swap
+/// Alt/Meta or the connection shown changes. A browser that chose the default
+/// on purpose follows a change too: the price of absence meaning the default.
+export function serialisePrefs(prefs, mac) {
+  const p = prefs || {};
+  const out = { v: PREFS_VERSION, theme: normaliseTheme(p.theme) };
+  // Written only when not the system's, as allScreensTab only when it is
+  // not the default; the page's first script reads it before the paint.
+  const lightDark = normaliseLightDark(p.lightDark);
+  if (lightDark !== 'auto') out.lightDark = lightDark;
+  out.swapAltMeta = Boolean(p.swapAltMeta);
+  const tab = normaliseAllScreensTab(p.allScreensTab, mac);
+  if (tab !== defaultPrefs(mac).allScreensTab) out.allScreensTab = tab;
+  out.lastUsed = Number.isInteger(p.lastUsed) ? p.lastUsed : null;
+  // The session bar's, each only when it is not the default, so a browser
+  // that never moved the bar follows a change of default.
+  const edge = normaliseBarEdge(p.barEdge);
+  if (edge !== 'top') out.barEdge = edge;
+  const along = normaliseBarAlong(p.barAlong);
+  if (along !== 0.5) out.barAlong = along;
+  const tabAt = normaliseBarTabAt(p.barTabAt);
+  if (tabAt !== null) out.barTabAt = tabAt;
+  if (p.barTabSize === 'small') out.barTabSize = 'small';
+  const hints = normaliseBarHints(p.barHints);
+  if (hints !== 0) out.barHints = hints;
+  if (BAR_MARKS.includes(p.barMark)) out.barMark = p.barMark;
+  if (p.barHide === true) out.barHide = true;
+  if (p.barClipboard === 'copies' || p.barClipboard === 'always') out.barClipboard = p.barClipboard;
+  if (p.askDisconnect === true) out.askDisconnect = true;
+  if (p.debugNewest === true) out.debugNewest = true;
+  if (DECODER_HINTS.includes(p.decoder) && p.decoder !== DEFAULT_DECODER_HINT) out.decoder = p.decoder;
+  if (p.debugWrap === false) out.debugWrap = false;
+  if (p.monitorTipAll === false) out.monitorTipAll = false;
+  if (p.fixIsoKeys === false) out.fixIsoKeys = false;
+  return JSON.stringify(out);
+}
+
+/// The window's `localStorage`, or null where reading it throws. HTML 12.2.3
+/// has the getter itself throw a SecurityError where site data is blocked, so
+/// a bare `localStorage` in the page throws at the reference, before any try
+/// around `getItem` can help (BR-3). Every function here takes null as a
+/// storage that holds nothing and keeps nothing.
+export function pageStorage(win) {
+  try {
+    return win.localStorage || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Read the preferences out of `storage` (the page passes `pageStorage`'s).
+/// A storage that throws on read -- a private window, blocked site data --
+/// gives the defaults, the same as a browser that has never been here.
+export function loadPrefs(storage, mac) {
+  let text = null;
+  try {
+    text = storage.getItem(PREFS_KEY);
+  } catch (_) {
+    return defaultPrefs(mac);
+  }
+  return parsePrefs(text, mac);
+}
+
+/// Write the preferences into `storage`, reporting whether they landed. A
+/// browser that refuses the write is not an error worth interrupting a session
+/// for: the setting holds for this page and is gone on the next load.
+export function savePrefs(storage, prefs, mac) {
+  try {
+    storage.setItem(PREFS_KEY, serialisePrefs(prefs, mac));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// The hint under the window's switch for `allScreensTab`, `Use all screens:
+/// Full screen on both screens`, which is on for `TAB_FULLSCREEN`: this
+/// platform's default, made from `defaultPrefs` so the two cannot disagree,
+/// and why a Mac's differs, said on every platform, since a default that
+/// differs by platform with no word of it reads as a bug to whoever meets the
+/// other one (the maintainer, 2026-10-27). The group's ? says the rest. That
+/// it is this browser's, for every connection, is the heading over it.
+export function allScreensTabHint(mac) {
+  const why = "where Cmd+Tab can't return to a full-screen window";
+  return defaultPrefs(mac).allScreensTab === TAB_FULLSCREEN
+    ? `On by default, but off on a Mac, ${why}`
+    : `Off by default on a Mac, ${why}`;
+}
+
+// ── Display size ───────────────────────────────────────────────────────────
+// The desktop size to ask the server for. It belongs to a connection rather
+// than to this browser -- a 4K desktop is right for one host and wrong for
+// the next -- so it is stored with the connection, not in the preferences.
+
+/// Not a fixed size: take the browser window instead.
+export const FIT_TO_WINDOW = 'Fit to browser window';
+
+/// Split the browser window at its centre into two remote monitors, sent at
+/// login (docs/design/2026-09-25-browser-multi-monitor.md, step 3). Not a
+/// size either: what it asks for is a layout, `displayLayout`'s. A build
+/// from before it reads a connection stored with it as `DEFAULT_DISPLAY`,
+/// as it reads any choice it does not offer.
+export const TWO_MONITORS = 'Two monitors in this window';
+
+/// The tab fullscreen on its own screen and a companion window fullscreen on
+/// the other, one remote monitor each (item 5 of
+/// docs/design/2026-09-25-browser-multi-monitor.md, "Use all screens").
+/// Not a size and not a layout this file builds: the layout is core's,
+/// measured from the two windows once they settle, through the wasm's
+/// `Desk`, so `displayLayout` and `displaySize` have no branch for it, and
+/// `displayChoiceFor` never names it. Stored in a connection's `display`
+/// like any other choice; a build from before it reads it as
+/// `DEFAULT_DISPLAY`.
+export const ALL_SCREENS = 'Use all screens';
+
+/// The choice a connection that has never said otherwise is offered.
+export const DEFAULT_DISPLAY = '1280 × 800';
+
+/// The fixed sizes the Display control offers, smallest first: the only
+/// choices a size can be named by (`displayChoiceFor`).
+export const FIXED_CHOICES = ['1024 × 768', DEFAULT_DISPLAY, '1440 × 900', '1920 × 1080'];
+
+/// What the Display control offers, in the order it offers it: the fixed
+/// sizes, then the three that are not a size. `ALL_SCREENS` comes after
+/// `TWO_MONITORS`, which stays right after Fit.
+export const DISPLAY_CHOICES = [...FIXED_CHOICES, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS];
+
+/// A stored choice, or `DEFAULT_DISPLAY` for anything this build does not
+/// offer: a hand-edited value, or a size an older version of the list had.
+export function normaliseDisplay(value) {
+  return DISPLAY_CHOICES.indexOf(value) === -1 ? DEFAULT_DISPLAY : value;
+}
+
+/// The size any other choice falls back to.
+const DEFAULT_SIZE = { width: 1280, height: 800 };
+
+// desktopWidth and desktopHeight are 16-bit (MS-RDPBCGR 2.2.1.3.2), and a
+// desktop below this is not usable at all, so a window smaller than one gets
+// the floor rather than a session it cannot work in.
+const MIN = { width: 640, height: 480 };
+const MAX = { width: 8192, height: 8192 };
+
+/// The fixed choice that asks for `width` x `height`, or `null` when no
+/// offered size is that one.
+///
+/// The session bar's control moves when a resize confirms a request, not
+/// when a choice is made, so it has to turn a size the server gave back
+/// into the choice to display. `null` is the honest answer for a fitted
+/// desktop (whatever the window was), for two monitors' union, which a
+/// two-monitor session never names by its size (`settleResize`), and for a
+/// size a server clamped to on its own: moving the control to a choice the
+/// user never made would be the page inventing an intent.
+///
+/// A fixed choice's own numbers are read at a ratio of 1, where every rule
+/// of core's is the identity, so this needs no wasm (R4 of
+/// docs/design/2026-10-02-page-geometry-onto-core.md).
+export function displayChoiceFor(width, height) {
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  for (const choice of FIXED_CHOICES) {
+    const size = policy(choiceSize(choice, null));
+    if (size.width === width && size.height === height) return choice;
+  }
+  return null;
+}
+
+/// The desktop size for `choice`, `{ width, height, scale }` in device
+/// pixels, given the `viewport` the page measured (`{width, height}` in CSS
+/// px, usually the space the canvas gets), `ratio`, the display's
+/// `devicePixelRatio` as the page read it, and `pixels`, the wasm's
+/// `desktop_pixels` (a fake in the tests).
+///
+/// A fixed choice is the pair it names, and `FIT_TO_WINDOW` the viewport,
+/// both in CSS px. A fixed choice names an *apparent* size, the way macOS's
+/// "Looks like 1920 x 1080" does: on a display with two pixels per point it
+/// is asked for at twice that, with a scale factor to match, so it reads the
+/// same and is drawn sharp, and `ratio` of 1 gives the literal reading
+/// back. Anything unreadable -- an older stored value, a viewport the page
+/// could not measure -- is the default size rather than an error, because
+/// this is on the path to a connection the user asked for.
+///
+/// That CSS size times the ratio is core's (`pixels`: `PixelRatio::from_f64`
+/// of the ratio, then `device_size`, rounded to the nearest device pixel,
+/// D1 and R2), and so is the scale. The page's policy goes on top of the
+/// answer (R4): the 640 x 480 floor, the 8192 ceiling, and both sides
+/// rounded down to even, since an odd width has no representation in
+/// H.264's 4:2:0 chroma planes and a server that pads to even leaves the
+/// picture on a different grid from the mouse.
+///
+/// `TWO_MONITORS` has no branch here: it is a layout (`displayLayout`), and
+/// its desktop is the wasm's `layout_desktop` of it, so it falls back as any
+/// choice that is not a size does.
+export function displaySize(choice, viewport, ratio, pixels) {
+  const css = choiceSize(choice, viewport);
+  const device = pixels(css.width, css.height, ratio);
+  return { ...policy(device), scale: device.scale };
+}
+
+/// The CSS size `choice` names: a fixed choice's pair, Fit's `viewport`, or
+/// the default size for anything unreadable.
+function choiceSize(choice, viewport) {
+  if (choice === FIT_TO_WINDOW) return measuredViewport(viewport) || DEFAULT_SIZE;
+  if (typeof choice !== 'string') return DEFAULT_SIZE;
+  const parts = choice.split('×');
+  if (parts.length !== 2) return DEFAULT_SIZE;
+  const width = parseInt(parts[0].trim(), 10);
+  const height = parseInt(parts[1].trim(), 10);
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return DEFAULT_SIZE;
+  return { width, height };
+}
+
+/// `viewport` as whole CSS px, or `null` for one the page could not
+/// measure. The page measures whole numbers (`innerWidth`), and
+/// `desktop_pixels` takes a whole number a `u32` holds and refuses
+/// anything else, which here would be an error where the default size will
+/// do.
+function measuredViewport(viewport) {
+  const w = viewport && Number(viewport.width);
+  const h = viewport && Number(viewport.height);
+  const measured = (v) => Number.isInteger(v) && v > 0 && v <= 0xffffffff;
+  return measured(w) && measured(h) ? { width: w, height: h } : null;
+}
+
+/// The page's policy on a desktop core gave it (R4): each side floored,
+/// held to 640 x 480 .. 8192 x 8192, and rounded down to even.
+function policy(size) {
+  return { width: even(size.width, MIN.width, MAX.width), height: even(size.height, MIN.height, MAX.height) };
+}
+
+/// `value` clamped into [`lo`, `hi`] and rounded down to an even number.
+function even(value, lo, hi) {
+  const clamped = Math.min(hi, Math.max(lo, Math.floor(value)));
+  return clamped - (clamped % 2);
+}
+
+
+// ── Several monitors ───────────────────────────────────────────────────────
+// A session can be started with a layout: connect()'s `monitors`, an array
+// of { left, top, width, height, primary, scale } in device pixels. Every
+// size path the page has -- the Size control, Fit to browser window, the
+// density switch, and the rescale after each resize -- asks MS-RDPEDISP for
+// one monitor (core's request_desktop_size), which would fold a layout of
+// several into one. The layout is set up before connecting
+// (docs/design/2026-09-25-browser-multi-monitor.md, decision 2), and only Use
+// all screens' window mode changes it mid-session, through the Desk and never
+// through those paths (item 7, docs/design/2026-09-29-use-all-screens-follow.md),
+// so with several monitors none of them asks for anything.
+
+/// The monitors connect() is given for `choice`, or `null` for a choice of
+/// one desktop, which is every choice but `TWO_MONITORS`; connect() reads
+/// `null` as absent, so such a login is the one it always was. `viewport`,
+/// `ratio` and `pixels` are `displaySize`'s.
+///
+/// `TWO_MONITORS` splits `viewport` at its centre, in device pixels (R5 of
+/// docs/design/2026-10-02-page-geometry-onto-core.md): core is asked once,
+/// for the whole stage (`pixels`), and each half is its width halved, under
+/// Fit's policy (`even`, the 640 floor and the 8192 ceiling), at its height
+/// under the same. Halving the stage in CSS px first would drop up to half a
+/// CSS px before core rounds, which at 250% made a 1285 CSS px stage's
+/// halves 1604 where they are 1606. The left one is the primary at (0, 0),
+/// because a reader starts there and GNOME puts its top bar and the
+/// greeter's dialog on the primary; the right one sits against it at
+/// (width, 0). That placement is the page's rule for splitting one window,
+/// not core's placement of measured displays. It is a layout the server
+/// takes: each side in 200..=8192 and no two monitors overlapping, which
+/// gnome-remote-desktop ends the connection over (grd-rdp-monitor-config.c),
+/// the primary at (0, 0) (MS-RDPBCGR 2.2.1.3.6.1), and a union of at most
+/// 16,384 x 8,192, inside 2.2.1.3.6's 32,766, which the wasm checks again
+/// in `layout_desktop` and `connect()`.
+///
+/// Each monitor carries the scale core gives for the stage, the percent
+/// connect()'s own `scale` takes, so "Use full resolution" is still one
+/// switch, applied to both.
+export function displayLayout(choice, viewport, ratio, pixels) {
+  if (choice !== TWO_MONITORS) return null;
+  // An unmeasured stage falls back as Fit does, each half to its default
+  // size, so the stage is two of them side by side.
+  const stage = measuredViewport(viewport) || { width: 2 * DEFAULT_SIZE.width, height: DEFAULT_SIZE.height };
+  const whole = pixels(stage.width, stage.height, ratio);
+  const width = even(whole.width / 2, MIN.width, MAX.width);
+  const height = even(whole.height, MIN.height, MAX.height);
+  const scale = whole.scale;
+  return [
+    { left: 0, top: 0, width, height, primary: true, scale },
+    { left: width, top: 0, width, height, primary: false, scale },
+  ];
+}
+
+/// Why the page may not ask for another desktop size in a session whose
+/// layout is `layout`, or `''` when it may.
+///
+/// A session with no layout, or a layout of one monitor, is one desktop:
+/// connect() sends a single monitor as the desktop it is, so a one-monitor
+/// request has nothing to fold. The reason is what the Size control and the
+/// density switch show, so a control that is off says why rather than
+/// looking broken. It says what the control cannot do, and not that
+/// nothing changes the layout: in Use all screens' window mode the tab's
+/// monitor follows its window (item 7,
+/// docs/design/2026-09-29-use-all-screens-follow.md), which changes no
+/// count of monitors.
+export function sizeLocked(layout) {
+  const count = Array.isArray(layout) ? layout.length : 0;
+  if (count <= 1) return '';
+  return `This session has ${count} monitors, so its size can't change here. Reconnect to change it.`;
+}
+
+/// How the session window's Desktop size offers `value`, `TWO_MONITORS` or
+/// `ALL_SCREENS`, in a session running the choice `running`: `{ hidden,
+/// disabled }`.
+///
+/// Both are a layout sent at sign-in (decision 2 of the multi-monitor
+/// design), so a session never switches to one, and the list shows each
+/// only as the choice the session runs
+/// (docs/design/2026-10-29-screens-choices.md): a session of one desktop
+/// shows neither, and a session of several shows its own, with the whole
+/// control off and saying why (`sizeLocked`).
+export function layoutChoiceInSession(value, running) {
+  const other = value !== running;
+  return { hidden: other, disabled: other };
+}
+
+/// Whether the card's window leaves `TWO_MONITORS` out of Desktop size: on
+/// a touch screen (`touch`), where a phone's window split in two would give
+/// each remote monitor half of a small screen, unless it is the choice on
+/// the card (`chosen`), so the list never shows nothing chosen
+/// (docs/design/2026-10-26-island.md, On a phone). Elsewhere it splits this
+/// window, so one screen runs it.
+export function twoMonitorsHidden(touch, chosen) {
+  return touch === true && chosen !== true;
+}
+
+/// Why `ALL_SCREENS` cannot run here, or `''` when nothing the page could
+/// read without prompting says so. The reason is short, because it goes in
+/// the option's own text (`Use all screens (not in this browser)`) as well
+/// as after `Use all screens: ` in #status when Connect refuses.
+///
+/// `env` is what the page read:
+/// - `getScreenDetails`: `window.getScreenDetails` exists. Firefox and Safari
+///   have no Window Management API, and neither do phones and tablets.
+/// - `topLevel`: `window.top === window`. A frame would need
+///   `allow="window-management; fullscreen"`. Keyboard Lock in the tab needs
+///   a top-level context too, but that is the fullscreen choice's reason
+///   only (`allScreensTab`): the window mode locks Esc in the companion
+///   alone, which `window.open` always makes a top-level window.
+/// - `fullscreenEnabled`: `document.fullscreenEnabled`, false where the
+///   policy disallows `fullscreen` (Fullscreen LS); and
+///   `windowManagementAllowed`, `document.featurePolicy.allowsFeature(
+///   'window-management')`, left undefined where there is no featurePolicy.
+///   Checked before `isExtended`, which a disallowing policy also makes
+///   false (Window Management 3.1.1): this is what tells a policy apart
+///   from a single screen.
+/// - `isExtended`: `screen.isExtended`.
+/// - `permission`: the `window-management` permission's state, or undefined
+///   where it could not be queried; only `denied` is a reason, since
+///   Connect asks for it.
+/// - `screens`: how many screens `ScreenDetails` holds, once granted. C takes
+///   exactly two: choosing which of three is "the other" would take
+///   geometry the page does not get from core.
+/// - `ratios`: `[{ window, screen }]` for each window at Connect (`zoomed`).
+///   The option is filled before the screens' ratios are known, so it
+///   leaves them out and zoom is checked only at Connect.
+///
+/// The checks run in that order, and the first that fails is the answer.
+export function allScreensUnavailable(env) {
+  const e = env && typeof env === 'object' ? env : {};
+  if (e.getScreenDetails !== true) return 'not in this browser';
+  if (e.topLevel !== true) return 'not in an embedded page';
+  if (e.fullscreenEnabled !== true || e.windowManagementAllowed === false) return 'not allowed on this page';
+  if (e.isExtended !== true) return 'needs a second screen';
+  if (e.permission === 'denied') return SITE_BLOCKED;
+  if (Number.isInteger(e.screens) && e.screens < 2) return 'needs a second screen';
+  if (Number.isInteger(e.screens) && e.screens > 2) return 'two screens at most';
+  if (zoomed(e.ratios)) return ZOOM_ADVICE;
+  return '';
+}
+
+/// `allScreensUnavailable`'s reasons that nothing the person does on this
+/// page changes: the browser, a frame, the page's policy, one screen.
+const ALL_SCREENS_OUT_OF_REACH = new Set([
+  'not in this browser', 'not in an embedded page', 'not allowed on this page', 'needs a second screen',
+]);
+
+/// How the card's window offers `ALL_SCREENS`, given `unavailable`
+/// (`allScreensUnavailable`'s answer) and whether it is the choice on the
+/// card (`chosen`): `{ label, disabled, title, hidden }`
+/// (docs/design/2026-10-29-screens-choices.md).
+///
+/// Off with the reason in its own text when it cannot run, since a greyed
+/// entry with no reason reads as broken. Hidden where the reason is out of
+/// the person's reach (`ALL_SCREENS_OUT_OF_REACH`); shown off where they
+/// can act, blocked in this site's settings or more than two screens. A
+/// connection saved with it keeps it even so, and it shows while chosen,
+/// so the list never shows nothing chosen; Connect is what refuses (item
+/// 5, "When it is offered").
+export function allScreensChoice(unavailable, chosen) {
+  if (!unavailable) return { label: ALL_SCREENS, disabled: false, title: '', hidden: false };
+  // The zoom's instruction is a sentence of its own, too long for an option:
+  // the option names it, the tooltip says how.
+  const short = unavailable === ZOOM_ADVICE ? 'set the page zoom to 100%' : unavailable;
+  return {
+    label: `${ALL_SCREENS} (${short})`, disabled: true, title: unavailableTitle(unavailable),
+    hidden: chosen !== true && ALL_SCREENS_OUT_OF_REACH.has(unavailable),
+  };
+}
+
+function unavailableTitle(unavailable) {
+  return "Use all screens isn't available here: " + withResetAdvice(unavailable);
+}
+
+/// Why Chrome's automatic clipboard mode cannot run here, or `''` when
+/// nothing the page could read without prompting says so. Short, as
+/// `allScreensUnavailable`'s reasons are: it goes in the option's own text,
+/// `(not in this browser)`, with `withResetAdvice` for the title, and in
+/// `clipboardConnect`'s status line at Connect.
+///
+/// `env` is what the page read:
+/// - `clipboardChange`: `'onclipboardchange' in navigator.clipboard`,
+///   Chrome's, 144 and later on desktop. The event is the Clipboard API's
+///   (Clipboard API and events ED, 5.2.1), fired only at the document with
+///   system focus and held for it until it gains focus (5.2.1.1, 5.2.1.2).
+///   The gesture-free reads and writes the mode rests on are Chrome's
+///   behaviour, not the spec's: a read needs activation and a Paste
+///   element the browser or the system supplies (9.1.1), and a write
+///   without activation asks for a permission (9.2.1).
+/// - `permission`: the state `navigator.permissions.query({ name:
+///   'clipboard-read' })` gave, or undefined where it threw, as it does in
+///   Safari (measured) and Firefox.
+/// - `topLevel`: `window.top === window`.
+/// - `policyAllowed`: `document.featurePolicy.allowsFeature(
+///   'clipboard-read')` and the same of `'clipboard-write'`, left undefined
+///   where there is no featurePolicy. Checked before the grant, since such
+///   a policy reads as denied too, and the reset that advice names would
+///   not help (a decision: the design lists three reasons, and this is the
+///   fourth `allScreensUnavailable` has for the same case).
+///
+/// The checks run in that order, and the first that fails is the answer.
+export function clipboardAutoUnavailable(env) {
+  const e = env && typeof env === 'object' ? env : {};
+  if (e.clipboardChange !== true) return 'not in this browser';
+  if (!['granted', 'prompt', 'denied'].includes(e.permission)) return 'not in this browser';
+  if (e.topLevel !== true) return 'not in an embedded page';
+  if (e.policyAllowed === false) return 'not allowed on this page';
+  if (e.permission === 'denied') return SITE_BLOCKED;
+  return '';
+}
+
+/// What automatic mode claims, and no more: gesture-free reads and writes
+/// are Chrome's behaviour while the page has focus, not the Clipboard
+/// API's (the design's "Chrome's automatic mode", "What it claims").
+export const CLIPBOARD_AUTO_HINT = 'Copies cross without a key press while this tab has focus';
+
+/// How the window offers Chrome's automatic mode, Sync automatically,
+/// given `unavailable`, `clipboardAutoUnavailable`'s answer: `{ shown,
+/// disabled, hint }`. Hidden in a browser without it (the maintainer,
+/// 2026-10-27: Firefox and Safari had a switch that was always off), so
+/// its title names no browser, Edge and the other Chromium browsers having
+/// it too. Where it cannot run for another reason, one that can be put
+/// right, it is off with the reason as its subtitle, a sentence, and for a
+/// grant the site's settings block, how to lift the block (`RESET_ADVICE`);
+/// where it can run, the hint says what it claims. A connection saved with
+/// it keeps it even so; Connect is what runs the keys instead, and says
+/// why (`clipboardConnect`).
+export function clipboardAutoOption(unavailable) {
+  if (!unavailable) return { shown: true, disabled: false, hint: CLIPBOARD_AUTO_HINT };
+  if (unavailable === 'not in this browser') return { shown: false, disabled: true, hint: '' };
+  const reason = sentenceCase(unavailable);
+  const hint = unavailable === SITE_BLOCKED ? `${reason}. ${sentenceCase(RESET_ADVICE)}.` : reason;
+  return { shown: true, disabled: true, hint };
+}
+
+/// The session bar's standing line in a Use all screens session (item 6,
+/// docs/design/2026-09-28-use-all-screens-window.md, "The status line"), or
+/// `''` for none: `hidden`, the text naming a hidden companion and the way
+/// back to it, while there is one, else the scaled monitor's line while
+/// `scaled`, the tab's view showing its part at another size than the
+/// part's own with no change pending (item 7,
+/// docs/design/2026-09-29-use-all-screens-follow.md, "The scaled line").
+/// That line says what the server did, not why: the window's size was
+/// asked for, and a reconnect is no longer the way to it. It comes from
+/// state rather than being written once, because other writers clear the
+/// status line (`connected` after every redirect, a settled resize, the
+/// flow's `live`), and the page says it again after each of them.
+export function standingLine(state) {
+  const s = state && typeof state === 'object' ? state : {};
+  if (typeof s.hidden === 'string' && s.hidden !== '') return s.hidden;
+  if (s.scaled === true) return "the monitor in this window is scaled to fit it: the server did not give it the window's size";
+  return '';
+}
+
+/// `where`, a window Cmd+Tab left hidden, and on macOS (`mac`) how to
+/// bring it back: choosing it by its `title` from Chrome's window list on
+/// the Dock icon was the one recovery measured (spike 2, both runs). Only
+/// macOS has that Dock and those Spaces. Both hidden windows' lines say it
+/// through here, so the way back is spelled once.
+export function dockHint(where, title, mac) {
+  return mac ? `${where}: to bring it back, right-click Chrome in the Dock and choose "${title}"` : where;
+}
+
+/// The bar's line for a hidden companion (`{ closed, hidden, title }`), in
+/// both modes (item 6, "Hidden windows"), or ''. Not while the tab is hidden
+/// too (`tabHidden`), since nobody reads the bar then. `other` names the
+/// companion's screen.
+export function hiddenCompanionLine(companion, tabHidden, other, mac) {
+  if (!companion || companion.closed || !companion.hidden || tabHidden) return '';
+  return dockHint(`the window on ${other} is hidden`, companion.title, mac);
+}
+
+/// What the standing line does to the status line: the text to write, ''
+/// to clear it, or null to leave it. `line` is standingLine's answer, `now`
+/// what the status line says, `shown` the standing line last written and
+/// `clipboard` the clipboard's last line, which reports one outcome and
+/// gives way. Another writer's line stays until that writer clears it, and
+/// a line already on the bar is left, since each writing is an activity
+/// line and, for a notice, the dot rung and the bar brought out (R1-44 of
+/// docs/audit/2026-11-06-release-review/).
+export function standingWrite({ line, now, shown, clipboard }) {
+  if (line === now) return null;
+  if (line && (now === '' || now === shown || now === clipboard)) return line;
+  if (!line && shown && now === shown) return '';
+  return null;
+}
+
+/// Whether the desktop follows the browser window: `FIT_TO_WINDOW` chosen, in
+/// a session whose size the page may change. Following is a one-monitor
+/// request after every drag, and the canvas the resize handler stretches to
+/// the window would stay stretched with no request to answer it.
+export function followsWindow(choice, layout) {
+  return choice === FIT_TO_WINDOW && sizeLocked(layout) === '';
+}
+
+/// What a resize the server reported settles for the session bar, as
+/// `{ choice, ratio, status }`, each `null` for "leave it as it is": the
+/// choice the Size control names, the pixel ratio the canvas is shown at,
+/// and the status line's text.
+///
+/// `asked` is the request waiting for an answer (`{ choice, width, height,
+/// scale, ratio }`, the scale a percent and the ratio the
+/// `devicePixelRatio` it was asked at) or `null`; `width` x `height` is the
+/// desktop the server chose, `parts` onResize's monitors, `layout` the
+/// layout the session last asked for, and `expected` the parts that layout
+/// makes when it is served as asked, the wasm's `layout_desktop`'s.
+///
+/// One desktop is settled by its size, as it always was: the size asked
+/// for confirms the request, at the ratio it was asked at, the float itself
+/// and never its scale over 100, which for 4/3 is 1.33 (R3); another size
+/// is named when a fixed choice names it (`displayChoiceFor`), and said out
+/// loud only when something was asked for. There is no acknowledgement in
+/// MS-RDPEDISP, so this is the only way a request is known to have landed.
+///
+/// Several monitors are settled by their parts, never by the union's size:
+/// two 960-wide monitors make a 1920 x 1080 desktop that is not the
+/// one-monitor choice of that name. Every resize is held to the layout last
+/// asked for, the login's or, in Use all screens' window mode, the one its
+/// tab's window last asked for (item 7), and neither the choice nor the
+/// ratio moves.
+export function settleResize(asked, width, height, parts, layout, expected) {
+  if (sizeLocked(layout) === '') {
+    if (asked && asked.width === width && asked.height === height) {
+      return { choice: asked.choice, ratio: asked.ratio, status: '' };
+    }
+    return {
+      choice: displayChoiceFor(width, height),
+      ratio: null,
+      status: asked ? `the server chose ${width} × ${height}` : null,
+    };
+  }
+  const served = Array.isArray(parts) ? parts.filter((p) => p) : [];
+  let status = '';
+  if (served.length < layout.length) {
+    status = `the server gave ${served.length} of ${layout.length} monitors, ${width} × ${height}`;
+  } else if (!partsAsAsked(expected, parts, layout.length)) {
+    status = `the server chose ${width} × ${height} for the ${layout.length} monitors`;
+  }
+  return { choice: null, ratio: null, status };
+}
+
+/// Whether each of a layout's `count` monitors has its part in `parts`
+/// where `expected` puts it, at the same place and size. The parts are
+/// measured from the union's top-left corner, as `expected` is (the wasm's
+/// `layout_desktop`, core's `served_parts`), so this compares and measures
+/// nothing.
+function partsAsAsked(expected, parts, count) {
+  if (!Array.isArray(expected) || expected.length !== count) return false;
+  return expected.every((e, i) => {
+    const p = parts[i];
+    return Boolean(e) && Boolean(p) && p.x === e.x && p.y === e.y
+      && p.width === e.width && p.height === e.height;
+  });
+}
+
+
+// ── Saved connections ──────────────────────────────────────────────────────
+// A connection is the server the card's Connect to names (its host, port,
+// user and domain), its name, colour and when it was last used, plus the
+// settings that describe the server rather than the browser: Desktop size,
+// Play remote audio, Use full resolution, the clipboard's switch,
+// direction, automatic mode and control-character mode, how keys are sent,
+// Reconnect automatically and the three file settings, since whether to
+// trust a server with the clipboard is a property of the server. The
+// sound's volume and Start muted are here too, though they describe the
+// listening rather than the server: docs/design/2026-11-01-sound-settings.md
+// (Option A) remembers them per connection, so a connection whose sound you
+// never want starts muted.
+// Swap Alt and Meta is not here: it describes the keyboard in front of you
+// and belongs to this browser's prefs above.
+//
+// A password is never one of these fields, and neither is anything the
+// clipboard carries. The card clears Password when an entry is chosen, and
+// serialiseConnection builds its object from the known keys alone, each
+// read from a closed set but for the card's own text fields, so nothing a
+// caller passes can put either into storage.
+
+/// The second key the page writes, beside `PREFS_KEY`.
+export const CONNECTIONS_KEY = 'remo.connections';
+
+/// Bumped when the shape below changes; an unknown version is replaced with
+/// an empty list rather than read as if it were this one.
+export const CONNECTIONS_VERSION = 1;
+
+/// The port an entry that names no usable one is offered. 3389 is RDP's
+/// registered port (MS-RDPBCGR 2.1).
+export const DEFAULT_PORT = 3389;
+
+/// A browser that has never saved a connection.
+export function defaultConnections() {
+  return { v: CONNECTIONS_VERSION, items: [] };
+}
+
+/// The clipboard's directions, as `clipboardDirection` stores them.
+export const CLIPBOARD_DIRECTIONS = [CLIPBOARD_BOTH, CLIPBOARD_TO_REMOTE, CLIPBOARD_TO_LOCAL];
+
+/// Each direction in words: Statistics' row, and with a capital the
+/// Direction select's options.
+const DIRECTION_NAMES = new Map([
+  [CLIPBOARD_BOTH, 'both ways'],
+  [CLIPBOARD_TO_REMOTE, 'only to the remote desktop'],
+  [CLIPBOARD_TO_LOCAL, 'only from the remote desktop'],
+  // Never stored, never offered: the session's own pause, which Statistics
+  // still names (docs/design/2026-10-22-clipboard-paused.md).
+  [CLIPBOARD_PAUSED, 'paused'],
+]);
+
+/// The Direction select's options, in `CLIPBOARD_DIRECTIONS`' order, both
+/// ways first: one list for the card's window and the session window
+/// (`clipboardDirectionControl`).
+export const CLIPBOARD_DIRECTION_OPTIONS = CLIPBOARD_DIRECTIONS.map((value) => {
+  const name = DIRECTION_NAMES.get(value);
+  return { value, label: name.charAt(0).toUpperCase() + name.slice(1) };
+});
+
+/// The session window's Direction, for the session's
+/// clipboard `state`, `{ asked, channel }`: whether its login asked for
+/// the channel, and whether the login got it, as the wasm reported
+/// (`clipboardChannelReport`), `undefined` until it has. Answers `{
+/// disabled, title, options }`. On only for a session that has the
+/// channel. Without it the select is off, since a direction needs a
+/// channel, and each option says why in its own text as well as the
+/// title, since a select's choices were once a native menu on macOS,
+/// which shows no title, and a greyed entry with no reason reads as broken. A session that did not ask
+/// `(reconnect to share)`, since the channel is named at login, with the
+/// marker's title; one that asked and got none, `(no channel from the
+/// server)`, with `CLIPBOARD_REFUSED_TITLE`, since a reconnect is not what
+/// it needs and asking is not having; and one that asked and whose login
+/// has not reported, a redirect's, `(waiting for sign-in)`, with
+/// `CLIPBOARD_PENDING_TITLE`, since the last login's channel is not this
+/// one's.
+export function clipboardDirectionControl(state) {
+  const s = state && typeof state === 'object' ? state : {};
+  if (s.channel === true) return { disabled: false, title: '', options: CLIPBOARD_DIRECTION_OPTIONS };
+  let why = ' (reconnect to share)';
+  let title = CLIPBOARD_MARKER_TITLE;
+  if (s.asked === true && s.channel === false) {
+    why = ' (not offered by the server)';
+    title = CLIPBOARD_REFUSED_TITLE;
+  } else if (s.asked === true && s.channel === undefined) {
+    why = ' (waiting for sign-in)';
+    title = CLIPBOARD_PENDING_TITLE;
+  }
+  return {
+    disabled: true,
+    title,
+    options: CLIPBOARD_DIRECTION_OPTIONS.map((o) => ({ value: o.value, label: o.label + why })),
+  };
+}
+
+/// The hint under the Share clipboard switch, on the card and in the
+/// dialog, for the Direction beside it, `direction`. Offering is sending
+/// (grd fetches an offered text at once), so it says so; on a Mac (`mac`
+/// true) it adds which paste is which, since Cmd+V shares this computer's
+/// clipboard and Ctrl+V, AppKit's pageDown: and no paste, reaches the
+/// remote as it is. Off a Mac Ctrl+V is both the local paste and the
+/// remote chord, with nothing to tell apart. With text
+/// coming to this computer only nothing is offered, and the paste chord is
+/// sent as it always was, so it pastes the remote's clipboard; the copy
+/// chords are what bring text here (`copyChord`), Ctrl+Shift+C as well
+/// off a Mac, left out as a terminal's. Images and files cross under the
+/// same switch and direction as text (D1 and D8 of
+/// docs/design/2026-10-17-clipboard-images.md,
+/// docs/design/2026-10-22-files-through-the-clipboard.md), so the hint
+/// names all three.
+export function clipboardSwitchHint(mac, direction) {
+  const mod = mac === true ? 'Cmd' : 'Ctrl';
+  if (direction === CLIPBOARD_TO_LOCAL) {
+    return `${mod}+C and ${mod}+X on the remote desktop copy to this computer. ${mod}+V pastes the remote desktop's own clipboard.`;
+  }
+  const share = 'Copy and paste text, images and files with the remote desktop';
+  return mac === true ? share + '. Cmd+V pastes from this computer, Ctrl+V from the remote desktop.' : share;
+}
+
+/// The clipboard's ? bubble, under the window's Sharing heading
+/// (docs/design/2026-10-26-island.md, A ?), a paragraph an entry: what the
+/// switch's subtitle has no room for. A remote copy comes here only after
+/// a key or button press (core's copy intent) and is written here under
+/// that press's activation (`remoteWrites`), outside Chrome's automatic
+/// mode, which it names only where Sync automatically shows (`auto`
+/// true, `clipboardAutoOption`'s `shown`); this computer's goes in the
+/// paste event (`pasteChord`). It names no key to paste with: how a person
+/// pastes on the remote desktop is theirs (the maintainer, 2026-11-04).
+/// Remote files are brought by the clipboard popover, and dragged out
+/// only in Chromium.
+export function clipboardHelp(auto) {
+  return [
+    "A copy on the remote desktop comes here when you make it with a key or a click, since a browser lets a page write this computer's clipboard only then. "
+      + 'A copy on this computer goes over when you paste it on the remote desktop.'
+      + (auto === true ? ' With Sync automatically on, the browser lets copies cross without a key press while this tab has focus.' : ''),
+    "Files copied on the remote desktop can't be pasted here, since a browser can't put files on this computer's clipboard. "
+      + 'The clipboard button on the session bar brings them here to save. In Chrome you can also drag them into a folder. '
+      + 'To send files there, drop them on the remote desktop.',
+  ];
+}
+
+/// Appearance's Clipboard button's ? bubble, a paragraph an entry, in both
+/// windows (docs/design/2026-10-29-clipboard-button.md): what the button's
+/// box shows, and what each of Show the clipboard button's three choices
+/// does (clipboardButtonShown). The row drags into a folder only where
+/// `drags`, input.mjs's dragsFilesOut (Chromium), says so, and the words say
+/// it nowhere else (R2-23 of docs/audit/2026-11-06-release-review/).
+export function clipShowHelp(drags) {
+  const files = drags === true ? 'Save and a row you can drag into a folder' : 'Save to your Downloads folder';
+  return [
+    "The clipboard button on the session bar opens a box with what is on the remote desktop's clipboard: what kind of copy it is and how big, "
+      + `and for files, ${files}. A dot on the button means something new is there.`,
+    'For files shows it only when there is something to do: files copied on the remote desktop waiting to be saved, '
+      + 'your files on their way there, or control characters being kept.',
+    'For new copies also shows it when anything is copied on the remote desktop, until you have opened its box and closed it again. '
+      + 'Always keeps it on the bar, with the dot on each new copy.',
+  ];
+}
+
+/// Keyboard's Modifier keys' ? bubble, a paragraph an entry, in the card's
+/// window and the session window alike (the maintainer's ask of 2026-10-29,
+/// docs/design/2026-10-26-island.md, A ?): what Swap Alt and Meta sends for
+/// each key (SWAP_ALT_META in input.mjs), the keyboard it is for, and Keys,
+/// whose Windows key and Alt+Tab are the remote desktop's whatever it says.
+export function swapKeysHelp() {
+  return [
+    'Meta is the Cmd key on a Mac keyboard and the Windows key on a PC keyboard. '
+      + 'With Swap Alt and Meta on, the remote desktop gets Alt when you press Meta, and the Windows key when you press Alt.',
+    'On a Mac keyboard Cmd sits next to the space bar, where a PC keyboard has Alt. '
+      + "Swapped, that key works as Alt and Option works as the Windows key, so the remote desktop's Alt shortcuts are where a PC keyboard has them. "
+      + 'With a PC keyboard, leave it off.',
+    'This computer keeps some shortcuts for itself, such as the one that switches windows. '
+      + 'Keys on the session bar sends Alt+Tab and the Windows key to the remote desktop instead.',
+  ];
+}
+
+/// Keyboard's Mac keyboard ? bubble, in the card's window and the session
+/// window alike (docs/design/2026-11-05-mac-iso-keys.md, The switch): what
+/// macOS swaps, what Correct the § and < keys sends, how the page knows, and
+/// when to turn it off.
+export function isoKeysHelp() {
+  return [
+    'On a Mac keyboard with a key left of Z, macOS reports that key and the one left of 1 the other way round, '
+      + 'so without this the remote desktop types § when you press < and < when you press §.',
+    'With it on, the remote desktop gets the keys you press, and its own keyboard layout decides what they type, as for every other key. '
+      + 'Whether your keyboard is affected is read from what the two keys type on this computer.',
+    'If § and < come out the wrong way round with it on, turn it off. '
+      + 'That can happen on a Mac keyboard with no key left of Z under a layout that puts < left of 1.',
+  ];
+}
+
+// ── How keys are sent (docs/design/2026-11-04-typing-modes.md) ─────────────
+/// The four ways a connection sends keys, as its entry stores `typing`, in
+/// the order Keyboard's Typing lists them, each with its row's line.
+export const TYPING_MODES = [
+  { value: 'auto', label: 'Automatic', sub: 'As you type, and whole key presses while the network is unsteady' },
+  { value: 'as-typed', label: 'As you type', sub: 'Each press and release goes the moment it happens' },
+  { value: 'whole', label: 'Whole key presses', sub: 'Each key goes pressed and released at once, so a pause cannot repeat it' },
+  { value: 'steady', label: 'When released', sub: 'Each key goes when you let go of it, a tenth of a second later' },
+];
+const TYPING_VALUES = TYPING_MODES.map((m) => m.value);
+
+/// The round trip the remote desktop reports from which Automatic sends
+/// whole key presses: GNOME repeats a key after 500 ms and a key is held
+/// about 100 ms, so a release held back 400 ms repeats a letter.
+export const TYPING_STALL_MS = 300;
+
+/// How long the remote desktop must report steady round trips, and how
+/// many fresh reports that must be at the least, before Automatic sends
+/// keys as you type again: a shaky line comes and goes, and whole key
+/// presses held a while longer cost nothing, where a switch back too soon
+/// lets the next stall repeat a letter before it is seen.
+export const TYPING_CALM_MS = 120_000;
+export const TYPING_CALM_REPORTS = 60;
+
+/// Automatic's rule over the round trips the remote desktop reports:
+/// `state` (null at a Connect) and a reading `{ at, roundTrip, reports }`
+/// (`round_trip_ms()`, `round_trip_reports()`) to `{ state, change }`, the
+/// change 'stalled' or 'steady' when keys are to go another way. Only a
+/// fresh report counts, the count moving on: grd measures nothing while the
+/// desktop is still, and the last report then stands. The calm is timed
+/// from the first fresh calm report after the stall, so a still desktop's
+/// silence is no calm. A count that went down is a reconnect's new login,
+/// counted from there, the stall kept.
+export function autoTyping(state, reading) {
+  const s = state && typeof state === 'object' ? state : { stalled: false, reports: 0, calmFrom: null, calm: 0 };
+  const n = reading && reading.reports;
+  if (!Number.isInteger(n) || n < 0) return { state: s, change: null };
+  if (n < s.reports) return { state: { ...s, reports: n }, change: null };
+  const fresh = n - s.reports;
+  if (fresh === 0) return { state: s, change: null };
+  if (typingStalls(reading.roundTrip)) {
+    return { state: { stalled: true, reports: n, calmFrom: null, calm: 0 }, change: s.stalled ? null : 'stalled' };
+  }
+  if (!s.stalled) return { state: { ...s, reports: n }, change: null };
+  const calmFrom = s.calmFrom === null ? reading.at : s.calmFrom;
+  const calm = s.calm + fresh;
+  if (reading.at - calmFrom >= TYPING_CALM_MS && calm >= TYPING_CALM_REPORTS) {
+    return { state: { stalled: false, reports: n, calmFrom: null, calm: 0 }, change: 'steady' };
+  }
+  return { state: { ...s, reports: n, calmFrom, calm }, change: null };
+}
+
+/// Whether a round trip the remote desktop reported (`round_trip_ms()`) is
+/// a stall Automatic answers.
+export function typingStalls(roundTripMs) {
+  return typeof roundTripMs === 'number' && roundTripMs >= TYPING_STALL_MS;
+}
+
+/// How keys go now for a connection whose `typing` is `chosen`: Automatic
+/// as you type until the session has seen a stall, then whole key presses;
+/// any other mode as itself. What keyTapGate reads at each key.
+export function typingMode(chosen, stalled) {
+  if (chosen === 'as-typed' || chosen === 'whole' || chosen === 'steady') return chosen;
+  return stalled === true ? 'whole' : 'as-typed';
+}
+
+/// Statistics' words for how keys go now.
+export function typingWords(chosen, stalled) {
+  const label = (value) => TYPING_MODES.find((m) => m.value === value).label;
+  if (!TYPING_VALUES.includes(chosen) || chosen === 'auto') {
+    return stalled === true ? 'Automatic, whole key presses while the network is unsteady' : 'Automatic, as you type';
+  }
+  return label(chosen);
+}
+
+/// Keyboard's Typing ? bubble, a paragraph an entry, in both windows: why a
+/// shaky network repeats letters (GNOME's 500 ms delay), then what each mode
+/// does and costs (TYPING_STALL_MS, keyTapGate's whole presses as one Input
+/// PDU, KEY_TAP_HOLD_MS for a key held back).
+export function typingHelp() {
+  return [
+    'On a slow or unsteady network a letter can come out many times while you type, as if its key were held down. '
+      + 'The remote desktop repeats a key it has been told is pressed and has not yet heard released, on GNOME after half a second by default. '
+      + "When the network holds a key's release back that long, the letter repeats until the release arrives.",
+    'Automatic sends each key as you type until the remote desktop reports a round trip of 0.3 seconds or more, '
+      + 'then sends whole key presses until it has reported steady round trips for two minutes. It changes nothing while the network is steady. '
+      + 'It needs a remote desktop that reports its round trips, as GNOME does, and with one that does not it keeps sending keys as you type.',
+    'As you type sends each press and each release the moment it happens. Holding a key works everywhere, but on a shaky network a letter can repeat by itself.',
+    'Whole key presses sends each key pressed and released together, in one message, the moment you press it, with no wait. '
+      + 'A pause on the network can delay a letter but not repeat it. A key you hold repeats at the rate this computer repeats keys. '
+      + 'The remote desktop never sees a key held down, which games and keys you hold to do something need. '
+      + 'Shift, Ctrl, Alt and the Windows key still go as you press and release them.',
+    'When released holds each key back until you let go of it, then sends it whole, so each letter arrives about a tenth of a second late. '
+      + 'A key you hold longer than 0.3 seconds is sent as pressed then, so a held Backspace or arrow key still repeats, starting 0.3 seconds later.',
+    'None of them changes what Keys or the phone keyboard types.',
+  ];
+}
+
+/// A stored direction, or both ways for anything else, so that turning the
+/// switch off and on keeps a direction the user chose. A value a later
+/// build adds reads as both ways here, which the switch still governs.
+export function normaliseClipboardDirection(value) {
+  return CLIPBOARD_DIRECTIONS.includes(value) ? value : CLIPBOARD_BOTH;
+}
+
+/// The control-character modes, as `clipboardControls` stores them, in the
+/// order the selects offer them.
+export const CLIPBOARD_CONTROLS = [CONTROLS_STRIP, CONTROLS_STRIP_BIDI, CONTROLS_KEEP];
+
+/// A stored mode matched exactly, no trimming and no case folding, or
+/// `strip` for anything else (decision 9): only the exact spelling `keep`
+/// hands control characters on, as only an explicit `true` turns automatic
+/// mode on. A value a later build adds reads as `strip`, at worst less
+/// strict than that build meant and never laxer than the default.
+function normaliseClipboardControls(value) {
+  return CLIPBOARD_CONTROLS.includes(value) ? value : CONTROLS_STRIP;
+}
+
+/// Whether the Control characters select is shown for `form` (`{
+/// clipboard, clipboardDirection }`): only while the switch is on and the
+/// direction lets text come here, since the mode acts on remote text
+/// alone. Otherwise it is hidden, not disabled (no space, no tab stop),
+/// and keeps its value, so the mode chosen comes back with the switch or
+/// the direction. The card's window passes its switch and direction as
+/// they change; the session window passes whether the session has the
+/// channel and its direction as it now is. Both are read as a stored entry
+/// reads them.
+export function clipboardControlsShown(form) {
+  const f = form && typeof form === 'object' ? form : {};
+  return f.clipboard === true && clipboardToLocal(normaliseClipboardDirection(f.clipboardDirection));
+}
+
+/// The options of the Control characters select, which is hidden: the
+/// mode's one home behind the two switches (controlsSwitches in the page).
+/// In `CLIPBOARD_CONTROLS`' order, the default first, each saying what it
+/// does in its own text for whatever reads them.
+export const CLIPBOARD_CONTROLS_OPTIONS = [
+  { value: CONTROLS_STRIP, label: 'Remove control characters' },
+  { value: CONTROLS_STRIP_BIDI, label: 'Remove control characters and reordering characters' },
+  { value: CONTROLS_KEEP, label: 'Keep everything (unsafe in a terminal)' },
+];
+
+/// The two switches Control characters is drawn as
+/// (docs/design/2026-10-21-no-native-dropdowns.md): Remove control
+/// characters, off for `keep`, and Also remove reordering characters, for
+/// `strip-bidi`. `value` is read as the stored field reads it, so anything
+/// unreadable shows as `strip`, never `keep`.
+export function switchesFromControls(value) {
+  const mode = normaliseClipboardControls(value);
+  return { remove: mode !== CONTROLS_KEEP, bidi: mode === CONTROLS_STRIP_BIDI };
+}
+
+/// The mode two switches stand for. Only a switch that is `true` is on, so
+/// no stand-in for true can turn `keep` off by accident; off is `keep`
+/// whatever the second switch says, since it is hidden then.
+export function controlsFromSwitches(switches) {
+  const s = switches && typeof switches === 'object' ? switches : {};
+  if (s.remove !== true) return CONTROLS_KEEP;
+  return s.bidi === true ? CONTROLS_STRIP_BIDI : CONTROLS_STRIP;
+}
+
+/// Remove control characters' subtitle for the mode `value`: what it does,
+/// or while it is off what `keep` costs (decision 9, and "What `keep`
+/// costs" in the clipboard design's Security section), which the page
+/// draws in the warning colour.
+export function controlsRemoveHint(value) {
+  return normaliseClipboardControls(value) === CONTROLS_KEEP
+    ? 'Unsafe: an escape sequence in copied text, pasted into a terminal, can run commands'
+    : "Text copied from the remote desktop can't carry escape sequences that run commands in a terminal";
+}
+
+/// Also remove reordering characters' subtitle: what it removes, and its
+/// cost. Named for what it removes, UAX #9's embeddings, overrides and
+/// isolates, since "direction" under the clipboard's Direction read as
+/// the clipboard's own (the maintainer, 2026-10-27).
+export const CONTROLS_BIDI_HINT =
+  "Text can't show in a different order than it was written. Some right-to-left text may change.";
+
+/// `raw` as one stored entry: the known fields, each repaired to a usable
+/// value, and nothing else. An `id` of 0 means "not stored yet";
+/// `parseConnections` and `upsertConnection` are what hand out real ones.
+export function normaliseConnection(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const host = text(r.host);
+  return {
+    id: Number.isInteger(r.id) && r.id > 0 ? r.id : 0,
+    // A list of connections is read by name, so an entry always has one:
+    // the host it calls is a better answer than a blank row.
+    name: text(r.name) || host || 'untitled',
+    host,
+    port: normalisePort(r.port),
+    user: text(r.user),
+    domain: text(r.domain),
+    display: normaliseDisplay(r.display),
+    audio: r.audio === true,
+    // Whether to ask for the desktop in the display's own pixels. Only an
+    // explicit `false` turns it off: absent means an entry saved before the
+    // field existed, and anything else is a hand-edited value, and in both
+    // cases the default is the harmless one -- on an ordinary display it
+    // asks for nothing at all, and on a high-DPI one it is the whole point.
+    density: r.density !== false,
+    // The clipboard is off unless an entry says true: absent is an entry
+    // saved before the field, and off is the safe reading of it and of
+    // anything else, as for clipboardAuto.
+    clipboard: r.clipboard === true,
+    clipboardDirection: normaliseClipboardDirection(r.clipboardDirection),
+    clipboardAuto: r.clipboardAuto === true,
+    // Kept whatever the switch and the direction say, so it comes back
+    // with them.
+    clipboardControls: normaliseClipboardControls(r.clipboardControls),
+    // Whether a lost connection is reconnected by itself
+    // (docs/design/2026-10-19-reconnect.md), and how files copied on the
+    // remote desktop come here (docs/design/2026-10-24-file-transfer-settings.md,
+    // 6): this browser's until 2026-10-26, each connection's since. On
+    // unless switched off, and a zip unless tar.
+    reconnect: r.reconnect !== false,
+    filesClearAfter: r.filesClearAfter !== false,
+    filesBundle: r.filesBundle !== false,
+    filesArchive: normaliseFileArchive(r.filesArchive),
+    // How keys are sent (docs/design/2026-11-04-typing-modes.md):
+    // Automatic unless the entry names another mode, and an older build's
+    // Steady typing switch, on, as When released.
+    typing: TYPING_VALUES.includes(r.typing) ? r.typing : (r.steadyTyping === true ? 'steady' : 'auto'),
+    // When its last session went live, in milliseconds since the epoch, 0
+    // for never: what orders the card's chips and the Saved list
+    // (docs/design/2026-10-26-island.md, Settings). Nothing secret.
+    usedAt: Number.isInteger(r.usedAt) && r.usedAt > 0 ? r.usedAt : 0,
+    // The colour the person picked, one of COLOUR_COUNT, or null until
+    // they pick one, when the page takes one from the id.
+    colour: Number.isInteger(r.colour) && r.colour >= 0 && r.colour < COLOUR_COUNT ? r.colour : null,
+    // Playback volume 0-100 % (client-side gain; no protocol -- the server
+    // keeps sending full-scale PCM and the page scales it, so it works against
+    // grd today). Default 100; out of range or absent reads as 100
+    // (docs/design/2026-11-01-sound-settings.md, A).
+    volume: Number.isFinite(r.volume) && r.volume >= 0 && r.volume <= 100 ? Math.round(r.volume) : 100,
+    // Whether the session starts with the bar's Mute on. Off unless an entry
+    // says true; it takes effect only at go-live, so it stays a card setting.
+    startMuted: r.startMuted === true,
+  };
+}
+
+/// How many colours a connection can have (docs/design/2026-10-26-island.md,
+/// Colours): 16 hues at even steps round the wheel.
+export const COLOUR_COUNT = 16;
+
+/// The colour `entry` is drawn in: the one the person picked, or until
+/// they pick one a colour taken from its id, which never changes, so it
+/// stays the same through a rename, and neighbouring ids differ (7 has no
+/// factor in common with 16).
+export function connectionColour(entry) {
+  const e = entry && typeof entry === 'object' ? entry : {};
+  if (Number.isInteger(e.colour) && e.colour >= 0 && e.colour < COLOUR_COUNT) return e.colour;
+  const id = Number.isInteger(e.id) && e.id > 0 ? e.id : 0;
+  return (id * 7 + 3) % COLOUR_COUNT;
+}
+
+/// What a group's chip of a connection's settings says (the maintainer's
+/// ask of 2026-10-28): `entry`'s name, `hue` its colour of the 16 for the
+/// dot, and as its tooltip that the settings are remembered for it as they
+/// change. With no entry, `unsaved`'s words and no colour: a typed target's
+/// settings are saved with the connection when its session goes live.
+export function scopeChip(entry, unsaved = { name: 'New connection', title: 'Saved with the connection when its session goes live' }) {
+  if (!entry || typeof entry !== 'object') return { name: unsaved.name, hue: null, title: unsaved.title };
+  return { name: entry.name, hue: connectionColour(entry), title: `Remembered for ${entry.name} as you change them` };
+}
+
+/// The settings a connection carries, as opposed to what names the
+/// computer (its name, target and domain), its colour and its use.
+const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
+  'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'];
+
+/// `items` most recently used first, those never used after them in the
+/// order they were saved. The list passed in is left as it is.
+export function byRecentUse(items) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  return list.map((entry, at) => [entry, at])
+    .sort(([a, i], [b, j]) => (b.usedAt || 0) - (a.usedAt || 0) || i - j)
+    .map(([entry]) => entry);
+}
+
+/// The card's chips (docs/design/2026-10-26-island.md, Before connecting):
+/// at most `max`, the most recently used first, and the entry `chosenId`
+/// names always among them, in the first place when it is older than the
+/// rest.
+export function chipsShown(items, chosenId, max) {
+  const ordered = byRecentUse(items);
+  const shown = ordered.slice(0, max);
+  const chosen = ordered.find((e) => e.id === chosenId);
+  if (!chosen || shown.includes(chosen)) return shown;
+  return [chosen, ...ordered.filter((e) => e !== chosen).slice(0, max - 1)];
+}
+
+/// When an entry was last used, in the Saved list's words: today,
+/// yesterday or so many days ago by the local calendar, and nothing for an
+/// entry never used. A use after `now`, a clock set back, is today.
+export function usedWords(usedAt, now) {
+  if (!Number.isInteger(usedAt) || usedAt <= 0) return '';
+  const day = (ms) => { const d = new Date(ms); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000; };
+  const days = Math.max(0, Math.round(day(now) - day(usedAt)));
+  if (days === 0) return 'Used today';
+  if (days === 1) return 'Used yesterday';
+  return `Used ${days} days ago`;
+}
+
+/// The entries the Saved list's Find a connection keeps for `query`: those
+/// whose name or target, as the card's field writes it, holds the text
+/// typed, trimmed and in any case. All of them for nothing typed.
+export function savedMatches(items, query) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const q = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  if (!q) return list;
+  return list.filter((e) => (e.name + ' ' + connectionAddress(e)).toLowerCase().includes(q));
+}
+
+/// What a connection not yet saved starts with: the settings of the one
+/// used last, or of the newest saved when none has been used, or the
+/// defaults with nothing saved (docs/design/2026-10-26-island.md, Settings,
+/// 3). Never its name, target, domain or colour.
+export function newEntrySettings(items) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const used = byRecentUse(list).find((e) => e.usedAt > 0);
+  const last = normaliseConnection(used || list[list.length - 1] || {});
+  return Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]]));
+}
+
+/// What tells one connection from another, as one string: its user, its
+/// port and its host, a host's name the same in any case (RFC 4343). Two
+/// targets with one key are one connection (entryFor, recordLive), and the
+/// page keeps by it what it holds per connection and never stores (R1-42,
+/// docs/audit/2026-11-06-release-review/). A list, since a user principal
+/// name has an @ of its own and an IPv6 host has colons.
+export function targetKey(target) {
+  const t = normaliseConnection(target);
+  return JSON.stringify([t.user, t.host.toLowerCase(), t.port]);
+}
+
+/// Whether `entry` calls the target `ran` names (targetKey).
+function sameTarget(entry, ran) {
+  return targetKey(entry) === targetKey(ran);
+}
+
+/// The saved connection in `items` that calls `target`, the card's field as
+/// parseTarget reads it (or what a session ran with), or null; none for a
+/// target that does not read. The one rule for which saved connection a
+/// target is, read by the card as the field is typed and by recordLive at
+/// go-live, so user@host:3389, a host in another case and a DOMAIN\ before
+/// the user are the connection the field writes as user@host (R4-06,
+/// docs/audit/2026-11-06-release-review/).
+export function entryFor(items, target) {
+  if (!target || typeof target !== 'object' || target.error) return null;
+  const wanted = normaliseConnection(target);
+  return (Array.isArray(items) ? items.filter(Boolean) : []).find((e) => sameTarget(e, wanted)) || null;
+}
+
+/// A session gone live at `now`, recorded (docs/design/2026-10-26-island.md,
+/// Settings, 1): the entry that calls its target marked used, its settings
+/// left as they were stored, or, when no entry calls it, a new one named
+/// by its host with the settings the session ran with. `ran` is what the
+/// card connected with; only the known keys are read from it, so nothing
+/// else it carries reaches storage. `issued` is the list's next id never
+/// given (nextConnectionId). Returns the new list and the entry.
+export function recordLive(items, ran, now, issued) {
+  const list = Array.isArray(items) ? items.filter(Boolean) : [];
+  const target = normaliseConnection(ran);
+  const used = Number.isInteger(now) && now > 0 ? now : 0;
+  const held = entryFor(list, target);
+  if (held) {
+    const entry = normaliseConnection(Object.assign({}, held, { usedAt: used }));
+    return { items: list.map((e) => (e === held ? entry : e)), entry };
+  }
+  const made = upsertConnection(list, Object.assign({}, target, { id: 0, name: target.host, usedAt: used, colour: null }), issued);
+  return { items: made.items, entry: made.saved };
+}
+
+/// Parse what `serialiseConnections` wrote. Never throws: anything unreadable
+/// or of the wrong version is an empty list, an entry with no host is dropped
+/// (nothing can be done with it), and every entry that survives carries an id
+/// of its own, because `lastUsed` and every row action address one by id.
+/// `next`, the first id never given, is kept only while it says more than
+/// the ids do: after the highest was deleted (withItems).
+export function parseConnections(text) {
+  if (typeof text !== 'string') return defaultConnections();
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch (_) {
+    return defaultConnections();
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return defaultConnections();
+  if (raw.v !== CONNECTIONS_VERSION) return defaultConnections();
+  if (!Array.isArray(raw.items)) return defaultConnections();
+
+  const items = raw.items.map(normaliseConnection).filter((entry) => entry.host);
+  // Every explicit id is claimed before any gap is filled, the first entry
+  // of an id keeping it, so an entry without one never takes a later
+  // entry's and leaves `lastUsed` pointing elsewhere (BR-21).
+  const used = new Set();
+  const owner = new Set();
+  for (const entry of items) {
+    if (entry.id && !used.has(entry.id)) { used.add(entry.id); owner.add(entry); }
+  }
+  let next = 1;
+  for (const entry of items) {
+    if (owner.has(entry)) continue;
+    while (used.has(next)) next++;
+    entry.id = next;
+    used.add(next);
+  }
+  return withIssued(items, raw.next);
+}
+
+/// `items` as the stored list, with `issued`, the first id never given,
+/// where it is a count past every id in them.
+function withIssued(items, issued) {
+  return Number.isSafeInteger(issued) && issued > nextConnectionId(items)
+    ? { v: CONNECTIONS_VERSION, items, next: issued }
+    : { v: CONNECTIONS_VERSION, items };
+}
+
+/// `connections` with `items` in place of its own, the ids it ever gave
+/// still counted as given (T1-17 of docs/audit/2026-11-06-release-review/):
+/// one past the highest in use gave a deleted highest id to the next new
+/// connection, and another tab's live session, still holding that id,
+/// wrote its session window's changes into it.
+export function withItems(connections, items) {
+  const was = connections && typeof connections === 'object' ? connections : defaultConnections();
+  return withIssued(items, nextConnectionId(items, nextConnectionId(was.items, was.next)));
+}
+
+/// The stored form of `connections`. Every entry goes through
+/// `normaliseConnection`, so the object handed to the browser holds the
+/// known keys and no others -- a password, or anything the clipboard
+/// carried, among them is what this key must never hold.
+export function serialiseConnections(connections) {
+  const items = connections && Array.isArray(connections.items) ? connections.items : [];
+  return JSON.stringify(withIssued(items.map(normaliseConnection), connections ? connections.next : undefined));
+}
+
+/// Read the saved connections out of `storage`. A storage that throws gives
+/// an empty list, the same as a browser that has never been here.
+export function loadConnections(storage) {
+  let stored = null;
+  try {
+    stored = storage.getItem(CONNECTIONS_KEY);
+  } catch (_) {
+    return defaultConnections();
+  }
+  return parseConnections(stored);
+}
+
+/// Write the saved connections into `storage`, reporting whether they landed.
+export function saveConnections(storage, connections) {
+  try {
+    storage.setItem(CONNECTIONS_KEY, serialiseConnections(connections));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// The id for the next entry: one past the highest in use, and never below
+/// `issued`, the list's first id never given (withItems), so never one a
+/// delete left free. A reused id would point `lastUsed`, or another tab's
+/// session, at a connection the user never chose.
+export function nextConnectionId(items, issued) {
+  let highest = 0;
+  for (const it of Array.isArray(items) ? items : []) {
+    if (it && Number.isInteger(it.id) && it.id > highest) highest = it.id;
+  }
+  return Number.isSafeInteger(issued) && issued > highest + 1 ? issued : highest + 1;
+}
+
+/// `entry` stored into `items`: replacing the entry with the same id, or
+/// appended with a fresh one when its id names nothing here. Returns the new
+/// list and the entry as stored, whose id is what the card selects afterwards.
+/// `issued` is as nextConnectionId's. `items` is left as it was.
+export function upsertConnection(items, entry, issued) {
+  const list = Array.isArray(items) ? items : [];
+  const wanted = entry && Number.isInteger(entry.id) ? entry.id : 0;
+  const at = list.findIndex((it) => it && it.id === wanted);
+  const saved = normaliseConnection(
+    Object.assign({}, entry, { id: at === -1 ? nextConnectionId(list, issued) : wanted }),
+  );
+  const next = list.slice();
+  if (at === -1) next.push(saved);
+  else next[at] = saved;
+  return { items: next, saved };
+}
+
+/// `items` with the entry `id` names changed by `change`, its other fields
+/// as they are in `items`, or `items` itself, `saved` null, when no entry
+/// has that id. The page hands it the list as stored at that moment, so a
+/// change carries only what it changes, and an entry another tab of the
+/// page deleted is not brought back by a change made from an older copy
+/// (R4-04, docs/audit/2026-11-06-release-review/). `items` is left as it
+/// was.
+export function updateConnection(items, id, change) {
+  const list = Array.isArray(items) ? items : [];
+  const at = list.findIndex((it) => it && it.id === id);
+  if (at === -1) return { items: list, saved: null };
+  const saved = normaliseConnection(Object.assign({}, list[at], change, { id }));
+  const next = list.slice();
+  next[at] = saved;
+  return { items: next, saved };
+}
+
+/// `items` without the entry `id` names. Deleting takes effect at once: four
+/// fields of connection detail are not work worth an undo.
+export function removeConnection(items, id) {
+  return (Array.isArray(items) ? items : []).filter((it) => !it || it.id !== id);
+}
+
+/// The entry `id` names, or `null`. An id of the wrong type finds nothing
+/// rather than matching by coercion: `'2'` is what a DOM value attribute
+/// hands back, and it must not silently mean entry 2.
+export function findConnection(items, id) {
+  if (!Array.isArray(items) || !Number.isInteger(id)) return null;
+  for (const it of items) if (it && it.id === id) return it;
+  return null;
+}
+
+/// Who an entry logs in as, and where: `user@host`, `:port` added only when
+/// one is given and is not the default. The card's Saved rows and the
+/// session's own name (the bar, Use all screens' companion) use it.
+///
+/// It is also what the card's `Connect to` field shows for an entry, so it
+/// is the writer `parseTarget` reads back: an IPv6 address is bracketed,
+/// since unbracketed its last group would read as the port.
+export function connectionAddress(entry) {
+  if (!entry || typeof entry !== 'object') return '';
+  const port = entry.port === undefined || entry.port === DEFAULT_PORT ? '' : ':' + entry.port;
+  const user = text(entry.user);
+  const host = text(entry.host);
+  return (user ? user + '@' : '') + (host.includes(':') ? '[' + host + ']' : host) + port;
+}
+
+/// Whether `value`, as `parseTarget` reads it, names a port: a `:` after
+/// the host, or after an IPv6 address's closing bracket. The card's field
+/// shows a faint `:3389` after a text that names none.
+export function targetPortGiven(value) {
+  const t = typeof value === 'string' ? value : '';
+  const rest = t.slice(t.lastIndexOf('@') + 1);
+  return rest.startsWith('[') ? rest.includes(']:') : rest.includes(':');
+}
+
+/// The card's `Connect to` field read as `{ user, host,
+/// port }`, or `{ error }` worded for the status line
+/// (docs/design/2026-10-19-one-field-card.md). The user is everything before
+/// the last `@`, so a user principal name keeps its own; the host is a name,
+/// an IPv4 address or a bracketed IPv6 one, kept without its brackets as an
+/// entry stores it; the port is 1 to 65535, digits only (BR-10, BR-41), and
+/// `DEFAULT_PORT` when the text gives none. An unbracketed IPv6 address is
+/// refused rather than guessed at: `fe80::1:3389` is a bare address or
+/// another one with a port (BR-9). `connectionAddress` writes it back.
+export function parseTarget(value) {
+  const t = text(value);
+  if (!t) return { error: 'Enter user@host to connect to' };
+  const at = t.lastIndexOf('@');
+  let user = at < 0 ? '' : t.slice(0, at).trim();
+  const rest = at < 0 ? t : t.slice(at + 1).trim();
+  // A leading DOMAIN\ is the domain, Windows' own spelling of an account,
+  // which NTLM takes apart from the user name (MS-NLMP 3.1.5.1.2); the
+  // Domain field yields to it for that Connect (D-17, 2026-10-31). A UPN
+  // keeps its own @ above.
+  let domain;
+  const slash = user.indexOf('\\');
+  if (slash >= 0) {
+    if (user.lastIndexOf('\\') !== slash) return { error: 'Write the account as DOMAIN\\user' };
+    domain = user.slice(0, slash).trim();
+    user = user.slice(slash + 1).trim();
+    if (!domain) return { error: 'Write the domain before the backslash, as DOMAIN\\user' };
+    if (!user) return { error: 'Write the user after the backslash, as DOMAIN\\user' };
+  }
+  let host;
+  let portText = null;
+  if (rest.startsWith('[')) {
+    const close = rest.indexOf(']');
+    if (close < 0) return { error: 'An IPv6 address needs its closing bracket, as in [fe80::1]:3389' };
+    host = rest.slice(1, close);
+    const after = rest.slice(close + 1);
+    if (after !== '') {
+      if (!after.startsWith(':')) return { error: 'Write a port after the address, as in [fe80::1]:3389' };
+      portText = after.slice(1);
+    }
+  } else {
+    const colons = rest.split(':').length - 1;
+    if (colons > 1) return { error: 'Put an IPv6 address in brackets, as in [fe80::1]:3389' };
+    if (colons === 1) {
+      host = rest.slice(0, rest.indexOf(':'));
+      portText = rest.slice(rest.indexOf(':') + 1);
+    } else {
+      host = rest;
+    }
+  }
+  if (!host) return { error: 'Enter a host after the @' };
+  if (/\s/.test(host)) return { error: "A host can't contain spaces" };
+  let port = DEFAULT_PORT;
+  if (portText !== null) {
+    // Digits alone, no leading zero, 1 to 65535: the proxy's one reader's
+    // rule (remo-proxy/src/policy.rs), which HOST_PORT_FIXTURES hold both to.
+    const n = /^\d{1,5}$/.test(portText) && !/^0\d/.test(portText) ? Number(portText) : NaN;
+    if (!(n >= 1 && n <= 65535)) return { error: 'Enter a port from 1 to 65535' };
+    port = n;
+  }
+  return domain === undefined ? { user, host, port } : { user, host, port, domain };
+}
+
+/// `phrase` with a capital at its start, for a reason shown on its own
+/// rather than inside a sentence (docs/design/2026-10-19-wording.md).
+function sentenceCase(phrase) {
+  return phrase.charAt(0).toUpperCase() + phrase.slice(1);
+}
+
+/// A trimmed string, or `''` for anything that is not one.
+function text(value) {
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+/// A port RDP can be reached on, or `DEFAULT_PORT`. The port is half of the
+/// target the proxy resolves and checks against its allowlist, so a value
+/// that is not a port at all must not reach it.
+function normalisePort(value) {
+  // Digits only: `Number()` alone reads '0x50' as 80 and '1e3' as 1000 (BR-41).
+  const n = typeof value === 'string' ? (/^\d{1,5}$/.test(value.trim()) ? Number(value.trim()) : NaN) : value;
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : DEFAULT_PORT;
+}
+
+
+// ── Statistics (docs/design/2026-10-29-one-log.md, step 3) ─────────────
+// What the session window's Statistics shows, the `?debug=1` overlay's
+// numbers until 2026-10-29 and Details' box. Everything here turns the
+// numbers the page already has into the rows it draws, so its shape can be
+// asserted without a canvas, a decoder or a session.
+
+/// A duration as text, leaving out the units the session has not reached.
+/// Anything that is not a millisecond count -- a clock the page has not
+/// started -- reads as an em dash rather than NaN.
+export function formatDuration(ms) {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '—';
+  const total = Math.floor(ms / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+  if (hours) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
+// ── What the page is (CLAUDE.md, Browser page) ───────────────────────────────
+
+/// The build's version.json, as the Makefile writes it: `{ commit, short,
+/// date, dirty }`, or null for anything that is not a commit's whole hex
+/// name (a build outside a checkout writes a null one). Read with care for
+/// all that it is the page's own file: what it holds is shown.
+export function parseVersion(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (_) { return null; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const commit = typeof raw.commit === 'string' && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(raw.commit) ? raw.commit : null;
+  if (!commit) return null;
+  return {
+    commit,
+    short: commit.slice(0, 8),
+    date: typeof raw.date === 'string' && raw.date ? raw.date : null,
+    dirty: raw.dirty === true,
+  };
+}
+
+/// Where remo's source is, for About (AGPL-3.0 section 13: the source is
+/// offered to whoever uses remo over a network): the build's own commit
+/// where version.json names one, which a later push cannot change, else the
+/// repository.
+export const SOURCE_REPOSITORY = 'https://github.com/patchon/remo';
+export function sourceLink(version) {
+  if (!version || !version.commit) return { href: SOURCE_REPOSITORY, text: 'github.com/patchon/remo' };
+  return { href: SOURCE_REPOSITORY + '/tree/' + version.commit, text: 'github.com/patchon/remo at ' + version.short };
+}
+
+/// What the proxy takes from the page, from its proxy.json: whether it
+/// logs the page's debug lines, `true` alone meaning yes, so anything
+/// unreadable keeps the buttons that send them hidden.
+export function parseProxyInfo(text) {
+  let raw;
+  try { raw = JSON.parse(text); } catch (_) { return { debugLines: false }; }
+  return { debugLines: Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw) && raw.debugLines === true };
+}
+
+/// What is said under the card's note: remo and the commit's first 8,
+/// marked for a build with local changes; nothing without a version.
+// ── What the page says while it connects ────────────────────────────────────
+// docs/design/2026-10-30-connect-progress.md: core's stages in a person's
+// words, the Windows server's status codes in the spec's meaning, and the
+// whimsy under them.
+
+/// The stages core names (its `Stage::name`), each with its words. A guard
+/// in the wasm crate holds this table to core's names.
+export const STAGE_WORDS = {
+  negotiating: 'Connecting to the server',
+  securing: 'Securing the connection',
+  authenticating: 'Signing in',
+  connecting: 'Setting up the session',
+  licensing: 'Setting up the session',
+  activating: 'Setting up the session',
+  ready: "Signed in, waiting for the server's desktop",
+  'logged-on': 'Signed in to the server',
+};
+/// The page's own stages, from what it sees after the login.
+export const PAGE_STAGE_WORDS = {
+  proxy: 'Connecting through the proxy',
+  redirecting: 'The server is handing the connection over',
+  picture: 'Waiting for the first picture',
+};
+/// The Server Status Info PDU's codes (MS-RDPBCGR 2.2.5.2), each in the
+/// spec's meaning, for a person.
+export const SERVER_STATUS_WORDS = {
+  0x401: 'Finding the destination computer',
+  0x402: 'Preparing the destination computer',
+  0x403: 'Preparing the destination computer to accept the connection',
+  0x404: 'Redirecting to the destination computer',
+  0x501: 'Loading the virtual machine',
+  0x502: 'Waking the virtual machine',
+  0x503: 'Starting the virtual machine',
+  0x504: 'Starting to monitor the virtual machine',
+  0x505: 'Monitoring the virtual machine again',
+};
+/// Logon Errors Info (2.2.10.1.1.4.1.1): the type's words, and the data's
+/// where the type says the logon failed.
+const LOGON_TYPE_WORDS = {
+  0xFFFFFFF8: 'The server says the session is busy',
+  0xFFFFFFF9: 'The server refused to disconnect the session',
+  0xFFFFFFFA: 'The server says you have no permission',
+  0xFFFFFFFB: 'The server asks about another session using this account',
+  0xFFFFFFFC: 'The server asks about reconnecting to a session',
+  0xFFFFFFFD: 'The server is ending the session',
+  0xFFFFFFFE: 'The server is continuing the sign-in',
+  0xFFFFFFFF: 'The server refused the sign-in',
+};
+const LOGON_DATA_WORDS = {
+  0: 'The server refused the sign-in: the credentials are not right',
+  1: 'The server refused the sign-in: the password must be changed first',
+  2: 'The server refused the sign-in',
+  3: 'The server shows a warning about the sign-in',
+};
+
+/// The words for a stage name as the wasm hands it on: a core stage, a
+/// page stage, `status:<code>` for a Status Info PDU, `logon-error:<type>:<data>`
+/// for a Logon Errors Info. A name not known is said as it came, so a new
+/// stage is never silent.
+export function stageWords(name) {
+  if (typeof name !== 'string' || !name) return '';
+  if (name in STAGE_WORDS) return STAGE_WORDS[name];
+  if (name in PAGE_STAGE_WORDS) return PAGE_STAGE_WORDS[name];
+  const status = /^status:(\d+)$/.exec(name);
+  if (status) {
+    const code = Number(status[1]);
+    return SERVER_STATUS_WORDS[code] || `The server reports status ${code}`;
+  }
+  const logon = /^logon-error:(\d+):(\d+)$/.exec(name);
+  if (logon) {
+    const type = Number(logon[1]);
+    const data = Number(logon[2]);
+    if (type === 0xFFFFFFFF) return LOGON_TYPE_WORDS[type];
+    if (type in LOGON_TYPE_WORDS) return LOGON_TYPE_WORDS[type];
+    return LOGON_DATA_WORDS[data] || `The server reports a sign-in error ${type}`;
+  }
+  return name;
+}
+
+/// The whimsy: words under the stage line while nothing new has been heard
+/// (the maintainer's ask of 2026-10-30, as a thinking Claude Code's).
+/// Decoration that claims nothing of the server, so the line above it can
+/// stay with what the page knows.
+export const WHIMSY = [
+  'Pondering', 'Rummaging', 'Percolating', 'Noodling', 'Herding packets', 'Warming up the pixels',
+  'Counting monitors', 'Polishing the desktop', 'Untangling cables', 'Humming', 'Brewing', 'Tuning the colours',
+  'Folding the napkins', 'Aligning the bits', 'Knocking politely', 'Waking the gears', 'Dusting the frame buffer',
+  'Rehearsing the handshake', 'Lining up the pixels', 'Stretching', 'Clearing the throat', 'Tidying the queue',
+  'Measuring twice', 'Whistling', 'Sharpening the cursor', 'Fluffing the clouds', 'Checking both ways', 'Nudging',
+];
+/// How long a stage line stands before the whimsy starts, and how often it
+/// changes.
+export const WHIMSY_AFTER_MS = 1500;
+export const WHIMSY_EVERY_MS = 2500;
+
+/// A whimsy word, never the one shown just before; `random` is a number in
+/// [0, 1), `Math.random` in the page.
+export function whimsyPick(previous, random) {
+  const r = typeof random === 'number' && random >= 0 && random < 1 ? random : 0;
+  const pool = WHIMSY.filter((w) => w !== previous && w + '…' !== previous);
+  return pool[Math.floor(r * pool.length)] + '…';
+}
+
+/// WebCodecs' hardwareAcceleration values (7.9), a preference a browser
+/// "is not required to honor", so the page names the request, never the
+/// result (CLAUDE.md, Specs).
+export const DECODER_HINTS = ['prefer-software', 'prefer-hardware', 'no-preference'];
+/// What the page asks for without a word from the address: macOS
+/// VideoToolbox takes this stream and outputs nothing, and the software
+/// decoder is right everywhere.
+export const DEFAULT_DECODER_HINT = 'prefer-software';
+
+/// The Decoder setting's two choices (docs/design/2026-10-30-decoder-setting.md):
+/// what this browser asks for, named as a request. `no-preference` is the
+/// address's alone.
+export const DECODER_CHOICES = [
+  { value: 'prefer-software', label: 'Software' },
+  { value: 'prefer-hardware', label: 'Hardware' },
+];
+/// A stored decoder choice, the default for anything not a hint exactly.
+function normaliseDecoder(value) {
+  return DECODER_HINTS.includes(value) ? value : DEFAULT_DECODER_HINT;
+}
+
+/// The decoder hint a session asks for: the address's `?decoder=<hint>`
+/// first, for a measurement from the same page
+/// (docs/design/2026-10-30-test-automation.md, M2), else the Decoder
+/// setting's stored value, else the default. `hint`, `from` (`address`,
+/// `setting` or `default`), and for an address value that is not a hint
+/// a `reason` for Logs, naming the value as typed, cut to 40 characters,
+/// the setting or the default asked instead.
+export function decoderHint(search, stored) {
+  let value = null;
+  try {
+    value = new URLSearchParams(typeof search === 'string' ? search : '').get('decoder');
+  } catch (_) {
+    value = null;
+  }
+  const storedOk = DECODER_HINTS.includes(stored);
+  const fallback = { hint: storedOk ? stored : DEFAULT_DECODER_HINT, from: storedOk ? 'setting' : 'default', reason: null };
+  if (value === null || value === '') return fallback;
+  if (DECODER_HINTS.includes(value)) return { hint: value, from: 'address', reason: null };
+  return { ...fallback,
+    reason: `?decoder=${value.slice(0, 40)} is not one of ${DECODER_HINTS.join(', ')}; asking for ${fallback.hint}` };
+}
+
+export function versionLine(version) {
+  if (!version) return '';
+  return `remo ${version.short}${version.dirty ? ' (changed)' : ''}`;
+}
+
+/// A commit date as About says it, in local time to the minute.
+export function versionDate(date) {
+  const d = typeof date === 'string' ? new Date(date) : null;
+  if (!d || Number.isNaN(d.getTime())) return '—';
+  const two = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/// Statistics' sections, in the order it draws them, `{ title, rows }`,
+/// each row `{ key, value, warn }`: Network, Video, Display and Input, then
+/// Clipboard in a session that shares it (`clipboard`, clipboardRows) and
+/// Screens in a Use all screens session (`screens`, screensRows).
+///
+/// `state` is what the page collected this tick (sessionNumbers); a field
+/// it could not measure yet is missing, and its row answers an em dash
+/// rather than NaN, since Statistics is drawn from the moment it opens,
+/// before a decoder is configured or a picture drawn. `rates`, numbersRate's
+/// `{ in, out, pictures }` once a second has been measured, adds each
+/// total's rate. `frames` and `dropped` are summed over every surface;
+/// `surfaces`, the same counts for each live one, adds that surface's rows
+/// with two or more (surfaceRows).
+export function statisticsGroups(state, rates) {
+  const s = state && typeof state === 'object' ? state : {};
+  const r = rates && typeof rates === 'object' ? rates : null;
+  const total = (bytes, rate) => {
+    const text = formatBytes(bytes);
+    return r && text !== '—' && Number.isFinite(rate) ? `${text}, ${rateWords(rate)}` : text;
+  };
+  const groups = [
+    {
+      title: 'Network',
+      rows: [
+        row('Received', total(s.bytesIn, r && r.in)),
+        row('Sent', total(s.bytesOut, r && r.out)),
+        // The one row that can be a problem, marked so a screenshot says
+        // which number was wrong, at the session bar's threshold, so the bar
+        // and Statistics never disagree.
+        row('Queued', formatBytes(s.queuedBytes), backlogText(s.queuedBytes) !== ''),
+        row('Redirects', count(s.redirects)),
+      ],
+    },
+    {
+      title: 'Video',
+      rows: [
+        row('Pictures', picturesText(s.frames, s.dropped, r && r.pictures)),
+        ...surfaceRows(s.surfaces),
+        row('Decoding', typeof s.decodeMs === 'number' && Number.isFinite(s.decodeMs) ? s.decodeMs.toFixed(1) + ' ms a picture' : '—'),
+        row('Codec', codecText(s.codec)),
+        // WebCodecs' hardwareAcceleration is a hint (7.9), so the row names
+        // the request, never the result (CLAUDE.md, Specs).
+        row('Decoder hint', shown(s.decoder)),
+      ],
+    },
+    {
+      title: 'Display',
+      rows: [
+        row('Desktop', size(s.width, s.height)),
+        // The visual viewport (visibleArea), under the desktop it shows.
+        row('Visible area', shown(s.visible)),
+      ],
+    },
+    {
+      title: 'Input',
+      rows: [
+        row('Held keys', count(s.heldKeys)),
+        // "none" rather than an em dash: an empty list is an answer, and the
+        // codes are what you came to read if a key does nothing.
+        row('Unmapped key codes', Array.isArray(s.unmapped) ? (s.unmapped.length ? s.unmapped.join(', ') : 'none') : '—'),
+        // Key events the page itself handled late
+        // (docs/design/2026-10-28-steady-typing.md).
+        row('Keys handled late', lateKeysText(s.lateKeys)),
+        // How keys go now (docs/design/2026-11-04-typing-modes.md): with
+        // Automatic, whether the session has seen the network stall.
+        row('Typing', s.typing && typeof s.typing === 'object' ? typingWords(s.typing.chosen, s.typing.stalled) : '—'),
+      ],
+    },
+  ];
+  if (s.clipboard && typeof s.clipboard === 'object' && !Array.isArray(s.clipboard)) {
+    groups.push({ title: 'Clipboard', rows: clipboardRows(s.clipboard) });
+  }
+  if (s.screens && typeof s.screens === 'object' && !Array.isArray(s.screens)) {
+    groups.push({ title: 'Screens', rows: screensRows(s.screens) });
+  }
+  return groups;
+}
+
+/// The most bytes of one line the page sends to the proxy's journal: the
+/// proxy's `NOTE_MAX_BYTES`, to which the wasm's `debug_line` cuts a longer
+/// one at a character boundary
+/// (docs/design/2026-10-28-debug-lines-to-the-proxy.md). The proxy's
+/// grammar test holds this copy to its constant.
+export const DEBUG_LINE_BYTES = 300;
+
+/// Statistics as lines for the proxy's journal, sent at the pane's Send
+/// (docs/design/2026-10-30-test-automation.md, M1), so a phone's numbers
+/// need no screenshot: one line a section, its title in lower case, then
+/// its rows as `key value` in the pane's order with `; ` between them, a
+/// row the pane marks as a warning ending ` [warn]`, so the journal says
+/// what the pane says and nothing else. A section whose rows do not fit
+/// one line of `maxBytes` (UTF-8) goes on under its own title again, no
+/// row parted; a row longer than a line by itself is sent as it is, for
+/// the sender to cut. A section without rows writes no line. Anything that
+/// is not a list of sections, or a row without a key, is passed over.
+export function statisticsLines(groups, maxBytes = DEBUG_LINE_BYTES) {
+  const encoder = new TextEncoder();
+  const bytes = (text) => encoder.encode(text).length;
+  const lines = [];
+  for (const group of Array.isArray(groups) ? groups : []) {
+    if (!group || typeof group !== 'object' || typeof group.title !== 'string' || !Array.isArray(group.rows)) continue;
+    const prefix = group.title.toLowerCase() + ': ';
+    let line = '';
+    for (const r of group.rows) {
+      if (!r || typeof r !== 'object' || typeof r.key !== 'string') continue;
+      const item = r.key + ' ' + (typeof r.value === 'string' ? r.value : '—') + (r.warn ? ' [warn]' : '');
+      const joined = line ? line + '; ' + item : prefix + item;
+      if (line && bytes(joined) > maxBytes) {
+        lines.push(line);
+        line = prefix + item;
+      } else {
+        line = joined;
+      }
+    }
+    if (line) lines.push(line);
+  }
+  return lines;
+}
+
+/// How often Statistics' stream sends a line while it is on.
+export const STREAM_EVERY_MS = 5000;
+
+/// The lines the proxy's journal takes from a page in one session, the
+/// proxy's `MAX_DEBUG_LINES` (held to it by the proxy's grammar test), which
+/// the page counts against so a stream stops itself and says why rather
+/// than going on unheard (docs/design/2026-10-30-test-automation.md, 1b).
+export const DEBUG_LINES_A_SESSION = 200;
+
+/// The stream's line: the numbers that move, as the pane says them, in the
+/// order of the pane. `state` is `statisticsState()`'s, `rates`
+/// `numbersRate`'s over the stream's own interval or null before one has
+/// passed; a number not known is left out, the line never empty.
+export function streamLine(state, rates) {
+  const s = state && typeof state === 'object' ? state : {};
+  const r = rates && typeof rates === 'object' ? rates : null;
+  const parts = [];
+  const pictures = picturesText(s.frames, s.dropped, r && r.pictures);
+  if (pictures !== '—') parts.push(pictures);
+  if (typeof s.decodeMs === 'number' && Number.isFinite(s.decodeMs)) parts.push('decode ' + s.decodeMs.toFixed(1) + ' ms');
+  if (r && Number.isFinite(r.in)) parts.push('received ' + formatBytes(r.in) + ' a second');
+  if (r && Number.isFinite(r.out)) parts.push('sent ' + formatBytes(r.out) + ' a second');
+  if (Number.isFinite(Number(s.queuedBytes)) && s.queuedBytes !== undefined && s.queuedBytes !== null) parts.push('queued ' + formatBytes(s.queuedBytes));
+  return 'stats: ' + (parts.length ? parts.join('; ') : 'nothing yet');
+}
+
+/// What the stream does at a tick, by how many debug lines the page has
+/// sent on this socket: `line` while there is room for this line and the
+/// stop line after it, `last` for the one line left, which says why the
+/// stream stops, and `stopped` when the room is used.
+export function streamStep(sent, cap = DEBUG_LINES_A_SESSION) {
+  const n = Number.isFinite(sent) && sent > 0 ? Math.floor(sent) : 0;
+  if (n >= cap) return 'stopped';
+  return n === cap - 1 ? 'last' : 'line';
+}
+
+/// The stream's last line, sent in the room the page keeps for it.
+export function streamStopLine(cap = DEBUG_LINES_A_SESSION) {
+  return `stats: stopped, the server's log takes ${cap} lines a session`;
+}
+
+/// The pictures shown, a second once measured, and how many were skipped,
+/// as far as each is known.
+function picturesText(frames, dropped, rate) {
+  const parts = [];
+  if (Number.isFinite(frames)) parts.push(`${frames} shown`);
+  if (Number.isFinite(rate)) parts.push(`${Math.round(rate)} a second`);
+  if (Number.isFinite(dropped) && dropped > 0) parts.push(`${dropped} skipped`);
+  return parts.length ? parts.join(', ') : '—';
+}
+
+/// Every stream H.264 (an avc1 codec string, WebCodecs' AVC registration)
+/// is said so, with the strings; anything else as the decoder was
+/// configured with it.
+function codecText(codec) {
+  const codecs = typeof codec === 'string' && codec ? codec.split(',').map((c) => c.trim()).filter(Boolean) : [];
+  if (!codecs.length) return '—';
+  return codecs.every((c) => c.startsWith('avc1')) ? `H.264 (${codecs.join(', ')})` : codecs.join(', ');
+}
+
+/// The clipboard group (docs/design/2026-09-28-clipboard.md, "What the page
+/// shows"). `c` is `{ channel, auto, direction, controls }`, the
+/// session's, `channel` whether its login got the channel it asked for
+/// (the wasm's report, `clipboardChannelReport`), the counts
+/// `clipboardTally` keeps, and `writes`, `remoteWrites`' counts. The
+/// channel row comes first, since a session that asked and got none shares
+/// nothing whatever the rows after it say. Counts, sizes and the modes
+/// only: every field is read as a count, as bytes, or from a closed set, so
+/// a text handed in under any name is never shown (CLAUDE.md, Working
+/// rules). The one row that warns is the writes', while the browser has
+/// refused one, since a remote copy that never reached this computer is
+/// what someone opens Statistics to find. Images have rows of their own
+/// after the texts' (docs/design/2026-10-17-clipboard-images.md, D7), and
+/// their writes warn as the texts' do.
+function clipboardRows(c) {
+  const w = c.writes && typeof c.writes === 'object' ? c.writes : {};
+  const wi = w.images && typeof w.images === 'object' ? w.images : {};
+  const channel = c.channel === true ? 'open' : c.channel === false ? 'none from the server' : '—';
+  return [
+    row('Channel', channel),
+    row('Mode', typeof c.auto === 'boolean' ? (c.auto ? 'automatic (Chrome)' : 'keys') : '—'),
+    row('Direction', DIRECTION_NAMES.get(c.direction) || '—'),
+    row('Control characters', CLIPBOARD_CONTROLS.includes(c.controls) ? c.controls : '—'),
+    row('Offers', `${count(c.offersSent)} sent, ${count(c.offersAlreadyThere)} already there,`
+      + ` ${count(c.offersRefused)} refused`),
+    row('Texts in', `${count(c.textsIn)}, ${count(c.textsNotCopied)} not copied`),
+    row('In / out', `${formatBytes(c.bytesIn)} / ${formatBytes(c.bytesOut)}`),
+    row('Writes', `${count(w.made)} made, ${count(w.held)} held, ${count(w.dropped)} dropped,`
+      + ` ${count(w.failed)} failed`, w.failed > 0),
+    row('Images', `${count(c.imagesIn)} in, ${count(c.imagesOut)} out, ${count(c.imagesAlreadyThere)} already there,`
+      + ` ${count(c.imagesRefused)} refused, ${count(c.imagesNotCopied)} not copied`),
+    row('Image in / out', `${formatBytes(c.imageBytesIn)} / ${formatBytes(c.imageBytesOut)}`),
+    row('Image writes', `${count(wi.made)} made, ${count(wi.held)} held, ${count(wi.dropped)} dropped,`
+      + ` ${count(wi.failed)} failed`, wi.failed > 0),
+  ];
+}
+
+/// The clipboard's counts for Statistics, kept from what `onClipboard`
+/// reports (the wasm's `{ kind: 'offer', outcome, bytes, image }`, `{ kind:
+/// 'text', text }`, `{ kind: 'image', bytes, ... }` and `{ kind:
+/// 'not-copied', reason, bytes }`), plus a paste the page refused itself,
+/// which it reports as an offer too large. Images are counted apart from
+/// texts, by the size the wasm reports with them, and never by a byte of
+/// them; a copy not made is a text's but `unsupported`, which only an image
+/// can be (docs/design/2026-10-17-clipboard-images.md, D7).
+/// `event(ev)` counts one, `counts()` answers them for `statisticsGroups`, and
+/// `clear()` starts a new session from nothing. It keeps no text. A
+/// delivered one carries no size, so it is sized by `measure`, the wasm's
+/// `clipboard_text_bytes`: the page has no size rule of its own (CLAUDE.md,
+/// "exists once"), and one it wrote would run low by two bytes a line
+/// break, which core sends as CR-LF. A text the measure cannot size is
+/// counted with no bytes, since a count must never stop the text's write.
+export function clipboardTally({ measure } = {}) {
+  const zero = () => ({
+    offersSent: 0, offersAlreadyThere: 0, offersRefused: 0, textsIn: 0, textsNotCopied: 0, bytesIn: 0, bytesOut: 0,
+    imagesIn: 0, imagesOut: 0, imagesAlreadyThere: 0, imagesRefused: 0, imagesNotCopied: 0, imageBytesIn: 0, imageBytesOut: 0,
+  });
+  let c = zero();
+  const size = (b) => (Number.isFinite(b) && b > 0 ? b : 0);
+  function measured(text) {
+    if (typeof measure !== 'function') return 0;
+    try {
+      return size(measure(text));
+    } catch (_) {
+      return 0;
+    }
+  }
+  return {
+    event(ev) {
+      if (!ev || typeof ev !== 'object') return;
+      if (ev.kind === 'offer' && ev.image === true) {
+        if (ev.outcome === 'sent') {
+          c.imagesOut++;
+          c.imageBytesOut += size(ev.bytes);
+        } else if (ev.outcome === 'already-there') {
+          c.imagesAlreadyThere++;
+        } else {
+          c.imagesRefused++;
+        }
+      } else if (ev.kind === 'image') {
+        c.imagesIn++;
+        c.imageBytesIn += size(ev.bytes);
+      } else if (ev.kind === 'not-copied' && ev.reason === 'unsupported') {
+        c.imagesNotCopied++;
+      } else if (ev.kind === 'offer') {
+        if (ev.outcome === 'sent') {
+          c.offersSent++;
+          c.bytesOut += size(ev.bytes);
+        } else if (ev.outcome === 'already-there') {
+          c.offersAlreadyThere++;
+        } else {
+          c.offersRefused++;
+        }
+      } else if (ev.kind === 'text') {
+        c.textsIn++;
+        if (typeof ev.text === 'string') c.bytesIn += measured(ev.text);
+      } else if (ev.kind === 'not-copied') {
+        c.textsNotCopied++;
+      }
+    },
+    counts() {
+      return { ...c };
+    },
+    clear() {
+      c = zero();
+    },
+  };
+}
+
+/// How much each of a session's counts grew a second between two readings
+/// `{ at, bytesIn, bytesOut, frames }` (`at` in ms): `{ in, out, pictures }`,
+/// or undefined when it cannot be said, with one reading, no time between
+/// them, a count not measured, or one that went down, as the pictures do
+/// when a redirect's decoders start over.
+/// How much a count grew a second from `a` to `b` over `seconds`, or NaN
+/// for a count not measured or one that went down: the one rule Statistics'
+/// rates and Monitor's share.
+function growth(a, b, seconds) {
+  if ((typeof a !== 'number' && typeof a !== 'bigint') || (typeof b !== 'number' && typeof b !== 'bigint')) return NaN;
+  const d = Number(b) - Number(a);
+  return d >= 0 ? d / seconds : NaN;
+}
+
+export function numbersRate(before, after) {
+  if (!before || !after) return undefined;
+  const seconds = (after.at - before.at) / 1000;
+  if (!(seconds > 0)) return undefined;
+  const grew = (a, b) => growth(a, b, seconds);
+  const rate = { in: grew(before.bytesIn, after.bytesIn), out: grew(before.bytesOut, after.bytesOut), pictures: grew(before.frames, after.frames) };
+  return Object.values(rate).every(Number.isFinite) ? rate : undefined;
+}
+
+/// A rate in bytes a second as the page writes one, in Statistics' rows and
+/// over Monitor's charts alike: `formatBytes`'s words and "a second", or a
+/// dash for a rate not measured.
+export function rateWords(rate) {
+  return typeof rate === 'number' && Number.isFinite(rate) && rate >= 0 ? `${formatBytes(rate)} a second` : '—';
+}
+
+// ── Monitor (docs/design/2026-11-04-monitor.md) ────────────────────────────
+/// How long Monitor's readings are kept: its minute, the half second the
+/// newest point is drawn late, and the second a rate is measured over.
+export const MONITOR_KEEP_MS = 62_000;
+/// The minute Monitor's charts show, and how late the newest point is
+/// drawn, so it enters from the right edge rather than appearing at it.
+export const MONITOR_WINDOW_MS = 60_000;
+export const MONITOR_DELAY_MS = 500;
+
+const countOf = (v) => {
+  if (typeof v !== 'number' && typeof v !== 'bigint') return NaN;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+};
+
+/// `samples` with one more reading of the session, `{ at, bytesIn, bytesOut,
+/// frames, dropped, queued, decodeMs }` (`at` in ms, `bytes_in` a bigint),
+/// kept as `{ at, in, out, frames, dropped, queued, decode }` in numbers, a
+/// value not measured null, those older than MONITOR_KEEP_MS before it
+/// dropped. A reading without both byte totals, or no later than the last,
+/// changes nothing; one whose total went down is a new session's, and the
+/// readings start over with it.
+export function monitorTake(samples, reading) {
+  const kept = Array.isArray(samples) ? samples : [];
+  if (!reading || typeof reading !== 'object' || !Number.isFinite(reading.at)) return kept;
+  const value = (v) => { const n = countOf(v); return Number.isFinite(n) ? n : null; };
+  const next = { at: reading.at, in: countOf(reading.bytesIn), out: countOf(reading.bytesOut),
+    frames: value(reading.frames), dropped: value(reading.dropped), queued: value(reading.queued), decode: value(reading.decodeMs) };
+  if (!Number.isFinite(next.in) || !Number.isFinite(next.out)) return kept;
+  const last = kept[kept.length - 1];
+  if (last && next.at <= last.at) return kept;
+  if (last && (next.in < last.in || next.out < last.out)) return [next];
+  const from = next.at - MONITOR_KEEP_MS;
+  const out = kept.filter((r) => r.at >= from);
+  out.push(next);
+  return out;
+}
+
+/// Each reading's point, `{ at, in, out, pictures, skipped, queued, decode }`:
+/// bytes, pictures shown and skipped each a second over the latest reading
+/// a second or more before it, by numbersRate's rule (growth), and the
+/// queue and the decode time as read; a series not measured, or a count
+/// that went down (the pictures at a redirect), null there. A reading with
+/// none that far back has no point yet.
+export function monitorRates(samples) {
+  const kept = Array.isArray(samples) ? samples : [];
+  const rates = [];
+  let j = -1;
+  for (let i = 0; i < kept.length; i++) {
+    while (j + 1 < i && kept[i].at - kept[j + 1].at >= 1000) j++;
+    if (j < 0 || kept[i].at - kept[j].at < 1000) continue;
+    const [a, b] = [kept[j], kept[i]];
+    const seconds = (b.at - a.at) / 1000;
+    const grew = (key) => { const g = a[key] === null || b[key] === null ? NaN : growth(a[key], b[key], seconds); return Number.isFinite(g) ? g : null; };
+    const at = { at: b.at, in: grew('in'), out: grew('out'), pictures: grew('frames'), skipped: grew('dropped'), queued: b.queued ?? null, decode: b.decode ?? null };
+    if (at.in !== null && at.out !== null) rates.push(at);
+  }
+  return rates;
+}
+
+/// `events` with one more `{ at, value }` that happened at a moment of its
+/// own (a round trip the remote desktop reported, a key a picture
+/// answered), kept in time order, those older than MONITOR_KEEP_MS before
+/// the newest dropped. A value or a moment not measured changes nothing.
+export function monitorEvents(events, event) {
+  const kept = Array.isArray(events) ? events : [];
+  if (!event || typeof event !== 'object' || !Number.isFinite(event.at) || !(Number.isFinite(event.value) && event.value >= 0)) return kept;
+  const out = kept.concat([{ at: event.at, value: event.value }]).sort((x, y) => x.at - y.at);
+  const from = out[out.length - 1].at - MONITOR_KEEP_MS;
+  return out.filter((e) => e.at >= from);
+}
+
+/// How long a key waits for a picture to answer it before it is forgotten,
+/// a key that changed nothing on the remote desktop.
+export const KEY_PICTURE_MAX_MS = 5000;
+
+/// The keys waiting for a picture with one more pressed at `at` (the
+/// browser's own time of the press), at most 64, the oldest let go.
+export function keyPressed(waiting, at) {
+  const kept = Array.isArray(waiting) ? waiting : [];
+  if (!Number.isFinite(at)) return kept;
+  return kept.concat([at]).slice(-64);
+}
+
+/// A picture at `at` answers every key waiting: `{ answered, waiting }`,
+/// each answered key `{ at: its press, value: how long until the picture }`,
+/// a key KEY_PICTURE_MAX_MS or more old forgotten, unanswered.
+export function keysAnswered(waiting, at) {
+  const kept = Array.isArray(waiting) ? waiting : [];
+  return { answered: kept.filter((k) => at - k < KEY_PICTURE_MAX_MS && at >= k).map((k) => ({ at: k, value: at - k })), waiting: [] };
+}
+
+const RATE_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+
+/// A chart's scale for rates up to `max` bytes a second: `{ top, ticks }`,
+/// each tick `{ value, text }` above 0, the last at the top. The steps are
+/// 1, 2, 2.5 or 5 times a power of ten in the unit formatBytes would print
+/// `max` in, two to four of them; a top of 1024 or more of its unit is said
+/// in the next. Nothing measured, or nothing at all, is a 1 KiB scale.
+export function rateScale(max) {
+  const m = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : 1024;
+  let unit = 0;
+  while (m >= 1024 ** (unit + 1) && unit < RATE_UNITS.length - 1) unit++;
+  for (;;) {
+    const size = 1024 ** unit;
+    const v = m / size;
+    const rough = v / 3;
+    const mag = 10 ** Math.floor(Math.log10(rough));
+    const norm = rough / mag;
+    const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    const n = Math.ceil(v / step - 1e-9);
+    const top = n * step;
+    if (top >= 1024 && unit < RATE_UNITS.length - 1) { unit++; continue; }
+    const ticks = [];
+    for (let k = 1; k <= n; k++) {
+      const inUnit = Number((k * step).toFixed(6));
+      ticks.push({ value: inUnit * size, text: `${inUnit} ${RATE_UNITS[unit]}` });
+    }
+    return { top: ticks[ticks.length - 1].value, ticks };
+  }
+}
+
+/// A chart's scale for values up to `max` of `kind`: 'bytes' (a rate or a
+/// size) as rateScale, 'ms' and 'count' on decimal steps of 1, 2, 2.5 or 5
+/// times a power of ten, two to four of them, with nothing measured a
+/// floor of 100 ms or 10.
+export function valueScale(max, kind) {
+  if (kind === 'bytes') return rateScale(max);
+  const floor = kind === 'ms' ? 100 : 10;
+  const v = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : floor;
+  const rough = v / 3;
+  const mag = 10 ** Math.floor(Math.log10(rough));
+  const norm = rough / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+  const n = Math.ceil(v / step - 1e-9);
+  const ticks = [];
+  for (let k = 1; k <= n; k++) {
+    const value = Number((k * step).toFixed(6));
+    ticks.push({ value, text: kind === 'ms' ? `${value} ms` : `${value}` });
+  }
+  return { top: ticks[ticks.length - 1].value, ticks };
+}
+
+/// A value as the page writes one of `kind`: 'rate' bytes a second, 'bytes'
+/// a size, 'ms' milliseconds (one decimal under 10), 'count' a count a
+/// second; a dash for one not measured.
+export function valueWords(value, kind) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
+  if (kind === 'bytes') return formatBytes(value);
+  if (kind === 'ms') return value < 10 ? `${value.toFixed(1)} ms` : `${Math.round(value)} ms`;
+  if (kind === 'count') return `${Math.round(value)} a second`;
+  return rateWords(value);
+}
+
+/// The chart's points for `key` ('in' or 'out') of `rates`, `[x, y]` in a
+/// `width` by `height` box whose right edge is `now` less the half second
+/// the newest is drawn late and whose left edge the minute before: from
+/// the last point at or left of the box's left edge to the newest, each held to the box's
+/// top, `top` bytes a second.
+export function monitorLine(rates, key, { now, width, height, top }) {
+  const list = (Array.isArray(rates) ? rates : []).filter((r) => Number.isFinite(r[key]));
+  const right = now - MONITOR_DELAY_MS;
+  const x = (at) => width * (1 - (right - at) / MONITOR_WINDOW_MS);
+  let first = 0;
+  for (let i = 0; i < list.length; i++) if (x(list[i].at) <= 0) first = i;
+  return list.slice(first).map((r) => [x(r.at), height * (1 - Math.min(r[key], top) / top)]);
+}
+
+/// A curve through `points` (`[x, y]`, x rising) as path commands, `['M',
+/// x, y]` then `['C', c1x, c1y, c2x, c2y, x, y]` a point: a cubic Hermite
+/// curve whose slopes are Fritsch and Carlson's, so each piece stays
+/// between its two points (monotone), flat at a peak or a trough, and a
+/// rate is never drawn past what was measured.
+export function monotonePath(points) {
+  const p = Array.isArray(points) ? points : [];
+  if (!p.length) return [];
+  const out = [['M', p[0][0], p[0][1]]];
+  if (p.length === 1) return out;
+  const n = p.length;
+  const d = [];
+  for (let i = 0; i < n - 1; i++) d.push((p[i + 1][1] - p[i][1]) / (p[i + 1][0] - p[i][0]));
+  const m = new Array(n);
+  m[0] = d[0];
+  m[n - 1] = d[n - 2];
+  for (let i = 1; i < n - 1; i++) m[i] = d[i - 1] * d[i] <= 0 ? 0 : (d[i - 1] + d[i]) / 2;
+  for (let i = 0; i < n - 1; i++) {
+    if (d[i] === 0) { m[i] = 0; m[i + 1] = 0; continue; }
+    const a = m[i] / d[i], b = m[i + 1] / d[i];
+    // Slopes past three times the secant's would swing past a point.
+    const h = a * a + b * b;
+    if (h > 9) { const t = 3 / Math.sqrt(h); m[i] = t * a * d[i]; m[i + 1] = t * b * d[i]; }
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const [x0, y0] = p[i], [x1, y1] = p[i + 1];
+    const dx = (x1 - x0) / 3;
+    out.push(['C', x0 + dx, y0 + m[i] * dx, x1 - dx, y1 - m[i + 1] * dx, x1, y1]);
+  }
+  return out;
+}
+
+/// The height of a `monotonePath` curve at `x`, or undefined past its
+/// ends: each piece's control points sit at thirds of its width, so x is
+/// linear in the curve's parameter and the height is the cubic's at
+/// `(x - x0) / (x1 - x0)`. The crosshair's dots ride the line by it.
+export function pathYAt(path, x) {
+  const p = Array.isArray(path) ? path : [];
+  if (!p.length || !Number.isFinite(x)) return undefined;
+  if (p.length === 1) return x === p[0][1] ? p[0][2] : undefined;
+  for (let i = 1; i < p.length; i++) {
+    const [x0, y0] = p[i - 1][0] === 'M' ? [p[i - 1][1], p[i - 1][2]] : [p[i - 1][5], p[i - 1][6]];
+    const [, , c1y, , c2y, x1, y1] = p[i];
+    if (x < x0 || x > x1) continue;
+    const t = x1 === x0 ? 0 : (x - x0) / (x1 - x0);
+    const u = 1 - t;
+    return u * u * u * y0 + 3 * u * u * t * c1y + 3 * u * t * t * c2y + t * t * t * y1;
+  }
+  return undefined;
+}
+
+/// The clock times under a chart: `{ at, x }`, `at` in epoch ms on whole
+/// steps of the clock and `x` across `width`, for a window of `windowMs`
+/// ending at `rightWall`. The step is the first of 5, 10, 15, 30 and 60
+/// seconds that leaves `minGap` between two labels, or a minute when none
+/// does; the ticks slide left as time passes, as the line does.
+export function timeTicks(rightWall, windowMs, width, minGap) {
+  if (!Number.isFinite(rightWall) || !(windowMs > 0) || !(width > 0)) return [];
+  const steps = [5000, 10_000, 15_000, 30_000, 60_000];
+  const step = steps.find((s) => (s / windowMs) * width >= minGap) || steps[steps.length - 1];
+  const left = rightWall - windowMs;
+  const ticks = [];
+  for (let at = Math.floor(left / step) * step + step; at <= rightWall; at += step) {
+    if (at > left) ticks.push({ at, x: width * (1 - (rightWall - at) / windowMs) });
+  }
+  return ticks;
+}
+
+/// How old the remote desktop's last round trip may be and still be drawn
+/// as the round trip now: grd reports about once a second while what it
+/// measures comes back (docs/design/2026-11-04-monitor.md).
+export const RTT_QUIET_MS = 2500;
+/// How far apart grd's measurements may be: a ping every 70 ms or 700 ms,
+/// so the oldest it waits for has waited at least the silence less this.
+export const RTT_MEASURE_EVERY_MS = 1000;
+
+/// The Round trip chart's line from the last report to the moment `at`
+/// (the chart's right edge): `{ waiting, rising, value, since, points }`,
+/// `points` the tail's corners `{ at, value }` from the last report on, or
+/// undefined with no report. A report RTT_QUIET_MS old or less is held flat
+/// to `at`. Older, the server is waiting for what it measured: while it
+/// still asks (`measuring`, its round-trip requests still coming), the round
+/// trip now is at least the silence less RTT_MEASURE_EVERY_MS, rising from
+/// where that passes the last value (`rising`); with no request coming
+/// either, the last value held. grd reports only what comes back in time,
+/// so during a stall toward it the line would otherwise stop where the
+/// stall begins (measured on testhost 2026-11-04: requests every 0.7 s even
+/// idle, a report every 1.4 s, and during a stall the requests went on and
+/// the reports stopped).
+export function roundTripTail(events, at, measuring) {
+  const list = Array.isArray(events) ? events : [];
+  const last = list[list.length - 1];
+  if (!last) return undefined;
+  const since = at - last.at;
+  const from = { at: last.at, value: last.value };
+  if (!(since > 0)) return { waiting: false, rising: false, value: last.value, since, points: [from] };
+  if (since <= RTT_QUIET_MS) return { waiting: false, rising: false, value: last.value, since, points: [from, { at, value: last.value }] };
+  if (measuring !== true) return { waiting: true, rising: false, value: last.value, since, points: [from, { at, value: last.value }] };
+  const value = Math.max(last.value, since - RTT_MEASURE_EVERY_MS);
+  const kneeAt = last.at + last.value + RTT_MEASURE_EVERY_MS;
+  const points = kneeAt < at ? [from, { at: kneeAt, value: last.value }, { at, value }] : [from, { at, value }];
+  return { waiting: true, rising: true, value, since, points };
+}
+
+/// The rate nearest the moment `at`, for the crosshair, or undefined.
+export function nearestRate(rates, at) {
+  let best;
+  for (const r of Array.isArray(rates) ? rates : []) {
+    if (!best || Math.abs(r.at - at) < Math.abs(best.at - at)) best = r;
+  }
+  return best;
+}
+
+/// The most `key` reached since `since`, or undefined with no rate then.
+export function monitorPeak(rates, key, since) {
+  let most;
+  for (const r of Array.isArray(rates) ? rates : []) if (r.at >= since && Number.isFinite(r[key]) && !(most >= r[key])) most = r[key];
+  return most;
+}
+
+/// How long ago the crosshair's moment was, in the page's words.
+export function monitorAgo(ms) {
+  const s = Math.floor(ms / 1000);
+  if (!(s >= 1)) return 'Now';
+  return s === 1 ? '1 second ago' : `${s} seconds ago`;
+}
+
+/// A chart's name for assistive technology: its title, the rate now and
+/// the most since `since`, the start of its minute.
+export function monitorLabel(title, rates, key, since, kind = 'rate', nowWords = null) {
+  const list = (Array.isArray(rates) ? rates : []).filter((r) => Number.isFinite(r[key]));
+  if (!list.length) return `${title} in the last minute: nothing measured yet`;
+  // The chart's own words for now, where it has them (the round trip
+  // waiting for a report), lowered to run on in the sentence.
+  const now = nowWords ? nowWords.charAt(0).toLowerCase() + nowWords.slice(1) : valueWords(list[list.length - 1][key], kind);
+  return `${title} in the last minute: ${now} now, at most ${valueWords(monitorPeak(list, key, since), kind)}`;
+}
+
+/// Statistics' late keys: how many, and the longest wait, in whole ms.
+function lateKeysText(late) {
+  if (!late || !Number.isInteger(late.count) || late.count < 0) return '—';
+  if (late.count === 0) return '0';
+  return `${late.count}, longest ${Math.round(late.longestMs)} ms`;
+}
+
+function row(key, value, warn) {
+  return { key, value, warn: Boolean(warn) };
+}
+
+/// The screens group of a Use all screens session, read at the desk with
+/// DevTools never attached (item 5, "Checked at the desk"). `screens` is
+/// `{ companionOpen, windows, tabHiddenMs, layout, desktop, parts, views }`:
+/// whether the companion is open; `[tab, companion]`, each `{ fullscreen,
+/// visible, keys }`, keys being how many that window's view holds; how
+/// long the tab has been hidden, `null` while it is visible; the layout
+/// last asked for, connect()'s or one the window mode's tab asked for
+/// since (item 7), and its desktop, `{ width, height }`, the wasm's
+/// `layout_desktop` of it, which the page keeps beside it; onResize's
+/// parts; and each view's `{ pictures, bitmaps }` drawn. Views are numbered
+/// as the Desk numbers them, the tab 0.
+///
+/// None of it warns. A hidden tab and a closed companion are what the desk
+/// check sets out to cause; Statistics shows them and judges nothing.
+function screensRows(sc) {
+  const windows = Array.isArray(sc.windows) ? sc.windows : [];
+  const layout = Array.isArray(sc.layout) ? sc.layout.filter(isMonitor) : [];
+  const parts = Array.isArray(sc.parts) ? sc.parts : [];
+  const views = Array.isArray(sc.views) ? sc.views : [];
+  const d = sc.desktop;
+  const u = layout.length && d && Number.isFinite(d.width) && Number.isFinite(d.height) ? d : null;
+  return [
+    row('Companion', typeof sc.companionOpen === 'boolean' ? (sc.companionOpen ? 'open' : 'closed') : '—'),
+    row('Tab window', windowState(windows[0])),
+    row('Companion window', windowState(windows[1])),
+    row('Tab hidden', sc.tabHiddenMs === null ? 'no' : formatDuration(sc.tabHiddenMs)),
+    row('Layout sent', u ? `${u.width} × ${u.height}, ${layout.length} monitors` : '—'),
+    ...layout.map((m, i) => row(`Monitor ${i}`, `${m.left}, ${m.top}, ${m.width} × ${m.height}`
+      + (m.primary === true ? ', primary' : '')
+      + (Number.isFinite(m.scale) && m.scale > 0 ? `, ${m.scale}%` : ''))),
+    ...parts.map((p, i) => row(`Part ${i}`, isPart(p) ? `${p.x}, ${p.y}, ${p.width} × ${p.height}` : 'none')),
+    ...views.map((v, i) => row(`View ${i}`, v && typeof v === 'object'
+      ? `${count(v.pictures)} pictures, ${count(v.bitmaps)} bitmaps` : '—')),
+  ];
+}
+
+function windowState(w) {
+  if (!w || typeof w !== 'object') return '—';
+  const flag = (value, yes, no) => (typeof value === 'boolean' ? (value ? yes : no) : '—');
+  return `${flag(w.fullscreen, 'fullscreen', 'not fullscreen')}, ${flag(w.visible, 'visible', 'hidden')},`
+    + ` ${count(w.keys)} keys held`;
+}
+
+function isMonitor(m) {
+  return Boolean(m) && [m.left, m.top, m.width, m.height].every(Number.isFinite);
+}
+
+function isPart(p) {
+  return Boolean(p) && [p.x, p.y, p.width, p.height].every(Number.isFinite);
+}
+
+/// Two rows for each surface, in id order, when `surfaces` (the page's
+/// `[{ surfaceId, frames, dropped, lastPictureAgoMs }]`) holds more than
+/// one: its frames and drops, and how long since its last picture. grd
+/// paces each monitor by its own surface's acknowledgements, so one can
+/// freeze while the other keeps the summed count rising, and these rows are
+/// where that shows. With one surface they would repeat the summed row, so
+/// there are none and Video is what it was.
+///
+/// None of them warns: a monitor whose picture does not change gets no
+/// frames, and at grd's greeter only the primary's changes, so an old
+/// picture is the normal case there, not a fault Statistics can judge.
+function surfaceRows(surfaces) {
+  const list = Array.isArray(surfaces)
+    ? surfaces.filter((x) => x && typeof x === 'object' && !Array.isArray(x)) : [];
+  if (list.length < 2) return [];
+  return list
+    .slice()
+    .sort((a, b) => a.surfaceId - b.surfaceId)
+    .flatMap((x) => {
+      const name = `Surface ${count(x.surfaceId)}`;
+      return [
+        row(name, frames(x.frames, x.dropped)),
+        row(`${name} last picture`, pictureAge(x.lastPictureAgoMs)),
+      ];
+    });
+}
+
+/// How long ago a view last painted one of a surface's pictures. `null` is
+/// the page's answer for a surface none of whose pictures a view has
+/// painted: one waiting for its first keyframe, one whose decoder failed,
+/// or one whose pictures fall where no view shows them (the debug line
+/// says which); anything else that is not an age is not known.
+function pictureAge(ms) {
+  if (ms === null) return 'none yet';
+  const text = formatDuration(ms);
+  return text === '—' ? text : `${text} ago`;
+}
+
+/// A count the page measured, or an em dash for one it did not.
+function count(value) {
+  return Number.isFinite(value) ? String(value) : '—';
+}
+
+/// A string the page knows, or an em dash for one it does not.
+function shown(value) {
+  return typeof value === 'string' && value ? value : '—';
+}
+
+function size(width, height) {
+  return Number.isFinite(width) && Number.isFinite(height) ? `${width} × ${height}` : '—';
+}
+
+/// One surface's pictures shown and skipped.
+function frames(drawn, dropped) {
+  if (!Number.isFinite(drawn)) return '—';
+  return `${drawn} shown, ${Number.isFinite(dropped) ? dropped : 0} skipped`;
+}

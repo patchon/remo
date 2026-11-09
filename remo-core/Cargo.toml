@@ -1,0 +1,102 @@
+[package]
+name = "remo-core"
+version.workspace = true
+edition.workspace = true
+description = "Transport/rendering-agnostic RDP protocol library"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The scripted server peer in `testing`, for the session-loop tests of the
+# wasm and the live harness. Off by default and not meant for production code: see that module.
+testing = []
+
+[dependencies]
+# The checked X.509 subjectPublicKey walk, in a crate of its own so that
+# remo-tls, every client's certificate check, takes the same one without
+# taking remo-core (SEC-11).
+remo-spki = { path = "../remo-spki" }
+async-trait = { workspace = true }
+thiserror = "2"
+log = { workspace = true }
+md-5 = "0.11"
+sha2 = { workspace = true }
+hmac = "0.13"
+md4 = "0.11"
+# constant-time equality for the NTLM message signatures (SEC-02)
+subtle = "2"
+getrandom = { version = "0.4", features = ["wasm_js"] }
+# std::time::Instant on native, a real clock on wasm32 (std's panics there)
+web-time = "1"
+# NTLM sealing and key exchange (MS-NLMP 3.4.5.2, 3.1.5.1.2); RustCrypto, and
+# it re-exports the `cipher` 0.5 traits its API needs (RA-02)
+rc4 = { version = "0.2", features = ["zeroize"] }
+# wipe the password and the session keys when their buffers are dropped
+# (SEC-18); the `rc4` zeroize feature does the same for the RC4 state
+zeroize = { workspace = true }
+
+# wasm32 only, and not a new crate in any build: getrandom's `wasm_js` feature and
+# web-time already pull js-sys into the wasm32 graph. The NTLM timestamp reads
+# `Date.now()` through it so a negative or NaN page clock is clamped here
+# rather than unwrapped into a panic inside web-time (SEC-13).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = { workspace = true }
+
+[dev-dependencies]
+proptest = { workspace = true }
+criterion = { workspace = true }
+# The scripted server peer, for benches: `testing` is `cfg(test)` for the
+# crate's own tests but a bench is a separate crate, so it has to be asked
+# for. Dev-only, so a normal build still cannot reach it.
+remo-core = { path = ".", features = ["testing"] }
+# `tests/core_testing_feature.rs` reads the workspace's manifests through
+# `cargo metadata`, with the reader the tls, live and wasm guards share.
+serde_json = { workspace = true }
+
+[[bench]]
+name = "input"
+harness = false
+
+[[bench]]
+name = "zgfx"
+harness = false
+
+[[bench]]
+name = "rle"
+harness = false
+
+[[bench]]
+name = "rdpgfx"
+harness = false
+
+[[bench]]
+name = "ntlm"
+harness = false
+
+[[bench]]
+name = "tpkt"
+harness = false
+
+[[bench]]
+name = "bitmap"
+harness = false
+
+[[bench]]
+name = "annexb"
+harness = false
+
+[[bench]]
+name = "legacy_bitmap"
+harness = false
+
+# cargo-machete matches the dependency name against the sources, but this
+# crate is published as `md-5` and its library is `md5`, which is what
+# `protocol/nla/ntlm.rs` imports. Without this the tool reports it as unused
+# on every run, which trains the reader to ignore its output.
+[package.metadata.cargo-machete]
+ignored = ["md-5"]

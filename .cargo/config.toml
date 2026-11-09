@@ -1,0 +1,9 @@
+# Link with lld on x86_64 Linux: the test binaries are relinked after every
+# change to a crate below them, and GNU ld spends most of an incremental build
+# there. The table names the Linux target alone, so macOS keeps Apple's
+# linker and a Mac's `make check` is unchanged; wasm32 keeps rustc's own
+# rust-lld. A Linux machine needs lld installed (Fedora: lld; Debian/Ubuntu:
+# lld); `make preflight` says so.
+# Linking only: the code generated is the same, so no runtime benchmark applies.
+[target.x86_64-unknown-linux-gnu]
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

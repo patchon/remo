@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""A TCP relay that impairs the path, in user space: one-way delay, jitter,
+a bandwidth cap and random loss-like stalls, for measuring the client over a
+slow link without root. Listens on --listen, connects each client to --to.
+
+    python3 netem_relay.py --listen 127.0.0.1:3390 --to 127.0.0.1:3389 --delay-ms 50 --jitter-ms 5 --kbit 20000
+"""
+import argparse
+import asyncio
+import contextlib
+import logging
+import os
+import random
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import harness_log  # beside this file, found through the path above
+
+log = logging.getLogger(__name__)
+
+
+async def pipe(reader, writer, delay, jitter, bps, stats, name):
+    # Each chunk leaves no earlier than its arrival plus the delay, and no
+    # faster than the cap lets bytes through (a token bucket that borrows).
+    send_at = time.monotonic()
+    try:
+        while True:
+            data = await reader.read(65536)
+            if not data:
+                break
+            now = time.monotonic()
+            due = now + delay / 1000 + (random.uniform(-jitter, jitter) / 1000 if jitter else 0)
+            if bps:
+                send_at = max(send_at, now) + len(data) * 8 / bps
+                due = max(due, send_at)
+            wait = due - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            writer.write(data)
+            await writer.drain()
+            stats[name] += len(data)
+    except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
+        pass
+    finally:
+        with contextlib.suppress(OSError):
+            writer.close()
+
+async def handle(args, reader, writer):
+    host, port = args.to.rsplit(':', 1)
+    try:
+        up_r, up_w = await asyncio.open_connection(host, int(port))
+    except OSError as e:
+        log.warning('connect to %s failed: %s', args.to, e)
+        writer.close()
+        return
+    stats = {'up': 0, 'down': 0}
+    t0 = time.monotonic()
+    log.debug('session from %s', writer.get_extra_info('peername'))
+    await asyncio.gather(
+        pipe(reader, up_w, args.delay_ms, args.jitter_ms, args.kbit * 1000 if args.kbit else 0, stats, 'up'),
+        pipe(up_r, writer, args.delay_ms, args.jitter_ms, args.kbit * 1000 if args.kbit else 0, stats, 'down'))
+    log.info('session %.1fs up %d down %d bytes', time.monotonic() - t0, stats['up'], stats['down'])
+
+async def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--listen', default='127.0.0.1:3390')
+    ap.add_argument('--to', default='127.0.0.1:3389')
+    ap.add_argument('--delay-ms', type=float, default=0, help='one-way delay, so RTT is twice this')
+    ap.add_argument('--jitter-ms', type=float, default=0)
+    ap.add_argument('--kbit', type=float, default=0, help='cap each direction at this rate')
+    ap.add_argument('-v', '--verbose', action='store_true', help='say each connection at DEBUG')
+    args = ap.parse_args()
+    harness_log.setup(args.verbose)
+    host, port = args.listen.rsplit(':', 1)
+    server = await asyncio.start_server(lambda r, w: handle(args, r, w), host, int(port))
+    log.info('relay %s -> %s delay %g ms jitter %g ms cap %g kbit/s', args.listen, args.to, args.delay_ms, args.jitter_ms, args.kbit)
+    async with server:
+        await server.serve_forever()
+
+if __name__ == '__main__':
+    asyncio.run(main())

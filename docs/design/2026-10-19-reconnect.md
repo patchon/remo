@@ -1,0 +1,208 @@
+# Design: reconnect by itself, and a close line that says how the browser left
+
+Date: 2026-10-19
+Status: **decided** and built.
+Scope: the page (`static/index.html`, pure helpers in `static/input.mjs`, the
+preference in `static/store.mjs`) and one clause of the proxy's close line
+(`remo-proxy/src/lib.rs`). No change to core or the wasm.
+
+## What it answers
+
+The maintainer's sessions over the internet still ended after 10 to 20 minutes with the
+keepalive on (`docs/design/2026-10-19-websocket-keepalive.md`, whose diagnosis
+this corrects there). The investigation the same day found:
+
+- The path over the internet does not go straight to the proxy's host but
+  through a tunnel such as Cloudflare's: browser, the tunnel's edge (with its
+  sign-in), the tunnel, its connector, a gateway on loopback, the proxy.
+- An untouched desktop is not quiet: the socket under a live session carried
+  about 70 bytes a second each way, with no gap over 0.7 s in 2.5 minutes, so
+  no idle timeout anywhere on the path can be what ends it.
+- Of the day's long sessions, two ended at a proxy restart (a deploy); the
+  others, at 10.1, 19.5 and 56.4 minutes, ended from the browser's side: the
+  proxy logged `browser side ended`, the gateway no timeout, the tunnel's
+  connector no lost link, and the edge's sign-in lasts 24 hours.
+
+So something between the browser and the tunnel's edge, or the browser or the
+laptop, ends a busy connection, and the proxy's host cannot see which. Two changes follow:
+the proxy says how the browser's side ended, which tells a tab that closed from
+a connection cut on the way; and the page reconnects by itself after a
+connection lost, whatever cut it.
+
+## The close line
+
+When the browser's side ends a session, the proxy's `session closed` line says
+how, after the reason:
+
+- `browser side ended, close code 1001`: the browser sent a Close frame with
+  that code (RFC 6455 7.4): 1001 is a page going away (a tab closed, discarded
+  or navigated), 1000 a page that disconnected.
+- `browser side ended, close frame without a code`: a Close frame with none.
+- `browser side ended, no close frame`: the stream ended with no Close frame,
+  a connection cut somewhere between the browser and the relay.
+
+The Close frame's reason text is never logged: it is the page's to write, and
+the logging conventions log codes, counts and sizes. A reset stays `browser
+side failed`, as it was (PX-8).
+
+## The reconnect
+
+**When.** After a session that was live ends with a lost connection, and the
+preference is on, and outside Use all screens. A lost connection, read off the
+end's text (the wasm's `describe_close` writes `websocket closed with code N`
+in one place, `remo-wasm/src/socket.rs`, and a guard holds the page's
+reading to it):
+
+- 1006, the browser's code for a socket that died without a Close frame;
+- 1001, going away, which a proxy or an edge restarting sends;
+- 1011 with the proxy's reason `server side failed`, the target's leg broken;
+- the wasm's `timed out after 30s waiting for the proxy to open the
+  connection`, a reconnect made before the network is back.
+
+Not after a deliberate end: 1000 (the server ended the session, the proxy's
+idle or max-duration), 1008 (a refusal, or a page of another build that must
+reload), a login refused (a password changed is not mended by trying again),
+the page's own Disconnect. Not in Use all screens, whose windows open only on a
+user's gesture (CLAUDE.md, Use all screens).
+
+**How.** The session view stays: the bar says `connection lost (code 1006);
+reconnecting in 2 s, attempt 2 of 8`, and its Disconnect stops it and shows the
+card. Each attempt is a Connect as the card stands (its fields, the password
+still in its field, the session options that write onto it), so the session
+comes back as it was asked for. A reconnect attempt that fails with a lost
+connection waits for the next delay; one that fails otherwise, or the last one,
+gives up and shows the card with why. Delays: 1, 2, 5, 10, 15, 30, 30 and 30
+seconds, about two minutes in all, which covers a blip and a laptop waking. A
+session that comes back says `reconnected` and starts the count over.
+
+*Amended 2026-10-23 (the maintainer's decision, DEC-REQ-001 of the audit of
+2026-10-22):* the one exception to "as the card stands" is the Desktop size. An
+attempt asks for the size the session was running, which the bar's Display
+popover may have changed from the card's, since the session it rejoins is still
+at that size and the card's would resize it back after a blip. The card keeps
+its own choice: a Connect from it after the session ended asks for the card's.
+
+*Amended 2026-11-06 (R1-40 of the release review,
+`docs/audit/2026-11-06-release-review/`):* the second exception is a clipboard
+switched off for the session (Paused, `docs/design/2026-10-22-clipboard-paused.md`).
+Every attempt, the one afresh after a rejoin grd did not take included, asks
+for it paused and keeps the direction it will resume, since the session it
+brings back had stopped sharing and said so; the card's direction would have
+turned sharing back on with nothing said but `Reconnected`. A Connect from the
+card after the session ended asks for the card's direction.
+
+*Amended 2026-11-06 (R1-03 of the release review):* the third is Mute. Every
+attempt keeps the sound muted or not as the person left it, from the speaker
+or the slider, where each one set it from Start muted again: a session muted
+for a call came back playing, and one unmuted under Start muted came back
+silent, with nothing said but `Reconnected`. A Connect from the card starts as
+Start muted says.
+
+*Amended 2026-11-06 (R2-04 of the release review):* while it waits or an
+attempt connects, the desktop's canvas, which keeps the focus, still cancels
+what it cancels in a live session, the keys, the wheel, a press and the back and
+forward buttons, and sends nothing, there being no session to send to: left to
+the browser, its own shortcuts ran under the session view (a reload, find,
+Ctrl+W in full screen closing the tab, Ctrl+wheel's zoom, which the session then
+reconnected at, back). The card cancels none of them.
+
+*Amended 2026-11-06 (R2-19 of the release review):* **a connection gone
+silent is a lost one.** A TCP connection that dies with no FIN or RST reaching
+the browser (a laptop woken on another network, an address that roamed) fires
+no close event until the operating system gives up, minutes later (Chromium's
+45 s keepalive and the kernel's probes, about 7.5 minutes idle, or some 15 of
+retransmissions once a key waits for its acknowledgement), and the session sat
+frozen and Connected meanwhile, though grd's round-trip requests (MS-RDPBCGR
+2.2.14.1.1), which come every 70 to 700 ms on a still desktop as on a busy
+one, had stopped within the first second. The page now watches for it,
+one rule (`linkWatch` in `input.mjs`) over the half-second tick's readings of
+the inbound byte total and the login's request count: in a session the
+reconnect would mend (its switch on, outside Use all screens), on a visible
+page, with no redirect under way, a connection whose server asked on three
+readings of this login, the last request within 2 s of the last byte, and that
+then hears nothing, no request and no byte, for 20 s of readings each on time,
+is ended by the page as lost (`{ kind: 'lost' }`, the line `the connection went
+silent: nothing heard from the server for 20 s` in Logs), its rejoin token kept,
+and the reconnect runs as for a 1006. 20 s is about 28 times the longest gap
+measured between grd's requests, so a stall the network recovers from is let
+be, and a wrong call costs a rejoin, which lands back in the session. A hidden
+page, a reading more than a second late (a blocked thread, a laptop asleep), a
+redirect and a new login, whose count starts at 0, start the count over; a
+server that asked only while connecting never arms it, so its still desktop is
+not taken for a dead connection, a redirected login's included: the watch
+starts afresh at that login's sign-in, as the first login's does at go-live
+(T1-18 of `docs/audit/2026-11-06-release-review/`). The ending task's own word on its end, when
+its socket at last closes, goes nowhere: the page has done with its attempt.
+Not checked against a dead link at the desk yet.
+
+**The preference.** `Reconnect automatically`, in Preferences (this browser,
+`remo.prefs`), on by default: the maintainer asked for it to be optional, and
+the behaviour is what the loss calls for. The prefs store `reconnect: false`
+only when it is off, so a browser's existing prefs read as on, as an
+`allScreensTab` left out reads as the platform's default.
+
+**What it keeps.** The password stays where it was, in the card's field for
+the life of the page, as it did before; nothing new is stored.
+
+## How it was checked
+
+- The proxy: a browser that sends Close 1001, one that sends a Close frame
+  with no code, and one whose connection ends with none each get their clause.
+- The page: the classification and the delays are pure (`connectionLost`,
+  `reconnectPlan`) and tested on their own; the flow runs in the fake page:
+  a live session lost with 1006 stays on screen and connects again after the
+  delay; a reconnect that fails with 1006 waits for the next; one refused gives
+  up; 1000, the preference off and Use all screens show the card; Disconnect
+  stops a wait. The preference survives a round trip and reads absent as on.
+
+## A page in the background (2026-10-20)
+
+Asked for by the maintainer after a phone's session dropped when Chrome went
+to the background (Android cuts a background tab's connections, which no page
+can prevent) and came back slowly. Chrome throttles a hidden page's timers,
+and a network a phone has just left fails every attempt made meanwhile, so
+the eight attempts could be spent, or still be waiting, by the time the page
+is looked at again.
+
+- **A reconnect does not go while the page is hidden.** A delay that runs out
+  while the document is hidden (HTML's `visibilityState`) holds the attempt
+  until the page shows again; the count does not move.
+- **Shown again, a waiting reconnect goes at once**, whether its delay has run
+  out or not, so the session is coming back by the time the person looks.
+- **A socket that never opens is lost too, for a reconnect.** The first check
+  in Chromium, the proxy restarted while a reconnect waited, showed the attempt
+  failing with `websocket error before open` (the proxy, or the gateway's 502, not
+  there yet) and the page giving up at once. A reconnect is only ever made to
+  the address a session was live at a moment ago, so a socket that errors or
+  closes before it opens there is the network or the proxy not back yet:
+  `connectionLost` reads the wasm's `websocket error before open` and
+  `websocket closed before open` as lost, which a first Connect never consults.
+  The same holds for a redirect's socket during a reconnect.
+- The rule is one pure function, `reconnectGoes(cause, hidden)` in
+  `input.mjs`: the timer's firing goes only on a shown page, the page shown
+  again always goes.
+- **So is a server not back yet** (2026-11-06, R1-49 of
+  `docs/audit/2026-11-06-release-review/`). After the target's leg broke
+  (1011 `server side failed`, grd crashing and systemd restarting it), the
+  reconnect's first attempt can find the server not listening yet, and the
+  proxy closes 1011 `target unavailable`, its dial refused. During a
+  reconnect that is the connection still lost, for the same reason as a
+  socket that never opens: the next delay waits, and a rejoin keeps its
+  token, since grd never saw it (`reconnectPlan`, `rejoinDropped`). Until
+  then the token was dropped, an attempt went at once without it, met the
+  same refusal and gave up, so the eight attempts over two minutes were one
+  or two in a second. A first Connect and a live session's end are as they
+  were: the card says the server can't be reached.
+
+## As built, 2026-10-31 (D-7, docs/audit/2026-10-30-full-review/)
+
+The wasm classifies the end itself, where it writes the text, and hands the
+page `onStatus('closed', text, { kind, code, reason })` (`EndStatus` in
+`remo-wasm/src/events.rs`: `user`, `server`, `lost`, `proxy`, `failed`;
+`code` the Close frame's code or the server's errorInfo; `reason` the Close
+frame's or the server's words). `connectionLost` and `rejoinDropped` read the
+kind when there is one and the text otherwise, so the text contract above
+stands for an end that reaches the page as `connect()`'s rejection alone (a
+socket that never opened), and the guards that hold the page's reading to the
+wasm's writing stay. A `server` end, the remote desktop's own with or without
+a stated reason (D-11), is not lost and is not reconnected.

@@ -1,0 +1,242 @@
+# The cargo-fuzz crate. It is NOT a member of the remo workspace and must
+# not become one: `cargo test --workspace`, `cargo clippy --workspace
+# --all-targets` and `cargo doc --workspace` all run on this host's stable
+# rustc, and every target here links libFuzzer, which needs nightly's
+# `-Z sanitizer=address`. Two things keep it out, and both are needed:
+# `exclude = ["fuzz"]` in the root Cargo.toml (so the workspace does not pull
+# it in through the path dependency) and the empty `[workspace]` table below
+# (so cargo does not walk up and attach this crate to the root workspace when
+# it is built on its own inside the container).
+#
+# Outside the workspace it is still held by `make check` (`check_fuzz`, D-16 in
+# docs/audit/2026-10-30-full-review/, 2026-10-31): each target is a thin
+# libFuzzer entry to a driver in src/, a library module the host's stable
+# toolchain can compile though it cannot build a sanitizer target, so clippy
+# runs over every driver and `cargo test` replays the tracked crashes through
+# them (src/lib.rs), both on their own target directory under the workspace's.
+[workspace]
+
+[package]
+name = "remo-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+# The workspace's lint policy (the root Cargo.toml's `[workspace.lints]`),
+# which a crate outside the workspace cannot inherit, so it is copied here
+# and held to the original by `the_lints_are_the_workspaces` in src/lib.rs
+# (CLAUDE.md, one copy of each rule).
+[lints.rust]
+unused_must_use = "deny"
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+undocumented_unsafe_blocks = "warn"
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+# The other side of the same coin (D-1, docs/audit/2026-10-30-full-review/):
+# an `as` that cannot fail is written as the `From` that says so, and a
+# range check that `try_from` makes is written as that `try_from`, so every
+# `as` left in wire code is one that can truncate, wrap or lose the sign and
+# is argued for where it stands.
+cast_lossless = "warn"
+checked_conversions = "warn"
+# A clone of a value used no more, and a `to_vec()` or `to_owned()` on a
+# value that is already the owned type, say nothing and cost a copy; where
+# the copy is meant (a fixture reused by a later step), it is spelled
+# `clone()` (D-1).
+redundant_clone = "warn"
+implicit_clone = "warn"
+# A signature says what a function does with its argument: one that only
+# reads takes a reference, an optional borrowed value is `Option<&T>`, and a
+# refutable binding is a `let ... else` rather than a match with one arm
+# that returns (D-1).
+needless_pass_by_value = "warn"
+ref_option = "warn"
+manual_let_else = "warn"
+# Each of these three is a question to answer where it stands (D-1): an
+# array over 16 KiB on the stack (the wasm's is small) goes on the heap; a
+# `==` on floats says why exact is meant, or compares otherwise; an
+# `Option<Option<T>>` is a three-state enum with names.
+large_stack_arrays = "warn"
+float_cmp = "warn"
+option_option = "warn"
+
+[dependencies]
+libfuzzer-sys = "0.4"
+# `testing` reaches the scripted transport, which is how two private parsers
+# are driven: the CredSSP TSRequest parser behind `Cssp::authenticate`, whose
+# `extract_token_from_ts_request` is private, and the clipboard channel behind
+# `RdpSession::recv_event`, whose handler is. The feature is a published,
+# opt-in feature of remo-core, so nothing in that crate had to change.
+remo-core = { path = "../remo-core", features = ["testing"] }
+remo-spki = { path = "../remo-spki" }
+# The base alone: the policy frame's one reader, no TLS stack.
+remo-tls = { path = "../remo-tls" }
+# The `cliprdr` target installs a logger that formats every record and keeps
+# none: with no logger the `log` macros never evaluate their arguments, so
+# code that runs only to be logged would never run under the fuzzer.
+log = "0.4"
+# Only the seed generator needs this: it includes remo-core's own
+# `tests/nla_support/mod.rs`, whose scripted transport implements the
+# `#[async_trait(?Send)]` Transport trait. No fuzz target links it.
+async-trait = "0.1"
+# The same include derives the CredSSP fake server's keys with these, as
+# core's own tests do; core's versions.
+md-5 = "0.11"
+sha2 = "0.11"
+
+# cargo-machete reads only the crate's own sources, so it misses the include
+# above and reports async-trait, md-5 and sha2 unused.
+[package.metadata.cargo-machete]
+ignored = ["async-trait", "md-5", "sha2"]
+
+# Fuzz targets are built and run with `-O` plus ASan; debug assertions stay on
+# because an integer overflow the release profile would wrap is exactly the
+# kind of defect these targets exist to find.
+[profile.release]
+debug = 1
+debug-assertions = true
+overflow-checks = true
+
+[[bin]]
+name = "zgfx"
+path = "fuzz_targets/zgfx.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rle"
+path = "fuzz_targets/rle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rdpgfx_dispatch"
+path = "fuzz_targets/rdpgfx_dispatch.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ts_request"
+path = "fuzz_targets/ts_request.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "spki"
+path = "fuzz_targets/spki.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cliprdr"
+path = "fuzz_targets/cliprdr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rdpsnd"
+path = "fuzz_targets/rdpsnd.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "drdynvc"
+path = "fuzz_targets/drdynvc.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "policy_frame"
+path = "fuzz_targets/policy_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "redirection"
+path = "fuzz_targets/redirection.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "login"
+path = "fuzz_targets/login.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "x224_confirm"
+path = "fuzz_targets/x224_confirm.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gcc_response"
+path = "fuzz_targets/gcc_response.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fastpath"
+path = "fuzz_targets/fastpath.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session"
+path = "fuzz_targets/session.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "autodetect"
+path = "fuzz_targets/autodetect.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rdpedisp"
+path = "fuzz_targets/rdpedisp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rdstls"
+path = "fuzz_targets/rdstls.rs"
+test = false
+doc = false
+bench = false
+
+# Not a fuzz target: the seed-corpus generator, run by `make fuzz_seed`. It
+# lives outside fuzz_targets/ to say so, though `cargo fuzz list` reads the
+# manifest's bins rather than that directory and lists it anyway; the
+# Makefile's FUZZ_TARGETS is the list `make fuzz` will accept.
+[[bin]]
+name = "seed"
+path = "src/bin/seed.rs"
+test = false
+doc = false
+bench = false

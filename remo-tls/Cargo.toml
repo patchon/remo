@@ -1,0 +1,74 @@
+[package]
+name = "remo-tls"
+version.workspace = true
+edition.workspace = true
+description = "The RDP server certificate check shared by the remo browser client and its live checks"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# The tokio handshake on aws-lc-rs, which the live checks dial with.
+# prefer-post-quantum puts X25519MLKEM768 first, with a key share, where
+# without it rustls offers it last and grd, which prefers it, asks for it
+# with a HelloRetryRequest (tests/key_exchange.rs). It implies aws_lc_rs, so
+# it lives here and never in the base entry, or wasm32 would build aws-lc-sys.
+# rustls's logging is native's alone: the browser has no LibraryCap over
+# rustls's trace lines (docs/design/2026-10-09-browser-tls.md).
+native = ["dep:tokio", "dep:tokio-rustls", "rustls/aws_lc_rs", "rustls/prefer-post-quantum", "rustls/logging"]
+# The browser's client: rustls on ring, with our X25519MLKEM768 group
+# (web::hybrid, ML-KEM-768 from ml-kem and X25519 from ring's group, its
+# secrets zeroized) and web::Client, a TLS client with no I/O of its own that
+# the wasm's transport drives over the WebSocket.
+web = ["dep:ring", "dep:ml-kem", "dep:zeroize", "rustls/ring"]
+# `testing::FixtureServer`, a sans-I/O rustls server on aws-lc-rs presenting
+# the test fixtures, for crates whose tests may not name rustls, which is the
+# wasm's (docs/design/2026-10-09-browser-tls.md, "Decided while planning").
+# It implies `native`, and also lets the hybrid group encapsulate, the server
+# side its own tests need. Never for a binary: rule 8 of tests/one_provider.rs
+# holds it to a dev-dependency's ask alone.
+testing = ["native"]
+
+# Never remo-core: core stays free of I/O and wasm32-clean, and the proxy
+# builds this crate's base, to write the policy the browser checks by,
+# without taking on core's dependency graph.
+[dependencies]
+remo-spki = { path = "../remo-spki" }
+# The SHA-256 a --server-pin is taken with (RFC 7469 section 2.4);
+# remo-spki leaves the hash to its caller.
+sha2 = { workspace = true }
+log = { workspace = true }
+# The base names no provider: `native` adds aws-lc-rs and `web` adds ring, each
+# in one place, and `tests/one_provider.rs` holds them there. default-features
+# off because rustls's defaults turn aws-lc-rs on (TLS-03,
+# docs/audit/2026-09-30-server-tls.md).
+rustls = { workspace = true, features = ["std", "tls12"] }
+# AsyncRead and AsyncWrite only, which need no feature.
+# `rt` for the blocking thread the root read runs on (RUST-003).
+tokio = { workspace = true, features = ["rt"], optional = true }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12", "logging"], optional = true }
+ring = { version = "0.17", optional = true }
+ml-kem = { version = "0.3.2", default-features = false, features = ["zeroize"], optional = true }
+zeroize = { workspace = true, optional = true }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# ring draws its randomness from crypto.getRandomValues through this feature;
+# without it getrandom 0.2 refuses the target at compile time.
+ring = { version = "0.17", optional = true, features = ["wasm32_unknown_unknown_js"] }
+# rustls's std build calls UnixTime::now, which on this target exists only with
+# `web` (Date.now through web-time); the base needs it even with no client.
+rustls-pki-types = { version = "1.12", features = ["web"] }
+
+[dev-dependencies]
+proptest = { workspace = true }
+# `cargo metadata`'s output, which tests/support/manifests.rs reads the
+# workspace's manifests from for the provider guard (BT-T1).
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt", "io-util", "net", "time"] }
+# The crate's own integration tests build fixture servers on aws-lc-rs and drive
+# both clients, so they need every client feature on.
+remo-tls = { path = ".", features = ["native", "web", "testing"] }

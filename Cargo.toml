@@ -1,8 +1,145 @@
 [workspace]
 members = [
-    "rustrdp-core",
-    "rustrdp-wasm",
-    "rustrdp-proxy",
-    "rustrdp-sdl2",
+    "remo-core",
+    "remo-wasm",
+    "remo-proxy",
+    "remo-log",
+    "remo-spki",
+    "remo-tls",
+    "remo-live",
 ]
+# The cargo-fuzz crate is built by a nightly toolchain in a container
+# (`make fuzz`), because every libFuzzer target needs `-Z sanitizer=address`
+# and this host has only Fedora's packaged stable rustc. Without this it would
+# be pulled into `cargo test --workspace`, `cargo clippy --workspace
+# --all-targets` and `cargo doc --workspace` -- the whole of `make check` --
+# and fail all three. `fuzz/Cargo.toml` carries an empty `[workspace]` table
+# for the other direction: built on its own inside the container, it must not
+# walk up and attach itself to this workspace either.
+exclude = ["fuzz"]
 resolver = "2"
+
+# What every crate shares, inherited with `.workspace = true`. No crate goes
+# to crates.io (every manifest says `publish = false`); a release bumps the
+# version here (CLAUDE.md, Releases).
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+# The fork's own work is AGPL-3.0-or-later (LICENSE); the original work it
+# began from, rustrdp, was published under the GPL version 3
+# (LICENSE-GPL-3.0), which GPLv3 section 13 keeps on its parts in the
+# combination (DEC-044, corrected 2026-11-08).
+license = "AGPL-3.0-or-later AND GPL-3.0-only"
+repository = "https://github.com/patchon/remo"
+# The toolchain the gate runs on: make ci's packaged rustc and the host's.
+rust-version = "1.99"
+publish = false
+
+# Dependencies two crates or more share, one version each; a crate names
+# its own features and `optional` on top (D-8, 2026-10-31). `rustls` and
+# `tokio-rustls` keep `default-features = false` here, so no member can turn
+# a provider on by leaving it out (remo-tls/tests/one_provider.rs).
+[workspace.dependencies]
+async-trait = "0.1"
+criterion = "0.8"
+js-sys = "0.3"
+log = "0.4"
+proptest = "1"
+rustls = { version = "0.23", default-features = false }
+serde_json = "1"
+sha2 = "0.11"
+tokio = "1"
+tokio-rustls = { version = "0.26", default-features = false }
+zeroize = "1.8"
+
+# Central lint policy; every member opts in with `[lints] workspace = true`.
+[workspace.lints.rust]
+unused_must_use = "deny"
+# Every crate but two needs no `unsafe` and forbids it at its root; core's two
+# blocks are a test module's and the live harness's one is `expect`ed with its
+# reason, so a new block has to be argued for (3B, docs/audit/2026-10-30-full-review/).
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+# Every `unsafe` block states the invariant that makes it sound (RA-01).
+undocumented_unsafe_blocks = "warn"
+# Wire-controlled integers become buffer indices all over this codebase, and the
+# 2026-09 audit found five real defects in that arithmetic (an NSCodec shift
+# overflow, an NTLM length truncation, a TPKT length wrap, a sample rate cast
+# negative and a truncated TLS control-record length). The library
+# code of every crate is clean of these three lints; keeping them on means a new
+# one has to be argued for with an #[allow] and a reason rather than slipping in.
+cast_possible_truncation = "warn"
+cast_sign_loss = "warn"
+cast_possible_wrap = "warn"
+# The other side of the same coin (D-1, docs/audit/2026-10-30-full-review/):
+# an `as` that cannot fail is written as the `From` that says so, and a
+# range check that `try_from` makes is written as that `try_from`, so every
+# `as` left in wire code is one that can truncate, wrap or lose the sign and
+# is argued for where it stands.
+cast_lossless = "warn"
+checked_conversions = "warn"
+# A clone of a value used no more, and a `to_vec()` or `to_owned()` on a
+# value that is already the owned type, say nothing and cost a copy; where
+# the copy is meant (a fixture reused by a later step), it is spelled
+# `clone()` (D-1).
+redundant_clone = "warn"
+implicit_clone = "warn"
+# A signature says what a function does with its argument: one that only
+# reads takes a reference, an optional borrowed value is `Option<&T>`, and a
+# refutable binding is a `let ... else` rather than a match with one arm
+# that returns (D-1).
+needless_pass_by_value = "warn"
+ref_option = "warn"
+manual_let_else = "warn"
+# Each of these three is a question to answer where it stands (D-1): an
+# array over 16 KiB on the stack (the wasm's is small) goes on the heap; a
+# `==` on floats says why exact is meant, or compares otherwise; an
+# `Option<Option<T>>` is a three-state enum with names.
+large_stack_arrays = "warn"
+float_cmp = "warn"
+option_option = "warn"
+
+# Dependencies keep line tables (backtraces still name file and line) but not
+# full debuginfo, which nobody steps through and every test binary carries:
+# the workspace's test binaries go from 6.4 GB to 4.4 GB and link faster.
+# Our own crates keep full debuginfo for a debugger. Dev profile only:
+# release is unchanged.
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
+# Build scripts, proc macros and what they use at opt-level 1 rather than
+# cargo's 0, in both profiles: the proxy's build script compresses the page
+# with brotli at quality 11 (remo-proxy/build.rs), which takes 31 s
+# unoptimised and 7 s at opt-level 1. Optimising the brotli crate alone
+# saves only half of it, since its code is generic over its allocator and
+# so compiled into the build script. A clean build of the workspace takes
+# 4 s more (38 s to 43 s; at opt-level 3, 13 s more for 2 s less
+# compression).
+[profile.dev.build-override]
+opt-level = 1
+
+[profile.release.build-override]
+opt-level = 1
+
+# Integer overflow is checked in release for the crates whose arithmetic over
+# bytes from the network runs once a connection: the proxy's own code, the
+# policy frame's writer and reader and the certificate check (remo-tls),
+# and the DER walk of the server's key (remo-spki). Core and the wasm
+# crate keep cargo's default: the checks measured 4 to 7 % on ZGFX and 28 %
+# on RLE's planar path (D-5, docs/audit/2026-10-30-full-review/),
+# and their parsers run with the checks on under `make check` and every fuzz
+# target. A package override applies wherever the crate is built, the wasm
+# bundle included, to the crate's own compiled code; it does not reach generic
+# code of the crate instantiated in another. The fuzz targets run on x86_64,
+# so a sum that wraps only at the browser's 32-bit usize is what these catch.
+# remo-proxy/tests/release_profile.rs holds the three on and the two off.
+[profile.release.package.remo-proxy]
+overflow-checks = true
+
+[profile.release.package.remo-tls]
+overflow-checks = true
+
+[profile.release.package.remo-spki]
+overflow-checks = true

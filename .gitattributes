@@ -1,0 +1,9 @@
+# The text files the proxy serves keep LF line ends in every checkout, Git
+# for Windows' core.autocrlf included (T1-13 of
+# docs/audit/2026-11-06-release-review/): the page is
+# served as it is checked out, and remo-proxy/build.rs hashes its inline
+# blocks with the parser's LF line ends whatever the file has.
+static/*.html text eol=lf
+static/*.mjs  text eol=lf
+static/*.js   text eol=lf
+static/*.txt  text eol=lf

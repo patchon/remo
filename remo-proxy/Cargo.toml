@@ -1,0 +1,112 @@
+[package]
+name = "remo-proxy"
+version.workspace = true
+edition.workspace = true
+description = "WebSocket-to-TCP proxy + web server for the remo browser client"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "remo-proxy"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+remo-log = { path = "../remo-log" }
+# The policy the browser checks the RDP server's certificate by, as the
+# relay's flags make it and its policy frame carries it: the base alone, with
+# `ServerTls`, the system roots and the frame's one writer, since the relay
+# dials no TLS and reads no key itself any more
+# (docs/design/2026-10-09-browser-tls.md). No `native`: that handshake is the
+# live checks', and the browser's is `web`.
+remo-tls = { path = "../remo-tls" }
+log = { workspace = true }
+# Only what the relay uses: the runtime and its macros, sockets, timers,
+# channels and the io traits; `full` built fs, process, signal and the rest
+# for nothing (RUST-005, docs/audit/2026-10-30-full-review/).
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "net", "time", "sync", "io-util", "signal"] }
+# Only what the relay uses: `Query`, and the websocket upgrade, which brings
+# axum's tokio integration (`ConnectInfo`) with it. The defaults also built a
+# JSON and a form extractor, matched paths, original URIs, axum's own HTTP/1
+# server and its tracing events, with tower's bridge from them into `log`,
+# for nothing: both listeners run hyper's HTTP/1.1 builder themselves (P-12,
+# docs/audit/2026-11-06-release-review/).
+axum = { version = "0.8", default-features = false, features = ["query", "ws"] }
+tower-http = { version = "0.7", features = ["fs"] }
+clap = { version = "4", features = ["derive"] }
+futures-util = "0.3"
+# The error type under axum's websocket errors, to tell a browser that went
+# away from one that sent what the relay refuses (PX-8). The version axum 0.8
+# uses; no feature of its own.
+tungstenite = { version = "0.29", default-features = false }
+# The HTTPS listener's TLS, behind the proxy's own Identity and TlsAcceptor:
+# the stack and provider every native TLS here is on. aws-lc-rs is named with
+# default-features off because both crates' defaults turn a provider on, and
+# naming one provider is how only one is built (TLS-03,
+# docs/audit/2026-09-30-server-tls.md).
+rustls = { workspace = true, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+tokio-rustls = { workspace = true, features = ["aws_lc_rs", "tls12", "logging"] }
+# For the HTTPS listener: axum::serve cannot drive a TLS stream, so TLS
+# connections are accepted and handed to hyper directly. Both listeners
+# serve HTTP/1.1 only, so this needs neither hyper's http2 nor hyper-util's
+# server-auto; hyper-util is here for TokioIo and TokioTimer.
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tower-service = "0.3"
+
+# build.rs writes each embedded file brotli- and gzip-compressed, the copies
+# the proxy sends a request whose Accept-Encoding takes one. Both pure Rust:
+# brotli is Dropbox's port of Google's encoder (BSD-3-Clause and MIT), and
+# flate2's default backend is miniz_oxide. Each in a table of its own rather
+# than under a `[build-dependencies]` header, which `tests/no_unused_deps.rs`
+# appends to this manifest to watch the guard pass over a build dependency:
+# TOML takes a table header once, and one defined here would fail that test.
+[build-dependencies.brotli]
+version = "9"
+
+[build-dependencies.flate2]
+version = "1"
+
+# The page's Content-Security-Policy hashes its inline script and style
+# (D-2, docs/audit/2026-10-30-full-review/): SHA-256 from sha2, the base64
+# the tree has once, in remo-spki.
+[build-dependencies.sha2]
+workspace = true
+
+[build-dependencies.remo-spki]
+path = "../remo-spki"
+
+[dev-dependencies]
+proptest = { workspace = true }
+criterion = { workspace = true }
+# Websocket client for the relay tests: the same version axum 0.8 uses, so
+# the tests speak exactly the protocol implementation the server does.
+tokio-tungstenite = "0.29"
+tempfile = "3"
+# `tests/no_unused_deps.rs` reads the manifest through `cargo metadata`, as
+# the TLS guards do (remo-tls/tests/support/manifests.rs).
+serde_json = { workspace = true }
+# tokio::time::pause for the timeout tests.
+tokio = { workspace = true, features = ["test-util"] }
+# `tests/proxy_https.rs` and `tests/proxy_cli.rs` use `ServerTls::connect` as
+# their HTTPS client, so the tests need the tokio handshake, which the proxy
+# itself no longer has; the relay tests also parse the policy frame it sends
+# with the base's `PolicyFrame`.
+remo-tls = { path = "../remo-tls", features = ["native"] }
+# The decoders the HTTP tests read a compressed response back with, and the
+# build script's own compressors, which `tests/build_script.rs` and
+# `tests/proxy_http.rs` compile in with it as a module.
+brotli = "9"
+flate2 = "1"
+# `tests/build_script.rs` and `tests/proxy_http.rs` compute the page's policy as
+# build.rs does, through the same module.
+sha2 = { workspace = true }
+remo-spki = { path = "../remo-spki" }
+
+[[bench]]
+name = "relay"
+harness = false

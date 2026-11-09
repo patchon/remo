@@ -1,0 +1,82 @@
+# `make check`, the gate CLAUDE.md defines as done, started by hand (the plan: "CI" in docs/audit/2026-10-17-inventory-docs.md, DC-10).
+# Two jobs: Fedora, testhost's distribution, and macOS, whose gate holds the
+# proxy to testhost's (CLAUDE.md, Quality gates; docs/audit/2026-09-23-proxy-on-
+# macos.md): a proxy test that fails on one and passes on the other is a
+# finding.
+# Needs no secrets. Not run here: wasm-pack's browser tests, `make fuzz`
+# (nightly in podman), `make live_*` (need the test server), and wasm-pack
+# itself, which `make check` does not use (check_wasm builds with cargo).
+#
+# Started by hand only since 2026-10-20: `make ci` runs the Fedora job in
+# podman instead (tools/ci/Containerfile, whose package list is this job's),
+# and a Mac's own `make check` is the macOS job. Put `push` and `pull_request` back to run it
+# on GitHub again.
+name: check
+on: [workflow_dispatch]
+permissions:
+  contents: read
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  # tools/makefile_test.py's serve-stop tests fail rather than skip without
+  # lsof, which both jobs have (Q1-18 in
+  # docs/audit/2026-11-06-release-review/).
+  REMO_REQUIRE_LSOF: "1"
+
+jobs:
+  fedora:
+    # testhost's distribution: packaged rustc and cargo, no rustup, lld for
+    # .cargo/config.toml, clang that targets wasm32.
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:45
+    steps:
+      - name: Packages
+        run: >-
+          dnf install -y --setopt=install_weak_deps=False
+          git make gcc gcc-c++ clang lld
+          cargo rustc rustfmt clippy rust-std-static-wasm32-unknown-unknown
+          nodejs nodejs-full-i18n python3 time lsof
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: fedora-${{ hashFiles('Cargo.lock') }}
+          restore-keys: fedora-
+      - name: Versions
+        run: rustc --version && clang --version | head -1
+      - run: make preflight
+      - name: Lock
+        # The commit's Cargo.lock in step with its manifests, as make ci asks
+        # it: the gate's cargo runs are unlocked and would write a new one
+        # over a stale lock unseen (Q1-13 in
+        # docs/audit/2026-11-06-release-review/).
+        run: cargo fetch --locked
+      - name: Fuzz lock
+        # The fuzz crate is outside the workspace, with a lock of its own that
+        # check_fuzz builds from; make ci checks it too.
+        run: cargo fetch --locked --manifest-path fuzz/Cargo.toml
+      - run: make check_timed
+
+  macos:
+    # A Mac's gate: Homebrew's llvm for ring's wasm32 C, Apple's linker.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Packages
+        run: |
+          brew install llvm node
+          rustup toolchain install stable --profile minimal -c rustfmt,clippy -t wasm32-unknown-unknown
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-
+      - run: make preflight
+      - run: make check_timed

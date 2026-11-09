@@ -1,0 +1,9 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 396f22fd5906833c9a3104b2d48e25945dcab0f996e4ae28737eaa63bd35c5ae # shrinks to displays = [(0, 0, 0, 0, 1)], high_dpi = false
+cc 8027914a160403142d7a017e5a0fc0ce263d610b8f5a70d1394b6bf1a8bc2b1f # shrinks to desk = [LocalDisplay { bounds: (0, 0, 1959, 100), window: (0, 0, 1959, 100), ratio: PixelRatio { device: 1, window: 1 } }, LocalDisplay { bounds: (-100, 2691, 100, 100), window: (-100, 2691, 100, 100), ratio: PixelRatio { device: 1, window: 1 } }, LocalDisplay { bounds: (-100, 0, 100, 100), window: (-100, 0, 100, 100), ratio: PixelRatio { device: 1, window: 1 } }, LocalDisplay { bounds: (1959, 0, 100, 100), window: (1959, 0, 100, 100), ratio: PixelRatio { device: 1, window: 1 } }, LocalDisplay { bounds: (1959, -1387, 100, 463), window: (1959, -1387, 100, 463), ratio: PixelRatio { device: 3, window: 1 } }], primary = 0, high_dpi = true
+cc 773beba77ddc05fec05fb0789e8993486463f379db28bac30ef44d82eb18801b # shrinks to displays = [LocalDisplay { bounds: (0, 0, 1, 235), window: (0, 0, 1, 235), ratio: PixelRatio { device: 1, window: 1 } }, LocalDisplay { bounds: (0, 0, 0, 0), window: (0, 0, 0, 0), ratio: PixelRatio { device: 1, window: 1 } }, LocalDisplay { bounds: (1, 0, 0, 485), window: (1, 0, 0, 485), ratio: PixelRatio { device: 1, window: 1 } }, LocalDisplay { bounds: (1, 0, 0, 0), window: (1, 0, 0, 0), ratio: PixelRatio { device: 1, window: 1 } }], primary = 0, high_dpi = false

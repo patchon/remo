@@ -1,0 +1,212 @@
+// Unit tests for video-worker.mjs, the worker the one-window session's
+// pictures are decoded and drawn in (docs/design/2026-10-29-video-worker.md).
+// Any ES module runtime will do:
+//   node static/video-worker.test.mjs
+//   deno run --allow-read=static static/video-worker.test.mjs
+// `make test_js` runs every static/*.test.mjs. The worker is a module that
+// imports input.mjs, so it is imported here under a fake of the worker's
+// global scope installed on globalThis first: VideoDecoder, VideoFrame,
+// EncodedVideoChunk, OffscreenCanvas, ImageData, requestAnimationFrame,
+// setInterval, postMessage and queueMicrotask are the fake's, so what is
+// tested is the file the proxy serves, its messages in and out.
+
+const failures = [];
+const tests = [];
+function test(name, fn) { tests.push([name, fn]); }
+function eq(actual, expected, what) {
+  const a = JSON.stringify(actual), b = JSON.stringify(expected);
+  if (a !== b) throw new Error((what ? what + ': ' : '') + 'got ' + a + ', expected ' + b);
+}
+
+// ── The fake global ──────────────────────────────────────────────────────
+const G = { posted: [], transfers: [], frames: [], decoders: [], clock: 0, raf: [] };
+class FakeFrame {
+  constructor(width, height, timestamp) {
+    Object.assign(this, { timestamp, visibleRect: { width, height }, displayWidth: width, displayHeight: height, codedWidth: width, codedHeight: height, closed: false });
+    G.frames.push(this);
+  }
+  close() { this.closed = true; }
+}
+class FakeVideoDecoder {
+  constructor(init) { this.init = init; this.state = 'unconfigured'; this.queue = []; G.decoders.push(this); }
+  configure(config) { this.config = config; this.state = 'configured'; }
+  decode(chunk) { this.queue.push(chunk); }
+  close() { this.state = 'closed'; }
+  // The test hands back a picture for the oldest chunk.
+  answer(width = 64, height = 64) {
+    const chunk = this.queue.shift();
+    this.init.output(new FakeFrame(width, height, chunk.timestamp));
+  }
+}
+class FakeContext {
+  constructor(canvas) { this.canvas = canvas; this.ops = []; }
+  save() { this.ops.push('save'); }
+  restore() { this.ops.push('restore'); }
+  beginPath() {}
+  rect(x, y, w, h) { this.ops.push(['rect', x, y, w, h]); }
+  clip() {}
+  drawImage(image, ...args) { this.ops.push(['drawImage', image instanceof FakeFrame ? 'frame' : 'canvas', ...args]); }
+  putImageData(image, x, y) { this.ops.push(['putImageData', image.width, image.height, x, y, Array.from(image.data).slice(0, 4)]); }
+  getImageData(x, y, w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(9) }; }
+}
+class FakeOffscreenCanvas {
+  constructor(width, height) { this.width = width; this.height = height; this.ctx = new FakeContext(this); }
+  getContext() { return this.ctx; }
+  convertToBlob(options) { return Promise.resolve({ type: options.type, size: this.width * this.height }); }
+}
+class FakeImageData {
+  constructor(data, width, height) { Object.assign(this, { data, width, height }); }
+}
+Object.assign(globalThis, {
+  self: globalThis,
+  VideoDecoder: FakeVideoDecoder,
+  EncodedVideoChunk: class { constructor(init) { Object.assign(this, init); } },
+  VideoFrame: class { constructor(frame, init) { return Object.assign(Object.create(FakeFrame.prototype), frame, { displayWidth: init.displayWidth, displayHeight: init.displayHeight }); } },
+  OffscreenCanvas: FakeOffscreenCanvas,
+  ImageData: FakeImageData,
+  requestAnimationFrame: (fn) => { G.raf.push(fn); return G.raf.length; },
+  postMessage: (message, transfer) => { G.posted.push(message); G.transfers.push(transfer || []); },
+  performance: { now: () => G.clock },
+});
+// The worker's sweep timer is not run by these tests; keep the runtime's
+// setInterval from holding the process open.
+const realSetInterval = globalThis.setInterval;
+globalThis.setInterval = (fn, ms) => { G.sweep = fn; return 0; };
+await import('./video-worker.mjs');
+globalThis.setInterval = realSetInterval;
+
+const flush = async () => { for (let i = 0; i < 20; i++) await null; };
+const send = (data) => globalThis.onmessage({ data });
+const refresh = () => { const run = G.raf.splice(0); for (const fn of run) fn(); };
+/// The messages posted since the last call, batches unpacked.
+async function answers() {
+  await flush();
+  const out = [];
+  for (const m of G.posted.splice(0)) {
+    if (m.type === 'batch') out.push(...m.messages); else out.push(m);
+  }
+  G.transfers.splice(0);
+  return out;
+}
+const KEYFRAME = new Uint8Array([
+  0, 0, 0, 8, 0x67, 0x64, 0x00, 0x0A, 0x00, 0x00, 0x00, 0x00,
+  0, 0, 0, 4, 0x68, 0xCE, 0x3C, 0x80,
+  0, 0, 0, 5, 0x65, 0x88, 0x84, 0x21, 0x00,
+]);
+const DELTA = new Uint8Array([0, 0, 0, 5, 0x41, 0x9A, 0x00, 0x00, 0x01]);
+const chunk = (frameId, data, extra = {}) => ({
+  x: 0, y: 0, isKey: data === KEYFRAME, data, frameId, surfaceId: 1, visibleWidth: 64, visibleHeight: 64,
+  part: 0, clip: { x: 0, y: 0, width: 64, height: 64 }, ...extra,
+});
+/// A new canvas and a new video, after what the video before said as it
+/// went (its decoders' last reports, and each one gone) has been taken, so
+/// a test reads its own answers alone.
+async function fresh() {
+  G.posted.length = 0; G.transfers.length = 0; G.frames.length = 0; G.decoders.length = 0; G.raf.length = 0;
+  const canvas = new FakeOffscreenCanvas(64, 64);
+  send({ type: 'canvas', canvas });
+  send({ type: 'start', generation: 7, config: { decoder: { optimizeForLatency: true, hardwareAcceleration: 'prefer-software' }, limit: 64, maxAgeMs: 1000 } });
+  await answers();
+  return canvas;
+}
+
+test('hello is answered with what the global has', async () => {
+  send({ type: 'hello' });
+  eq(await answers(), [{ type: 'ready', videoDecoder: true, animationFrames: true }]);
+});
+
+test('a chunk is decoded with the configure() keys the page gave, drawn at the next frame to its clip, and reported once with its decode time', async () => {
+  const canvas = await fresh();
+  send({ type: 'chunk', generation: 7, chunk: chunk(11, KEYFRAME, { x: 3, y: 4, clip: { x: 3, y: 4, width: 60, height: 50 } }) });
+  eq(G.decoders.length, 1);
+  eq([G.decoders[0].config.optimizeForLatency, G.decoders[0].config.hardwareAcceleration, G.decoders[0].config.codec],
+     [true, 'prefer-software', 'avc1.64000A']);
+  eq(await answers(), [{ type: 'configured', surfaceId: 1, codec: 'avc1.64000A', generation: 7 }]);
+  G.clock = 5;
+  G.decoders[0].answer(64, 64);
+  eq(await answers(), [{ type: 'decoded', frameId: 11, generation: 7 }, { type: 'decodeTime', surfaceId: 1, ms: 5, generation: 7 }],
+     'report and decode time in one batch, the report first');
+  eq(canvas.ctx.ops, [], 'drawn at the refresh, not on output');
+  refresh();
+  eq(canvas.ctx.ops, ['save', ['rect', 3, 4, 60, 50], ['drawImage', 'frame', 3, 4, 64, 64], 'restore']);
+  eq(G.frames.every((f) => f.closed), true, 'every frame closed once drawn');
+});
+
+test('a chunk of another generation is reported under its own and not decoded', async () => {
+  await fresh();
+  send({ type: 'chunk', generation: 6, chunk: chunk(2, KEYFRAME) });
+  eq(await answers(), [{ type: 'decoded', frameId: 2, generation: 6 }]);
+  eq(G.decoders.length, 0);
+});
+
+test('dropAll reports what the decoders held; close reports and takes the decoders down; a chunk after close is still reported', async () => {
+  await fresh();
+  send({ type: 'chunk', generation: 7, chunk: chunk(1, KEYFRAME) });
+  send({ type: 'chunk', generation: 7, chunk: chunk(2, DELTA) });
+  await answers();
+  send({ type: 'dropAll', generation: 7 });
+  eq(await answers(), [{ type: 'decoded', frameId: 1, generation: 7 }, { type: 'decoded', frameId: 2, generation: 7 },
+    { type: 'gone', surfaceId: 1, generation: 7 }], 'and says the decoder gone, after what it held (R1-41)');
+  eq(G.decoders[0].state, 'closed');
+  send({ type: 'chunk', generation: 7, chunk: chunk(3, KEYFRAME) });
+  eq(G.decoders.length, 2, 'the surface opens a fresh decoder');
+  eq((await answers()).map((m) => m.type), ['configured']);
+  send({ type: 'close', generation: 7 });
+  eq((await answers()).map((m) => [m.type, m.frameId, m.surfaceId]), [['decoded', 3, undefined], ['gone', undefined, 1]]);
+  send({ type: 'chunk', generation: 7, chunk: chunk(4, KEYFRAME) });
+  eq(await answers(), [{ type: 'decoded', frameId: 4, generation: 7 }], 'nothing decodes after close');
+  eq(G.decoders.length, 2);
+});
+
+test("a decoder's own error says it gone before its failure, so the page's watch is ended first", async () => {
+  await fresh();
+  send({ type: 'chunk', generation: 7, chunk: chunk(1, KEYFRAME) });
+  await answers();
+  G.decoders[0].init.error(Object.assign(new Error('decode failed'), { name: 'OperationError' }));
+  eq((await answers()).map((m) => [m.type, m.frameId, m.surfaceId]), [['decoded', 1, undefined], ['gone', undefined, 1], ['failed', undefined, 1]]);
+});
+
+test('the store is resized with the picture carried when asked, and a legacy bitmap is painted', async () => {
+  const canvas = await fresh();
+  send({ type: 'size', width: 128, height: 96, carry: true });
+  eq([canvas.width, canvas.height], [128, 96]);
+  eq(canvas.ctx.ops, [['drawImage', 'canvas', 0, 0, 128, 96]], 'the old picture stretched over the new store');
+  canvas.ctx.ops.length = 0;
+  send({ type: 'size', width: 32, height: 32, carry: false });
+  eq(canvas.ctx.ops, [], 'no carry asked, nothing drawn');
+  const data = new Uint8ClampedArray([1, 2, 3, 4, 5, 6, 7, 8]).buffer;
+  send({ type: 'bitmap', x: 5, y: 6, width: 2, height: 1, data });
+  eq(canvas.ctx.ops, [['putImageData', 2, 1, 5, 6, [1, 2, 3, 4]]]);
+});
+
+test('counts, pixels and a screenshot are answered to their asker', async () => {
+  const canvas = await fresh();
+  send({ type: 'counts', generation: 7 });
+  eq(await answers(), [{ type: 'counts', generation: 7, counts: { frames: 0, dropped: 0, surfaces: [] }, codecs: [] }]);
+  send({ type: 'pixels', id: 3, x: 1, y: 2, w: 2, h: 2 });
+  await flush();
+  const pixels = G.posted.find((m) => m.type === 'pixels');
+  eq([pixels.id, pixels.width, pixels.height, new Uint8ClampedArray(pixels.data).length, new Uint8ClampedArray(pixels.data)[0]], [3, 2, 2, 16, 9]);
+  eq(G.transfers[G.posted.indexOf(pixels)].length, 1, 'the pixels are transferred, not copied');
+  G.posted.length = 0;
+  send({ type: 'screenshot', id: 4 });
+  await flush();
+  eq(G.posted, [{ type: 'screenshot', id: 4, blob: { type: 'image/png', size: 64 * 64 } }]);
+  void canvas;
+});
+
+for (const [name, fn] of tests) {
+  try {
+    await fn();
+    console.log('ok   ' + name);
+  } catch (e) {
+    failures.push(name);
+    console.log('FAIL ' + name + '\n     ' + (e && e.stack ? e.stack : e));
+  }
+}
+if (failures.length) {
+  console.log(failures.length + ' failed');
+  if (typeof process !== 'undefined') process.exit(1);
+  if (typeof Deno !== 'undefined') Deno.exit(1);
+}
+console.log(tests.length - failures.length + ' passed');

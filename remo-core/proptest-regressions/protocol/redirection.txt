@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 64b99842700034ce00504a785f01239cf3cc9ccede67ce138ba38cbe64e6b2f7 # shrinks to r = ServerRedirection { session_id: 0, flags: 0x00000000, target_net_address: None, load_balance_info: None, username: Some(""), domain: None, password: None, target_fqdn: None, target_netbios_name: None, tsv_url: None, redirection_guid: None, target_certificate: None, target_net_addresses: [] }

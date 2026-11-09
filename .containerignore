@@ -1,0 +1,12 @@
+# What a container build from this tree leaves out of its context: build
+# output, generated assets, the fuzz crate's corpus and the documents'
+# pictures. make image builds from a git archive of HEAD instead.
+.git
+.claude
+target
+static/pkg
+remo-proxy/assets
+remo-proxy/certs
+fuzz/target
+fuzz/corpus
+docs/images

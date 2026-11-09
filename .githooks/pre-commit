@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Versioned pre-commit hook. Enable once per clone with:
+#   git config core.hooksPath .githooks
+# Runs fmt --check and the workspace clippy, a fast subset of `make lint` (which
+# also runs clippy per crate, BT-D4, and cargo doc -D warnings); `make check`
+# stays the gate. Skip in an emergency with `git commit --no-verify`.
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+
+if ! git diff --cached --name-only --diff-filter=ACMR | grep -qE '\.(rs|toml)$'; then
+    exit 0
+fi
+
+for tool in cargo-fmt cargo-clippy; do
+    if ! command -v "$tool" >/dev/null 2>&1; then
+        echo "pre-commit: $tool not found. On Fedora: sudo dnf install rustfmt clippy" >&2
+        exit 1
+    fi
+done
+
+echo "pre-commit: cargo fmt --check"
+cargo fmt --all --check
+echo "pre-commit: cargo clippy"
+REMO_ALLOW_MISSING_ASSETS=1 cargo clippy --workspace --all-targets -- -D warnings

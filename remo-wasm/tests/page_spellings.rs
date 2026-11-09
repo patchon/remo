@@ -1,0 +1,106 @@
+//! The card's Details explains how an attempt ended by the wasm's own words
+//! (`explainFailure` in `static/input.mjs`,
+//! docs/design/2026-10-19-connect-details.md): reworded here, the page would
+//! say only the raw text, so the guard holds the two to each other. The
+//! websocket's close text and the proxy-open timeout have their guard in
+//! `socket.rs` (`the_page_reads_a_lost_connection_as_this_crate_writes_it`),
+//! and a login past its deadline is core's to word (its `page_spellings`).
+
+const PAGE: &str = include_str!("../../static/input.mjs");
+
+#[test]
+fn the_page_reads_a_proxy_with_no_policy_frame_by_its_words() {
+    let words = remo_wasm::policy::NO_POLICY_FRAME;
+    let prefix = words.split(" (").next().unwrap_or(words);
+    assert!(PAGE.contains(prefix), "explainFailure reads {prefix:?}");
+}
+
+#[test]
+fn the_page_reads_a_deactivated_session_by_its_words() {
+    let words = "session deactivated by server";
+    assert!(
+        include_str!("../src/events.rs").contains(&format!("TaskEnd::Deactivated => \"{words}\""))
+    );
+    assert!(PAGE.contains(words), "explainFailure reads {words:?}");
+}
+
+/// A session the remote desktop closed in order, an MCS Disconnect Provider
+/// Ultimatum or a TLS close_notify with no Set Error Info before it, ends
+/// the session's loop with core's `RdpError::Closed`, which the wasm writes
+/// after its `RDP event error: `, and the card reads that whole text as an
+/// end nobody did wrong (R1-48 of docs/audit/2026-11-06-release-review/).
+/// The words are taken from the two crates' own code, so a rewording on
+/// either side fails here, where the card would show a red Couldn't connect
+/// over the raw text again.
+#[test]
+fn the_page_reads_a_session_the_server_closed_by_its_words() {
+    let words = remo_wasm::events::TaskEnd::EventError(remo_core::RdpError::Closed).reason();
+    assert!(PAGE.contains(&words), "explainFailure reads {words:?}");
+}
+
+/// The page decodes at most as many surfaces as core holds at once
+/// (`MAX_SURFACE_DECODERS` in `static/input.mjs`, core's private
+/// `MAX_SURFACES` in `protocol/rdpgfx`): core tells the page of no deleted
+/// surface, so a surface past core's bound is one core deleted (Q2-02 of
+/// docs/audit/2026-11-06-release-review/). Read from both sources, since
+/// core does not export its bound.
+#[test]
+fn the_page_holds_no_more_surfaces_than_core() {
+    let core = include_str!("../../remo-core/src/protocol/rdpgfx/mod.rs");
+    let value = |text: &str, prefix: &str| -> Option<String> {
+        let rest = text.split(prefix).nth(1)?;
+        Some(rest.split(';').next()?.trim().to_string())
+    };
+    let ours = value(core, "const MAX_SURFACES: usize = ");
+    let page = value(PAGE, "export const MAX_SURFACE_DECODERS = ");
+    assert!(ours.is_some(), "core's MAX_SURFACES is found");
+    assert_eq!(
+        page, ours,
+        "the page's MAX_SURFACE_DECODERS is core's MAX_SURFACES"
+    );
+}
+
+/// The page knows a panic by the line the panic hook writes, at `error`
+/// under the wasm's own source in its step sink (`wasmPanicked` in
+/// `static/input.mjs`): all it hears of one, after which it ends the
+/// session and says to reload (Q1-07 of
+/// docs/audit/2026-11-06-release-review/).
+#[test]
+fn the_page_reads_a_panic_by_its_words() {
+    let line = remo_wasm::panic_hook::panic_line(None, 0);
+    let page = "const WASM_PANICKED = '";
+    let words = PAGE
+        .split(page)
+        .nth(1)
+        .and_then(|rest| rest.split('\'').next())
+        .expect("the page's WASM_PANICKED");
+    assert!(line.starts_with(words), "{line:?} starts with {words:?}");
+    assert_eq!(
+        remo_wasm::logger::sink_record("remo_wasm::panic_hook", log::Level::Error),
+        Some(("error", "wasm")),
+        "the hook's line reaches the sink as the page reads it"
+    );
+    assert!(
+        include_str!("../src/panic_hook.rs").contains("log::error!(\"{line}\");"),
+        "the hook writes its line at error from its own module"
+    );
+}
+
+/// The page draws the speaker on once the server agreed an audio format,
+/// which the wasm says as `onStatus('audio', 'agreed')` (RD-14 of
+/// docs/audit/2026-11-06-release-review/): both words taken from the one
+/// place the wasm makes them, so a rewording on either side fails here,
+/// where the speaker would stay "not set up" for ever.
+#[test]
+fn the_page_reads_an_agreed_audio_format_by_its_words() {
+    let page = include_str!("../../static/index.html");
+    let (state, detail) = remo_wasm::events::audio_status(true);
+    assert!(
+        page.contains(&format!("state === '{state}'")),
+        "onStatus reads {state:?}"
+    );
+    assert!(
+        page.contains(&format!("detail === '{detail}'")),
+        "onStatus reads {detail:?}"
+    );
+}

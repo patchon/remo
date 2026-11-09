@@ -1,0 +1,20 @@
+[package]
+name = "remo-spki"
+version.workspace = true
+edition.workspace = true
+description = "Checked X.509 subjectPublicKey walker and server-key pins shared by the remo crates"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# There is no [dependencies] table, and that is the point of the crate: the
+# walk is reachable from remo-tls, whose base remo-proxy, the
+# network-facing component, builds, without either taking on remo-core's
+# dependency graph for sixty lines of DER (SEC-11).
+# proptest is a dev-dependency, so nothing that ships links it.
+[dev-dependencies]
+proptest = { workspace = true }
