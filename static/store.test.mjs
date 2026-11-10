@@ -423,7 +423,10 @@ test('a connection keeps its playback volume (0-100, default 100) and whether it
   eq([vol(undefined), vol(100), vol(0), vol(60), vol(60.4), vol(60.6)], [100, 100, 0, 60, 60, 61]);
   for (const odd of [-1, 101, 'loud', null, NaN, [50]]) eq(vol(odd), 100, JSON.stringify(odd) + ' reads as 100');
   const sm = (v) => normaliseConnection({ host: 'testhost', startMuted: v }).startMuted;
-  eq([sm(undefined), sm(true), sm(false), sm('true'), sm(1)], [false, true, false, false, false]);
+  // Nothing stored is a connection never heard: muted until the person
+  // turns the sound on, which is then remembered
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
+  eq([sm(undefined), sm(true), sm(false), sm('true'), sm(1)], [true, true, false, true, true]);
 });
 
 test("Reconnect automatically and the file transfer settings are an entry's, their defaults unless set otherwise", () => {
@@ -665,7 +668,7 @@ test('parseConnections repairs a field of the wrong type and keeps the entry', (
     id: 4, name: 'testhost', host: 'testhost', port: DEFAULT_PORT, user: '',
     domain: '', display: DEFAULT_DISPLAY, audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip',
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false,
+    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true,
   }]);
 });
 
@@ -704,7 +707,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
   // not fall to the range input's midpoint (the bug the session Volume
   // slider surfaced: volume read 50, not the 100 default).
   eq(store.newEntrySettings([]).volume, 100, 'a new connection is full volume, not the range midpoint');
-  eq(store.newEntrySettings([]).startMuted, false, 'and not muted');
+  eq(store.newEntrySettings([]).startMuted, true, 'and muted until the person turns the sound on');
   // Never used, the newest saved is the last one.
   eq(store.newEntrySettings([conn({ id: 1 }), conn({ id: 2, audio: true })]).audio, true, 'the newest');
 });

@@ -1264,9 +1264,11 @@ export function normaliseConnection(raw) {
     // grd today). Default 100; out of range or absent reads as 100
     // (docs/design/2026-11-01-sound-settings.md, A).
     volume: Number.isFinite(r.volume) && r.volume >= 0 && r.volume <= 100 ? Math.round(r.volume) : 100,
-    // Whether the session starts with the bar's Mute on. Off unless an entry
-    // says true; it takes effect only at go-live, so it stays a card setting.
-    startMuted: r.startMuted === true,
+    // Whether the session starts with the bar's Mute on, read at go-live:
+    // muted unless the connection says otherwise, so a connection never
+    // heard starts muted, and the session's Mute writes what the person
+    // left (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
+    startMuted: r.startMuted !== false,
   };
 }
 

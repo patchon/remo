@@ -18764,6 +18764,8 @@ pageRun('every way a one-window session ends closes its sound and frees its canv
     const { el } = run;
     el('target').value = 'testhost';
     el('audio').checked = true;
+    // Heard: a new connection starts muted, with no AudioContext to close.
+    el('startMuted').checked = false;
     el('loginForm').dispatch('submit');
     await flush();
     if (how !== 'failed') {
@@ -21852,7 +21854,10 @@ pageRun('two monitors in this window, run: its input is what it was before C, fr
 const store = await import('./store.mjs');
 
 /// A saved connection to testhost as the page stores one, over `over`.
-const savedEntry = (over) => ({ id: 1, name: 'testhost', host: 'testhost', port: 3389, user: 'testuser', ...over });
+// Its sound already turned on once, as the session's Mute left it: a
+// connection with nothing stored starts muted
+// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
+const savedEntry = (over) => ({ id: 1, name: 'testhost', host: 'testhost', port: 3389, user: 'testuser', startMuted: false, ...over });
 
 /// The card as it is on screen: the clipboard's switch, direction, mode and
 /// automatic mode, and whether the mode's row is hidden.
@@ -22543,6 +22548,8 @@ pageRun('an automatic reconnect brings the session back muted or not as the pers
     eq(el('audioMarker').dataset.state, startMuted ? 'muted' : 'on', 'the session starts as Start muted says');
     el('barMute').dispatch('click');
     eq(el('audioMarker').dataset.state, state, 'the person changes it');
+    // Remembered as the connection's (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
+    eq(storedEntries(run)[0].startMuted, state === 'muted', 'startMuted ' + startMuted + ': kept as the connection\'s');
     run.pending = null;
     run.o.onStatus('closed', LOST_1006);
     await waitOut(run, 1000);
@@ -22556,11 +22563,13 @@ pageRun('an automatic reconnect brings the session back muted or not as the pers
        ['Reconnected', state, String(state === 'muted')], 'startMuted ' + startMuted + ': back as it was left');
     run.o.onAudio(44100, 2, 16, new Uint8Array(16));
     eq(run.audio.started.length, state === 'on' ? 1 : 0, 'startMuted ' + startMuted + ': and heard or not so');
-    // A Connect from the card starts as Start muted says again.
+    // A Connect from the card starts as the person left the sound, which
+    // the card's Start muted now says.
     el('disconnectBtn').dispatch('click');
     await flush();
+    eq(el('startMuted').checked, state === 'muted', 'startMuted ' + startMuted + ': the card shows what was left');
     await clipboardLive(run);
-    eq(el('audioMarker').dataset.state, startMuted ? 'muted' : 'on', 'startMuted ' + startMuted + ': a new Connect is the card\'s');
+    eq(el('audioMarker').dataset.state, state, 'startMuted ' + startMuted + ': a new Connect starts as it was left');
   }
 });
 
@@ -26318,6 +26327,8 @@ pageRun('the markers are buttons under one grammar: filled while flowing, a clic
   const run = await runPage(text);
   run.doc.focused = true;
   run.el('audio').checked = true;
+  // Heard, which a new connection is not until its sound is turned on.
+  run.el('startMuted').checked = false;
   await oneWindowLive(text, '1280 × 800', run);
   const { el, doc } = run;
   const canvas = el('rdp-canvas');

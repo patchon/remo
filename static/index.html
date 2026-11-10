@@ -2391,7 +2391,7 @@
                 <div id="soundSettings" hidden>
                   <label class="prow" for="startMuted">
                     <span class="rowtext"><span class="title">Start muted</span>
-                      <span class="subtitle">Begin the session with sound muted; the bar's speaker turns it back on</span></span>
+                      <span class="subtitle">Begin the session with sound muted, as the bar's speaker last left it</span></span>
                     <span class="toggle"><input type="checkbox" id="startMuted" role="switch" /><span class="switch" aria-hidden="true"></span></span>
                   </label>
                 </div>
@@ -9076,7 +9076,7 @@
       applyAudio();
       barMuteEl.setAttribute('aria-pressed', muted ? 'true' : 'false');
       drawVolume(v, width);
-      if (commit) keepSessionChange({ volume: sessionVolume });
+      if (commit) keepSound();
     }
     /// Slide to the shown target after the Mute button toggled `muted`: the CSS
     /// transition moves the thumb and fill (or jumps, under reduced motion), and
@@ -9170,7 +9170,7 @@
       if (!barVolumeEl.classList.contains('grabbing')) return;
       barVolumeEl.classList.remove('grabbing', 'dragging');
       volDragging = false;
-      if (commit) keepSessionChange({ volume: sessionVolume });
+      if (commit) keepSound();
       if (e && e.pointerId != null) { try { barVolumeEl.releasePointerCapture(e.pointerId); } catch (_) {} }
     };
     barVolumeEl.addEventListener('pointerup', (e) => endVolDrag(e, true));
@@ -9198,7 +9198,14 @@
       muted = !muted;
       barMuteEl.setAttribute('aria-pressed', muted ? 'true' : 'false');
       slideVolumeTo();
+      keepSound();
     });
+    /// The sound as the person left it, the connection's: its volume and
+    /// whether it is muted, which the next session starts with (Start muted;
+    /// docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
+    function keepSound() {
+      keepSessionChange({ volume: sessionVolume, startMuted: muted });
+    }
     /// Density is the one display setting a live session *can* change:
     /// unlike audio, which is a static channel fixed at login, this is a
     /// desktop size and a scale factor, and MS-RDPEDISP carries both.
@@ -11525,9 +11532,10 @@
       // server says its own parts (allScreensSeedParts).
       if (windows) allScreensSeedParts(sessionDesktop.parts);
 
-      // A new session starts muted only when the connection asks for it
-      // (startMuted). Mute is about the sound in front of you and is not
-      // stored; the volume gain goes with the context. A reconnect brings
+      // A new session starts muted or not as the connection's Start muted
+      // says, which the session's Mute writes, so it starts as the person
+      // left it (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5); the
+      // volume gain goes with the context. A reconnect brings
       // back the session it lost, whose sound the person muted or unmuted,
       // so it keeps what they left, as it keeps the size and the typing
       // (R1-03 in docs/audit/2026-11-06-release-review/). applyAudio opens

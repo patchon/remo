@@ -136,6 +136,17 @@ Monitor's Input gains:
   changes the picture does.
 - **Moves sent**: moves a second.
 
+## 5. The sound starts as it was left
+
+Decided 2026-11-10, the maintainer's ask: sound always started muted, since
+the session's Mute was never stored and the connection's Start muted alone
+decided. Now the speaker's Mute and its slider (a drag to 0 mutes) write the
+connection's `startMuted` with its volume (`keepSound`), so the next session
+starts as the person left the last, and the card's Start muted shows it. A
+connection with nothing stored, a new one included, starts muted
+(`normaliseConnection`: muted unless `startMuted` is `false`). A reconnect
+still keeps the session's own state (R1-03).
+
 ## 6. Nothing playing
 
 Decided 2026-11-10, the maintainer's ask: with a tab muted on the remote
