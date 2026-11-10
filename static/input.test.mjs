@@ -18876,6 +18876,39 @@ pageRun("the tab's one icon link: the page's icon, the connection's circle while
   eq(doc.head.children.filter((c) => c.tagName === 'LINK').length, 0, 'nothing appended to the head');
 });
 
+pageRun("the password's eye shows the password until pressed again, and every Connect and every card hides it", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 4.
+  const passLabel = (text.match(/<label class="field" for="pass">[\s\S]*?<\/label>/) || [''])[0];
+  eq([passLabel.includes('passShow'), /<button type="button" id="passShow"[^>]*aria-controls="pass"/.test(text)], [false, true],
+     'the eye outside the label, which holds no other control (HTML 4.10.4)');
+  eq(/#pass::-ms-reveal\s*\{[^}]*display:\s*none/.test(text), true, "Edge's own reveal hidden");
+  const run = await runPage(text);
+  const { el } = run;
+  const state = () => [el('pass').getAttribute('type'), el('passShow').getAttribute('aria-pressed'), el('passShow').getAttribute('aria-label')];
+  eq(state(), ['password', 'false', 'Show password'], 'hidden at first');
+  const press = el('passShow').dispatch('mousedown', { button: 0 });
+  eq(press.defaultPrevented, true, 'a mouse press keeps the cursor in the field');
+  el('passShow').dispatch('click');
+  eq(state(), ['text', 'true', 'Hide password'], 'shown');
+  el('passShow').dispatch('click');
+  eq(state(), ['password', 'false', 'Show password'], 'hidden again');
+  el('passShow').dispatch('click');
+  el('target').value = 'testhost';
+  el('pass').value = 'secret';
+  el('loginForm').dispatch('submit');
+  eq(state()[0], 'password', 'a Connect hides it before the attempt reads it');
+  await flush();
+  // Shown again while the attempt runs, the card still there, then live
+  // and ended: the card comes back with it hidden.
+  el('passShow').dispatch('click');
+  run.controller = fakeController();
+  run.pending.resolve(run.controller);
+  await flush();
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  eq(state(), ['password', 'false', 'Show password'], 'the card back: hidden');
+});
+
 pageRun("the page says what it is: its build's commit under the card, and the whole in the window's About", async (text) => {
   // The maintainer's ask of 2026-10-28 (CLAUDE.md, Browser page).
   const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';

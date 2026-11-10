@@ -236,6 +236,33 @@
     }
     .ghostport .m { visibility: hidden; }
     .ghostport .g { color: var(--muted); opacity: 0.7; }
+    /* The password's eye over the field's end, the field leaving it room;
+       an open eye shows the password, a crossed one hides it again, and
+       Edge's own reveal is hidden so there are never two (docs/design/2026-11-10-sound-page-volume-password-notices.md, 4). */
+    .passwrap { position: relative; }
+    .field #pass:is([type]) { padding-right: var(--field-h); }
+    #pass::-ms-reveal { display: none; }
+    .passEye {
+      position: absolute;
+      right: var(--s-0);
+      bottom: var(--s-0);
+      width: calc(var(--field-h) - 2 * var(--s-0));
+      height: calc(var(--field-h) - 2 * var(--s-0));
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      border-radius: var(--r-s);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .passEye:hover { color: var(--text); }
+    :root[data-touch="true"] .passEye { width: var(--control); height: var(--control); right: 0; bottom: calc((var(--field-h) - var(--control)) / 2); }
+    :root:not([data-input="pointer"]) .passEye:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
+    .passEye .eyeShut, .passEye[aria-pressed="true"] .eyeOpen { display: none; }
+    .passEye[aria-pressed="true"] .eyeShut { display: inline; }
 
     /* Connect, the settings gear and what they hold. */
     #connectRow { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; margin-top: var(--s-1); }
@@ -2335,8 +2362,13 @@
                    focus and the last key or press said it is on (the
                    maintainer's ask of 2026-11-05), out of the field's name,
                    and said apart for a screen reader (#passCapsSaid). -->
+              <!-- The eye outside the label, which may hold no other control
+                   (HTML 4.10.4), over the field's end (docs/design/2026-11-10-sound-page-volume-password-notices.md, 4). -->
+              <div class="passwrap">
               <label class="field" for="pass"><span class="flabel">Password<span class="autofilled">Filled in by your browser</span><span id="passCaps" class="capsnote" aria-hidden="true" hidden><svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" stroke-linecap="round"><path d="M6 1.4 10.4 5.8H8v2.2H4V5.8H1.6Z"/><path d="M4 10.4h4"/></svg>Caps Lock is on</span></span>
                 <input type="password" id="pass" name="password" value="" autocomplete="current-password" /></label>
+              <button type="button" id="passShow" class="passEye" aria-controls="pass" aria-pressed="false" aria-label="Show password"><svg class="eyeOpen" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 9s2.8-5.25 7.5-5.25S16.5 9 16.5 9s-2.8 5.25-7.5 5.25S1.5 9 1.5 9z"/><circle cx="9" cy="9" r="2.25"/></svg><svg class="eyeShut" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 9s2.8-5.25 7.5-5.25S16.5 9 16.5 9s-2.8 5.25-7.5 5.25S1.5 9 1.5 9z"/><circle cx="9" cy="9" r="2.25"/><path d="M2.5 15.5l13-13"/></svg></button>
+              </div>
               <span id="passCapsSaid" class="unseen" role="status"></span>
 
                 <!-- Connect, which turns into a spinner while an attempt is in
@@ -5589,6 +5621,7 @@
       logWindow();
     }
     function showLogin(message) {
+      hidePassword();
       // Nothing left to lose: the page goes without a question.
       holdLeavePrompt(asksBeforeLeaving({ session: false, allScreens: false }));
       // No session, so no redirect under way: one given up by Disconnect
@@ -7987,6 +8020,21 @@
       showCapsLock();
     }
     for (const type of ['keydown', 'keyup', 'pointerdown', 'pointermove']) window.addEventListener(type, readCapsLock, true);
+    // The password's eye (docs/design/2026-11-10-sound-page-volume-password-notices.md, 4): shown as text until pressed
+    // again, and back to dots at every Connect and every return of the card
+    // (hidePassword); a mouse press keeps the cursor in the field.
+    // Read by id, since showLogin may call it before these lines run.
+    const passShowEl = document.getElementById('passShow');
+    function showPassword(shown) {
+      document.getElementById('pass').setAttribute('type', shown ? 'text' : 'password');
+      const eye = document.getElementById('passShow');
+      eye.setAttribute('aria-pressed', shown ? 'true' : 'false');
+      eye.setAttribute('aria-label', shown ? 'Hide password' : 'Show password');
+    }
+    function hidePassword() { showPassword(false); }
+    hidePassword();
+    passShowEl.addEventListener('mousedown', (e) => e.preventDefault());
+    passShowEl.addEventListener('click', () => showPassword(passShowEl.getAttribute('aria-pressed') !== 'true'));
     passEl.addEventListener('focus', () => { passFocused = true; showCapsLock(); });
     passEl.addEventListener('blur', () => { passFocused = false; capsLock = undefined; showCapsLock(); });
     window.addEventListener('blur', () => { capsLock = undefined; showCapsLock(); });
@@ -11408,6 +11456,7 @@
     let connectGeneration = 0;
 
     async function doConnect() {
+      hidePassword();
       // After a panic the wasm traps on every call: only a reload helps.
       if (wasmPanic !== null) { sayOnCard('Connection failed: ' + wasmPanic); return; }
       const generation = ++connectGeneration;
