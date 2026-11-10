@@ -880,6 +880,11 @@
       cursor: pointer;
     }
     .seg button:hover { background: var(--menu-hover); }
+    /* A choice with short labels shows them only where its long ones do not
+       fit its buttons (labelsTight, docs/design/2026-11-10-sound-page-volume-password-notices.md, 3). */
+    .seg button { white-space: nowrap; }
+    .seg[data-short="true"] .long { display: none; }
+    .seg:not([data-short="true"]) .short { display: none; }
     /* The current choice by its fill and weight, and said by aria-pressed
        (BR-25). */
     .seg button.is-current { background: var(--accent); color: var(--on-accent); font-weight: 600; }
@@ -2699,9 +2704,9 @@
                 <span class="rowtext"><span class="title">Show the clipboard button</span>
                   <span class="subtitle">For files, for new copies on the remote desktop, or always</span></span>
                 <div class="seg clipShowMenu" role="group" aria-label="Show the clipboard button">
-                  <button type="button" data-clip-show="files">For files</button>
-                  <button type="button" data-clip-show="copies">For new copies</button>
-                  <button type="button" data-clip-show="always">Always</button>
+                  <button type="button" data-clip-show="files"><span class="long">For files</span><span class="short">Files</span></button>
+                  <button type="button" data-clip-show="copies"><span class="long">For new copies</span><span class="short">New copies</span></button>
+                  <button type="button" data-clip-show="always"><span class="long">Always</span><span class="short">Always</span></button>
                 </div>
               </div>
               </div>
@@ -3419,9 +3424,9 @@
               <span class="rowtext"><span class="title">Show the clipboard button</span>
                 <span class="subtitle">For files, for new copies on the remote desktop, or always</span></span>
               <div class="seg clipShowMenu" role="group" aria-label="Show the clipboard button">
-                <button type="button" data-clip-show="files">For files</button>
-                <button type="button" data-clip-show="copies">For new copies</button>
-                <button type="button" data-clip-show="always">Always</button>
+                <button type="button" data-clip-show="files"><span class="long">For files</span><span class="short">Files</span></button>
+                <button type="button" data-clip-show="copies"><span class="long">For new copies</span><span class="short">New copies</span></button>
+                <button type="button" data-clip-show="always"><span class="long">Always</span><span class="short">Always</span></button>
               </div>
             </div>
           </div>
@@ -3583,7 +3588,7 @@
              windowGeometry, tabPlacement, pointerSample, viewportCorner, PLACEMENT_OUTSIDE,
              ONE_SCREEN_ADVICE, sameWindow, zoomed, ZOOM_ADVICE, UNPLACED,
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
-             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, scrollbarRoom, windowOffset,
+             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, viewTransform,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
@@ -10261,6 +10266,20 @@
       });
     }
     showClipShow();
+    // Its labels short only where the long ones do not fit their buttons,
+    // measured with the long ones shown whenever the choice changes size,
+    // a pane opening included (labelsTight;
+    // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3).
+    function fitLabels(seg) {
+      seg.removeAttribute('data-short');
+      // The choice as a whole: its buttons grow to their words, so a row of
+      // long labels too wide overflows the choice, not a button.
+      if (labelsTight([{ scroll: seg.scrollWidth, client: seg.clientWidth }])) seg.setAttribute('data-short', 'true');
+    }
+    if (typeof ResizeObserver === 'function') {
+      const labelWatch = new ResizeObserver((entries) => { for (const entry of entries) fitLabels(entry.target); });
+      for (const seg of document.querySelectorAll('.clipShowMenu')) labelWatch.observe(seg);
+    }
     const barClipboardControls = document.getElementById('barClipboardControls');
     const barClipboardControlsRow = document.getElementById('barClipboardControlsRow');
     const clipboardMarkerWhy = document.getElementById('clipboardMarkerWhy');

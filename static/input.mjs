@@ -2950,6 +2950,17 @@ export function barMenuBox(bar, view, min, margin = 8) {
   return { left, width };
 }
 
+/// Whether a segmented choice's long labels overflow it, so that it shows
+/// its short ones (docs/design/2026-11-10-sound-page-volume-password-
+/// notices.md, 3): `sizes` the measured boxes, each its content's width
+/// (`scroll`) and its own (`client`), taken with the long labels shown,
+/// with half a pixel for rounding; the page measures the choice itself,
+/// whose buttons grow to their words. Nothing measured is no overflow.
+export function labelsTight(sizes) {
+  if (!Array.isArray(sizes)) return false;
+  return sizes.some((b) => b && Number.isFinite(b.scroll) && Number.isFinite(b.client) && b.client > 0 && b.scroll > b.client + 0.5);
+}
+
 /// Where a sliding row goes to show its chosen item whole
 /// (docs/design/2026-11-10-narrow-windows.md, 1 and 2): `scrollLeft` as
 /// it is, the row's shown width, the item's left from the row's shown left

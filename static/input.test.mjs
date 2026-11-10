@@ -5886,6 +5886,16 @@ test('barMenuBox: a touch popover as wide as the bar, centred on it, inside the 
   eq(input.barMenuBox(null, view(412), 280), { left: 8, width: 396 }, 'a missing bar falls back to full width');
 });
 
+test('labelsTight: a choice whose long labels overflow it shows its short ones', () => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3: by
+  // each button's measured widths, its text's and its box's, with half a
+  // pixel for rounding.
+  eq(input.labelsTight([{ scroll: 60, client: 80 }, { scroll: 100, client: 100 }]), false, 'every label fits');
+  eq(input.labelsTight([{ scroll: 60, client: 80 }, { scroll: 104, client: 85 }]), true, 'one overflows');
+  eq(input.labelsTight([{ scroll: 100.4, client: 100 }]), false, 'within half a pixel: fits');
+  eq([input.labelsTight([]), input.labelsTight(null), input.labelsTight([{ scroll: 0, client: 0 }])], [false, false, false], 'nothing measured: long');
+});
+
 test('carouselLeft: the chosen item brought to the start of its sliding row, where a snap keeps it', () => {
   // docs/design/2026-11-10-narrow-windows.md, 1 and 2: an item wholly
   // shown moves nothing, so a row the person slid stays; one cut at either
@@ -18909,6 +18919,21 @@ pageRun("the password's eye shows the password until pressed again, and every Co
   eq(state(), ['password', 'false', 'Show password'], 'the card back: hidden');
 });
 
+pageRun("the clipboard button's choices carry long and short labels, the short ones shown only where the long ones do not fit", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3.
+  const buttons = [...text.matchAll(/<button type="button" data-clip-show="(\w+)">([\s\S]*?)<\/button>/g)];
+  eq(buttons.length, 6, 'both windows');
+  for (const [, key, inner] of buttons) {
+    eq(/^<span class="long">[^<]+<\/span><span class="short">[^<]+<\/span>$/.test(inner), true, key + ': ' + inner);
+  }
+  eq(buttons.slice(0, 3).map(([, , inner]) => [...inner.matchAll(/>([^<]+)</g)].map((m) => m[1])),
+     [['For files', 'Files'], ['For new copies', 'New copies'], ['Always', 'Always']], 'the words');
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>'));
+  eq([/\.seg\[data-short="true"\] \.long\s*\{\s*display:\s*none;?\s*\}/.test(style), /\.seg:not\(\[data-short="true"\]\) \.short\s*\{\s*display:\s*none;?\s*\}/.test(style)],
+     [true, true], 'one of the two shown');
+  eq(/new ResizeObserver\(/.test(pageCode(text)) && /labelsTight\(/.test(pageCode(text)), true, 'measured as the choice changes size');
+});
+
 pageRun("the page says what it is: its build's commit under the card, and the whole in the window's About", async (text) => {
   // The maintainer's ask of 2026-10-28 (CLAUDE.md, Browser page).
   const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';
@@ -28320,7 +28345,7 @@ pageRun('for new copies, a copy on the remote desktop brings the clipboard butto
   eq(marker.hidden, true, 'a redirect forgets it');
   // The choices' words (the maintainer, 2026-10-29: the middle one comes
   // for what is new).
-  eq([...text.matchAll(/<button type="button" data-clip-show="\w+">([^<]*)<\/button>/g)].slice(0, 3).map((m) => m[1]), ['For files', 'For new copies', 'Always']);
+  eq([...text.matchAll(/<button type="button" data-clip-show="\w+"><span class="long">([^<]*)<\/span>/g)].slice(0, 3).map((m) => m[1]), ['For files', 'For new copies', 'Always']);
   // Always carries the dot too, the button staying.
   const always = await sharingLive(text, 'both', { platform: 'Linux x86_64', prefs: { barClipboard: 'always' } });
   const button = always.el('clipboardMarker');
