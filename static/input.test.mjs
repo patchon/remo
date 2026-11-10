@@ -18788,12 +18788,10 @@ pageRun('every way a one-window session ends closes its sound and frees its canv
     disconnect: async (run) => { run.el('disconnectBtn').dispatch('click'); await flush(); },
   };
   for (const [how, end] of Object.entries(ends)) {
-    const run = await runPage(text);
+    // Heard: a connection left playing, since a new one starts muted, with
+    // no AudioContext to close.
+    const run = await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
     const { el } = run;
-    el('target').value = 'testhost';
-    el('audio').checked = true;
-    // Heard: a new connection starts muted, with no AudioContext to close.
-    el('startMuted').checked = false;
     el('loginForm').dispatch('submit');
     await flush();
     if (how !== 'failed') {
@@ -18917,6 +18915,25 @@ pageRun("the password's eye shows the password until pressed again, and every Co
   el('disconnectBtn').dispatch('click');
   await flush();
   eq(state(), ['password', 'false', 'Show password'], 'the card back: hidden');
+});
+
+pageRun("Remember the volume: the card's switch, its subtitle by the switch, and a session started muted while it is off", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 2.
+  eq([text.includes('id="startMuted"'), text.includes('id="rememberSound"')], [false, true], 'Start muted became Remember the volume');
+  for (const [remember, startMuted, state] of [[true, false, 'on'], [true, true, 'muted'], [false, false, 'muted']]) {
+    const run = await runPage(text, { connections: [savedEntry({ audio: true, startMuted, rememberSound: remember })], lastUsed: 1 });
+    const { el } = run;
+    eq([el('rememberSound').checked, el('rememberSoundWhy').textContent], [remember, store.rememberSoundLine(remember)], remember + ': the card says it');
+    await clipboardLive(run);
+    run.o.onStatus('audio', 'agreed');
+    eq(el('audioMarker').dataset.state, state, `remember ${remember}, left ${startMuted ? 'muted' : 'playing'}: ${state}`);
+  }
+  const run = await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
+  run.el('optionsBtn').dispatch('click');
+  run.el('navSound').dispatch('click');
+  run.el('rememberSound').checked = false;
+  run.el('rememberSound').dispatch('change');
+  eq([storedEntries(run)[0].rememberSound, run.el('rememberSoundWhy').textContent], [false, store.rememberSoundLine(false)], 'stored as changed, the subtitle with it');
 });
 
 pageRun("the clipboard button's choices carry long and short labels, the short ones shown only where the long ones do not fit", async (text) => {
@@ -22712,10 +22729,9 @@ pageRun('an automatic reconnect brings the session back muted or not as the pers
     run.o.onAudio(44100, 2, 16, new Uint8Array(16));
     eq(run.audio.started.length, state === 'on' ? 1 : 0, 'startMuted ' + startMuted + ': and heard or not so');
     // A Connect from the card starts as the person left the sound, which
-    // the card's Start muted now says.
+    // the connection now keeps.
     el('disconnectBtn').dispatch('click');
     await flush();
-    eq(el('startMuted').checked, state === 'muted', 'startMuted ' + startMuted + ': the card shows what was left');
     await clipboardLive(run);
     eq(el('audioMarker').dataset.state, state, 'startMuted ' + startMuted + ': a new Connect starts as it was left');
   }
@@ -26485,11 +26501,10 @@ pageRun('the volume thumb grows less under a mouse than under a finger', async (
 
 pageRun('the markers are buttons under one grammar: filled while flowing, a click doing the one obvious thing, the focus kept', async (text) => {
   // docs/design/2026-10-22-one-grammar-markers.md: a session with audio.
-  const run = await runPage(text);
+  // Heard: a connection left playing, which a new one is not until its
+  // sound is turned on.
+  const run = await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
   run.doc.focused = true;
-  run.el('audio').checked = true;
-  // Heard, which a new connection is not until its sound is turned on.
-  run.el('startMuted').checked = false;
   await oneWindowLive(text, '1280 × 800', run);
   const { el, doc } = run;
   const canvas = el('rdp-canvas');

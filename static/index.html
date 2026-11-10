@@ -2476,17 +2476,18 @@
                     <span class="subtitle">Plays the remote desktop's sound in this browser</span></span>
                   <span class="toggle"><input type="checkbox" id="audio" role="switch" /><span class="switch" aria-hidden="true"></span></span>
                 </label>
-                <!-- Start muted is the one playback setting set before
+                <!-- Remember the volume, the one playback setting set before
                      connecting; the volume itself is set live on the bar's
                      speaker, where you can hear it (the maintainer's ask of
-                     2026-11-01: a volume slider before connecting is abstract
-                     and, now that 0 means muted, redundant with this toggle).
-                     Shown only while sound is on. -->
+                     2026-11-01), which writes what the next session starts
+                     with while this is on; off, every session starts muted
+                     (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2,
+                     where Start muted became it). Shown only while sound is on. -->
                 <div id="soundSettings" hidden>
-                  <label class="prow" for="startMuted">
-                    <span class="rowtext"><span class="title">Start muted</span>
-                      <span class="subtitle">Begin the session with sound muted, as the bar's speaker last left it</span></span>
-                    <span class="toggle"><input type="checkbox" id="startMuted" role="switch" /><span class="switch" aria-hidden="true"></span></span>
+                  <label class="prow" for="rememberSound">
+                    <span class="rowtext"><span class="title">Remember the volume</span>
+                      <span class="subtitle" id="rememberSoundWhy"></span></span>
+                    <span class="toggle"><input type="checkbox" id="rememberSound" role="switch" /><span class="switch" aria-hidden="true"></span></span>
                   </label>
                 </div>
               </div>
@@ -3610,7 +3611,7 @@
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
-             clipboardAutoOption, scopeChip, noticeBlocks } from './store.mjs';
+             clipboardAutoOption, scopeChip, startsMuted, rememberSoundLine, noticeBlocks } from './store.mjs';
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
@@ -7663,15 +7664,24 @@
     const domainEl = document.getElementById('domain');
     const audioEl  = document.getElementById('audio');
     const densityEl = document.getElementById('density');
-    const startMutedEl = document.getElementById('startMuted');
+    const rememberSoundEl = document.getElementById('rememberSound');
+    const rememberSoundWhyEl = document.getElementById('rememberSoundWhy');
     const soundSettingsEl = document.getElementById('soundSettings');
     /// The chosen connection's volume, 0-100. It is set live on the bar's
     /// speaker now, not on the card, so this carries the stored value to
     /// Connect and back to storage without a card control (the maintainer's
     /// ask of 2026-11-01).
     let chosenVolume = 100;
-    // Start muted shows only while sound is on.
-    function showSoundSettings() { soundSettingsEl.hidden = !audioEl.checked; }
+    /// Whether the chosen connection's last session was left muted, which
+    /// the speaker writes and the next starts with while Remember the
+    /// volume is on (startsMuted); no card control, as the volume.
+    let chosenStartMuted = true;
+    // Remember the volume shows only while sound is on, its subtitle by the
+    // switch (rememberSoundLine).
+    function showSoundSettings() {
+      soundSettingsEl.hidden = !audioEl.checked;
+      rememberSoundWhyEl.textContent = rememberSoundLine(rememberSoundEl.checked);
+    }
     // Use full resolution does not apply on a touch screen, and says why.
     if (onTouchScreen) {
       densityEl.disabled = true;
@@ -8067,7 +8077,8 @@
       offerTwoMonitors();
       audioEl.checked = stored.audio;
       chosenVolume = stored.volume;
-      startMutedEl.checked = stored.startMuted;
+      chosenStartMuted = stored.startMuted;
+      rememberSoundEl.checked = stored.rememberSound;
       showSoundSettings();
       densityEl.checked = stored.density;
       shareClipboardEl.checked = stored.clipboard;
@@ -8089,7 +8100,7 @@
     function cardSettings() {
       return {
         domain: domainEl.value, display: displayEl.value, audio: audioEl.checked, density: densityEl.checked,
-        volume: chosenVolume, startMuted: startMutedEl.checked,
+        volume: chosenVolume, startMuted: chosenStartMuted, rememberSound: rememberSoundEl.checked,
         clipboard: shareClipboardEl.checked, clipboardDirection: clipboardDirectionEl.value,
         clipboardControls: clipboardControlsEl.value, clipboardAuto: clipboardAutoEl.checked,
         reconnect: reconnectEl.checked, typing: typingEl.value, ...cardFiles(),
@@ -8106,12 +8117,13 @@
       const change = Object.fromEntries(keys.map((key) => [key, card[key]]));
       changeConnections((items) => updateConnection(items, chosenId, change));
     }
-    for (const [el, key] of [[displayEl, 'display'], [densityEl, 'density'], [audioEl, 'audio'], [startMutedEl, 'startMuted'],
+    for (const [el, key] of [[displayEl, 'display'], [densityEl, 'density'], [audioEl, 'audio'], [rememberSoundEl, 'rememberSound'],
       [shareClipboardEl, 'clipboard'], [clipboardDirectionEl, 'clipboardDirection'], [clipboardControlsEl, 'clipboardControls'],
       [clipboardAutoEl, 'clipboardAuto'], [reconnectEl, 'reconnect'], [typingEl, 'typing']]) {
       el.addEventListener('change', () => saveCardSettings(key));
     }
     audioEl.addEventListener('change', showSoundSettings);
+    rememberSoundEl.addEventListener('change', showSoundSettings);
     // Use all screens' group, about that Desktop size alone, shows while it
     // is the one chosen (the maintainer, 2026-10-27), where the browser has
     // what it needs, read once: a browser has getScreenDetails or not for
@@ -9351,7 +9363,8 @@
       keepSound();
     });
     /// The sound as the person left it, the connection's: its volume and
-    /// whether it is muted, which the next session starts with (Start muted;
+    /// whether it is muted, which the next session starts with while
+    /// Remember the volume is on (startsMuted;
     /// docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
     function keepSound() {
       keepSessionChange({ volume: sessionVolume, startMuted: muted });
@@ -11498,7 +11511,7 @@
       let want = desktopFor(choice);
       const audio  = audioEl.checked;
       sessionVolume = chosenVolume;
-      sessionStartMuted = startMutedEl.checked;
+      sessionStartMuted = startsMuted({ rememberSound: rememberSoundEl.checked, startMuted: chosenStartMuted });
       // What the session shares, as the card says: its direction with the
       // switch on and 'off' with it off, and its control-character mode in
       // either case, which the wasm requires so that a stored mode is never

@@ -441,6 +441,26 @@ test('a connection keeps its playback volume (0-100, default 100) and whether it
   // turns the sound on, which is then remembered
   // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
   eq([sm(undefined), sm(true), sm(false), sm('true'), sm(1)], [true, true, false, true, true]);
+  // Remember the volume, on unless stored false
+  // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
+  const rs = (v) => normaliseConnection({ host: 'testhost', rememberSound: v }).rememberSound;
+  eq([rs(undefined), rs(true), rs(false), rs('false'), rs(0)], [true, true, false, true, true]);
+});
+
+test('startsMuted: a session starts as the last left it while Remember the volume is on, and muted while it is off', () => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 2: the
+  // first session of a connection is muted (startMuted is true until the
+  // speaker writes otherwise), every one after it as it was left.
+  eq([store.startsMuted({ rememberSound: true, startMuted: true }), store.startsMuted({ rememberSound: true, startMuted: false })], [true, false], 'remembered');
+  eq([store.startsMuted({ rememberSound: false, startMuted: true }), store.startsMuted({ rememberSound: false, startMuted: false })], [true, true], 'not remembered: muted');
+  eq(store.startsMuted(normaliseConnection({ host: 'testhost' })), true, 'a connection never heard: muted');
+  eq(store.startsMuted(normaliseConnection({ host: 'testhost', startMuted: false })), false, 'one left playing: playing');
+  for (const odd of [null, undefined, 7, {}]) eq(store.startsMuted(odd), true, JSON.stringify(odd) + ': muted');
+});
+
+test("rememberSoundLine: Remember the volume's subtitle says what the switch does as it stands", () => {
+  eq([store.rememberSoundLine(true), store.rememberSoundLine(false)],
+     ['Each session starts at the volume you left it at', 'Each session starts with sound muted']);
 });
 
 test("Reconnect automatically and the file transfer settings are an entry's, their defaults unless set otherwise", () => {
@@ -632,7 +652,7 @@ const ENTRY_MOVED = Object.freeze({ reconnect: true, filesClearAfter: true, file
 const CONNECTION_KEYS = [
   'audio', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'colour',
   'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'name', 'port', 'reconnect',
-  'startMuted', 'typing', 'usedAt', 'user', 'volume',
+  'rememberSound', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
 ];
 
 function conn(over) {
@@ -640,7 +660,7 @@ function conn(over) {
     id: 1, name: 'testhost', host: 'testhost', port: 3389, user: 'testuser',
     domain: '', display: '1280 × 800', audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip',
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false,
+    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false, rememberSound: true,
   }, over || {});
 }
 
@@ -682,7 +702,7 @@ test('parseConnections repairs a field of the wrong type and keeps the entry', (
     id: 4, name: 'testhost', host: 'testhost', port: DEFAULT_PORT, user: '',
     domain: '', display: DEFAULT_DISPLAY, audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip',
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true,
+    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true, rememberSound: true,
   }]);
 });
 
@@ -711,7 +731,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
     conn({ id: 2, usedAt: 200, host: 'other', name: 'Other', user: 'me', domain: 'CORP', audio: true, clipboard: true,
       clipboardDirection: 'to-local', colour: 5 })];
   const d = store.newEntrySettings(items);
-  eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
+  eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
     'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'],
      'the settings, and no name, target, domain, colour or id');
   eq([d.display, d.audio, d.clipboard, d.clipboardDirection], ['1280 × 800', true, true, 'to-local'], "the last one's");
@@ -722,6 +742,11 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
   // slider surfaced: volume read 50, not the 100 default).
   eq(store.newEntrySettings([]).volume, 100, 'a new connection is full volume, not the range midpoint');
   eq(store.newEntrySettings([]).startMuted, true, 'and muted until the person turns the sound on');
+  // A new connection's first session is muted whatever the last one's was
+  // left as, and takes Remember the volume as a setting
+  // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
+  const left = store.newEntrySettings([conn({ id: 1, usedAt: 5, startMuted: false, rememberSound: false })]);
+  eq([left.startMuted, left.rememberSound], [true, false], 'first session muted; the switch carried');
   // Never used, the newest saved is the last one.
   eq(store.newEntrySettings([conn({ id: 1 }), conn({ id: 2, audio: true })]).audio, true, 'the newest');
 });

@@ -1291,6 +1291,10 @@ export function normaliseConnection(raw) {
     // heard starts muted, and the session's Mute writes what the person
     // left (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
     startMuted: r.startMuted !== false,
+    // Remember the volume: on unless stored false, so each session starts
+    // as the last left it; off, every session starts muted
+    // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
+    rememberSound: r.rememberSound !== false,
   };
 }
 
@@ -1321,7 +1325,7 @@ export function scopeChip(entry, unsaved = { name: 'New connection', title: 'Sav
 
 /// The settings a connection carries, as opposed to what names the
 /// computer (its name, target and domain), its colour and its use.
-const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
+const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
   'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'];
 
 /// `items` most recently used first, those never used after them in the
@@ -1375,7 +1379,23 @@ export function newEntrySettings(items) {
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
   const used = byRecentUse(list).find((e) => e.usedAt > 0);
   const last = normaliseConnection(used || list[list.length - 1] || {});
-  return Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]]));
+  // A new connection's first session is muted, whatever the last one was
+  // left as (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
+  return { ...Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]])), startMuted: true };
+}
+
+/// Whether a session of a connection with `settings` starts muted: as the
+/// last one left it while Remember the volume is on, and muted while it is
+/// off; a connection never heard is muted, its startMuted not yet written
+/// false (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
+export function startsMuted(settings) {
+  const s = settings && typeof settings === 'object' ? settings : {};
+  return s.rememberSound === false || s.startMuted !== false;
+}
+
+/// Remember the volume's subtitle, by the switch as it stands.
+export function rememberSoundLine(on) {
+  return on ? 'Each session starts at the volume you left it at' : 'Each session starts with sound muted';
 }
 
 /// What tells one connection from another, as one string: its user, its
