@@ -3468,3 +3468,21 @@ if (failures.length) {
   throw new Error(failures.length + ' store.mjs test(s) failed: ' + failures.join(', '));
 }
 console.log('all store.mjs tests passed');
+
+test('noticeBlocks: the notices a block a crate entry and a licence text, the blocks the text as served', () => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 5: each
+  // block laid out only near view (content-visibility), so About opens
+  // without laying out 440 KB at once.
+  const rule = '='.repeat(78);
+  const text = 'Third-party notices\n===================\n\nAn opening paragraph\nof two lines.\n\nCrates (2)\n----------\n\n'
+    + 'anstream 1.0.0\n    Licence: MIT\n\nanstyle 1.0.14\n    Licence: MIT\n\n\nTexts (2)\n---------\n\n'
+    + rule + '\n[1] LICENSE-MIT of anstream\n' + rule + '\n\nPermission is granted.\n\nParagraph two.\n\n'
+    + rule + '\n[2] LICENSE-APACHE of anstyle\n' + rule + '\n\nApache.\n';
+  const blocks = store.noticeBlocks(text);
+  eq(blocks.join(''), text, 'put together, the text as served');
+  eq(blocks.map((b) => b.split('\n').find((l) => l.trim())), ['Third-party notices', 'An opening paragraph', 'Crates (2)', 'anstream 1.0.0', 'anstyle 1.0.14',
+    'Texts (2)', rule, rule], 'a block a paragraph before the texts, a block a licence text after');
+  eq(blocks.slice(-2).map((b) => b.includes('[1]') || b.includes('[2]')), [true, true], 'each licence text whole, its paragraphs with it');
+  for (const odd of ['', null, undefined, 7]) eq(store.noticeBlocks(odd), odd === '' ? [] : [], JSON.stringify(odd));
+  eq(store.noticeBlocks('one line, no end'), ['one line, no end'], 'a text with no line end is one block');
+});

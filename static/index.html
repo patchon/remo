@@ -546,6 +546,11 @@
        border as Logs' are. Their lines wrap where the box ends, so it
        scrolls up and down alone (the maintainer's ask of 2026-11-08). */
     #noticesBox { padding: var(--s-1); }
+    /* A block a crate entry and a licence text, laid out only near view
+       (docs/design/2026-11-10-sound-page-volume-password-notices.md, 5);
+       its height until then guessed from its lines (noticesBlock's
+       --lines), and remembered once laid out. */
+    .noticeBlock { content-visibility: auto; contain-intrinsic-block-size: auto calc(var(--lines, 5) * 1.5em); }
     #noticesText {
       margin: 0;
       max-height: 320px;
@@ -3568,7 +3573,7 @@
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
-             clipboardAutoOption, scopeChip } from './store.mjs';
+             clipboardAutoOption, scopeChip, noticeBlocks } from './store.mjs';
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
@@ -5757,7 +5762,16 @@
           return response.text();
         })
         .then((notices) => {
-          noticesTextEl.textContent = notices;
+          // A block a crate entry and a licence text, each laid out only
+          // near view (docs/design/2026-11-10-sound-page-volume-password-notices.md, 5).
+          noticesTextEl.textContent = '';
+          for (const words of noticeBlocks(notices)) {
+            const block = document.createElement('div');
+            block.className = 'noticeBlock';
+            block.style.setProperty('--lines', String(words.split('\n').length));
+            block.textContent = words;
+            noticesTextEl.appendChild(block);
+          }
           noticesTextEl.hidden = false;
           noticesStateEl.hidden = true;
         }, () => {

@@ -2759,3 +2759,30 @@ function frames(drawn, dropped) {
   if (!Number.isFinite(drawn)) return '—';
   return `${drawn} shown, ${Number.isFinite(dropped) ? dropped : 0} skipped`;
 }
+
+/// The third-party notices as blocks, put together the text as served: a
+/// block a paragraph until the licence texts (the opening, a heading, a
+/// crate entry), then a block a licence text, from the rule over its
+/// header. The page draws each with content-visibility: auto, so opening
+/// About lays out what is in view and not the whole 440 KB at once
+/// (docs/design/2026-11-10-sound-page-volume-password-notices.md, 5).
+export function noticeBlocks(text) {
+  if (typeof text !== 'string' || text === '') return [];
+  const lines = text.match(/[^\n]*\n|[^\n]+$/g) || [];
+  const rule = /^={20,}\n$/;
+  const blocks = [];
+  let block = '';
+  let texts = false;
+  let blankBefore = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const textHeader = rule.test(line) && /^\[\d+\]/.test(lines[i + 1] || '');
+    if (textHeader) texts = true;
+    const starts = textHeader || (!texts && blankBefore && line.trim() !== '');
+    if (starts && block) { blocks.push(block); block = ''; }
+    block += line;
+    blankBefore = line.trim() === '';
+  }
+  if (block) blocks.push(block);
+  return blocks;
+}

@@ -18970,6 +18970,10 @@ pageRun("About shows the third-party notices as the proxy serves them, fetched w
   el('navAbout').dispatch('click');
   await flush();
   eq([asked(), shown()[0], shown()[1], shown()[2]], [1, false, notices, true], 'the text as served, with no parsing');
+  // A block a crate entry and a licence text, each laid out only near view
+  // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 5).
+  eq(el('noticesText').children.map((c) => c.className), store.noticeBlocks(notices).map(() => 'noticeBlock'), 'drawn as its blocks');
+  eq(/\.noticeBlock\s*\{[^}]*content-visibility:\s*auto/.test(text), true, 'each laid out only near view');
   el('navDisplay').dispatch('click');
   el('navAbout').dispatch('click');
   await flush();
@@ -31931,6 +31935,7 @@ test('settingsOnTheBar holds each mid-session row of the inventory to a control 
 
 const page = await sibling('index.html');
 const settingsDoc = await sibling(SETTINGS_DOC);
+const servedNotices = await sibling('third-party-notices.txt');
 // The helpers the page imports, which clipboardGuard reads as well.
 const helpers = { 'input.mjs': await sibling('input.mjs'), 'store.mjs': await sibling('store.mjs') };
 const helpersUnread = Object.values(helpers).map((h) => h.reason).find(Boolean);
@@ -31979,6 +31984,15 @@ else {
   test(CLIPBOARD_GUARD, () => eq(clipboardGuard(page.text, {
     'input.mjs': helpers['input.mjs'].text, 'store.mjs': helpers['store.mjs'].text,
   }), []));
+  test('noticeBlocks on the committed notices: every licence text a block of its own, the blocks the text as served', () => {
+    // docs/design/2026-11-10-sound-page-volume-password-notices.md, 5.
+    eq(servedNotices.reason || null, null, 'the notices read');
+    const text = servedNotices.text;
+    const blocks = store.noticeBlocks(text);
+    eq(blocks.join('') === text, true, 'the text as served');
+    eq(blocks.filter((b) => /^={78}\n\[\d+\]/.test(b)).length, Number(/Texts \((\d+)\)/.exec(text)[1]), 'one block a licence text');
+    eq(blocks.length > 200 && blocks.length < 600, true, blocks.length + ' blocks');
+  });
   // A design that cannot be read fails the guard rather than passing it.
   test(SETTINGS_GUARD, () => eq(settingsDoc.reason ? [settingsDoc.reason] : settingsOnTheBar(settingsDoc.text, page.text), []));
   // One after another: each is a page of its own, but they read better in
