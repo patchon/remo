@@ -1014,23 +1014,35 @@ export function swapKeysHelp() {
 /// rests, and where sound is turned on, a paragraph each.
 export function soundHelp() {
   return [
-    'The picture is the sound the remote desktop sends, drawn as it plays. '
+    'The visualizer is the sound the remote desktop sends, drawn as it plays. '
       + 'Low pitches are on the left and high ones on the right. '
       + 'It shows the sound before the volume here, so turning the volume down does not shrink it.',
-    'Choose how it is drawn with the tabs over it, and its look with the pictures under it. '
+    'Choose how it is drawn with the tabs over it, and its look from the thumbnails under it. '
       + 'Both are kept in this browser for every connection.',
-    'The picture rests while the sound is muted here, while nothing is playing on the remote desktop, and before the remote desktop has set up sound. '
+    'The visualizer rests while the sound is muted here, while nothing is playing on the remote desktop, and before the remote desktop has set up sound. '
       + "Its volume and Mute are the speaker's on the session bar.",
     'A session has sound only when Play remote audio was on when it signed in. '
       + 'Turn it on in Settings under Sound before you connect.',
   ];
 }
 
-/// The last line of Sound's ? bubble, in bold: what the picture is for,
-/// and only that (the maintainer's ask).
+/// The bold line of Sound's ? bubble: what the visualizer is for, and only
+/// that (the maintainer's asks; docs/design/2026-11-10-sound-page-volume-
+/// password-notices.md, 1).
 export function soundHelpNote() {
-  return 'The picture has one job: to show that sound is flowing from the remote desktop to your browser. '
-    + "It does nothing else. It is rather pretty, though, isn't it?";
+  return 'The visualizer has one job: to show that sound is flowing from the remote desktop to your browser. '
+    + "It does nothing else. It's pretty neat, though, isn't it?";
+}
+
+/// The ? bubble's last line, thanks to the work the visualizer's look is
+/// inspired by: drawn again, no code taken, so "inspired by", never "the
+/// source" (the same design, 1). The link's words and address apart, for
+/// the page to make the link.
+export function soundHelpThanks() {
+  // noreferrer, which implies noopener (HTML 4.6.6.13): the page's address
+  // goes to no one.
+  return { before: "Its look is inspired by Tsoding's ", link: { text: 'musializer', href: 'https://github.com/tsoding/musializer', rel: 'noreferrer' },
+    after: '. Do check out the original.' };
 }
 
 /// What the box says where the picture was, with None chosen.

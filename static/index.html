@@ -1144,8 +1144,18 @@
        (docs/design/2026-11-10-sound-and-pointer-numbers.md, 1): a canvas the
        page draws in musializer's look, dark in every theme, its state's
        words under it in the theme's. */
-    #soundVis { display: block; width: 100%; height: 270px; }
-    #soundVisStage { position: relative; }
+    #soundVis { display: block; width: 100%; height: 100%; }
+    /* The picture gives way in height, from its own (270 px, the tuning
+       window's Height) to 140 px, so the Sound page fits a phone's session
+       window without scrolling: the pane a column held to the window, as
+       Details is, and the box and its stage the part that gives way
+       (docs/design/2026-11-10-sound-page-volume-password-notices.md, 1). */
+    #soundVisStage { position: relative; flex: 0 1 var(--vis-h, 270px); min-height: 140px; }
+    #sessMain:has(> #sessPaneSound:not([hidden])) { display: flex; flex-direction: column; }
+    #sessPaneSound { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    #sessPaneSound > * { flex-shrink: 0; }
+    #sessPaneSound > #soundVisBox { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    #soundVisBox > :not(#soundVisStage) { flex-shrink: 0; }
     #soundVisStage[hidden] { display: none; }
     /* The visualizers as tabs on the picture's box, the chosen one
        underlined in the accent, its scope at the row's end. */
@@ -2048,6 +2058,10 @@
       line-height: 1.5;
     }
     .helpPop p { margin: 0; }
+    /* A link in a bubble in the page's colours, as About's are, never the
+       browser's blue (Sound's thanks to musializer). */
+    .helpPop a { color: var(--text); text-decoration: underline; }
+    :root:not([data-input="pointer"]) .helpPop a:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-s); }
     .prow.tight { min-height: var(--control); }
     /* 10 px, a pixel under the scale's smallest text, for more of a line
        on a row (the maintainer's ask of 2026-11-02). */
@@ -3293,7 +3307,10 @@
              Play remote audio is turned on for the next sign-in: no switch
              here, which read as acting on this session (2026-11-08). -->
         <section id="sessPaneSound" class="pane" hidden>
-          <h4 class="ghead">This session <button type="button" class="help" id="soundHelpBtn" aria-expanded="false" aria-controls="soundHelp" aria-label="About Sound"><span aria-hidden="true">?</span></button></h4>
+          <!-- The ? on the visualizer's own heading, while the session
+               asked for sound: a session without sound shows its one line,
+               which says why (docs/design/2026-11-10-sound-page-volume-password-notices.md, 1). -->
+          <h4 class="ghead" id="soundVisHead" hidden>Visualizer <button type="button" class="help" id="soundHelpBtn" aria-expanded="false" aria-controls="soundHelp" aria-label="About Sound"><span aria-hidden="true">?</span></button></h4>
           <div class="helpPop" id="soundHelp" hidden></div>
           <!-- One box (docs/design/2026-11-10-sound-and-pointer-numbers.md,
                8 and 10): over the picture the visualizers as tabs, this
@@ -3611,7 +3628,7 @@
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
-             clipboardAutoOption, scopeChip, startsMuted, rememberSoundLine, noticeBlocks } from './store.mjs';
+             clipboardAutoOption, scopeChip, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
@@ -7057,13 +7074,30 @@
         }
       }
     }
-    // Sound's ends on what the picture is for, in bold.
+    // Sound's ends on what the visualizer is for, in bold, and thanks to
+    // the work its look is inspired by, linked in a new tab (docs/design/2026-11-10-sound-page-volume-password-notices.md, 1).
     {
       const para = document.createElement('p');
       const note = document.createElement('strong');
       note.textContent = soundHelpNote();
       para.appendChild(note);
       document.getElementById('soundHelp').appendChild(para);
+      const thanks = soundHelpThanks();
+      const line = document.createElement('p');
+      const link = document.createElement('a');
+      link.id = 'soundHelpLink';
+      link.setAttribute('href', thanks.link.href);
+      link.setAttribute('target', '_blank');
+      link.setAttribute('rel', thanks.link.rel);
+      link.textContent = thanks.link.text;
+      const before = document.createElement('span');
+      before.textContent = thanks.before;
+      const after = document.createElement('span');
+      after.textContent = thanks.after;
+      line.appendChild(before);
+      line.appendChild(link);
+      line.appendChild(after);
+      document.getElementById('soundHelp').appendChild(line);
     }
     let helpOpen = null;
     function closeHelp() {
@@ -9409,6 +9443,7 @@
     document.getElementById('soundVisOffTitle').textContent = VISUAL_OFF_LINE.title;
     document.getElementById('soundVisOffWhy').textContent = VISUAL_OFF_LINE.subtitle;
     const soundVisualGroupEl = document.getElementById('soundVisualGroup');
+    const soundVisHeadEl = document.getElementById('soundVisHead');
     /// The visualizer chosen, its look and the values it draws with
     /// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8): this
     /// browser's, the values its look's until the tuning window moves them.
@@ -9453,6 +9488,7 @@
       // asked for sound (docs/design/2026-11-10-sound-and-pointer-numbers.md).
       showSoundBox();
       soundVisTabsRowEl.hidden = !sessionAudio;
+      soundVisHeadEl.hidden = !sessionAudio;
       soundVisualGroupEl.hidden = !sessionAudio || visual === 'none';
       for (const el of monSoundEls) el.hidden = !sessionAudio;
       if (soundVisShown()) startSoundVis();
@@ -10017,7 +10053,7 @@
       showThumbs();
       showSoundBox();
       soundVisualGroupEl.hidden = !sessionAudio || visual === 'none';
-      if (visValues.heightPx) soundVisEl.style.height = visValues.heightPx + 'px';
+      if (visValues.heightPx) soundVisStageEl.style.setProperty('--vis-h', visValues.heightPx + 'px');
       buildTuneRows();
     }
     /// A visualizer or look chosen: what a frame carries on starts over,
@@ -10060,7 +10096,7 @@
       if (c.input.type === 'checkbox') c.input.checked = v;
       else c.input.value = String(c.options ? Math.max(0, c.options.indexOf(v)) : v);
       if (c.output) c.output.textContent = String(v);
-      if (key === 'heightPx') soundVisEl.style.height = v + 'px';
+      if (key === 'heightPx') soundVisStageEl.style.setProperty('--vis-h', v + 'px');
     }
     function buildTuneRows() {
       soundVisTuneEl.textContent = '';

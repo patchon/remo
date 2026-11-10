@@ -18917,6 +18917,35 @@ pageRun("the password's eye shows the password until pressed again, and every Co
   eq(state(), ['password', 'false', 'Show password'], 'the card back: hidden');
 });
 
+pageRun("Sound has a Visualizer heading with its ? while the session asked for sound, and the visualizer gives way in height", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 1.
+  const pane = text.slice(text.indexOf('<section id="sessPaneSound"'), text.indexOf('</section>', text.indexOf('<section id="sessPaneSound"')));
+  eq([pane.includes('This session'), /<h4 class="ghead" id="soundVisHead"[^>]*>Visualizer <button type="button" class="help" id="soundHelpBtn"/.test(pane)],
+     [false, true], 'no This session; the ? on Visualizer');
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  const rule = (selector) => { const at = style.indexOf(selector + ' {'); return at < 0 ? '' : style.slice(at, style.indexOf('}', at)); };
+  eq([/display:\s*flex/.test(rule('#sessMain:has(> #sessPaneSound:not([hidden]))')), /min-height:\s*0/.test(rule('#sessPaneSound'))], [true, true],
+     'the pane a column held to the window, as Details is');
+  const stage = rule('#soundVisStage');
+  eq([/flex:\s*0 1 var\(--vis-h, 270px\)/.test(stage), /min-height:\s*140px/.test(stage)], [true, true], 'the picture gives way to 140 px: ' + stage);
+  eq(/height:\s*100%/.test(rule('#soundVis')), true, "the canvas its stage's height");
+  eq([/soundVisEl\.style\.height/.test(pageCode(text)), /setProperty\('--vis-h'/.test(pageCode(text))], [false, true], "the tuning's Height is the ceiling");
+  const run = await barLive(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
+  const { el } = run;
+  el('settingsBtn').dispatch('click');
+  el('sessNavSound').dispatch('click');
+  eq(el('soundVisHead').hidden, false, 'with sound: the heading and its ?');
+  const thanks = el('soundHelp').children[el('soundHelp').children.length - 1];
+  const link = thanks.children.find((c) => c.tagName === 'A');
+  eq([thanks.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.textContent],
+     ["Its look is inspired by Tsoding's musializer. Do check out the original.", 'https://github.com/tsoding/musializer', '_blank', 'noreferrer', 'musializer'],
+     'thanks, linked, the last line');
+  const quiet = await barLive(text);
+  quiet.el('settingsBtn').dispatch('click');
+  quiet.el('sessNavSound').dispatch('click');
+  eq(quiet.el('soundVisHead').hidden, true, 'without sound: no heading, the line says why');
+});
+
 pageRun("Remember the volume: the card's switch, its subtitle by the switch, and a session started muted while it is off", async (text) => {
   // docs/design/2026-11-10-sound-page-volume-password-notices.md, 2.
   eq([text.includes('id="startMuted"'), text.includes('id="rememberSound"')], [false, true], 'Start muted became Remember the volume');

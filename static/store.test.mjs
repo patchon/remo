@@ -117,12 +117,16 @@ test("Sound's ? says what the page shows and how to choose, in the page's words 
   eq(paras.length >= 3, true, 'a few paragraphs');
   for (const para of paras) eq([/[.]$/.test(para), para.includes(';'), (para.match(/\(/g) || []).length <= 1], [true, false, true], para);
   const all = paras.join(' ');
-  for (const words of ['low', 'high', 'volume', 'tabs', 'pictures', 'muted', 'play remote audio']) eq(all.toLowerCase().includes(words), true, words);
+  for (const words of ['visualizer', 'low', 'high', 'volume', 'tabs', 'thumbnails', 'muted', 'play remote audio']) eq(all.toLowerCase().includes(words), true, words);
 });
 
-test("Sound's ? ends on a line in bold on what the picture is for, a little wry", () => {
-  const note = store.soundHelpNote();
-  eq([note.includes('flowing'), note.includes(';'), /\?$/.test(note)], [true, false, true], note);
+test("Sound's ? ends on a line in bold on what the visualizer is for, a little wry, then thanks to musializer", () => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 1.
+  eq(store.soundHelpNote(), 'The visualizer has one job: to show that sound is flowing from the remote desktop to your browser. '
+    + "It does nothing else. It's pretty neat, though, isn't it?");
+  eq(store.soundHelpThanks(), { before: "Its look is inspired by Tsoding's ", link: { text: 'musializer', href: 'https://github.com/tsoding/musializer', rel: 'noreferrer' },
+    after: '. Do check out the original.' });
+  eq([...store.soundHelp(), store.soundHelpNote()].filter((p) => /picture/i.test(p)), [], 'the visualizer, never the picture');
 });
 
 test('the visualizer turned off says so, and how to turn it back on', () => {
