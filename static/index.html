@@ -533,6 +533,14 @@
     #msgBox:not([hidden]) ~ .note { display: none; }
     .note { text-align: center; text-wrap: balance; font-size: var(--t-xxs); color: var(--muted); margin-top: calc(-1 * var(--s-1)); }
     .version { text-align: center; font-size: var(--t-xxs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    /* The commit and its Copy, the link and its mark, each one line. */
+    /* A licence's name never broken at its hyphens: the line breaks at "and". */
+    .whole { white-space: nowrap; }
+    .aboutCommitV, #aboutSourceLink { display: inline-flex; align-items: center; gap: var(--s-1); }
+    /* Its icon in line with the values under it: the button's room
+       outside the icon taken back at the row's end. */
+    #aboutCopy { margin-block: calc(-1 * var(--s-1)); margin-inline-end: calc(-1 * var(--s-1)); }
+    :root[data-touch="true"] #aboutCopy { margin-inline-end: calc(-1 * var(--s-3)); }
     #aboutCommit { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
     /* The notices as served, in Logs' type, a step in from their box's
        border as Logs' are. Their lines wrap where the box ends, so it
@@ -552,7 +560,6 @@
       scrollbar-width: thin;
       scrollbar-color: var(--field-line) transparent;
     }
-    #noticesSaid { margin-bottom: var(--s-2); }
     /* A row that only says something, with no control to press. */
     :is(#aboutBody, #sessPaneSound) div.prow { cursor: default; }
     .okmark { display: inline-block; width: 7px; height: 7px; margin-right: var(--s-1); vertical-align: -0.4px; }
@@ -2677,7 +2684,7 @@
               <div id="aboutBody">
               <h4 class="ghead">This build</h4>
               <div class="boxed stats">
-                <div><span class="k">Commit</span><span class="v" id="aboutCommit">—</span></div>
+                <div><span class="k">Commit</span><span class="v aboutCommitV"><span id="aboutCommit">—</span><button type="button" id="aboutCopy" class="logBtn" aria-label="Copy commit" title="Copy the whole commit" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="sheets"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5"/></g><path class="check" d="M3 8.5l3 3 7-7"/></svg></button></span></div>
                 <div><span class="k">Committed</span><span class="v" id="aboutDate">—</span></div>
                 <div id="aboutDirtyRow" hidden><span class="k">Local changes</span><span class="v">Built with changes not yet committed</span></div>
               </div>
@@ -2693,14 +2700,13 @@
                    version.json names one (sourceLink). -->
               <h4 class="ghead">Licence</h4>
               <div class="boxed stats">
-                <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3">AGPL-3.0-or-later and GPL-3.0-only</span></div>
-                <div><span class="k">Source code</span><span class="v" id="aboutSource"><a id="aboutSourceLink" href="https://github.com/patchon/remo" target="_blank" rel="noopener">github.com/patchon/remo</a></span></div>
+                <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3"><span class="whole">AGPL-3.0-or-later</span> and <span class="whole">GPL-3.0-only</span></span></div>
+                <div><span class="k">Source code</span><span class="v" id="aboutSource"><a id="aboutSourceLink" href="https://github.com/patchon/remo" target="_blank" rel="noopener" title="remo's source on GitHub"><svg class="ghMark" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span id="aboutSourceText">GitHub</span></a></span></div>
               </div>
               <!-- The notices themselves, as the proxy serves them, fetched
                    when About first opens (loadNotices) and shown as they
                    are, with no parsing; their box scrolls, as Logs' does. -->
-              <h4 class="ghead" id="noticesHead">Third-party notices</h4>
-              <p class="connLine" id="noticesSaid">The software remo is built with, and its licences</p>
+              <h4 class="ghead" id="noticesHead">Built on the shoulders of giants</h4>
               <p class="connLine" id="noticesState" role="status">Loading</p>
               <div class="boxed" id="noticesBox"><pre id="noticesText" aria-labelledby="noticesHead" hidden></pre></div>
               </div>
@@ -5913,6 +5919,10 @@
       }, 1500);
     }
     detailsCopyEl.addEventListener('click', () => copyDetails());
+    const aboutCopyEl = document.getElementById('aboutCopy');
+    aboutCopyEl.addEventListener('click', () => {
+      if (pageVersion && pageVersion.commit) copyDetails(aboutCopyEl, 'Copy commit', pageVersion.commit);
+    });
     // Newest first, this browser's: the column reversed, nothing reordered.
     const detailsOrderEl = document.getElementById('detailsOrder');
     function showDetailsOrder() {
@@ -6020,13 +6030,19 @@
       const line = versionLine(version);
       versionEl.textContent = line;
       versionEl.hidden = !line;
-      document.getElementById('aboutCommit').textContent = version ? version.commit : '—';
+      // The commit's first 12, the whole its tooltip and what Copy copies
+      // (docs/design/2026-11-10-narrow-windows.md, 4).
+      const commitEl = document.getElementById('aboutCommit');
+      commitEl.textContent = version && version.commit ? version.commit.slice(0, 12) : '—';
+      if (version && version.commit) commitEl.setAttribute('title', version.commit); else commitEl.removeAttribute('title');
+      document.getElementById('aboutCopy').hidden = !(version && version.commit);
       document.getElementById('aboutDate').textContent = version ? versionDate(version.date) : '—';
       document.getElementById('aboutDirtyRow').hidden = !(version && version.dirty);
       const source = sourceLink(version);
       const sourceEl = document.getElementById('aboutSourceLink');
       sourceEl.setAttribute('href', source.href);
-      sourceEl.textContent = source.text;
+      sourceEl.setAttribute('title', source.title);
+      document.getElementById('aboutSourceText').textContent = source.text;
     }
     showVersion(null);
     // The log from the page's load (docs/design/2026-10-29-one-log.md, "From

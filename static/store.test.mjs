@@ -1570,9 +1570,11 @@ test("sourceLink: About's link to the source, the build's own commit where it na
   // from, which a later push to the repository cannot change.
   const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';
   const v = store.parseVersion(JSON.stringify({ commit: sha, date: '2026-10-28T21:33:58+01:00', dirty: false }));
-  eq(store.sourceLink(v), { href: 'https://github.com/patchon/remo/tree/' + sha, text: 'github.com/patchon/remo at c0ffee4d' });
+  // docs/design/2026-11-10-narrow-windows.md, 4: the word GitHub beside
+  // its mark, the tooltip saying which source.
+  eq(store.sourceLink(v), { href: 'https://github.com/patchon/remo/tree/' + sha, text: 'GitHub', title: "This build's source, commit c0ffee4d9a1b, on GitHub" });
   eq(store.sourceLink({ ...v, dirty: true }), store.sourceLink(v), 'a build with local changes still names its commit, which About says it changed');
-  eq(store.sourceLink(null), { href: 'https://github.com/patchon/remo', text: 'github.com/patchon/remo' }, 'no commit: the repository');
+  eq(store.sourceLink(null), { href: 'https://github.com/patchon/remo', text: 'GitHub', title: "remo's source on GitHub" }, 'no commit: the repository');
 });
 
 test('versionDate is a commit date as the About says it, in local time', () => {

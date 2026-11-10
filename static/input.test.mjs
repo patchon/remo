@@ -18885,11 +18885,21 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
   eq([run.fetched.includes('version.json'), el('version').textContent, el('version').hidden], [true, 'remo c0ffee4d', false], 'under the card');
   el('optionsBtn').dispatch('click');
   el('navAbout').dispatch('click');
-  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutDirtyRow').hidden],
-     [['About'], 'About', sha, true], 'the whole commit and the licence');
-  // Where the source is: the build's own commit (sourceLink).
-  eq([el('aboutSourceLink').getAttribute('href'), el('aboutSourceLink').textContent],
-     ['https://github.com/patchon/remo/tree/' + sha, 'github.com/patchon/remo at c0ffee4d'],
+  // docs/design/2026-11-10-narrow-windows.md, 4: the commit's first 12,
+  // the whole its tooltip, and Copy beside it copying the whole.
+  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutCommit').getAttribute('title'), el('aboutDirtyRow').hidden, el('aboutCopy').hidden],
+     [['About'], 'About', 'c0ffee4d9a1b', sha, true, false], 'the commit, short, and the licence');
+  run.tab.navigator.userActivation = { isActive: true };
+  let copied = '';
+  run.tab.navigator.clipboard = { writeText: (t) => { copied = t; return Promise.resolve(); } };
+  el('aboutCopy').dispatch('click');
+  await flush();
+  eq([copied, el('aboutCopy').getAttribute('aria-label'), el('aboutCopy').classList.contains('copied')], [sha, 'Copied', true],
+     'the whole commit copied, a tick for a moment');
+  // Where the source is: the build's own commit (sourceLink), as the
+  // GitHub mark and its word.
+  eq([el('aboutSourceLink').getAttribute('href'), el('aboutSourceText').textContent, el('aboutSourceLink').getAttribute('title')],
+     ['https://github.com/patchon/remo/tree/' + sha, 'GitHub', "This build's source, commit c0ffee4d9a1b, on GitHub"],
      "the source of the build's own commit");
   eq(text.includes('AGPL-3.0-or-later'), true, 'the licence named');
   // RD-1 in docs/audit/2026-11-06-release-review/: the notices the
@@ -18903,10 +18913,13 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
      [false, false], 'no row linking the notices: their section shows them');
   eq(/nakagami|upstream/i.test(text.slice(text.indexOf('<section id="paneAbout"'), text.indexOf('</section>', text.indexOf('<section id="paneAbout"')))), false,
      'no credit to upstream: the README carries it (the maintainer)');
+  // The notices under their own heading, with no line repeating it.
+  eq([/<h4 class="ghead" id="noticesHead">Built on the shoulders of giants<\/h4>/.test(about), about.includes('noticesSaid'), /<a id="aboutSourceLink"[^>]*>\s*<svg/.test(about)],
+     [true, false, true], "the notices' heading, and the link's mark");
   // No version: nothing said under the card, a dash in About.
   const none = await runPage(text);
   await flush();
-  eq([none.el('version').hidden, none.el('aboutCommit').textContent], [true, '—'], 'unread: nothing claimed');
+  eq([none.el('version').hidden, none.el('aboutCommit').textContent, none.el('aboutCopy').hidden], [true, '—', true], 'unread: nothing claimed, nothing to copy');
   eq(none.el('aboutSourceLink').getAttribute('href'), 'https://github.com/patchon/remo', 'no commit: the repository');
 });
 
@@ -18922,7 +18935,7 @@ pageRun("About is a topic of the session window's settings too: the one About, m
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).slice(-1), ['About'], "the settings view's last topic, as the card window's");
   el('sessNavAbout').dispatch('click');
   eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent, el('aboutBody').parent.id, el('aboutCommit').textContent],
-     [['About'], 'About', 'This page and what it keeps', 'sessPaneAbout', sha], 'moved into the session window, under its line');
+     [['About'], 'About', 'This page and what it keeps', 'sessPaneAbout', sha.slice(0, 12)], 'moved into the session window, under its line');
   el('connBtn').dispatch('click');
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).includes('About'), false, "not the session view's");
   el('disconnectBtn').dispatch('click');
