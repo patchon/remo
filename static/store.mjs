@@ -14,6 +14,7 @@ import {
   CLIPBOARD_BOTH, CLIPBOARD_TO_REMOTE, CLIPBOARD_TO_LOCAL, CLIPBOARD_PAUSED, clipboardToLocal,
   CONTROLS_STRIP, CONTROLS_STRIP_BIDI, CONTROLS_KEEP, CLIPBOARD_MARKER_TITLE, CLIPBOARD_REFUSED_TITLE,
   CLIPBOARD_PENDING_TITLE, normaliseBarEdge, BAR_HINT_SESSIONS,
+  VISUALS, VIS_PRESETS, normaliseVisual,
 } from './input.mjs';
 
 /// The one key these settings live under. localStorage is shared by everything
@@ -82,7 +83,20 @@ export function defaultPrefs(mac) {
     allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
     barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false,
     debugNewest: false, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
+    soundVisual: VISUALS[0].key, soundPresets: {},
   };
+}
+
+/// The stored presets, a known preset of a known visualizer each, the rest
+/// left out.
+function normaliseSoundPresets(value) {
+  const out = {};
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return out;
+  for (const [visual, preset] of Object.entries(value)) {
+    const presets = VIS_PRESETS[visual];
+    if (presets && presets.some((p) => p.key === preset)) out[visual] = preset;
+  }
+  return out;
 }
 
 /// A stored archive format, a zip for anything that is not one of
@@ -168,6 +182,10 @@ export function parsePrefs(text, mac) {
     // Correct the § and < keys, on unless switched off
     // (docs/design/2026-11-05-mac-iso-keys.md).
     fixIsoKeys: raw.fixIsoKeys !== false,
+    // The visualizer and its presets
+    // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8).
+    soundVisual: normaliseVisual(raw.soundVisual),
+    soundPresets: normaliseSoundPresets(raw.soundPresets),
   };
 }
 
@@ -234,6 +252,10 @@ export function serialisePrefs(prefs, mac) {
   if (p.debugWrap === false) out.debugWrap = false;
   if (p.monitorTipAll === false) out.monitorTipAll = false;
   if (p.fixIsoKeys === false) out.fixIsoKeys = false;
+  const visual = normaliseVisual(p.soundVisual);
+  if (visual !== VISUALS[0].key) out.soundVisual = visual;
+  const presets = Object.fromEntries(Object.entries(normaliseSoundPresets(p.soundPresets)).filter(([v, k]) => VIS_PRESETS[v][0].key !== k));
+  if (Object.keys(presets).length) out.soundPresets = presets;
   return JSON.stringify(out);
 }
 
@@ -964,6 +986,33 @@ export function swapKeysHelp() {
       + 'Keys on the session bar sends Alt+Tab and the Windows key to the remote desktop instead.',
   ];
 }
+
+/// The session window's Sound ? bubble (docs/design/2026-11-10-sound-and-pointer-numbers.md,
+/// 11): what the picture shows, how to choose its kind and look, when it
+/// rests, and where sound is turned on, a paragraph each.
+export function soundHelp() {
+  return [
+    'The picture is the sound the remote desktop sends, drawn as it plays. '
+      + 'Low pitches are on the left and high ones on the right. '
+      + 'It shows the sound before the volume here, so turning the volume down does not shrink it.',
+    'Choose how it is drawn with the tabs over it, and its look with the pictures under it. '
+      + 'Both are kept in this browser for every connection.',
+    'The picture rests while the sound is muted here, while nothing is playing on the remote desktop, and before the remote desktop has set up sound. '
+      + "Its volume and Mute are the speaker's on the session bar.",
+    'A session has sound only when Play remote audio was on when it signed in. '
+      + 'Turn it on in Settings under Sound before you connect.',
+  ];
+}
+
+/// The last line of Sound's ? bubble, in bold: what the picture is for,
+/// and only that (the maintainer's ask).
+export function soundHelpNote() {
+  return 'The picture has one job: to show that sound is flowing from the remote desktop to your browser. '
+    + "It does nothing else. It is rather pretty, though, isn't it?";
+}
+
+/// What the box says where the picture was, with None chosen.
+export const VISUAL_OFF_LINE = Object.freeze({ title: 'The visualizer is turned off', subtitle: 'Choose Glow, Bars or Mountains above to turn it back on' });
 
 /// Keyboard's Mac keyboard ? bubble, in the card's window and the session
 /// window alike (docs/design/2026-11-05-mac-iso-keys.md, The switch): what
@@ -1897,6 +1946,11 @@ export function statisticsGroups(state, rates) {
       ],
     },
   ];
+  // The session's sound, after Video, when it asked for sound (the same
+  // design, 3).
+  if (s.sound && typeof s.sound === 'object' && !Array.isArray(s.sound)) {
+    groups.splice(2, 0, { title: 'Sound', rows: soundRows(s.sound, r) });
+  }
   if (s.clipboard && typeof s.clipboard === 'object' && !Array.isArray(s.clipboard)) {
     groups.push({ title: 'Clipboard', rows: clipboardRows(s.clipboard) });
   }
@@ -1904,6 +1958,53 @@ export function statisticsGroups(state, rates) {
     groups.push({ title: 'Screens', rows: screensRows(s.screens) });
   }
   return groups;
+}
+
+/// Statistics' Sound rows: the state in the visualizer's words
+/// (soundVisualState), the last block's format, the audio bytes received
+/// and their rate, the blocks played and dropped and why, how often the
+/// queue ran dry, the lead buffered and the level now.
+function soundRows(sound, rates) {
+  const received = formatBytes(sound.bytes);
+  const rate = rates && received !== '—' && Number.isFinite(rates.sound) ? `${received}, ${rateWords(rates.sound)}` : received;
+  return [
+    row('State', shown(sound.state)),
+    row('Format', soundFormatText(sound.codec, sound.rate, sound.channels, sound.bits)),
+    row('Received', rate),
+    row('Blocks played', count(sound.played)),
+    row('Blocks dropped', droppedText(sound.dropped)),
+    row('Ran dry', count(sound.dry)),
+    row('Buffered', Number.isFinite(sound.bufferedMs) && sound.bufferedMs >= 0 ? `${Math.round(sound.bufferedMs)} ms` : '—'),
+    row('Level', levelText(sound.levelL, sound.levelR, sound.channels)),
+  ];
+}
+
+/// A block's format: Opus's or PCM's depth, the rate in kHz and the
+/// channels, or a dash before a block has come.
+function soundFormatText(codec, rate, channels, bits) {
+  if (!Number.isFinite(rate) || rate <= 0 || !Number.isInteger(channels) || channels <= 0) return '—';
+  const tail = `${Number((rate / 1000).toFixed(2))} kHz, ${channels} channel${channels === 1 ? '' : 's'}`;
+  if (codec === 'opus') return `Opus, ${tail}`;
+  return Number.isInteger(bits) && bits > 0 ? `PCM ${bits}-bit, ${tail}` : `PCM, ${tail}`;
+}
+
+/// The blocks dropped, and why, each reason with any.
+function droppedText(dropped) {
+  if (!dropped || typeof dropped !== 'object') return '—';
+  const reasons = [['shed', 'to catch up'], ['held', 'held by the browser'], ['refused', 'refused by the browser']]
+    .map(([key, words]) => [Number.isInteger(dropped[key]) && dropped[key] > 0 ? dropped[key] : 0, words]);
+  const total = reasons.reduce((n, [k]) => n + k, 0);
+  if (!total) return '0';
+  return `${total}: ` + reasons.filter(([k]) => k > 0).map(([k, words]) => `${k} ${words}`).join(', ');
+}
+
+/// The level now: left and right, or the one channel's, in dBFS.
+function levelText(left, right, channels) {
+  const l = valueWords(left, 'db');
+  if (l === '—') return '—';
+  const r = valueWords(right, 'db');
+  if (channels === 1 || r === '—') return l;
+  return `${l} left, ${r} right`;
 }
 
 /// The most bytes of one line the page sends to the proxy's journal: the
@@ -2136,7 +2237,13 @@ export function numbersRate(before, after) {
   if (!(seconds > 0)) return undefined;
   const grew = (a, b) => growth(a, b, seconds);
   const rate = { in: grew(before.bytesIn, after.bytesIn), out: grew(before.bytesOut, after.bytesOut), pictures: grew(before.frames, after.frames) };
-  return Object.values(rate).every(Number.isFinite) ? rate : undefined;
+  if (!Object.values(rate).every(Number.isFinite)) return undefined;
+  // The sound's bytes where both readings have them
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md), saying nothing of
+  // the rest.
+  const sound = grew(before.soundBytes, after.soundBytes);
+  if (Number.isFinite(sound)) rate.sound = sound;
+  return rate;
 }
 
 /// A rate in bytes a second as the page writes one, in Statistics' rows and
@@ -2162,9 +2269,12 @@ const countOf = (v) => {
 };
 
 /// `samples` with one more reading of the session, `{ at, bytesIn, bytesOut,
-/// frames, dropped, queued, decodeMs }` (`at` in ms, `bytes_in` a bigint),
-/// kept as `{ at, in, out, frames, dropped, queued, decode }` in numbers, a
-/// value not measured null, those older than MONITOR_KEEP_MS before it
+/// frames, dropped, queued, decodeMs, soundBytes, soundPlayed, soundDropped,
+/// buffered, levelL, levelR }` (`at` in ms, `bytes_in` a bigint), kept
+/// as `{ at, in, out, frames, dropped, queued, decode, sound, played,
+/// soundDropped, buffered, levelL, levelR }` in numbers, a value not
+/// measured null (the sound's:
+/// docs/design/2026-11-10-sound-and-pointer-numbers.md), those older than MONITOR_KEEP_MS before it
 /// dropped. A reading without both byte totals, or no later than the last,
 /// changes nothing; one whose total went down is a new session's, and the
 /// readings start over with it.
@@ -2173,7 +2283,9 @@ export function monitorTake(samples, reading) {
   if (!reading || typeof reading !== 'object' || !Number.isFinite(reading.at)) return kept;
   const value = (v) => { const n = countOf(v); return Number.isFinite(n) ? n : null; };
   const next = { at: reading.at, in: countOf(reading.bytesIn), out: countOf(reading.bytesOut),
-    frames: value(reading.frames), dropped: value(reading.dropped), queued: value(reading.queued), decode: value(reading.decodeMs) };
+    frames: value(reading.frames), dropped: value(reading.dropped), queued: value(reading.queued), decode: value(reading.decodeMs),
+    sound: value(reading.soundBytes), played: value(reading.soundPlayed), soundDropped: value(reading.soundDropped),
+    buffered: value(reading.buffered), levelL: value(reading.levelL), levelR: value(reading.levelR) };
   if (!Number.isFinite(next.in) || !Number.isFinite(next.out)) return kept;
   const last = kept[kept.length - 1];
   if (last && next.at <= last.at) return kept;
@@ -2184,10 +2296,12 @@ export function monitorTake(samples, reading) {
   return out;
 }
 
-/// Each reading's point, `{ at, in, out, pictures, skipped, queued, decode }`:
-/// bytes, pictures shown and skipped each a second over the latest reading
-/// a second or more before it, by numbersRate's rule (growth), and the
-/// queue and the decode time as read; a series not measured, or a count
+/// Each reading's point, `{ at, in, out, pictures, skipped, queued, decode,
+/// sound, played, soundDropped, buffered, levelL, levelR }`: bytes,
+/// pictures shown and skipped, and the sound's bytes and blocks played and
+/// dropped, each a second over the latest reading a
+/// second or more before it, by numbersRate's rule (growth), and the queue,
+/// the decode time, the sound's lead and its levels as read; a series not measured, or a count
 /// that went down (the pictures at a redirect), null there. A reading with
 /// none that far back has no point yet.
 export function monitorRates(samples) {
@@ -2200,7 +2314,9 @@ export function monitorRates(samples) {
     const [a, b] = [kept[j], kept[i]];
     const seconds = (b.at - a.at) / 1000;
     const grew = (key) => { const g = a[key] === null || b[key] === null ? NaN : growth(a[key], b[key], seconds); return Number.isFinite(g) ? g : null; };
-    const at = { at: b.at, in: grew('in'), out: grew('out'), pictures: grew('frames'), skipped: grew('dropped'), queued: b.queued ?? null, decode: b.decode ?? null };
+    const at = { at: b.at, in: grew('in'), out: grew('out'), pictures: grew('frames'), skipped: grew('dropped'), queued: b.queued ?? null, decode: b.decode ?? null,
+      sound: grew('sound'), played: grew('played'), soundDropped: grew('soundDropped'),
+      buffered: b.buffered ?? null, levelL: b.levelL ?? null, levelR: b.levelR ?? null };
     if (at.in !== null && at.out !== null) rates.push(at);
   }
   return rates;
@@ -2274,6 +2390,9 @@ export function rateScale(max) {
 /// floor of 100 ms or 10.
 export function valueScale(max, kind) {
   if (kind === 'bytes') return rateScale(max);
+  // A level, its whole range whatever the minute's most, so a quiet minute
+  // is drawn low rather than stretched to the top.
+  if (kind === 'db') return { top: LEVEL_FLOOR_DB, ticks: [20, 40, 60].map((value) => ({ value, text: `${value - LEVEL_FLOOR_DB} dB` })) };
   const floor = kind === 'ms' ? 100 : 10;
   const v = typeof max === 'number' && Number.isFinite(max) && max > 0 ? max : floor;
   const rough = v / 3;
@@ -2297,7 +2416,21 @@ export function valueWords(value, kind) {
   if (kind === 'bytes') return formatBytes(value);
   if (kind === 'ms') return value < 10 ? `${value.toFixed(1)} ms` : `${Math.round(value)} ms`;
   if (kind === 'count') return `${Math.round(value)} a second`;
+  if (kind === 'db') return value > 0 ? `${Math.round(Math.min(value, LEVEL_FLOOR_DB) - LEVEL_FLOOR_DB) || 0} dB` : 'Silence';
   return rateWords(value);
+}
+
+/// How far below full scale a sound level is drawn: Monitor keeps a level
+/// as its height above -60 dBFS, so its charts, which draw a value from 0
+/// up, hold it (docs/design/2026-11-10-sound-and-pointer-numbers.md, 2).
+export const LEVEL_FLOOR_DB = 60;
+
+/// A level in dBFS as Monitor keeps it: its height above -LEVEL_FLOOR_DB,
+/// 0 at or under the floor (silence, -Infinity, included) and
+/// LEVEL_FLOOR_DB at full scale or over; null for one not measured.
+export function levelAboveFloor(db) {
+  if (typeof db !== 'number' || Number.isNaN(db)) return null;
+  return Math.max(0, Math.min(LEVEL_FLOOR_DB, db + LEVEL_FLOOR_DB));
 }
 
 /// The chart's points for `key` ('in' or 'out') of `rates`, `[x, y]` in a

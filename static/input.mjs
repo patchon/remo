@@ -2801,9 +2801,12 @@ export function audioMarkerTitle(asked, muted, agreed) {
 /// login, and where to turn it on for the next: a switch here read as one
 /// acting on this session (the maintainer's ask of 2026-11-08); otherwise
 /// the state, and that the speaker sets the volume.
-export function sessionSoundLine(asked, muted, agreed) {
+export function sessionSoundLine(asked, muted, agreed, quiet = false) {
   if (!asked) return { title: 'Sound is off for this session', subtitle: 'Turn on Play remote audio, in Settings under Sound, before you connect' };
   if (!agreed) return { title: 'The remote desktop has not set up sound', subtitle: "Its volume will be the speaker's on the session bar" };
+  // Nothing comes through: a tab muted there, or nothing playing
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 6).
+  if (quiet && !muted) return { title: 'Nothing is playing on the remote desktop', subtitle: 'Its sound plays here as soon as it starts' };
   return {
     title: muted ? 'Sound from the remote desktop is muted here' : 'Sound from the remote desktop plays here',
     subtitle: "Its volume is the speaker's on the session bar",
@@ -3243,6 +3246,371 @@ export function audioSlot(now, nextAt, shedding) {
   if (!(lead >= AUDIO_DRY_MS / 1000)) return { at: now + AUDIO_LOOKAHEAD_MS / 1000, shedding: false };
   if (lead > (shedding ? AUDIO_LOOKAHEAD_MS : AUDIO_SHED_MS) / 1000) return { at: null, shedding: true };
   return { at: nextAt, shedding: false };
+}
+
+// ── The sound drawn ─────────────────────────────────────────────────────────
+// docs/design/2026-11-10-sound-and-pointer-numbers.md, 1: the session window's
+// Sound draws the remote desktop's sound off an AnalyserNode before the
+// volume gain, in musializer's look (github.com/tsoding/musializer, MIT: its
+// bands, smoothing, smear, colours and glow, drawn again here on a canvas).
+// These are its rules; the page only draws.
+
+/// The visualizer's bands by default, and where they reach: evenly spaced
+/// in log frequency from 30 Hz to 16 kHz.
+export const SPECTRUM_BANDS = 96;
+const SPECTRUM_LOW_HZ = 30;
+const SPECTRUM_HIGH_HZ = 16000;
+
+/// `count` bands of an analyser's frequency data `db` (its
+/// getFloatFrequencyData, one value a bin over 0 to half `sampleRate`), each
+/// the loudest bin whose centre it holds, in dB, a band that holds none (the
+/// lowest, narrower than a bin) the bin nearest its middle, so no band stays
+/// dark between two lit ones. Silence (-Infinity) for what is not an
+/// analyser's data or not a level.
+export function spectrumBands(db, sampleRate, count = SPECTRUM_BANDS, { lowHz = SPECTRUM_LOW_HZ, highHz = SPECTRUM_HIGH_HZ } = {}) {
+  const n = Number.isInteger(count) && count > 0 ? count : SPECTRUM_BANDS;
+  const out = new Array(n).fill(-Infinity);
+  const bins = db && typeof db.length === 'number' && typeof db !== 'string' ? db.length : 0;
+  if (!bins || !(sampleRate > 0) || !(lowHz > 0) || !(highHz > lowHz)) return out;
+  const binHz = sampleRate / 2 / bins;
+  const ratio = highHz / lowHz;
+  for (let k = 0; k < n; k++) {
+    const f0 = lowHz * ratio ** (k / n);
+    const f1 = lowHz * ratio ** ((k + 1) / n);
+    let lo = Math.ceil(f0 / binHz);
+    let hi = Math.floor(f1 / binHz);
+    if (lo > hi) lo = hi = Math.round(Math.sqrt(f0 * f1) / binHz);
+    let most = -Infinity;
+    for (let i = Math.max(0, lo); i <= Math.min(bins - 1, hi); i++) if (db[i] > most) most = db[i];
+    out[k] = most;
+  }
+  return out;
+}
+
+/// The floor a band's level is drawn from, and the least the loudest band
+/// is scaled against.
+const BAND_FLOOR_DB = -100;
+// Speech through an 8192-sample transform peaks near -67 dB a bin (measured
+// against grd, 2026-11-10), so -40 left it at half height.
+const BAND_QUIET_TOP_DB = -70;
+
+/// Each band's height, 0..1: its level above BAND_FLOOR_DB against the
+/// loudest band's, as musializer scales each frame by its loudest, but
+/// never against less than BAND_QUIET_TOP_DB, so a near-silent hiss stays
+/// low rather than filling the box. Silence, and what is not a level, is 0.
+export function bandShares(bandsDb, { floorDb = BAND_FLOOR_DB, quietTopDb = BAND_QUIET_TOP_DB } = {}) {
+  const bands = Array.isArray(bandsDb) ? bandsDb : [];
+  let top = Math.max(quietTopDb, floorDb + 1);
+  for (const v of bands) if (Number.isFinite(v) && v > top) top = v;
+  return bands.map((v) => (Number.isFinite(v) ? Math.min(1, Math.max(0, (v - floorDb) / (top - floorDb))) : 0));
+}
+
+/// `shown` moved toward `target` over `dtMs`: a rise with a time constant
+/// of `riseMs`, a fall of `fallMs` (musializer's smoothing is 125 ms both
+/// ways, its smear 333). An unreadable time sets the target (reduced motion
+/// sets, not eases); the target decides the count, and a band not shown yet
+/// starts from silence.
+export function easeLevels(shown, target, dtMs, { riseMs = 30, fallMs = 300 } = {}) {
+  const t = Array.isArray(target) ? target : [];
+  if (!Number.isFinite(dtMs)) return t.slice();
+  const s = Array.isArray(shown) ? shown : [];
+  return t.map((to, k) => {
+    const from = Number.isFinite(s[k]) ? s[k] : 0;
+    if (!(dtMs > 0)) return from;
+    return from + (to - from) * (1 - Math.exp(-dtMs / (to > from ? riseMs : fallMs)));
+  });
+}
+
+/// How many bands a box `width` CSS px wide draws: one about every `px`
+/// px (6 unless said), at least 24 and at most 128.
+export function bandCount(width, px = 6) {
+  if (!(width > 0) || !(px > 0)) return 24;
+  return Math.min(128, Math.max(24, Math.round(width / px)));
+}
+
+/// Band `i` of `n`'s colour, `[r, g, b]`: musializer's, its hue the band's
+/// place through `hueSpan` degrees of the colour circle from `hueStart`,
+/// saturation 0.75 and full value unless said.
+export function bandColour(i, n, { saturation = 0.75, value = 1, hueStart = 0, hueSpan = 360 } = {}) {
+  const degrees = hueStart + (n > 0 ? (i / n) * hueSpan : 0);
+  const h = ((degrees / 360) % 1 + 1) % 1 * 6;
+  const s = saturation;
+  const f = h - Math.floor(h);
+  const p = 1 - s, q = 1 - s * f, t = 1 - s * (1 - f);
+  const rgb = [[1, t, p], [q, 1, p], [p, 1, t], [p, q, 1], [t, p, 1], [1, p, q]][Math.floor(h) % 6];
+  return rgb.map((c) => Math.round(c * value * 255));
+}
+
+/// Musializer's circle shader at a point `d` from a sprite's middle, as a
+/// share of its width: inside the core `radius` the colour one and a half
+/// times as bright and opaque, then fading to nothing at the edge, 0.5, by
+/// `power`. `alpha` 0..1 and `bright` the colour's factor.
+/// `gain`, 1.5 unless said, is how much brighter than the colour the core
+/// is.
+export function glowAlpha(d, radius, power, gain = 1.5) {
+  if (!(d <= radius)) {
+    if (!(d < 0.5)) return { alpha: 0, bright: 1 };
+    const p = (1 - (d - radius) / (0.5 - radius)) ** power;
+    return { alpha: Math.min(1, gain * p), bright: 1 + (gain - 1) * p };
+  }
+  return { alpha: 1, bright: gain };
+}
+
+/// The visualizers to choose (docs/design/2026-11-10-sound-and-pointer-numbers.md,
+/// 8 and 9), this browser's, Glow unless another is chosen: each its key,
+/// name and the line it says of itself.
+export const VISUALS = [
+  { key: 'glow', name: 'Glow', sub: 'Glowing stems, after musializer' },
+  { key: 'bars', name: 'Bars', sub: 'Bars by pitch, with each channel\'s level' },
+  { key: 'mountains', name: 'Mountains', sub: 'The pitches as a smooth, filled curve' },
+  { key: 'none', name: 'None', sub: 'No picture, only what the sound is doing' },
+];
+
+/// A stored visualizer: one of VISUALS, Glow for anything else (Wave, gone
+/// since 2026-11-10, included).
+export function normaliseVisual(value) {
+  return VISUALS.some((v) => v.key === value) ? value : VISUALS[0].key;
+}
+
+/// Every value each visualizer draws with, which its looks set (VIS_PRESETS)
+/// and the maintainer's tuning window moves until they are settled: each
+/// value's key, words, kind and default, a range's bounds and step, a
+/// choice's options. Glow's defaults are musializer's (the rules above).
+const CAPS = (hold, fall) => [
+  { key: 'caps', label: 'Peak caps', kind: 'switch', value: false },
+  { key: 'capHoldMs', label: 'Cap hold (ms)', min: 0, max: 3000, step: 50, value: hold },
+  { key: 'capFall', label: 'Cap fall (a second)', min: 0.05, max: 3, step: 0.05, value: fall },
+];
+const RANGE_DB = (floor, top) => [
+  { key: 'floorDb', label: 'Floor (dB)', min: -160, max: -60, step: 1, value: floor },
+  { key: 'quietTopDb', label: 'Quietest top (dB)', min: -120, max: -10, step: 1, value: top },
+];
+const RANGE_HZ = (low) => [
+  { key: 'lowHz', label: 'Lowest pitch (Hz)', min: 10, max: 500, step: 5, value: low },
+  { key: 'highHz', label: 'Highest pitch (Hz)', min: 2000, max: 24000, step: 500, value: 16000 },
+];
+export const VIS_TUNING = {
+  glow: [
+    { key: 'background', label: 'Background', kind: 'colour', value: '#151515' },
+    { key: 'colours', label: 'Colours', kind: 'choice', options: ['rainbow', 'theme'], value: 'rainbow' },
+    { key: 'heightPx', label: 'Height (px)', min: 100, max: 400, step: 10, value: 270 },
+    { key: 'headRoom', label: 'Room over the tallest (px)', min: 0, max: 80, step: 1, value: 18 },
+    { key: 'bandPx', label: 'Band spacing (px)', min: 3, max: 20, step: 1, value: 6 },
+    { key: 'stemWidth', label: 'Stem width (× band)', min: 0, max: 1.5, step: 0.01, value: 0.33 },
+    { key: 'bulbSize', label: 'Ball size (× band)', min: 0, max: 16, step: 0.5, value: 6 },
+    { key: 'bulbCore', label: 'Ball core', min: 0, max: 0.45, step: 0.01, value: 0.07 },
+    { key: 'bulbPower', label: 'Ball blur (lower is softer)', min: 0.5, max: 12, step: 0.5, value: 5 },
+    { key: 'smearWidth', label: 'Smear width (× band)', min: 0, max: 10, step: 0.5, value: 3 },
+    { key: 'smearCore', label: 'Smear core', min: 0, max: 0.45, step: 0.01, value: 0.3 },
+    { key: 'smearPower', label: 'Smear blur (lower is softer)', min: 0.5, max: 12, step: 0.5, value: 3 },
+    { key: 'glowGain', label: 'Glow brightness', min: 0.5, max: 3, step: 0.1, value: 1.5 },
+    { key: 'additive', label: 'Glows add up (lighter)', kind: 'switch', value: false },
+    { key: 'smoothRate', label: 'Band speed (a second)', min: 1, max: 40, step: 0.5, value: 8 },
+    { key: 'smearRate', label: 'Smear speed (a second)', min: 0.2, max: 20, step: 0.1, value: 3 },
+    { key: 'saturation', label: 'Saturation', min: 0, max: 1, step: 0.01, value: 0.75 },
+    { key: 'value', label: 'Colour brightness', min: 0.2, max: 1, step: 0.01, value: 1 },
+    { key: 'hueStart', label: 'First hue (degrees)', min: 0, max: 360, step: 1, value: 0 },
+    { key: 'hueSpan', label: 'Hues spanned (degrees)', min: 0, max: 360, step: 1, value: 360 },
+    ...CAPS(700, 0.4),
+    ...RANGE_DB(-100, -70),
+    ...RANGE_HZ(30),
+  ],
+  bars: [
+    { key: 'colours', label: 'Colours', kind: 'choice', options: ['theme', 'rainbow', 'zones', 'mono'], value: 'theme' },
+    { key: 'heightPx', label: 'Height (px)', min: 100, max: 400, step: 10, value: 270 },
+    { key: 'bandPx', label: 'Band spacing (px)', min: 4, max: 40, step: 1, value: 12 },
+    { key: 'gap', label: 'Gap between bars (px)', min: 0, max: 12, step: 0.5, value: 3 },
+    { key: 'mirror', label: 'Mirrored about the middle', kind: 'switch', value: true },
+    { key: 'segment', label: 'LED segment (px, 0 is solid)', min: 0, max: 16, step: 1, value: 0 },
+    { key: 'glow', label: 'Glow (px)', min: 0, max: 30, step: 1, value: 0 },
+    { key: 'riseMs', label: 'Rise (ms)', min: 0, max: 300, step: 5, value: 30 },
+    { key: 'fallMs', label: 'Fall (ms)', min: 20, max: 1500, step: 10, value: 300 },
+    ...CAPS(700, 0.6).map((t) => (t.key === 'caps' ? { ...t, value: true } : t)),
+    { key: 'meters', label: "Each channel's level", kind: 'switch', value: true },
+    ...RANGE_DB(-100, -60),
+    ...RANGE_HZ(40),
+  ],
+  mountains: [
+    { key: 'colours', label: 'Colours', kind: 'choice', options: ['theme', 'rainbow'], value: 'theme' },
+    { key: 'heightPx', label: 'Height (px)', min: 100, max: 400, step: 10, value: 270 },
+    { key: 'bandPx', label: 'Band spacing (px)', min: 3, max: 20, step: 1, value: 6 },
+    { key: 'curve', label: 'Smooth curve', kind: 'switch', value: true },
+    { key: 'smoothRate', label: 'Curve speed (a second)', min: 1, max: 40, step: 0.5, value: 8 },
+    { key: 'smearRate', label: 'Second line speed (a second)', min: 0.2, max: 20, step: 0.1, value: 2 },
+    { key: 'fill', label: 'Fill strength', min: 0, max: 1, step: 0.05, value: 0.35 },
+    { key: 'lineWidth', label: 'Line width (px)', min: 0, max: 6, step: 0.5, value: 2 },
+    { key: 'smear', label: 'Second line, slower', kind: 'switch', value: true },
+    { key: 'glow', label: 'Glow (px)', min: 0, max: 30, step: 1, value: 0 },
+    ...CAPS(800, 0.3),
+    ...RANGE_DB(-100, -70),
+    ...RANGE_HZ(30),
+  ],
+};
+
+/// The looks the person chooses among (the same design, 8 and 9), ten a
+/// visualizer that draws, after the common visualizers, its first the
+/// visualizer's defaults: each its key, name, the line it says of itself,
+/// and the values it lays over the defaults.
+export const VIS_PRESETS = {
+  glow: [
+    { key: 'musializer', name: 'Musializer', sub: 'As musializer draws it', values: {} },
+    { key: 'theme', name: 'Theme', sub: "In the theme's two colours", values: { colours: 'theme', saturation: 0.6 } },
+    { key: 'neon', name: 'Neon', sub: 'Brighter, the glows adding up', values: { additive: true, glowGain: 1.8, bulbSize: 7, bulbPower: 4, smearWidth: 3.5 } },
+    { key: 'fine', name: 'Fine', sub: 'Thin stems and small balls, close together', values: { bandPx: 4, stemWidth: 0.2, bulbSize: 3.5, smearWidth: 2 } },
+    { key: 'soft', name: 'Soft', sub: 'Pale colours and wide blur', values: { saturation: 0.45, bulbPower: 2, smearPower: 1.5, bulbSize: 7, smoothRate: 5 } },
+    { key: 'fire', name: 'Fire', sub: 'Reds to yellows', values: { hueStart: 0, hueSpan: 60, saturation: 0.85 } },
+    { key: 'ocean', name: 'Ocean', sub: 'Cyans to violets', values: { hueStart: 170, hueSpan: 110 } },
+    { key: 'aurora', name: 'Aurora', sub: 'Greens to purples', values: { hueStart: 100, hueSpan: 180, saturation: 0.7 } },
+    { key: 'mono', name: 'Mono', sub: 'White alone', values: { saturation: 0, glowGain: 1.3 } },
+    { key: 'peaks', name: 'Peaks', sub: 'A cap over each ball that slowly falls', values: { caps: true, smearWidth: 2 } },
+  ],
+  bars: [
+    { key: 'classic', name: 'Classic', sub: 'Mirrored, with caps and the levels', values: {} },
+    { key: 'winamp', name: 'Winamp', sub: 'Green to red from the floor, caps falling', values: { mirror: false, colours: 'zones', bandPx: 10, gap: 2, capHoldMs: 400, capFall: 0.5, meters: false } },
+    { key: 'led', name: 'LED', sub: 'Lit segments, green to red, the peak held', values: { mirror: false, colours: 'zones', segment: 4, bandPx: 14, gap: 3, meters: false } },
+    { key: 'slim', name: 'Slim', sub: 'Thin bars, close together', values: { mirror: false, bandPx: 7, gap: 2, meters: false } },
+    { key: 'blocks', name: 'Blocks', sub: 'Wide bars standing on the floor', values: { mirror: false, bandPx: 18, gap: 4 } },
+    { key: 'rainbow', name: 'Rainbow', sub: 'Each bar its own colour', values: { mirror: false, colours: 'rainbow', meters: false } },
+    { key: 'neon', name: 'Neon', sub: "Mirrored in the theme's colours, glowing", values: { glow: 10, meters: false } },
+    { key: 'mono', name: 'Mono', sub: "The theme's colour alone", values: { mirror: false, colours: 'mono', caps: false } },
+    { key: 'calm', name: 'Calm', sub: 'A slow fall, no caps or levels', values: { mirror: false, fallMs: 700, caps: false, meters: false } },
+    { key: 'lines', name: 'Lines', sub: 'Thin lines about the middle', values: { bandPx: 6, gap: 4, caps: false, meters: false } },
+  ],
+  mountains: [
+    { key: 'smooth', name: 'Smooth', sub: 'A filled curve and a slower line over it', values: {} },
+    { key: 'layered', name: 'Layered', sub: 'A stronger fill, the slower line further behind', values: { fill: 0.5, smearRate: 1 } },
+    { key: 'outline', name: 'Outline', sub: 'The lines alone', values: { fill: 0, lineWidth: 2.5 } },
+    { key: 'solid', name: 'Solid', sub: 'A strong fill and no second line', values: { fill: 0.8, smear: false } },
+    { key: 'lively', name: 'Lively', sub: 'Finer and quicker', values: { bandPx: 3, smoothRate: 14 } },
+    { key: 'peaks', name: 'Peaks', sub: 'A line of the peaks that slowly falls', values: { caps: true, smear: false } },
+    { key: 'rainbow', name: 'Rainbow', sub: 'Every colour from low to high', values: { colours: 'rainbow', fill: 0.5, smear: false } },
+    { key: 'neon', name: 'Neon', sub: 'Glowing lines over a light fill', values: { glow: 12, fill: 0.15, lineWidth: 2.5 } },
+    { key: 'ridge', name: 'Ridge', sub: 'Straight lines between the pitches', values: { curve: false, bandPx: 10 } },
+    { key: 'calm', name: 'Calm', sub: 'Slow and soft', values: { smoothRate: 3, smearRate: 1, fill: 0.25 } },
+  ],
+};
+
+/// A visualizer's values at their defaults, by key; none for None.
+export function visTuneDefaults(visual) {
+  return Object.fromEntries((VIS_TUNING[visual] || []).map((t) => [t.key, t.value]));
+}
+
+/// A stored look of `visual`: one of its looks, its first for anything
+/// else; null for a visualizer with none.
+export function normalisePreset(visual, preset) {
+  const presets = VIS_PRESETS[visual];
+  if (!presets) return null;
+  return presets.some((p) => p.key === preset) ? preset : presets[0].key;
+}
+
+/// The values `visual` draws with under `preset`: its defaults, the look's
+/// own laid over them.
+export function presetValues(visual, preset) {
+  const presets = VIS_PRESETS[visual] || [];
+  const chosen = presets.find((p) => p.key === preset) || presets[0];
+  return { ...visTuneDefaults(visual), ...(chosen ? chosen.values : {}) };
+}
+
+/// What Copy settings hands over: the visualizer, its look and the values,
+/// as JSON, one key a line.
+export function visTuneText(visual, preset, values) {
+  return JSON.stringify({ visual, preset, values }, null, 2);
+}
+
+/// `a` and `b`, two `#rrggbb` colours, mixed `t` of the way from `a` to
+/// `b` (held to 0..1), as `[r, g, b]`; what is not `#rrggbb` reads as grey.
+export function mixColour(a, b, t) {
+  const rgb = (hex) => {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(hex).trim());
+    return m ? [1, 2, 3].map((i) => parseInt(m[i], 16)) : [128, 128, 128];
+  };
+  const k = Math.min(1, Math.max(0, Number.isFinite(t) ? t : 0));
+  const [x, y] = [rgb(a), rgb(b)];
+  return x.map((v, i) => Math.round(v + (y[i] - v) * k));
+}
+
+/// A level meter's colour at height `v` (0..1): green to yellow by 0.6,
+/// yellow to red at the top.
+const ZONE_GREEN = [61, 220, 61];
+const ZONE_YELLOW = [232, 211, 58];
+const ZONE_RED = [229, 65, 58];
+export function zoneColour(v) {
+  const k = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 0));
+  const [from, to, t] = k <= 0.6 ? [ZONE_GREEN, ZONE_YELLOW, k / 0.6] : [ZONE_YELLOW, ZONE_RED, (k - 0.6) / 0.4];
+  return from.map((c, i) => Math.round(c + (to[i] - c) * t));
+}
+
+/// The built-in sound the looks' thumbnails are drawn from
+/// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10): `n` band
+/// heights, the same every time, loud low pitches falling away with a
+/// ripple like speech, and a peak high up like a bell, so each look shows
+/// itself whether or not anything plays.
+export function sampleBands(n) {
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const x = n > 1 ? i / (n - 1) : 0;
+    const low = 0.82 * Math.exp(-3.2 * x) * (0.86 + 0.14 * Math.sin(i * 1.7));
+    const bell = 0.6 * Math.exp(-(((x - 0.86) * 14) ** 2));
+    out.push(Math.min(1, Math.max(0.03, low + bell + 0.03)));
+  }
+  return out;
+}
+
+/// How many LED segments `segment` px tall, `gap` px apart, a bar `height`
+/// px tall lights: none for a solid bar (0) or nothing to fill.
+export function segmentsIn(height, segment, gap) {
+  if (!(segment > 0) || !(height > 0)) return 0;
+  return Math.floor((height + gap) / (segment + gap));
+}
+
+/// The caps over Bars' bands after `dtMs`: each `{ value, heldMs }`, lifted
+/// to a band that reaches it and held `holdMs`, then falling
+/// `fallPerSecond` a second, never under its band.
+export function peakCaps(caps, levels, dtMs, { holdMs = 700, fallPerSecond = 0.6 } = {}) {
+  const c = Array.isArray(caps) ? caps : [];
+  const dt = dtMs > 0 ? dtMs : 0;
+  return (Array.isArray(levels) ? levels : []).map((level, k) => {
+    const was = c[k];
+    if (!was || !(level < was.value)) return { value: level, heldMs: 0 };
+    const heldMs = was.heldMs + dt;
+    const falling = Math.max(0, heldMs - Math.max(holdMs, was.heldMs));
+    return { value: Math.max(level, was.value - (fallPerSecond * falling) / 1000), heldMs };
+  });
+}
+
+/// The loudest sample of a block's channel, 0 for none, a value that is no
+/// sample passed over: Monitor's and Statistics' level.
+export function channelPeak(samples) {
+  if (!samples || typeof samples === 'string' || typeof samples.length !== 'number') return 0;
+  let most = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const v = Math.abs(samples[i]);
+    if (v > most && Number.isFinite(v)) most = v;
+  }
+  return most;
+}
+
+/// How far up a meter from -60 dBFS to 0 a peak `peak` (full scale 1) is:
+/// Bars' channel levels.
+export function levelShare(peak) {
+  if (!(peak > 0)) return 0;
+  return Math.min(1, Math.max(0, (20 * Math.log10(peak) + 60) / 60));
+}
+
+/// How long nothing louder than SOUND_QUIET_PEAK (-60 dBFS) must have come
+/// through for the page to say nothing is playing: a tab muted on the remote
+/// desktop, or nothing playing there, sends silence or nothing
+/// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 6).
+export const SOUND_QUIET_MS = 1500;
+export const SOUND_QUIET_PEAK = 0.001;
+
+export function soundVisualState(asked, muted, agreed, contextState, quietMs = 0) {
+  if (!asked) return null;
+  if (!agreed) return { live: false, words: 'Waiting for the remote desktop to set up sound' };
+  if (muted) return { live: false, words: 'Muted here' };
+  if (contextState === 'running') return { live: true, words: quietMs >= SOUND_QUIET_MS ? 'Nothing is playing on the remote desktop' : 'Playing' };
+  if (contextState === 'suspended' || contextState === 'interrupted') return { live: false, words: 'Held by the browser until you click or press a key' };
+  return { live: false, words: 'Waiting for sound' };
 }
 
 // ── The clipboard ──────────────────────────────────────────────────────────

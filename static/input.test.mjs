@@ -7027,6 +7027,239 @@ test('audioSlot drops a block that would play seconds late or over what is queue
   eq(input.audioSlot(10, 10.14, true), { at: 10.14, shedding: false });
 });
 
+// ── The sound drawn (docs/design/2026-11-10-sound-and-pointer-numbers.md, 1) ──
+// Musializer's look (github.com/tsoding/musializer, MIT), drawn again here.
+
+/// An analyser's frequency data of `bins` bins, every bin at `floor` dB
+/// but those `loud` names, `{ bin: dB }`.
+function spectrum(bins, floor, loud = {}) {
+  const db = new Float32Array(bins).fill(floor);
+  for (const [bin, v] of Object.entries(loud)) db[Number(bin)] = v;
+  return db;
+}
+
+test('spectrumBands reads bands spaced evenly in log frequency from 30 Hz to 16 kHz, each its loudest bin in dB', () => {
+  // 4096 bins over 0 to 24 kHz: 5.859375 Hz a bin.
+  const flat = input.spectrumBands(spectrum(4096, -70), 48000, 96);
+  eq([flat.length, flat.every((v) => v === -70)], [96, true], 'each band its bins\' level');
+  // A tone at 1 kHz (bin 171, 1001.95 Hz) lights the band holding it alone:
+  // band k spans 30 * (16000/30)^(k/96) to the next, so 1 kHz is band 53.
+  const tone = input.spectrumBands(spectrum(4096, -120, { 171: -20 }), 48000, 96);
+  eq(tone.map((v, k) => (v > -120 ? k : -1)).filter((k) => k >= 0), [53], 'one band');
+  eq(tone[53], -20);
+  // The lowest bands are narrower than a bin: each reads the bin nearest
+  // its middle, so no band stays dark between lit ones.
+  const low = input.spectrumBands(spectrum(4096, -120, { 6: -20 }), 48000, 96);
+  eq(low.map((v, k) => (v > -120 ? k : -1)).filter((k) => k >= 0), [1, 2, 3], 'every band reading bin 6 (35.2 Hz), and no other');
+  eq(input.spectrumBands(spectrum(4096, -70), 48000).length, input.SPECTRUM_BANDS, 'the count is the caller\'s, 96 by default');
+});
+
+test('spectrumBands answers silence for what is not an analyser\'s data', () => {
+  const silent = new Array(96).fill(-Infinity);
+  for (const bad of [undefined, null, 'x', [], new Float32Array(0)]) eq(input.spectrumBands(bad, 48000, 96), silent, String(bad));
+  eq(input.spectrumBands(spectrum(4096, NaN), 48000, 96), silent, 'NaN');
+  eq(input.spectrumBands(spectrum(4096, -55), 0, 96), silent, 'no sample rate');
+});
+
+test('bandShares scales each band against the loudest, as musializer does, but never past -70 dB, so a quiet hiss stays low', () => {
+  eq(input.bandShares([-100, -60, -20]), [0, 0.5, 1], 'loud: the loudest at the top, from a floor of -100 dB');
+  // Speech through an 8192-sample transform peaks near -67 dB a bin
+  // (measured against grd, 2026-11-10): it fills the box.
+  eq(input.bandShares([-100, -83.5, -67]), [0, 0.5, 1]);
+  eq(input.bandShares([-100, -91, -82]), [0, 0.3, 0.6], 'quiet: against -70 dB, not stretched to the top');
+  eq(input.bandShares([-120, -Infinity, NaN, -100]), [0, 0, 0, 0], 'under the floor, silence and what is no level');
+  eq(input.bandShares([]), []);
+  eq(input.bandShares(undefined), []);
+});
+
+test('easeLevels moves each level toward its target at its own rate up and down, and sets it with no time to ease over', () => {
+  const up = input.easeLevels([0], [1], 30);
+  eq(Math.abs(up[0] - (1 - Math.exp(-1))) < 1e-9, true, 'a rise is 63 % there in 30 ms');
+  const down = input.easeLevels([1], [0], 300);
+  eq(Math.abs(down[0] - Math.exp(-1)) < 1e-9, true, 'a fall is 63 % there in 300 ms');
+  // Musializer's smoothing, 8 a second both ways, and its smear, 3 a second.
+  const smooth = input.easeLevels([0], [1], 125, { riseMs: 125, fallMs: 125 });
+  eq(Math.abs(smooth[0] - (1 - Math.exp(-1))) < 1e-9, true, 'a rate of 8 a second');
+  eq(input.easeLevels([0.2, 0.8], [0.2, 0.8], 16), [0.2, 0.8], 'still levels stay');
+  eq(input.easeLevels([0.5], [1], 0), [0.5], 'no time: no change');
+  eq(input.easeLevels([0.5], [1], NaN), [1], 'an unreadable time: the target (reduced motion sets, not eases)');
+  eq(input.easeLevels(undefined, [0.3, 0.6], 1e9), [0.3, 0.6], 'nothing shown yet starts from silence');
+  eq(input.easeLevels([1, 1, 1], [0.5], 1e9), [0.5], 'the target decides the count');
+});
+
+test('bandCount gives a band about every 6 CSS px, between 24 and 128', () => {
+  eq([input.bandCount(600), input.bandCount(300), input.bandCount(60), input.bandCount(2000)], [100, 50, 24, 128]);
+  eq([input.bandCount(0), input.bandCount(NaN), input.bandCount(undefined)], [24, 24, 24], 'not laid out yet: the fewest');
+});
+
+test("bandColour is musializer's: a hue around the circle by the band's place, at saturation 0.75 and full value", () => {
+  eq(input.bandColour(0, 4), [255, 64, 64], 'red first');
+  eq(input.bandColour(1, 4), [159, 255, 64], 'a quarter round: yellow-green');
+  eq(input.bandColour(2, 4), [64, 255, 255], 'half round: cyan');
+  eq(input.bandColour(3, 4), [159, 64, 255], 'three quarters: violet');
+  eq(input.bandColour(0, 0), [255, 64, 64], 'no bands: the first hue');
+});
+
+test("glowAlpha is musializer's circle shader: a core brighter than the colour, then a fade to nothing at the edge", () => {
+  // `d` the distance from the middle as a share of the sprite's width, the
+  // core `radius` and the fade's `power` (musializer's circle 0.07 and 5,
+  // its smear 0.3 and 3).
+  eq(input.glowAlpha(0, 0.07, 5), { alpha: 1, bright: 1.5 }, 'in the core: one and a half times the colour');
+  eq(input.glowAlpha(0.07, 0.07, 5), { alpha: 1, bright: 1.5 });
+  eq(input.glowAlpha(0.5, 0.07, 5), { alpha: 0, bright: 1 }, 'at the edge: nothing');
+  eq(input.glowAlpha(0.7, 0.07, 5), { alpha: 0, bright: 1 }, 'past it: nothing');
+  const half = input.glowAlpha(0.285, 0.07, 5);
+  // Half way through the fade: 0.5^5 of the way to the core's.
+  eq([Number(half.alpha.toFixed(6)), Number(half.bright.toFixed(6))], [Number((1.5 * 0.5 ** 5).toFixed(6)), Number((1 + 0.5 * 0.5 ** 5).toFixed(6))]);
+});
+
+test('soundVisualState says whether the visualizer moves and why not, in the page\'s words', () => {
+  eq(input.soundVisualState(false, false, true, 'running'), null, 'a session without sound shows none');
+  eq(input.soundVisualState(true, false, false, 'running'), { live: false, words: 'Waiting for the remote desktop to set up sound' });
+  eq(input.soundVisualState(true, true, true, null), { live: false, words: 'Muted here' });
+  eq(input.soundVisualState(true, false, true, 'suspended'), { live: false, words: 'Held by the browser until you click or press a key' });
+  eq(input.soundVisualState(true, false, true, 'interrupted'), { live: false, words: 'Held by the browser until you click or press a key' });
+  eq(input.soundVisualState(true, false, true, null), { live: false, words: 'Waiting for sound' });
+  eq(input.soundVisualState(true, false, true, 'closed'), { live: false, words: 'Waiting for sound' });
+  eq(input.soundVisualState(true, false, true, 'running'), { live: true, words: 'Playing' });
+  // Nothing louder than -60 dBFS for 1.5 s: still read, since it may start
+  // again at any moment, but said (docs/design/2026-11-10-sound-and-pointer-numbers.md, 6).
+  eq([input.SOUND_QUIET_MS, input.SOUND_QUIET_PEAK], [1500, 0.001]);
+  eq(input.soundVisualState(true, false, true, 'running', 1500), { live: true, words: 'Nothing is playing on the remote desktop' });
+  eq(input.soundVisualState(true, false, true, 'running', 1499), { live: true, words: 'Playing' });
+  eq(input.soundVisualState(true, true, true, null, 9000), { live: false, words: 'Muted here' }, 'muted first');
+});
+
+test('the visualizer\'s rules take the tuning panel\'s values, their defaults the ones above', () => {
+  eq(input.bandCount(600, 10), 60, 'a band every 10 px');
+  eq(input.bandColour(0, 4, { saturation: 1, value: 0.5, hueStart: 120, hueSpan: 360 }), [0, 128, 0], 'green at half value');
+  eq(input.bandColour(2, 4, { hueStart: 0, hueSpan: 180 }), [159, 255, 64], 'half the circle: band 2 of 4 at 90 degrees');
+  eq(input.glowAlpha(0, 0.07, 5, 2), { alpha: 1, bright: 2 }, 'a brighter core');
+  eq(input.bandShares([-80, -60, -40], { floorDb: -80, quietTopDb: -40 }), [0, 0.5, 1]);
+  const tone = input.spectrumBands(spectrum(4096, -120, { 171: -20 }), 48000, 10, { lowHz: 900, highHz: 1100 });
+  eq(tone.map((v, k) => (v > -120 ? k : -1)).filter((k) => k >= 0), [5], 'the range is the caller\'s');
+});
+
+test('VISUALS lists the visualizers to choose, Glow first, None last, each with its words', () => {
+  // Wave went at the maintainer's ask (docs/design/2026-11-10-sound-and-pointer-numbers.md, 9).
+  eq(input.VISUALS.map((v) => v.key), ['glow', 'bars', 'mountains', 'none']);
+  for (const v of input.VISUALS) eq(typeof v.name === 'string' && v.name && typeof v.sub === 'string' && v.sub !== '', true, v.key);
+  eq([input.normaliseVisual('bars'), input.normaliseVisual('wave'), input.normaliseVisual('nope'), input.normaliseVisual(undefined)], ['bars', 'glow', 'glow', 'glow']);
+});
+
+test('VIS_TUNING names every value each visualizer draws with, each default within its range', () => {
+  eq(Object.keys(input.VIS_TUNING), ['glow', 'bars', 'mountains'], 'one list a visualizer that draws');
+  for (const [visual, list] of Object.entries(input.VIS_TUNING)) {
+    const keys = list.map((t) => t.key);
+    eq(new Set(keys).size, keys.length, visual + ': each once');
+    eq(keys.includes('heightPx'), true, visual + ': its height');
+    for (const t of list) {
+      if (t.kind === 'colour') eq(/^#[0-9a-f]{6}$/.test(t.value), true, visual + ' ' + t.key);
+      else if (t.kind === 'switch') eq(typeof t.value, 'boolean', visual + ' ' + t.key);
+      else if (t.kind === 'choice') eq(Array.isArray(t.options) && t.options.includes(t.value), true, visual + ' ' + t.key);
+      else eq(t.min <= t.value && t.value <= t.max && t.step > 0, true, visual + ' ' + t.key);
+    }
+    eq(Object.keys(input.visTuneDefaults(visual)), keys, visual + ': its defaults by key');
+    eq(keys.includes('colours') && keys.includes('caps'), true, visual + ': colours and caps to choose');
+  }
+  eq(input.visTuneDefaults('none'), {}, 'None draws nothing');
+});
+
+test('VIS_PRESETS gives each visualizer presets to choose, the first its defaults, each value one its tuning knows and within range', () => {
+  eq(Object.keys(input.VIS_PRESETS), Object.keys(input.VIS_TUNING));
+  eq(input.VIS_PRESETS.glow.map((p) => p.key), ['musializer', 'theme', 'neon', 'fine', 'soft', 'fire', 'ocean', 'aurora', 'mono', 'peaks']);
+  eq(input.VIS_PRESETS.bars.map((p) => p.key), ['classic', 'winamp', 'led', 'slim', 'blocks', 'rainbow', 'neon', 'mono', 'calm', 'lines']);
+  eq(input.VIS_PRESETS.mountains.map((p) => p.key), ['smooth', 'layered', 'outline', 'solid', 'lively', 'peaks', 'rainbow', 'neon', 'ridge', 'calm']);
+  // Bars stands on the floor in most of its looks (the maintainer's ask).
+  eq(input.VIS_PRESETS.bars.filter((p) => !input.presetValues('bars', p.key).mirror).map((p) => p.key), ['winamp', 'led', 'slim', 'blocks', 'rainbow', 'mono', 'calm']);
+  for (const [visual, presets] of Object.entries(input.VIS_PRESETS)) {
+    eq(presets.length, 10, visual + ': ten looks');
+    eq(presets[0].values, {}, visual + ': the first is the defaults');
+    const tuning = Object.fromEntries(input.VIS_TUNING[visual].map((t) => [t.key, t]));
+    for (const p of presets) {
+      eq(typeof p.name === 'string' && p.name && typeof p.sub === 'string' && p.sub !== '', true, visual + ' ' + p.key);
+      for (const [key, v] of Object.entries(p.values)) {
+        const t = tuning[key];
+        eq(Boolean(t), true, `${visual} ${p.key}: ${key} is a value it draws with`);
+        if (t.kind === 'switch') eq(typeof v, 'boolean', `${visual} ${p.key} ${key}`);
+        else if (t.kind === 'colour') eq(/^#[0-9a-f]{6}$/.test(v), true, `${visual} ${p.key} ${key}`);
+        else if (t.kind === 'choice') eq(t.options.includes(v), true, `${visual} ${p.key} ${key}`);
+        else eq(t.min <= v && v <= t.max, true, `${visual} ${p.key} ${key}`);
+      }
+    }
+  }
+});
+
+test('presetValues lays a preset over its visualizer\'s defaults, and normalisePreset takes a known preset alone', () => {
+  const neon = input.presetValues('glow', 'neon');
+  eq(neon.additive, true, 'the preset\'s own');
+  eq(neon.background, input.visTuneDefaults('glow').background, 'the rest the defaults');
+  eq(input.presetValues('glow', 'nope'), input.visTuneDefaults('glow'), 'an unknown preset is the first');
+  eq(input.presetValues('none', 'x'), {});
+  eq([input.normalisePreset('glow', 'fire'), input.normalisePreset('glow', 'slim'), input.normalisePreset('bars', 'slim'), input.normalisePreset('none', 'x'), input.normalisePreset('wave', 'line')],
+     ['fire', 'musializer', 'slim', null, null]);
+});
+
+test('visTuneText writes the visualizer, its preset and the values for the maintainer to send', () => {
+  const values = input.presetValues('bars', 'led');
+  eq(JSON.parse(input.visTuneText('bars', 'led', values)), { visual: 'bars', preset: 'led', values });
+});
+
+test('mixColour mixes two #rrggbb colours, the theme\'s two across the bands', () => {
+  eq(input.mixColour('#000000', '#ffffff', 0.5), [128, 128, 128]);
+  eq([input.mixColour('#ff0000', '#0000ff', 0), input.mixColour('#ff0000', '#0000ff', 1)], [[255, 0, 0], [0, 0, 255]]);
+  eq(input.mixColour('#ff0000', '#0000ff', 2), [0, 0, 255], 'held to the second');
+  eq(input.mixColour('oklch(0.5 0.1 120)', '#ffffff', 0), [128, 128, 128], 'what is not #rrggbb reads as grey');
+});
+
+test('zoneColour is a level meter\'s green to yellow to red by height', () => {
+  eq([input.zoneColour(0), input.zoneColour(0.6), input.zoneColour(1)], [[61, 220, 61], [232, 211, 58], [229, 65, 58]]);
+  eq(input.zoneColour(0.3), [147, 216, 60], 'half way to yellow');
+  eq([input.zoneColour(-1), input.zoneColour(5)], [input.zoneColour(0), input.zoneColour(1)], 'held to the meter');
+});
+
+test('sampleBands is the built-in sound the looks\' thumbnails draw: the same every time, low pitches loud and a peak high up', () => {
+  // docs/design/2026-11-10-sound-and-pointer-numbers.md, 10: no pictures to
+  // keep, each thumbnail drawn by its look's own code from this.
+  const a = input.sampleBands(40);
+  eq([a.length, JSON.stringify(a) === JSON.stringify(input.sampleBands(40))], [40, true], 'the same each time');
+  eq(a.every((v) => v > 0 && v <= 1), true, 'each a height within the box');
+  eq(a[0] > a[20] && a[34] > a[24], true, 'loud lows, quiet middle, a peak high up');
+  eq([input.sampleBands(0), input.sampleBands(-3)], [[], []]);
+});
+
+test('segmentsIn is how many LED segments of `segment` px with `gap` between fill a bar', () => {
+  eq([input.segmentsIn(100, 4, 2), input.segmentsIn(4, 4, 2), input.segmentsIn(3.9, 4, 2), input.segmentsIn(10, 4, 2)], [17, 1, 0, 2]);
+  eq([input.segmentsIn(100, 0, 2), input.segmentsIn(NaN, 4, 2), input.segmentsIn(-5, 4, 2)], [0, 0, 0], 'no segments, or nothing to fill');
+});
+
+test('peakCaps holds each band\'s peak for a while, then lets it fall, never under the band', () => {
+  let caps = input.peakCaps([], [0.9], 16);
+  eq(caps, [{ value: 0.9, heldMs: 0 }], 'a new peak');
+  caps = input.peakCaps(caps, [0.2], 600);
+  eq(caps, [{ value: 0.9, heldMs: 600 }], 'held');
+  caps = input.peakCaps(caps, [0.2], 600);
+  eq([Number(caps[0].value.toFixed(6)), caps[0].heldMs], [0.6, 1200], '500 ms past the hold at 0.6 a second');
+  caps = input.peakCaps(caps, [0.2], 5000);
+  eq(caps[0].value, 0.2, 'down to the band, no further');
+  caps = input.peakCaps(caps, [0.7], 16);
+  eq(caps, [{ value: 0.7, heldMs: 0 }], 'a band past its cap lifts it and starts the hold over');
+  eq(input.peakCaps(undefined, [0.1, 0.4], 16, { holdMs: 100, fallPerSecond: 1 }), [{ value: 0.1, heldMs: 0 }, { value: 0.4, heldMs: 0 }], 'no caps yet');
+});
+
+test('levelShare is a peak on a meter from -60 dBFS to 0', () => {
+  eq(input.levelShare(1), 1, '0 dBFS');
+  eq(Math.abs(input.levelShare(0.1) - 2 / 3) < 1e-9, true, '-20 dBFS is two thirds up');
+  eq([input.levelShare(0.001), input.levelShare(0), input.levelShare(4), input.levelShare(NaN)], [0, 0, 1, 0]);
+});
+
+
+test('channelPeak is the loudest sample of a block, for Monitor\'s and Statistics\' level', () => {
+  eq(input.channelPeak(new Float32Array([0.1, -0.5, 0.25])), 0.5);
+  eq(input.channelPeak(new Float32Array([0.1, NaN, -Infinity, 0.25])), 0.25, 'what is not a sample is skipped');
+  for (const none of [undefined, null, new Float32Array(0), 'x']) eq(input.channelPeak(none), 0, String(none));
+});
+
 /// The page's scheduling over `blocks` blocks of 20 ms the server makes
 /// one after another, block k at k × 20 ms, each reaching the page at
 /// `arrive(made)` on the AudioContext's clock, as playBuffer runs it: the
@@ -14810,6 +15043,12 @@ async function runPage(text, how = {}) {
         this.gainNode = { gain: { value: 1, cancelScheduledValues() {}, setTargetAtTime(v) { this.value = v; } }, connect() {} };
         return this.gainNode;
       }
+      // The visualizer's tap (docs/design/2026-11-10-sound-and-pointer-numbers.md,
+      // 1): an analyser hearing silence.
+      createAnalyser() {
+        return { fftSize: 2048, get frequencyBinCount() { return this.fftSize / 2; }, connect() {},
+          getFloatFrequencyData(a) { a.fill(-Infinity); } };
+      }
     },
     ImageData: FakeImageData,
     Blob: PageBlob,
@@ -21880,6 +22119,12 @@ test("sessionSoundLine: the session window's word on this session's sound, off f
   eq(input.sessionSoundLine(true, true, false), input.sessionSoundLine(true, false, false), 'not agreed: nothing to mute yet');
   eq(input.sessionSoundLine(true, false, true), { title: 'Sound from the remote desktop plays here', subtitle: 'Its volume is the speaker\'s on the session bar' });
   eq(input.sessionSoundLine(true, true, true), { title: 'Sound from the remote desktop is muted here', subtitle: 'Its volume is the speaker\'s on the session bar' });
+  // Playing, but nothing has come through for a while: a tab muted on the
+  // remote desktop, or nothing playing there
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 6).
+  eq(input.sessionSoundLine(true, false, true, true), { title: 'Nothing is playing on the remote desktop', subtitle: 'Its sound plays here as soon as it starts' });
+  eq(input.sessionSoundLine(true, true, true, true), input.sessionSoundLine(true, true, true), 'muted here says so, whatever comes through');
+  eq(input.sessionSoundLine(true, false, false, true), input.sessionSoundLine(true, false, false), 'not agreed: waiting, not quiet');
 });
 
 test('audioMarkerTitle: plays or muted, click for the volume and mute, or no audio on this connection', () => {
