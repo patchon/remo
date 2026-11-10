@@ -5886,6 +5886,16 @@ test('barMenuBox: a touch popover as wide as the bar, centred on it, inside the 
   eq(input.barMenuBox(null, view(412), 280), { left: 8, width: 396 }, 'a missing bar falls back to full width');
 });
 
+test('labelsTight: a choice whose long labels overflow it shows its short ones', () => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3: by
+  // each button's measured widths, its text's and its box's, with half a
+  // pixel for rounding.
+  eq(input.labelsTight([{ scroll: 60, client: 80 }, { scroll: 100, client: 100 }]), false, 'every label fits');
+  eq(input.labelsTight([{ scroll: 60, client: 80 }, { scroll: 104, client: 85 }]), true, 'one overflows');
+  eq(input.labelsTight([{ scroll: 100.4, client: 100 }]), false, 'within half a pixel: fits');
+  eq([input.labelsTight([]), input.labelsTight(null), input.labelsTight([{ scroll: 0, client: 0 }])], [false, false, false], 'nothing measured: long');
+});
+
 test('carouselLeft: the chosen item brought to the start of its sliding row, where a snap keeps it', () => {
   // docs/design/2026-11-10-narrow-windows.md, 1 and 2: an item wholly
   // shown moves nothing, so a row the person slid stays; one cut at either
@@ -18778,12 +18788,10 @@ pageRun('every way a one-window session ends closes its sound and frees its canv
     disconnect: async (run) => { run.el('disconnectBtn').dispatch('click'); await flush(); },
   };
   for (const [how, end] of Object.entries(ends)) {
-    const run = await runPage(text);
+    // Heard: a connection left playing, since a new one starts muted, with
+    // no AudioContext to close.
+    const run = await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
     const { el } = run;
-    el('target').value = 'testhost';
-    el('audio').checked = true;
-    // Heard: a new connection starts muted, with no AudioContext to close.
-    el('startMuted').checked = false;
     el('loginForm').dispatch('submit');
     await flush();
     if (how !== 'failed') {
@@ -18874,6 +18882,102 @@ pageRun("the tab's one icon link: the page's icon, the connection's circle while
   await flush();
   eq([icon.href, icon.type], ['favicon.ico', 'image/vnd.microsoft.icon'], 'after: the page\'s icon');
   eq(doc.head.children.filter((c) => c.tagName === 'LINK').length, 0, 'nothing appended to the head');
+});
+
+pageRun("the password's eye shows the password until pressed again, and every Connect and every card hides it", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 4.
+  const passLabel = (text.match(/<label class="field" for="pass">[\s\S]*?<\/label>/) || [''])[0];
+  eq([passLabel.includes('passShow'), /<button type="button" id="passShow"[^>]*aria-controls="pass"/.test(text)], [false, true],
+     'the eye outside the label, which holds no other control (HTML 4.10.4)');
+  eq(/#pass::-ms-reveal\s*\{[^}]*display:\s*none/.test(text), true, "Edge's own reveal hidden");
+  const run = await runPage(text);
+  const { el } = run;
+  const state = () => [el('pass').getAttribute('type'), el('passShow').getAttribute('aria-pressed'), el('passShow').getAttribute('aria-label')];
+  eq(state(), ['password', 'false', 'Show password'], 'hidden at first');
+  const press = el('passShow').dispatch('mousedown', { button: 0 });
+  eq(press.defaultPrevented, true, 'a mouse press keeps the cursor in the field');
+  el('passShow').dispatch('click');
+  eq(state(), ['text', 'true', 'Hide password'], 'shown');
+  el('passShow').dispatch('click');
+  eq(state(), ['password', 'false', 'Show password'], 'hidden again');
+  el('passShow').dispatch('click');
+  el('target').value = 'testhost';
+  el('pass').value = 'secret';
+  el('loginForm').dispatch('submit');
+  eq(state()[0], 'password', 'a Connect hides it before the attempt reads it');
+  await flush();
+  // Shown again while the attempt runs, the card still there, then live
+  // and ended: the card comes back with it hidden.
+  el('passShow').dispatch('click');
+  run.controller = fakeController();
+  run.pending.resolve(run.controller);
+  await flush();
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  eq(state(), ['password', 'false', 'Show password'], 'the card back: hidden');
+});
+
+pageRun("Sound has a Visualizer heading with its ? while the session asked for sound, and the visualizer gives way in height", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 1.
+  const pane = text.slice(text.indexOf('<section id="sessPaneSound"'), text.indexOf('</section>', text.indexOf('<section id="sessPaneSound"')));
+  eq([pane.includes('This session'), /<h4 class="ghead" id="soundVisHead"[^>]*>Visualizer <button type="button" class="help" id="soundHelpBtn"/.test(pane)],
+     [false, true], 'no This session; the ? on Visualizer');
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  const rule = (selector) => { const at = style.indexOf(selector + ' {'); return at < 0 ? '' : style.slice(at, style.indexOf('}', at)); };
+  eq([/display:\s*flex/.test(rule('#sessMain:has(> #sessPaneSound:not([hidden]))')), /min-height:\s*0/.test(rule('#sessPaneSound'))], [true, true],
+     'the pane a column held to the window, as Details is');
+  const stage = rule('#soundVisStage');
+  eq([/flex:\s*0 1 var\(--vis-h, 270px\)/.test(stage), /min-height:\s*140px/.test(stage)], [true, true], 'the picture gives way to 140 px: ' + stage);
+  eq(/height:\s*100%/.test(rule('#soundVis')), true, "the canvas its stage's height");
+  eq([/soundVisEl\.style\.height/.test(pageCode(text)), /setProperty\('--vis-h'/.test(pageCode(text))], [false, true], "the tuning's Height is the ceiling");
+  const run = await barLive(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
+  const { el } = run;
+  el('settingsBtn').dispatch('click');
+  el('sessNavSound').dispatch('click');
+  eq(el('soundVisHead').hidden, false, 'with sound: the heading and its ?');
+  const thanks = el('soundHelp').children[el('soundHelp').children.length - 1];
+  const link = thanks.children.find((c) => c.tagName === 'A');
+  eq([thanks.textContent, link.getAttribute('href'), link.getAttribute('target'), link.getAttribute('rel'), link.textContent],
+     ["Its look is inspired by Tsoding's musializer. Do check out the original.", 'https://github.com/tsoding/musializer', '_blank', 'noreferrer', 'musializer'],
+     'thanks, linked, the last line');
+  const quiet = await barLive(text);
+  quiet.el('settingsBtn').dispatch('click');
+  quiet.el('sessNavSound').dispatch('click');
+  eq(quiet.el('soundVisHead').hidden, true, 'without sound: no heading, the line says why');
+});
+
+pageRun("Remember the volume: the card's switch, its subtitle by the switch, and a session started muted while it is off", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 2.
+  eq([text.includes('id="startMuted"'), text.includes('id="rememberSound"')], [false, true], 'Start muted became Remember the volume');
+  for (const [remember, startMuted, state] of [[true, false, 'on'], [true, true, 'muted'], [false, false, 'muted']]) {
+    const run = await runPage(text, { connections: [savedEntry({ audio: true, startMuted, rememberSound: remember })], lastUsed: 1 });
+    const { el } = run;
+    eq([el('rememberSound').checked, el('rememberSoundWhy').textContent], [remember, store.rememberSoundLine(remember)], remember + ': the card says it');
+    await clipboardLive(run);
+    run.o.onStatus('audio', 'agreed');
+    eq(el('audioMarker').dataset.state, state, `remember ${remember}, left ${startMuted ? 'muted' : 'playing'}: ${state}`);
+  }
+  const run = await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
+  run.el('optionsBtn').dispatch('click');
+  run.el('navSound').dispatch('click');
+  run.el('rememberSound').checked = false;
+  run.el('rememberSound').dispatch('change');
+  eq([storedEntries(run)[0].rememberSound, run.el('rememberSoundWhy').textContent], [false, store.rememberSoundLine(false)], 'stored as changed, the subtitle with it');
+});
+
+pageRun("the clipboard button's choices carry long and short labels, the short ones shown only where the long ones do not fit", async (text) => {
+  // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3.
+  const buttons = [...text.matchAll(/<button type="button" data-clip-show="(\w+)">([\s\S]*?)<\/button>/g)];
+  eq(buttons.length, 6, 'both windows');
+  for (const [, key, inner] of buttons) {
+    eq(/^<span class="long">[^<]+<\/span><span class="short">[^<]+<\/span>$/.test(inner), true, key + ': ' + inner);
+  }
+  eq(buttons.slice(0, 3).map(([, , inner]) => [...inner.matchAll(/>([^<]+)</g)].map((m) => m[1])),
+     [['For files', 'Files'], ['For new copies', 'New copies'], ['Always', 'Always']], 'the words');
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>'));
+  eq([/\.seg\[data-short="true"\] \.long\s*\{\s*display:\s*none;?\s*\}/.test(style), /\.seg:not\(\[data-short="true"\]\) \.short\s*\{\s*display:\s*none;?\s*\}/.test(style)],
+     [true, true], 'one of the two shown');
+  eq(/new ResizeObserver\(/.test(pageCode(text)) && /labelsTight\(/.test(pageCode(text)), true, 'measured as the choice changes size');
 });
 
 pageRun("the page says what it is: its build's commit under the card, and the whole in the window's About", async (text) => {
@@ -18970,6 +19074,10 @@ pageRun("About shows the third-party notices as the proxy serves them, fetched w
   el('navAbout').dispatch('click');
   await flush();
   eq([asked(), shown()[0], shown()[1], shown()[2]], [1, false, notices, true], 'the text as served, with no parsing');
+  // A block a crate entry and a licence text, each laid out only near view
+  // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 5).
+  eq(el('noticesText').children.map((c) => c.className), store.noticeBlocks(notices).map(() => 'noticeBlock'), 'drawn as its blocks');
+  eq(/\.noticeBlock\s*\{[^}]*content-visibility:\s*auto/.test(text), true, 'each laid out only near view');
   el('navDisplay').dispatch('click');
   el('navAbout').dispatch('click');
   await flush();
@@ -22650,10 +22758,9 @@ pageRun('an automatic reconnect brings the session back muted or not as the pers
     run.o.onAudio(44100, 2, 16, new Uint8Array(16));
     eq(run.audio.started.length, state === 'on' ? 1 : 0, 'startMuted ' + startMuted + ': and heard or not so');
     // A Connect from the card starts as the person left the sound, which
-    // the card's Start muted now says.
+    // the connection now keeps.
     el('disconnectBtn').dispatch('click');
     await flush();
-    eq(el('startMuted').checked, state === 'muted', 'startMuted ' + startMuted + ': the card shows what was left');
     await clipboardLive(run);
     eq(el('audioMarker').dataset.state, state, 'startMuted ' + startMuted + ': a new Connect starts as it was left');
   }
@@ -26423,11 +26530,10 @@ pageRun('the volume thumb grows less under a mouse than under a finger', async (
 
 pageRun('the markers are buttons under one grammar: filled while flowing, a click doing the one obvious thing, the focus kept', async (text) => {
   // docs/design/2026-10-22-one-grammar-markers.md: a session with audio.
-  const run = await runPage(text);
+  // Heard: a connection left playing, which a new one is not until its
+  // sound is turned on.
+  const run = await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
   run.doc.focused = true;
-  run.el('audio').checked = true;
-  // Heard, which a new connection is not until its sound is turned on.
-  run.el('startMuted').checked = false;
   await oneWindowLive(text, '1280 × 800', run);
   const { el, doc } = run;
   const canvas = el('rdp-canvas');
@@ -28283,7 +28389,7 @@ pageRun('for new copies, a copy on the remote desktop brings the clipboard butto
   eq(marker.hidden, true, 'a redirect forgets it');
   // The choices' words (the maintainer, 2026-10-29: the middle one comes
   // for what is new).
-  eq([...text.matchAll(/<button type="button" data-clip-show="\w+">([^<]*)<\/button>/g)].slice(0, 3).map((m) => m[1]), ['For files', 'For new copies', 'Always']);
+  eq([...text.matchAll(/<button type="button" data-clip-show="\w+"><span class="long">([^<]*)<\/span>/g)].slice(0, 3).map((m) => m[1]), ['For files', 'For new copies', 'Always']);
   // Always carries the dot too, the button staying.
   const always = await sharingLive(text, 'both', { platform: 'Linux x86_64', prefs: { barClipboard: 'always' } });
   const button = always.el('clipboardMarker');
@@ -31931,6 +32037,7 @@ test('settingsOnTheBar holds each mid-session row of the inventory to a control 
 
 const page = await sibling('index.html');
 const settingsDoc = await sibling(SETTINGS_DOC);
+const servedNotices = await sibling('third-party-notices.txt');
 // The helpers the page imports, which clipboardGuard reads as well.
 const helpers = { 'input.mjs': await sibling('input.mjs'), 'store.mjs': await sibling('store.mjs') };
 const helpersUnread = Object.values(helpers).map((h) => h.reason).find(Boolean);
@@ -31979,6 +32086,15 @@ else {
   test(CLIPBOARD_GUARD, () => eq(clipboardGuard(page.text, {
     'input.mjs': helpers['input.mjs'].text, 'store.mjs': helpers['store.mjs'].text,
   }), []));
+  test('noticeBlocks on the committed notices: every licence text a block of its own, the blocks the text as served', () => {
+    // docs/design/2026-11-10-sound-page-volume-password-notices.md, 5.
+    eq(servedNotices.reason || null, null, 'the notices read');
+    const text = servedNotices.text;
+    const blocks = store.noticeBlocks(text);
+    eq(blocks.join('') === text, true, 'the text as served');
+    eq(blocks.filter((b) => /^={78}\n\[\d+\]/.test(b)).length, Number(/Texts \((\d+)\)/.exec(text)[1]), 'one block a licence text');
+    eq(blocks.length > 200 && blocks.length < 600, true, blocks.length + ' blocks');
+  });
   // A design that cannot be read fails the guard rather than passing it.
   test(SETTINGS_GUARD, () => eq(settingsDoc.reason ? [settingsDoc.reason] : settingsOnTheBar(settingsDoc.text, page.text), []));
   // One after another: each is a page of its own, but they read better in
