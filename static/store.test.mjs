@@ -94,17 +94,61 @@ const FILE_PREFS = Object.freeze({ filesClearAfter: true, filesBundle: true, fil
 test('defaultPrefs follows the system and swaps nothing', () => {
   // Use all screens' tab is the platform's: a window on macOS, fullscreen
   // elsewhere, and elsewhere is what a left-out platform means.
-  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true };
+  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
   eq(defaultPrefs(), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null, ...bar });
   eq(defaultPrefs(true), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'window', lastUsed: null, ...bar });
   eq(defaultPrefs(false), defaultPrefs());
+});
+
+test('the visualizer and its presets are this browser\'s, each stored only when not the default (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8)', () => {
+  const read = (raw) => parsePrefs(JSON.stringify({ v: PREFS_VERSION, ...raw }));
+  eq([read({}).soundVisual, read({ soundVisual: 'bars' }).soundVisual, read({ soundVisual: 'disco' }).soundVisual, read({ soundVisual: 'none' }).soundVisual, read({ soundVisual: 'wave' }).soundVisual],
+     ['glow', 'bars', 'glow', 'none', 'glow'], 'Wave, gone, reads as Glow');
+  eq(read({ soundPresets: { glow: 'fire', bars: 'nope', disco: 'x', wave: 'musializer' } }).soundPresets, { glow: 'fire' }, 'only a known preset of a known visualizer');
+  for (const odd of ['fire', null, [], 7]) eq(read({ soundPresets: odd }).soundPresets, {}, JSON.stringify(odd));
+  const written = (p) => JSON.parse(serialisePrefs({ ...defaultPrefs(), ...p }));
+  eq(['soundVisual' in written({ soundVisual: 'glow' }), written({ soundVisual: 'bars' }).soundVisual], [false, 'bars']);
+  eq(written({ soundPresets: { glow: 'musializer', bars: 'slim' } }).soundPresets, { bars: 'slim' }, 'a first preset is the default: not written');
+  eq('soundPresets' in written({ soundPresets: { glow: 'musializer' } }), false);
+});
+
+test("Sound's ? says what the page shows and how to choose, in the page's words (docs/design/2026-11-10-sound-and-pointer-numbers.md, 11)", () => {
+  const paras = store.soundHelp();
+  eq(paras.length >= 3, true, 'a few paragraphs');
+  for (const para of paras) eq([/[.]$/.test(para), para.includes(';'), (para.match(/\(/g) || []).length <= 1], [true, false, true], para);
+  const all = paras.join(' ');
+  for (const words of ['low', 'high', 'volume', 'tabs', 'pictures', 'muted', 'play remote audio']) eq(all.toLowerCase().includes(words), true, words);
+});
+
+test("Sound's ? ends on a line in bold on what the picture is for, a little wry", () => {
+  const note = store.soundHelpNote();
+  eq([note.includes('flowing'), note.includes(';'), /\?$/.test(note)], [true, false, true], note);
+});
+
+test('the visualizer turned off says so, and how to turn it back on', () => {
+  eq(store.VISUAL_OFF_LINE, { title: 'The visualizer is turned off', subtitle: 'Choose Glow, Bars or Mountains above to turn it back on' });
+});
+
+test('the session window\'s last topics are this browser\'s, and sessionTopicFor takes one only where it is offered', () => {
+  const read = (raw) => parsePrefs(JSON.stringify({ v: PREFS_VERSION, ...raw }));
+  eq([read({}).topicSettings, read({}).topicSession], ['display', 'details']);
+  eq([read({ topicSettings: 'sound' }).topicSettings, read({ topicSettings: 'monitor' }).topicSettings, read({ topicSession: 'logs' }).topicSession, read({ topicSession: 'sound' }).topicSession],
+     ['sound', 'display', 'logs', 'details'], 'a topic of its own view alone');
+  const written = (p) => JSON.parse(serialisePrefs({ ...defaultPrefs(), ...p }));
+  eq(['topicSettings' in written({ topicSettings: 'display' }), written({ topicSettings: 'clipboard' }).topicSettings, written({ topicSession: 'statistics' }).topicSession],
+     [false, 'clipboard', 'statistics']);
+  eq(store.SESSION_VIEWS, { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about'] });
+  eq([store.sessionTopicFor('settings', 'sound', false), store.sessionTopicFor('session', 'monitor', false)], ['sound', 'monitor']);
+  eq(store.sessionTopicFor('settings', 'keyboard', true), 'display', 'no Keyboard topic on a touch screen');
+  eq([store.sessionTopicFor('settings', 'logs', false), store.sessionTopicFor('session', undefined, false)], ['display', 'details'], 'another view\'s, or none: the first');
 });
 
 test('prefs survive a round trip', () => {
   // On macOS 'fullscreen' is the value that is stored, so this proves one
   // stored value is kept.
   const prefs = { v: PREFS_VERSION, theme: 'plum', lightDark: 'dark', swapAltMeta: true, allScreensTab: 'fullscreen', lastUsed: 3,
-    barEdge: 'bottom', barAlong: 0.25, barTabAt: 0, barTabSize: 'small', barHints: 2, barMark: 'line', barHide: true, barClipboard: 'copies', askDisconnect: true, debugNewest: true, debugWrap: false, decoder: 'prefer-software', monitorTipAll: false, fixIsoKeys: false };
+    barEdge: 'bottom', barAlong: 0.25, barTabAt: 0, barTabSize: 'small', barHints: 2, barMark: 'line', barHide: true, barClipboard: 'copies', askDisconnect: true, debugNewest: true, debugWrap: false, decoder: 'prefer-software', monitorTipAll: false, fixIsoKeys: false,
+    soundVisual: 'mountains', soundPresets: { glow: 'neon', bars: 'led' }, topicSettings: 'sound', topicSession: 'monitor' };
   eq(parsePrefs(serialisePrefs(prefs, true), true), prefs);
 });
 
@@ -168,7 +212,7 @@ test('parsePrefs repairs a field of the wrong type and keeps the rest', () => {
   });
   // 'yes' is no switch's value: off, as the defaults have it (BR-41).
   eq(parsePrefs(stored), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null,
-    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true });
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' });
 });
 
 test('serialisePrefs writes the known keys and nothing else', () => {
@@ -326,7 +370,7 @@ test("serialisePrefs leaves allScreensTab out while it is the platform's default
     eq(JSON.parse(serialisePrefs({ ...base, allScreensTab: other }, mac)).allScreensTab, other, name);
     for (const tab of [dflt, other]) {
       const prefs = { v: PREFS_VERSION, theme: 'graphite', lightDark: 'light', swapAltMeta: true, allScreensTab: tab, lastUsed: 3,
-        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true };
+        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
       eq(parsePrefs(serialisePrefs(prefs, mac), mac), prefs, `${name}, ${tab}`);
     }
   }
@@ -344,7 +388,7 @@ test("prefs stored before the field keep the rest and read the platform's defaul
   const before = JSON.stringify({ v: 1, theme: 'dark', swapAltMeta: true, lastUsed: 4 });
   for (const { mac, name, dflt } of PLATFORMS) {
     eq(parsePrefs(before, mac), { v: 1, theme: 'moss', lightDark: 'dark', swapAltMeta: true, allScreensTab: dflt, lastUsed: 4,
-      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true }, name);
+      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' }, name);
   }
 });
 
@@ -393,7 +437,10 @@ test('a connection keeps its playback volume (0-100, default 100) and whether it
   eq([vol(undefined), vol(100), vol(0), vol(60), vol(60.4), vol(60.6)], [100, 100, 0, 60, 60, 61]);
   for (const odd of [-1, 101, 'loud', null, NaN, [50]]) eq(vol(odd), 100, JSON.stringify(odd) + ' reads as 100');
   const sm = (v) => normaliseConnection({ host: 'testhost', startMuted: v }).startMuted;
-  eq([sm(undefined), sm(true), sm(false), sm('true'), sm(1)], [false, true, false, false, false]);
+  // Nothing stored is a connection never heard: muted until the person
+  // turns the sound on, which is then remembered
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
+  eq([sm(undefined), sm(true), sm(false), sm('true'), sm(1)], [true, true, false, true, true]);
 });
 
 test("Reconnect automatically and the file transfer settings are an entry's, their defaults unless set otherwise", () => {
@@ -635,7 +682,7 @@ test('parseConnections repairs a field of the wrong type and keeps the entry', (
     id: 4, name: 'testhost', host: 'testhost', port: DEFAULT_PORT, user: '',
     domain: '', display: DEFAULT_DISPLAY, audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip',
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false,
+    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true,
   }]);
 });
 
@@ -674,7 +721,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
   // not fall to the range input's midpoint (the bug the session Volume
   // slider surfaced: volume read 50, not the 100 default).
   eq(store.newEntrySettings([]).volume, 100, 'a new connection is full volume, not the range midpoint');
-  eq(store.newEntrySettings([]).startMuted, false, 'and not muted');
+  eq(store.newEntrySettings([]).startMuted, true, 'and muted until the person turns the sound on');
   // Never used, the newest saved is the last one.
   eq(store.newEntrySettings([conn({ id: 1 }), conn({ id: 2, audio: true })]).audio, true, 'the newest');
 });
@@ -1775,6 +1822,57 @@ test('Statistics says what it does not know instead of printing NaN', () => {
   eq(rowsOf(statisticsGroups(liveState(), 'rates'), 'Network')[0], 'Received=48.2 MiB', 'rates that are not rates are none');
 });
 
+/// A session's sound as the page hands it to Statistics
+/// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 3).
+function soundState(over) {
+  return Object.assign({ state: 'Playing', codec: 'opus', rate: 48000, channels: 2, bits: 16, bytes: 1_234_567, played: 3000,
+    dropped: { shed: 2, held: 1, refused: 0 }, dry: 1, bufferedMs: 142.4, levelL: 48, levelR: 46 }, over || {});
+}
+
+test('a session that asked for sound has a Sound section after Video, and one that did not has none', () => {
+  eq(statisticsGroups(liveState()).map((g) => g.title), BASE, 'no sound asked');
+  const groups = statisticsGroups(liveState({ sound: soundState() }));
+  eq(groups.map((g) => g.title), ['Network', 'Video', 'Sound', 'Display', 'Input']);
+  eq(rowsOf(groups, 'Sound'), ['State=Playing', 'Format=Opus, 48 kHz, 2 channels', 'Received=1.2 MiB', 'Blocks played=3000',
+    'Blocks dropped=3: 2 to catch up, 1 held by the browser', 'Ran dry=1', 'Buffered=142 ms', 'Level=-12 dB left, -14 dB right']);
+  eq(rowsOf(statisticsGroups(liveState({ sound: soundState() }), { in: 0, out: 0, pictures: 0, sound: 16000 }), 'Sound')[2],
+     'Received=1.2 MiB, 15.6 KiB a second', 'its rate once measured');
+  for (const junk of [null, 'x', 7, []]) eq(statisticsGroups(liveState({ sound: junk })).map((g) => g.title), BASE, String(junk));
+});
+
+test("Statistics' Sound says PCM's depth, a mono level, every reason a block was dropped, and what it does not know", () => {
+  const rows = (over) => rowsOf(statisticsGroups(liveState({ sound: soundState(over) })), 'Sound');
+  eq(rows({ codec: 'pcm', rate: 44100, channels: 1, levelR: null })[1], 'Format=PCM 16-bit, 44.1 kHz, 1 channel');
+  eq(rows({ channels: 1, levelR: null })[7], 'Level=-12 dB');
+  eq(rows({ levelL: 0, levelR: 0 })[7], 'Level=Silence left, Silence right');
+  eq(rows({ dropped: { shed: 0, held: 0, refused: 0 } })[4], 'Blocks dropped=0');
+  eq(rows({ dropped: { shed: 0, held: 0, refused: 4 } })[4], 'Blocks dropped=4: 4 refused by the browser');
+  eq(rowsOf(statisticsGroups(liveState({ sound: {} })), 'Sound'),
+     ['State=—', 'Format=—', 'Received=—', 'Blocks played=—', 'Blocks dropped=—', 'Ran dry=—', 'Buffered=—', 'Level=—']);
+});
+
+/// The pointer's numbers as the page hands them to Statistics' Input.
+function pointerState(over) {
+  return Object.assign({ held: [], x: 812, y: 440, width: 2560, height: 1440, late: { count: 0, longestMs: 0 }, moves: 4210, wheel: 36 }, over || {});
+}
+
+test("Statistics' Input has the pointer's rows after the keyboard's, and a touch screen's last gesture", () => {
+  const input = (over, rates) => rowsOf(statisticsGroups(liveState({ pointer: pointerState(over) }), rates), 'Input');
+  const keys = ['Held keys=0', 'Unmapped key codes=none', 'Keys handled late=0', 'Typing=Automatic, as you type'];
+  eq(input(), [...keys, 'Held buttons=none', 'Pointer=812, 440 on 2560 × 1440', 'Pointer handled late=0', 'Moves sent=4210', 'Wheel steps sent=36']);
+  eq(input({ held: ['left', 'right'] })[4], 'Held buttons=left, right');
+  eq(input({ late: { count: 2, longestMs: 140.6 } })[6], 'Pointer handled late=2, longest 141 ms');
+  eq(input({}, { in: 0, out: 0, pictures: 0, moves: 119.6 })[7], 'Moves sent=4210, 120 a second');
+  eq(input({ width: undefined, height: undefined })[5], 'Pointer=812, 440', 'no desktop yet');
+  eq(input({ x: undefined, y: undefined })[5], 'Pointer=—', 'no move yet');
+  // A touch screen's: `gesture` given, null before the first.
+  eq(input({ gesture: null }).slice(9), ['Last gesture=None yet']);
+  eq(input({ gesture: 'Double tap' }).slice(9), ['Last gesture=Double tap']);
+  eq(rowsOf(statisticsGroups(liveState({ pointer: {} })), 'Input').slice(4),
+     ['Held buttons=—', 'Pointer=—', 'Pointer handled late=—', 'Moves sent=—', 'Wheel steps sent=—'], 'nothing measured');
+  eq(rowsOf(statisticsGroups(liveState()), 'Input'), keys, 'no pointer handed: the keyboard\'s alone, as before');
+});
+
 test('a bigint byte total is a byte total', () => {
   // bytes_in and bytes_out cross from wasm as BigInt.
   eq(rowsOf(statisticsGroups(liveState({ bytesIn: 1024n, bytesOut: 0n })), 'Network').slice(0, 2), ['Received=1.0 KiB', 'Sent=0 B']);
@@ -1789,6 +1887,12 @@ test('numbersRate is how much each count grew a second between two readings, and
   // A count that went down started over (a redirect's decoders): no rate.
   eq(store.numbersRate(at(1000, 1000n, 10, 50), at(3000, 5000n, 30, 2)), undefined, 'frames started over');
   eq(store.numbersRate(at(1000, undefined, 10, 5), at(3000, 5000n, 30, 53)), undefined, 'a count unmeasured');
+  // The sound's bytes and the moves sent, where both readings have them,
+  // with no say over the rest (a session without sound has the network's).
+  const more = (ms, soundBytes, moves) => ({ ...at(ms, 1000n, 10, 5), soundBytes, moves });
+  eq(store.numbersRate(more(1000, 4000, 100), more(3000, 36000, 300)), { in: 0, out: 0, pictures: 0, sound: 16000, moves: 100 });
+  eq(store.numbersRate(more(1000, undefined, 100), more(3000, undefined, 300)), { in: 0, out: 0, pictures: 0, moves: 100 }, 'no sound');
+  eq(store.numbersRate(more(1000, 4000, 300), more(3000, 36000, 100)), { in: 0, out: 0, pictures: 0, sound: 16000 }, 'the moves started over');
 });
 
 /// One surface's numbers, as the page hands them to Statistics.
@@ -3039,17 +3143,41 @@ test('the storage keys are namespaced', () => {
 
 // ── Monitor (docs/design/2026-11-04-monitor.md) ─────────────────────────────
 
+/// What monitorTake keeps and monitorRates answers of a reading with no
+/// sound or pointer numbers (docs/design/2026-11-10-sound-and-pointer-numbers.md).
+const NO_SOUND_TAKEN = { sound: null, played: null, soundDropped: null, buffered: null, levelL: null, levelR: null, moves: null };
+const NO_SOUND_RATES = NO_SOUND_TAKEN;
+
+test('monitorTake keeps the sound\'s and the pointer\'s readings as measured, null where not', () => {
+  const reading = { at: 0, bytesIn: 5n, bytesOut: 6, soundBytes: 9600, soundPlayed: 50, soundDropped: 2, buffered: 142.5, levelL: 48, levelR: 0, moves: 300 };
+  eq(store.monitorTake([], reading), [{ at: 0, in: 5, out: 6, frames: null, dropped: null, queued: null, decode: null,
+    sound: 9600, played: 50, soundDropped: 2, buffered: 142.5, levelL: 48, levelR: 0, moves: 300 }]);
+  const junk = { at: 0, bytesIn: 5n, bytesOut: 6, soundBytes: -1, soundPlayed: 'x', soundDropped: NaN, buffered: null, levelL: undefined, levelR: -3, moves: Infinity };
+  eq(store.monitorTake([], junk)[0], { at: 0, in: 5, out: 6, frames: null, dropped: null, queued: null, decode: null, ...NO_SOUND_TAKEN }, 'unmeasured: null');
+});
+
+test("monitorRates gives the sound's bytes, blocks and the moves a second, and its lead and levels as read", () => {
+  const r = (at, sound, played, soundDropped, moves, buffered, levelL, levelR) => ({ at, in: at, out: 0, frames: null, dropped: null, queued: null, decode: null,
+    sound, played, soundDropped, buffered, levelL, levelR, moves });
+  const rates = store.monitorRates([r(0, 0, 0, 0, 0, null, null, null), r(1000, 16000, 50, 1, 120, 140, 42, 40), r(2000, 32000, 100, 1, 120, 155, 30, null)]);
+  eq(rates.map((p) => [p.sound, p.played, p.soundDropped, p.moves, p.buffered, p.levelL, p.levelR]),
+     [[16000, 50, 1, 120, 140, 42, 40], [16000, 50, 0, 0, 155, 30, null]]);
+  // A count that went down (a new login's) has no rate there.
+  const again = store.monitorRates([r(0, 5000, 80, 3, 50, 1, 1, 1), r(1000, 100, 2, 0, 1, 1, 1, 1)]);
+  eq([again[0].sound, again[0].played, again[0].soundDropped, again[0].moves], [null, null, null, null]);
+});
+
 test('monitorTake keeps the last 62 seconds of readings as numbers, and starts over when a total goes down', () => {
   const r = (at, bytesIn, bytesOut) => ({ at, bytesIn, bytesOut });
   eq(store.MONITOR_KEEP_MS, 62_000);
   // bytes_in is a bigint and bytes_out a number: both kept as numbers.
-  const kept = (at, inB, out) => ({ at, in: inB, out, frames: null, dropped: null, queued: null, decode: null });
+  const kept = (at, inB, out) => ({ at, in: inB, out, frames: null, dropped: null, queued: null, decode: null, ...NO_SOUND_TAKEN });
   let s = store.monitorTake([], r(0, 0n, 0));
   s = store.monitorTake(s, r(500, 1000n, 10));
   eq(s, [kept(0, 0, 0), kept(500, 1000, 10)]);
   // The rest of a reading as it was measured, or null (docs/design/2026-11-04-monitor.md).
   eq(store.monitorTake([], { at: 0, bytesIn: 5n, bytesOut: 6, frames: 30, dropped: 2, queued: 70, decodeMs: 6.4 }),
-     [{ at: 0, in: 5, out: 6, frames: 30, dropped: 2, queued: 70, decode: 6.4 }]);
+     [{ at: 0, in: 5, out: 6, frames: 30, dropped: 2, queued: 70, decode: 6.4, ...NO_SOUND_TAKEN }]);
   eq(store.monitorTake([], { at: 0, bytesIn: 5n, bytesOut: 6, frames: -1, dropped: 'x', queued: NaN, decodeMs: null }), [kept(0, 5, 6)], 'unmeasured: null');
   // A count unmeasured, or a reading no later than the last, is left out.
   for (const bad of [r(1000, undefined, 10), r(1000, 2000n, null), r(1000, -1, 10), r(1000, NaN, 10), r(500, 2000n, 20), r(400, 2000n, 20), null, 'x']) {
@@ -3076,7 +3204,7 @@ test("monitorRates is each reading's rate over the second or more before it, by 
     { at: 2000, in: 2000, out: 50, pictures: null, skipped: null, queued: null, decode: 7 },
     // From the reading 1000 ms or more before: 1500's, 1200 ms before.
     { at: 2700, in: 5000, out: 50 / 1.2, pictures: null, skipped: null, queued: 64, decode: 7 },
-  ]);
+  ].map((p) => ({ ...p, ...NO_SOUND_RATES })));
   eq([store.monitorRates([]), store.monitorRates(undefined), store.monitorRates(s.slice(0, 2))], [[], [], []], 'under a second of readings');
 });
 
@@ -3182,6 +3310,20 @@ test('keysAnswered: each key waiting is answered by the next picture, its time f
   for (let i = 0; i < 100; i++) many = store.keyPressed(many, i);
   eq([many.length, many[0]], [64, 36], 'at most 64 keys wait, the oldest let go');
   eq(store.keyPressed([1], NaN), [1], 'a press with no time');
+});
+
+test('a sound level is kept as its height above -60 dBFS, on a fixed scale of decibels, said as dBFS', () => {
+  eq(store.LEVEL_FLOOR_DB, 60);
+  eq([store.levelAboveFloor(0), store.levelAboveFloor(-12), store.levelAboveFloor(-60), store.levelAboveFloor(-90), store.levelAboveFloor(-Infinity)],
+     [60, 48, 0, 0, 0]);
+  eq([store.levelAboveFloor(3), store.levelAboveFloor(NaN), store.levelAboveFloor(null), store.levelAboveFloor('x')], [60, null, null, null], 'held to the scale; not measured, null');
+  // The scale is the whole range whatever the minute's most, so a quiet
+  // minute is drawn low rather than stretched to the top.
+  for (const max of [undefined, 0, 12, 60, 80]) {
+    eq(store.valueScale(max, 'db'), { top: 60, ticks: [{ value: 20, text: '-40 dB' }, { value: 40, text: '-20 dB' }, { value: 60, text: '0 dB' }] }, String(max));
+  }
+  eq([store.valueWords(48, 'db'), store.valueWords(60, 'db'), store.valueWords(59.7, 'db'), store.valueWords(0, 'db'), store.valueWords(null, 'db')],
+     ['-12 dB', '0 dB', '0 dB', 'Silence', '—']);
 });
 
 test('valueScale and valueWords: a scale and words for bytes, milliseconds and a count a second', () => {

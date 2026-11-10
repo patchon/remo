@@ -1038,6 +1038,9 @@
     /* The panel opens under the dot, at the bar's start. */
     .connHead { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-s); font-weight: 600; white-space: nowrap; overflow: hidden; }
     .connLine { margin: 0; font-size: var(--t-s); color: var(--muted); }
+    /* About's lines under a heading, in line with it: a heading keeps a
+       hairline in from its box's edge. */
+    #aboutBody .connLine { margin: 0 var(--s-0); }
     /* Warning words in the warning's text colour, held to 4.5:1; --warn,
        held to 3:1, colours marks alone (R1-25 of
        docs/audit/2026-11-06-release-review/). */
@@ -1078,6 +1081,66 @@
     .monKey { flex: 0 0 auto; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
     .monKey.out { background: var(--chart-out); }
     .monCanvas { display: block; width: 100%; height: 150px; cursor: crosshair; touch-action: pan-y; }
+    /* The session window's sound visualizer
+       (docs/design/2026-11-10-sound-and-pointer-numbers.md, 1): a canvas the
+       page draws in musializer's look, dark in every theme, its state's
+       words under it in the theme's. */
+    #soundVis { display: block; width: 100%; height: 270px; }
+    #soundVisStage { position: relative; }
+    #soundVisStage[hidden] { display: none; }
+    /* The visualizers as tabs on the picture's box, the chosen one
+       underlined in the accent, its scope at the row's end. */
+    #soundVisTabsRow { display: flex; align-items: center; gap: var(--s-2); padding: 0 var(--s-3); border-bottom: 1px solid var(--line); }
+    #soundVisTabsRow[hidden] { display: none; }
+    .boxed > #soundVisTabsRow ~ * { border-top: 0; }
+    .visTabs { display: flex; gap: var(--s-4); margin-right: auto; }
+    .visTabs button { font: inherit; font-size: var(--t-s); color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent;
+      margin-bottom: -1px; padding: 0; min-height: var(--control); cursor: pointer; }
+    .visTabs button:hover { color: var(--text); }
+    .visTabs button.is-current { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+    :root:not([data-input="pointer"]) .visTabs button:focus-visible { box-shadow: inset 0 -2px 0 var(--accent), 0 0 0 2px var(--accent); }
+    /* Why the picture rests, small, in its middle. */
+    #soundVisOff { justify-content: center; text-align: center; padding: var(--s-6) var(--s-4); }
+    #soundVisRest { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: var(--s-1) var(--s-3);
+      border-radius: var(--r-l); background: rgba(0, 0, 0, 0.55); color: #ffffff; font-size: var(--t-xs); white-space: nowrap; pointer-events: none; }
+    /* The looks as thumbnails, five a row, each its drawing and its name,
+       the chosen one ringed in the accent. */
+    #soundVisualGroup { margin-top: var(--s-3); }
+    .visThumbs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s-2); }
+    .visThumb { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-1); min-height: var(--control); border: 2px solid transparent;
+      border-radius: var(--r-m); background: transparent; color: var(--muted); font: inherit; font-size: var(--t-xs); cursor: pointer; min-width: 0; }
+    .visThumb canvas { display: block; width: 100%; aspect-ratio: 5 / 2; border-radius: var(--r-s); background: var(--field); border: 1px solid var(--line); }
+    .visThumb:hover { color: var(--text); }
+    .visThumb.is-current { border-color: var(--accent); color: var(--text); font-weight: 600; }
+    :root:not([data-input="pointer"]) .visThumb:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+    @media (max-width: 560px) { .visThumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    /* The volume popover's small spectrum. */
+    .volHead { display: flex; align-items: center; gap: var(--s-2); }
+    #volVis { display: block; margin-left: auto; width: 52px; height: 14px; }
+    /* Narrow, the picture keeps to the top of the pane as it scrolls. */
+    @media (max-width: 760px) {
+      #soundVisBox { position: sticky; top: 0; z-index: 2; }
+    }
+    /* The visualizer's temporary tuning window: floating over the page,
+       dragged by its title, a row a value. */
+    #visTuneWin { position: fixed; top: var(--s-6); right: var(--s-6); z-index: 40; width: 400px; max-width: calc(100vw - 2 * var(--s-4));
+      max-height: calc(100dvh - 2 * var(--s-6)); display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3);
+      background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: 0 var(--s-2) var(--s-6) var(--shadow); }
+    #visTuneWin[hidden] { display: none; }
+    #visTuneHead { display: flex; align-items: center; gap: var(--s-2); cursor: grab; touch-action: none; user-select: none; font-size: var(--t-s); font-weight: 600; }
+    #visTuneHead.dragging { cursor: grabbing; }
+    #visTuneHead .plain { font-weight: 400; font-size: var(--t-xs); color: var(--muted); }
+    #visTuneHead .tuneBtn { margin-left: auto; }
+    #visTuneBody { overflow: auto; min-height: 0; }
+    .tuneRow { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-1) var(--s-3); font-size: var(--t-xs); }
+    .tuneRow .tuneName { flex: 0 0 190px; color: var(--muted); }
+    .tuneRow input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
+    .tuneRow .tuneValue { flex: 0 0 56px; text-align: right; font-variant-numeric: tabular-nums; }
+    .tuneTools { display: flex; gap: var(--s-2); justify-content: flex-end; }
+    .tuneBtn { font: inherit; font-size: var(--t-xs); color: var(--text); background: transparent; border: 1px solid var(--field-line);
+      border-radius: var(--r-s); padding: 0 var(--s-3); min-height: var(--control); cursor: pointer; }
+    .tuneBtn:hover { border-color: var(--text); }
+    .tuneBtn.copied::after { content: " \2713"; }
     #monTip { position: absolute; z-index: 1; pointer-events: none; display: flex; flex-direction: column; gap: var(--s-0);
       padding: var(--s-1) var(--s-2); border: 1px solid var(--line); border-radius: var(--r-s); background: var(--menu);
       box-shadow: 0 var(--s-1) var(--s-3) var(--shadow); font-size: var(--t-xs); white-space: nowrap; }
@@ -1250,16 +1313,18 @@
     #clipSettings[hidden] { display: none; }
     .menu .ghead { margin-top: var(--s-4); }
     /* ── The session window (the Island's In a session) ──────────────────── */
-    /* One popover of the session's settings, placed as the others are: 880
-       px wide, as tall as its topic from 440 to 580 px within the room on
-       its side, only its pane scrolling; its sidebar the connection and the
-       topics, as the card's window's is. */
-    #sessionWin { width: 880px; max-width: calc(100vw - 2 * var(--s-3)); flex-direction: row; padding: 0; overflow: hidden; }
+    /* One popover of the session's settings, placed as the others are, one
+       size whatever the topic, made from the browser's window (56 % of its
+       width from 648 to 936 px, 65 % of its height from 396 to 684 px)
+       within the room on its side, so it does not jump as the topic changes
+       (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10), only its
+       pane scrolling; its sidebar the connection and the topics, as the
+       card's window's is. */
+    #sessionWin { width: clamp(648px, 56vw, 936px); max-width: calc(100vw - 2 * var(--s-3)); flex-direction: row; padding: 0; overflow: hidden; }
     #session:not([data-stand="true"]) #sessionWin {
-      min-height: min(440px, calc(100vh - 3 * var(--inset)), var(--menu-room, 100vh));
-      max-height: min(580px, calc(100vh - 3 * var(--inset)), var(--menu-room, 100vh));
+      height: min(clamp(396px, 65vh, 684px), calc(100vh - 3 * var(--inset)), var(--menu-room, 100vh));
     }
-    #session[data-stand="true"] #sessionWin { min-height: min(440px, calc(100vh - 2 * var(--s-2)), var(--menu-room, 100vh)); max-height: min(580px, calc(100vh - 2 * var(--s-2)), var(--menu-room, 100vh)); }
+    #session[data-stand="true"] #sessionWin { height: min(clamp(396px, 65vh, 684px), calc(100vh - 2 * var(--s-2)), var(--menu-room, 100vh)); }
     #sessSide {
       width: 220px;
       flex-shrink: 0;
@@ -1776,13 +1841,15 @@
     :root[data-touch="true"] #session:not([data-stand="true"]) #sessMain { flex: 1 1 auto; min-height: 0; }
 
     /* ── The window the settings gear opens ────────────────────────────── */
-    /* docs/design/2026-10-26-island.md: the card in place, 960 by 620, its
-       sidebar the topics and its pane the one chosen, Done at its foot. */
-    #islandWrap[data-expanded="true"] { width: 960px; }
+    /* docs/design/2026-10-26-island.md: the card in place, its sidebar the
+       topics and its pane the one chosen, Done at its foot; as big as the
+       session window, from the browser's window
+       (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10). */
+    #islandWrap[data-expanded="true"] { width: clamp(648px, 56vw, 936px); }
     /* At most what shows: 100vh is the viewport with a phone's toolbars
        hidden, and a window that tall scrolled the page behind it (Android
        Chrome, 2026-10-26). 100vh stays as the fallback. */
-    #islandWrap[data-expanded="true"] #island { height: min(620px, calc(100vh - 2 * var(--s-6))); height: min(620px, calc(100dvh - 2 * var(--s-6))); }
+    #islandWrap[data-expanded="true"] #island { height: min(clamp(396px, 65vh, 684px), calc(100vh - 2 * var(--s-6))); height: min(clamp(396px, 65vh, 684px), calc(100dvh - 2 * var(--s-6))); }
     #winSide {
       width: 220px;
       flex-shrink: 0;
@@ -1933,7 +2000,6 @@
     #paneLogs { flex: 1 1 auto; min-height: 0; }
     #sessMain:has(> #sessPaneLogs:not([hidden])) { display: flex; flex-direction: column; }
     #sessPaneLogs { flex: 1 1 auto; min-height: 0; }
-    #sessionWin:has(#sessPaneLogs:not([hidden])) { height: 100vh; }
     #detailsLines:empty { display: none; }
     /* Newest first: the column drawn reversed, the lines kept in the order
        they came, which Copy and the trimming of a flood go by. */
@@ -2331,7 +2397,7 @@
                 <div id="soundSettings" hidden>
                   <label class="prow" for="startMuted">
                     <span class="rowtext"><span class="title">Start muted</span>
-                      <span class="subtitle">Begin the session with sound muted; the bar's speaker turns it back on</span></span>
+                      <span class="subtitle">Begin the session with sound muted, as the bar's speaker last left it</span></span>
                     <span class="toggle"><input type="checkbox" id="startMuted" role="switch" /><span class="switch" aria-hidden="true"></span></span>
                   </label>
                 </div>
@@ -2588,14 +2654,14 @@
                    version.json names one (sourceLink). -->
               <h4 class="ghead">Licence</h4>
               <div class="boxed stats">
-                <div><span class="k">Licence</span><span class="v">GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later), with the parts of the original work, rustrdp, under the GNU General Public License, version 3 (GPL-3.0-only)</span></div>
+                <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3">AGPL-3.0-or-later and GPL-3.0-only</span></div>
                 <div><span class="k">Source code</span><span class="v" id="aboutSource"><a id="aboutSourceLink" href="https://github.com/patchon/remo" target="_blank" rel="noopener">github.com/patchon/remo</a></span></div>
               </div>
               <!-- The notices themselves, as the proxy serves them, fetched
                    when About first opens (loadNotices) and shown as they
                    are, with no parsing; their box scrolls, as Logs' does. -->
               <h4 class="ghead" id="noticesHead">Third-party notices</h4>
-              <p class="connLine" id="noticesSaid">Each piece of software this page and its proxy are built with, its licence and the notices it ships, as the proxy serves them</p>
+              <p class="connLine" id="noticesSaid">The software remo is built with, and its licences</p>
               <p class="connLine" id="noticesState" role="status">Loading</p>
               <div class="boxed" id="noticesBox"><pre id="noticesText" aria-labelledby="noticesHead" hidden></pre></div>
               </div>
@@ -2731,7 +2797,11 @@
          The card's Sound sets the volume a session starts at
          (docs/design/2026-11-01-sound-settings.md). -->
     <div class="menu" id="audioMenu">
-      <h2 class="ghead">Volume <span class="plain" id="barVolumePct">100%</span></h2>
+      <!-- Whether sound comes through, at a glance: a few small bars of what
+           the remote desktop sends at the heading's end, drawn while this
+           shows (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10
+           and 11). -->
+      <h2 class="ghead volHead">Volume <span class="plain" id="barVolumePct">100%</span><canvas id="volVis" aria-hidden="true"></canvas></h2>
       <div class="volRow">
         <div id="barVolume" class="volslider" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" aria-valuetext="100%" aria-orientation="horizontal">
           <div class="voltrack"></div>
@@ -3034,12 +3104,55 @@
               <div class="boxed monBox"><canvas id="monDecode" class="monCanvas" role="img" aria-label="Decoding in the last minute: nothing measured yet"></canvas></div>
               <p class="monPeak" id="monDecodePeak"></p>
             </div>
+            <!-- The session's sound, while it asked for sound
+                 (docs/design/2026-11-10-sound-and-pointer-numbers.md, 2):
+                 what the server sends, the queue's lead, the blocks played
+                 and dropped, and the level of each channel. -->
+            <h4 class="ghead" id="monSoundHead" data-sound hidden>Sound</h4>
+            <div class="monChart" data-sound hidden>
+              <div class="monHead"><span class="monKey in" aria-hidden="true"></span><h5 class="monTitle">Sound received</h5>
+                <span class="monNow" id="monSoundInNow">—</span></div>
+              <div class="boxed monBox"><canvas id="monSoundIn" class="monCanvas" role="img" aria-label="Sound received in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monSoundInPeak"></p>
+            </div>
+            <div class="monChart" data-sound hidden>
+              <div class="monHead"><span class="monKey in" aria-hidden="true"></span><h5 class="monTitle">Sound buffered</h5>
+                <span class="monNow" id="monBufferedNow">—</span></div>
+              <div class="boxed monBox"><canvas id="monBuffered" class="monCanvas" role="img" aria-label="Sound buffered in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monBufferedPeak"></p>
+            </div>
+            <div class="monChart" data-sound hidden>
+              <div class="monHead"><h5 class="monTitle">Sound blocks</h5>
+                <span class="monNow"><span class="monPart"><span class="monKey in" aria-hidden="true"></span><span id="monPlayedNow">—</span></span><span class="monPart"><span class="monKey out" aria-hidden="true"></span><span id="monSoundDroppedNow">—</span></span></span></div>
+              <div class="boxed monBox"><canvas id="monBlocks" class="monCanvas" role="img" aria-label="Sound blocks in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monBlocksPeak"></p>
+            </div>
+            <div class="monChart" data-sound hidden>
+              <div class="monHead"><h5 class="monTitle">Sound level</h5>
+                <span class="monNow"><span class="monPart"><span class="monKey in" aria-hidden="true"></span><span id="monLevelLNow">—</span></span><span class="monPart"><span class="monKey out" aria-hidden="true"></span><span id="monLevelRNow">—</span></span></span></div>
+              <div class="boxed monBox"><canvas id="monLevel" class="monCanvas" role="img" aria-label="Sound level in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monLevelPeak"></p>
+            </div>
             <h4 class="ghead">Input</h4>
             <div class="monChart">
               <div class="monHead"><span class="monKey in" aria-hidden="true"></span><h5 class="monTitle">Key to picture</h5>
                 <span class="monNow" id="monKeysNow">—</span></div>
               <div class="boxed monBox"><canvas id="monKeys" class="monCanvas" role="img" aria-label="Key to picture in the last minute: nothing measured yet"></canvas></div>
               <p class="monPeak" id="monKeysPeak"></p>
+            </div>
+            <!-- The pointer's (the same design, 4): a dot a button press,
+                 from the press to the next picture, and the moves sent. -->
+            <div class="monChart">
+              <div class="monHead"><span class="monKey in" aria-hidden="true"></span><h5 class="monTitle">Click to picture</h5>
+                <span class="monNow" id="monClicksNow">—</span></div>
+              <div class="boxed monBox"><canvas id="monClicks" class="monCanvas" role="img" aria-label="Click to picture in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monClicksPeak"></p>
+            </div>
+            <div class="monChart">
+              <div class="monHead"><span class="monKey in" aria-hidden="true"></span><h5 class="monTitle">Moves sent</h5>
+                <span class="monNow" id="monMovesNow">—</span></div>
+              <div class="boxed monBox"><canvas id="monMoves" class="monCanvas" role="img" aria-label="Moves sent in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monMovesPeak"></p>
             </div>
             <!-- The crosshair's tooltip, the pointer's alone: the moment,
                  then every value measured nearest it (or the pointed
@@ -3054,7 +3167,15 @@
               <div class="monTipRow" id="monTipRowPictures"><span class="monKey in"></span><span class="monTipVal" id="monTipPictures"></span><span class="monTipName">Pictures shown</span></div>
               <div class="monTipRow" id="monTipRowSkipped"><span class="monKey out"></span><span class="monTipVal" id="monTipSkipped"></span><span class="monTipName">Skipped</span></div>
               <div class="monTipRow" id="monTipRowDecode"><span class="monKey in"></span><span class="monTipVal" id="monTipDecode"></span><span class="monTipName">Decoding</span></div>
+              <div class="monTipRow" id="monTipRowSoundIn"><span class="monKey in"></span><span class="monTipVal" id="monTipSoundIn"></span><span class="monTipName">Sound received</span></div>
+              <div class="monTipRow" id="monTipRowBuffered"><span class="monKey in"></span><span class="monTipVal" id="monTipBuffered"></span><span class="monTipName">Sound buffered</span></div>
+              <div class="monTipRow" id="monTipRowPlayed"><span class="monKey in"></span><span class="monTipVal" id="monTipPlayed"></span><span class="monTipName">Blocks played</span></div>
+              <div class="monTipRow" id="monTipRowSoundDropped"><span class="monKey out"></span><span class="monTipVal" id="monTipSoundDropped"></span><span class="monTipName">Blocks dropped</span></div>
+              <div class="monTipRow" id="monTipRowLevelL"><span class="monKey in"></span><span class="monTipVal" id="monTipLevelL"></span><span class="monTipName">Left</span></div>
+              <div class="monTipRow" id="monTipRowLevelR"><span class="monKey out"></span><span class="monTipVal" id="monTipLevelR"></span><span class="monTipName">Right</span></div>
               <div class="monTipRow" id="monTipRowKeys"><span class="monKey in"></span><span class="monTipVal" id="monTipKeys"></span><span class="monTipName">Key to picture</span></div>
+              <div class="monTipRow" id="monTipRowClicks"><span class="monKey in"></span><span class="monTipVal" id="monTipClicks"></span><span class="monTipName">Click to picture</span></div>
+              <div class="monTipRow" id="monTipRowMoves"><span class="monKey in"></span><span class="monTipVal" id="monTipMoves"></span><span class="monTipName">Moves sent</span></div>
             </div>
           </div>
         </section>
@@ -3084,10 +3205,43 @@
              Play remote audio is turned on for the next sign-in: no switch
              here, which read as acting on this session (2026-11-08). -->
         <section id="sessPaneSound" class="pane" hidden>
-          <h4 class="ghead">This session</h4>
-          <div class="boxed">
-            <div class="prow"><span class="rowtext"><span class="title" id="sessSoundTitle"></span>
+          <h4 class="ghead">This session <button type="button" class="help" id="soundHelpBtn" aria-expanded="false" aria-controls="soundHelp" aria-label="About Sound"><span aria-hidden="true">?</span></button></h4>
+          <div class="helpPop" id="soundHelp" hidden></div>
+          <!-- One box (docs/design/2026-11-10-sound-and-pointer-numbers.md,
+               8 and 10): over the picture the visualizers as tabs, this
+               browser's, while the session asked for sound; the picture,
+               while one is chosen, named by the state, its look's name
+               between ‹ and › in its corner; and under it the state's row,
+               the whole box otherwise: whether this session has sound, which
+               its sign-in fixed, and where Play remote audio is turned on for
+               the next (no switch here, which read as acting on this
+               session, 2026-11-08). Tune, the maintainer's alone, opens the
+               temporary tuning window behind ?tune=1. -->
+          <div class="boxed" id="soundVisBox">
+            <div id="soundVisTabsRow" hidden>
+              <select id="soundVisual" hidden></select>
+              <div class="visTabs" id="soundVisualSeg" role="group" aria-label="Visualizer"></div>
+              <span class="scope">Every connection</span>
+              <button type="button" class="tuneBtn" id="soundVisTuneOpen" aria-expanded="false" aria-controls="visTuneWin" hidden>Tune</button>
+            </div>
+            <div id="soundVisStage" hidden>
+              <canvas id="soundVis" role="img" aria-label="Sound from the remote desktop: waiting for sound"></canvas>
+              <!-- While it rests, why, in the picture's middle (the same
+                   design, 11). -->
+              <span id="soundVisRest" aria-hidden="true" hidden></span>
+            </div>
+            <!-- With None chosen, where the picture was. -->
+            <div class="prow" id="soundVisOff" hidden><span class="rowtext"><span class="title" id="soundVisOffTitle"></span>
+              <span class="subtitle" id="soundVisOffWhy"></span></span></div>
+            <div class="prow" id="sessSoundRow"><span class="rowtext"><span class="title" id="sessSoundTitle"></span>
               <span class="subtitle" id="sessSoundWhy"></span></span></div>
+          </div>
+          <!-- The looks, each a small drawing of itself made by its own code
+               from a built-in sound (sampleBands), its name under it: no
+               picture to keep (the same design, 10). -->
+          <div id="soundVisualGroup" hidden>
+            <select id="soundPreset" hidden></select>
+            <div class="visThumbs" id="soundPresetThumbs" role="group" aria-label="Look"></div>
           </div>
         </section>
         <section id="sessPaneClipboard" class="pane" hidden></section>
@@ -3248,6 +3402,21 @@
       </svg>
     </button>
   </header>
+  <!-- The visualizer's tuning window, temporary (the maintainer's asks of
+       2026-11-10, docs/design/2026-11-10-sound-and-pointer-numbers.md, 7
+       and 8): every value the chosen visualizer draws with, floating over
+       the page and dragged by its title so the picture stays in view; its
+       rows are made from VIS_TUNING. Outside the bar, whose transform would
+       carry it. -->
+  <div id="visTuneWin" role="dialog" aria-labelledby="visTuneTitle" hidden>
+    <div id="visTuneHead"><span id="visTuneTitle">Tune</span><span class="plain">Temporary</span>
+      <button type="button" class="tuneBtn" id="visTuneClose" aria-label="Close">Close</button></div>
+    <div id="visTuneBody"><div class="boxed" id="soundVisTune"></div></div>
+    <div class="tuneTools">
+      <button type="button" class="tuneBtn" id="soundVisCopy">Copy settings</button>
+      <button type="button" class="tuneBtn" id="soundVisReset">Reset to the look</button>
+    </div>
+  </div>
   <!-- Tucked, while Show where it hides is Tab: its arrow brings the bar
        back, and the tab is a handle (docs/design/2026-10-29-hide-the-bar.md,
        "The tab, smaller, and a handle"). -->
@@ -3347,11 +3516,11 @@
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
-             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
+             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
-    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, TYPING_MODES, typingMode, clipShowHelp,
+    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
              clipboardAutoOption, scopeChip } from './store.mjs';
@@ -3362,7 +3531,10 @@
              clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logMatches, logLineText, volumeShown,
-             sliderValueFromX, sliderGeometry, sliderKeyStep } from './input.mjs';
+             sliderValueFromX, sliderGeometry, sliderKeyStep,
+             spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
+             SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
+             presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
     import { clipboard_text_bytes, max_clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
 
     const canvas = document.getElementById('rdp-canvas');
@@ -3697,7 +3869,8 @@
     /// coming or going, and otherwise its values and warnings set in place.
     function drawStatistics() {
       const s = statisticsState();
-      const reading = { at: performance.now(), bytesIn: s.bytesIn, bytesOut: s.bytesOut, frames: s.frames };
+      const reading = { at: performance.now(), bytesIn: s.bytesIn, bytesOut: s.bytesOut, frames: s.frames,
+        soundBytes: s.sound ? s.sound.bytes : undefined, moves: s.pointer.moves };
       if (!numbersRead) {
         numbersRead = reading;
         numbersRates = undefined;
@@ -3828,6 +4001,10 @@
     const monAsking = (at) => monRttAskedAt !== null && at - monRttAskedAt <= MON_ASKING_MS;
     let monKeyEvents = [];
     let monKeysWaiting = [];
+    /// The button presses a picture answered, and those waiting for one
+    /// (Click to picture: docs/design/2026-11-10-sound-and-pointer-numbers.md, 4).
+    let monClickEvents = [];
+    let monClicksWaiting = [];
     let monVersion = 0;
     function monitorReset() {
       linkState = null;
@@ -3839,6 +4016,10 @@
       monRttAskedAt = null;
       monKeyEvents = [];
       monKeysWaiting = [];
+      monClickEvents = [];
+      monClicksWaiting = [];
+      soundMeterReset();
+      pointerMeterReset();
       monVersion++;
     }
     function monitorSample() {
@@ -3850,10 +4031,18 @@
       // asking is also what keeps a session's end note's numbers fresh.
       const counts = video.counts();
       const now = performance.now();
-      const next = monitorTake(monitorSamples, { at: now, bytesIn, bytesOut, frames: counts.frames, dropped: counts.dropped, queued, decodeMs: debugState.decodeMs });
+      // The sound's numbers while the session asked for sound, and the
+      // pointer's moves (docs/design/2026-11-10-sound-and-pointer-numbers.md).
+      soundMeterTick();
+      const sound = sessionAudio ? { soundBytes: soundMeter.bytes, soundPlayed: soundMeter.played,
+        soundDropped: soundMeter.dropped.shed + soundMeter.dropped.held + soundMeter.dropped.refused,
+        buffered: soundBuffered(), levelL: soundMeter.levelL, levelR: soundMeter.levelR } : {};
+      const next = monitorTake(monitorSamples, { at: now, bytesIn, bytesOut, frames: counts.frames, dropped: counts.dropped, queued, decodeMs: debugState.decodeMs,
+        ...sound, moves: pointerMeter.moves });
       if (next !== monitorSamples) { monitorSamples = next; monitorRatesKept = null; monVersion++; }
       watchRoundTrip(now);
       watchLink(now, bytesIn);
+      watchSoundQuiet();
     }
 
     // ── A connection gone silent (linkWatch, R2-19) ────────────────────────
@@ -3889,12 +4078,20 @@
     function monitorKey(at) {
       monKeysWaiting = keyPressed(monKeysWaiting, at);
     }
+    /// A button pressed at `at` waits for the next picture, as a key does.
+    function monitorClick(at) {
+      monClicksWaiting = keyPressed(monClicksWaiting, at);
+    }
     function monitorPicture() {
-      if (!monKeysWaiting.length) return;
-      const { answered, waiting } = keysAnswered(monKeysWaiting, performance.now());
-      monKeysWaiting = waiting;
-      for (const e of answered) monKeyEvents = monitorEvents(monKeyEvents, e);
-      if (answered.length) monVersion++;
+      if (!monKeysWaiting.length && !monClicksWaiting.length) return;
+      const now = performance.now();
+      const keys = keysAnswered(monKeysWaiting, now);
+      monKeysWaiting = keys.waiting;
+      for (const e of keys.answered) monKeyEvents = monitorEvents(monKeyEvents, e);
+      const clicks = keysAnswered(monClicksWaiting, now);
+      monClicksWaiting = clicks.waiting;
+      for (const e of clicks.answered) monClickEvents = monitorEvents(monClickEvents, e);
+      if (keys.answered.length || clicks.answered.length) monVersion++;
     }
     const monChartsEl = document.getElementById('monCharts');
     const monTipEl = document.getElementById('monTip');
@@ -3913,7 +4110,17 @@
       { name: 'Pictures', title: 'Pictures shown', kind: 'count', scale: 'count', from: 'rates', words: ['shown', 'skipped'],
         series: [{ key: 'pictures', colour: '--accent', tip: 'Pictures', now: 'Pictures' }, { key: 'skipped', colour: '--chart-out', tip: 'Skipped', now: 'Skipped' }] },
       { name: 'Decode', title: 'Decoding', kind: 'ms', scale: 'ms', from: 'rates', series: [{ key: 'decode', colour: '--accent', tip: 'Decode' }] },
+      // The session's sound, shown while it asked for sound
+      // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 2).
+      { name: 'SoundIn', title: 'Sound received', kind: 'rate', scale: 'bytes', from: 'rates', sound: true, series: [{ key: 'sound', colour: '--accent', tip: 'SoundIn' }] },
+      { name: 'Buffered', title: 'Sound buffered', kind: 'ms', scale: 'ms', from: 'rates', sound: true, series: [{ key: 'buffered', colour: '--accent', tip: 'Buffered' }] },
+      { name: 'Blocks', title: 'Sound blocks', kind: 'count', scale: 'count', from: 'rates', sound: true, words: ['played', 'dropped'],
+        series: [{ key: 'played', colour: '--accent', tip: 'Played', now: 'Played' }, { key: 'soundDropped', colour: '--chart-out', tip: 'SoundDropped', now: 'SoundDropped' }] },
+      { name: 'Level', title: 'Sound level', kind: 'db', scale: 'db', from: 'rates', sound: true, words: ['left', 'right'],
+        series: [{ key: 'levelL', colour: '--accent', tip: 'LevelL', now: 'LevelL' }, { key: 'levelR', colour: '--chart-out', tip: 'LevelR', now: 'LevelR' }] },
       { name: 'Keys', title: 'Key to picture', kind: 'ms', scale: 'ms', from: 'keys', dots: true, series: [{ key: 'value', colour: '--accent', tip: 'Keys' }] },
+      { name: 'Clicks', title: 'Click to picture', kind: 'ms', scale: 'ms', from: 'clicks', dots: true, series: [{ key: 'value', colour: '--accent', tip: 'Clicks' }] },
+      { name: 'Moves', title: 'Moves sent', kind: 'count', scale: 'count', from: 'rates', series: [{ key: 'moves', colour: '--accent', tip: 'Moves' }] },
     ];
     const monCharts = MON_CHARTS.map((c) => ({
       ...c, canvas: document.getElementById('mon' + c.name), peakEl: document.getElementById('mon' + c.name + 'Peak'), shownTop: 0,
@@ -3922,7 +4129,7 @@
     const monTipRows = Object.fromEntries(MON_CHARTS.flatMap((c) => c.series).map((x) => [x.tip,
       { row: document.getElementById('monTipRow' + x.tip), value: document.getElementById('monTip' + x.tip) }]));
     /// A chart's points: the readings', the round trips' or the keys'.
-    const monPoints = (c) => (c.from === 'rates' ? monitorRatesNow() : c.from === 'rtt' ? monRtt : monKeyEvents);
+    const monPoints = (c) => (c.from === 'rates' ? monitorRatesNow() : c.from === 'rtt' ? monRtt : c.from === 'clicks' ? monClickEvents : monKeyEvents);
     /// The room inside each canvas around its plot: over it for the top
     /// gridline's label, at its right for the dot at the newest point, and
     /// under it for a dot at 0, ringed, and the clock times.
@@ -4077,6 +4284,8 @@
       // (the toggle, the maintainer's asks of 2026-11-05).
       const every = prefs.monitorTipAll !== false;
       for (const [i, c] of monCharts.entries()) {
+        // The sound's charts are hidden in a session without sound.
+        if (c.sound && !sessionAudio) continue;
         const points = monPoints(c);
         // The most in the minute, worked out again with new data or as old
         // points leave the minute, at most twice a second, not a frame; and
@@ -4096,7 +4305,8 @@
             if (c.nowEls[n].textContent !== text) c.nowEls[n].textContent = text;
           });
           const most = peaks.map((p, n) => (p === undefined ? '' : c.words ? `${valueWords(p, c.kind).replace(' a second', '')} ${c.words[n]}` : valueWords(p, c.kind)));
-          const peakText = most[0] ? `At most ${c.words ? most.filter(Boolean).join(', ') + ' a second' : most[0]}` : '';
+          const perSecond = c.kind === 'count' ? ' a second' : '';
+          const peakText = most[0] ? `At most ${c.words ? most.filter(Boolean).join(', ') + perSecond : most[0]}` : '';
           if (c.peakEl.textContent !== peakText) c.peakEl.textContent = peakText;
           const label = monitorLabel(c.title, points, c.series[0].key, since, c.kind, c.tailNow ? monTailWords(c.tailNow) : null);
           if (c.canvas.getAttribute('aria-label') !== label) c.canvas.setAttribute('aria-label', label);
@@ -5636,8 +5846,9 @@
     /// permission, which in Use all screens ends fullscreen. The lines are
     /// log text, which carries no clipboard content (Clipboard privacy).
     /// `button` says Copied for a moment, then its `label` again: Logs'
-    /// Copy, or Details' Copy details, both icons.
-    function copyDetails(button = detailsCopyEl, label = 'Copy') {
+    /// Copy, or Details' Copy details, both icons; or the visualizer's
+    /// temporary Copy settings, whose `text` is its values.
+    function copyDetails(button = detailsCopyEl, label = 'Copy', text = null) {
       // The clipboard of the window the button is in, Pop out's included:
       // a call from a document without the focus is refused.
       const win = (button.ownerDocument && button.ownerDocument.defaultView) || window;
@@ -5645,7 +5856,7 @@
       if (!activation || !activation.isActive) return;
       const clipboard = win.navigator.clipboard;
       if (!clipboard || typeof clipboard.writeText !== 'function') return;
-      clipboard.writeText(steps.asText()).then(() => {
+      clipboard.writeText(text === null ? steps.asText() : text).then(() => {
         // This computer's clipboard is the newest copy now (remoteAhead).
         remoteCopySeen({ kind: 'local-copy' });
         saidForAMoment(button, 'Copied', label);
@@ -6136,7 +6347,7 @@
     /// The window's two views, each its own button's, so nothing shows from
     /// two buttons (the maintainer's ask of 2026-10-28): the dot's, the
     /// session, and Settings', the session's settings.
-    const SESSION_VIEWS = { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about'] };
+    // Which topic is whose: SESSION_VIEWS, store.mjs's one list.
     /// Each topic's pane, held: Pop out moves the session view's into another
     /// document, which the page's getElementById does not search.
     const SESSION_PANE_ELS = Object.fromEntries(Object.entries(SESSION_TOPICS).map(([k, name]) => [k, document.getElementById('sessPane' + name)]));
@@ -6178,6 +6389,11 @@
       sessionTopic = key;
       closeHelp();
       const view = SESSION_VIEWS.session.includes(key) ? 'session' : 'settings';
+      // The topic its view's button opens next, whatever showed it; its
+      // topic and not its scroll: each starts at the top (the same design, 9).
+      const remembered = view === 'session' ? 'topicSession' : 'topicSettings';
+      if (prefs[remembered] !== key) changePrefs({ [remembered]: key });
+      sessMainEl.scrollTop = 0;
       for (const [k, name] of Object.entries(SESSION_TOPICS)) {
         // Popped out, the session view's panes are in their own window.
         if (!(popped && SESSION_VIEWS.session.includes(k))) SESSION_PANE_ELS[k].hidden = k !== key;
@@ -6203,6 +6419,7 @@
       // over a time it was closed.
       if (key === 'statistics' && !popped) { numbersRead = null; drawStatistics(); }
       if (key === 'monitor' && !popped) startMonitor();
+      if (key === 'sound' && soundVisShown()) startSoundVis();
       // Shown here, the remote's files are brought as at the box's opening.
       if (key === 'clipboard') { homeClipboard('window'); bringFilesIfOpen(); }
       if (key === 'details' && !popped) {
@@ -6213,8 +6430,9 @@
       placeMenus();
     }
     // A ? bubble open in it closes with it.
-    registerMenu(settingsBtnEl, sessionWinEl, () => showSessionTopic('display'), () => closeHelp());
-    registerMenu(connBtnEl, sessionWinEl, () => showSessionTopic('details'), () => closeHelp());
+    // Each opens where it was left (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8).
+    registerMenu(settingsBtnEl, sessionWinEl, () => showSessionTopic(sessionTopicFor('settings', prefs.topicSettings, onTouchScreen)), () => closeHelp());
+    registerMenu(connBtnEl, sessionWinEl, () => showSessionTopic(sessionTopicFor('session', prefs.topicSession, onTouchScreen)), () => closeHelp());
     for (const [k, name] of Object.entries(SESSION_TOPICS)) {
       document.getElementById('sessNav' + name).addEventListener('click', () => showSessionTopic(k));
     }
@@ -6545,6 +6763,7 @@
     const capital = (key) => key.charAt(0).toUpperCase() + key.slice(1);
     const paneEl = (key) => document.getElementById('pane' + capital(key));
     const navEl = (key) => document.getElementById('nav' + capital(key));
+    const winBodyEl = document.getElementById('winBody');
     let winOpen = false;
     let winPane = 'display';
     /// The window's offset from where the page lays it out, moved by its
@@ -6558,6 +6777,8 @@
     }
     function showPane(pane) {
       winPane = pane;
+      // A topic shown starts at its top (the same design, 9).
+      winBodyEl.scrollTop = 0;
       if (pane === 'logs') homeDetails(paneEl('logs'));
       if (pane === 'about') homeAbout(paneEl('about'));
       for (const key of Object.keys(PANES)) {
@@ -6702,10 +6923,10 @@
       ['swapKeysHelpBtn', 'swapKeysHelp'], ['sessSwapKeysHelpBtn', 'sessSwapKeysHelp'],
       ['isoKeysHelpBtn', 'isoKeysHelp'], ['sessIsoKeysHelpBtn', 'sessIsoKeysHelp'],
       ['typingHelpBtn', 'typingHelp'], ['sessTypingHelpBtn', 'sessTypingHelp'],
-      ['clipShowHelpBtn', 'clipShowHelp'], ['sessClipShowHelpBtn', 'sessClipShowHelp']];
+      ['clipShowHelpBtn', 'clipShowHelp'], ['sessClipShowHelpBtn', 'sessClipShowHelp'], ['soundHelpBtn', 'soundHelp']];
     // The Clipboard button's names the row's drag only where a row drags.
     for (const [paras, ids] of [[swapKeysHelp(), ['swapKeysHelp', 'sessSwapKeysHelp']], [isoKeysHelp(), ['isoKeysHelp', 'sessIsoKeysHelp']],
-      [typingHelp(), ['typingHelp', 'sessTypingHelp']],
+      [typingHelp(), ['typingHelp', 'sessTypingHelp']], [soundHelp(), ['soundHelp']],
       [clipShowHelp(dragsFilesOut(navigator)), ['clipShowHelp', 'sessClipShowHelp']]]) {
       for (const id of ids) {
         for (const words of paras) {
@@ -6714,6 +6935,14 @@
           document.getElementById(id).appendChild(para);
         }
       }
+    }
+    // Sound's ends on what the picture is for, in bold.
+    {
+      const para = document.createElement('p');
+      const note = document.createElement('strong');
+      note.textContent = soundHelpNote();
+      para.appendChild(note);
+      document.getElementById('soundHelp').appendChild(para);
     }
     let helpOpen = null;
     function closeHelp() {
@@ -7460,6 +7689,10 @@
           button.textContent = options[i].textContent;
           button.classList.toggle('is-current', on);
           button.setAttribute('aria-pressed', on ? 'true' : 'false');
+          // An option's line, where it has one, is its button's title (the
+          // visualizer's looks).
+          const line = (options[i].dataset && options[i].dataset.sub) || '';
+          if (line) button.title = line; else button.removeAttribute('title');
         });
       };
     }
@@ -8635,7 +8868,76 @@
       audioGain = ctx.createGain();
       audioGain.gain.value = sessionVolume / 100;
       audioGain.connect(ctx.destination);
+      audioTap = openAudioTap(ctx, audioGain);
       return ctx;
+    }
+    /// The visualizer's tap (docs/design/2026-11-10-sound-and-pointer-numbers.md,
+    /// 1): an analyser every block goes through before the volume gain, so
+    /// it reads what the remote desktop sends whatever the volume, as it
+    /// plays. 8192 samples a transform, as musializer's, for the low bands'
+    /// sake, and no smoothing of its own: the visualizer eases the bands
+    /// itself. Null where the context makes none, the blocks then going to
+    /// the gain as before.
+    let audioTap = null;
+    /// After it, a splitter into an analyser of 1024 samples a channel, for
+    /// Bars' levels (the same design, 8).
+    function openAudioTap(ctx, gain) {
+      if (typeof ctx.createAnalyser !== 'function' || typeof ctx.createChannelSplitter !== 'function') return null;
+      try {
+        const make = (size) => { const a = ctx.createAnalyser(); a.fftSize = size; a.smoothingTimeConstant = 0; return a; };
+        const analyser = make(8192);
+        analyser.connect(gain);
+        const splitter = ctx.createChannelSplitter(2);
+        analyser.connect(splitter);
+        const left = make(1024), right = make(1024);
+        splitter.connect(left, 0);
+        splitter.connect(right, 1);
+        return { analyser, left, right };
+      } catch (_) {
+        return null;
+      }
+    }
+
+    /// The session's sound counted as it arrives, for Monitor's and
+    /// Statistics' Sound (the same design, 2 and 3): the audio bytes the wasm
+    /// hands over, the last block's format, the blocks played and dropped
+    /// and why, how often the queue ran dry, and the loudest sample of each
+    /// channel since the half-second tick last read it. Counts and levels
+    /// alone. Started over at every go-live with Monitor's readings.
+    const soundMeter = soundMeterFresh();
+    function soundMeterFresh() {
+      return { bytes: 0, played: 0, dropped: { shed: 0, held: 0, refused: 0 }, dry: 0, codec: null, rate: null, channels: null, bits: null,
+        peakL: null, peakR: null, levelL: null, levelR: null, heardAt: 0 };
+    }
+    function soundMeterReset() { Object.assign(soundMeter, soundMeterFresh(), { heardAt: performance.now() }); }
+    /// How long since sound louder than SOUND_QUIET_PEAK last came through,
+    /// while it plays; 0 otherwise (docs/design/2026-11-10-sound-and-pointer-numbers.md, 6).
+    function soundQuietMs() {
+      return audioPlays() ? performance.now() - soundMeter.heardAt : 0;
+    }
+    /// A block about to be scheduled: the loudest sample of each channel,
+    /// kept until the tick reads it.
+    function soundMeterLevels(audioBuf) {
+      if (typeof audioBuf.getChannelData !== 'function') return;
+      const peak = (ch) => channelPeak(audioBuf.getChannelData(ch));
+      const left = peak(0);
+      const right = audioBuf.numberOfChannels > 1 ? peak(1) : 0;
+      soundMeter.peakL = Math.max(soundMeter.peakL ?? 0, left);
+      if (audioBuf.numberOfChannels > 1) soundMeter.peakR = Math.max(soundMeter.peakR ?? 0, right);
+      if (Math.max(left, right) >= SOUND_QUIET_PEAK) soundMeter.heardAt = performance.now();
+    }
+    /// The tick's reading of the levels since the last, as Monitor keeps a
+    /// level (levelAboveFloor), null with no block since; the peaks start over.
+    function soundMeterTick() {
+      const above = (peak) => (peak === null ? null : levelAboveFloor(peak > 0 ? 20 * Math.log10(peak) : -Infinity));
+      soundMeter.levelL = above(soundMeter.peakL);
+      soundMeter.levelR = above(soundMeter.peakR);
+      soundMeter.peakL = null;
+      soundMeter.peakR = null;
+    }
+    /// The queue's lead now in ms, while the sound plays.
+    function soundBuffered() {
+      return audioPlays() ? Math.max(0, (audioNextAt - audioCtx.currentTime) * 1000) : null;
     }
     /// Whether the session's sound plays now: its context open and running.
     /// The browser may hold one suspended: WebKit starts a context made
@@ -8666,6 +8968,7 @@
     function closeAudio() {
       if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
       audioGain = null;
+      audioTap = null;
       audioNextAt = 0;
       sessionAudio = false;
       audioRefusedSaid = false;
@@ -8699,7 +9002,7 @@
     const audioMarkerWhy = document.getElementById('audioMarkerWhy');
     // The speaker's one obvious thing: open its volume popover (a slider with
     // Mute at its end), as the clipboard marker opens its box.
-    registerMenu(audioMarkerEl, document.getElementById('audioMenu'), () => reflectVolume());
+    registerMenu(audioMarkerEl, document.getElementById('audioMenu'), () => { reflectVolume(); startVolVis(); });
     const DENSITY_HINT = "Sharper text on high-resolution screens";
 
     const barVolumeEl = document.getElementById('barVolume');
@@ -8728,10 +9031,13 @@
     function applyAudio() {
       if (muted || !sessionAudio) {
         if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
+        audioTap = null;
         audioNextAt = 0;
       } else {
         clearTimeout(volCloseTimer);
-        if (!audioCtx) { audioCtx = openAudioContext(); audioNextAt = 0; }
+        // Sound turned on is not a silence: the blocks of a muted session
+        // were never read.
+        if (!audioCtx) { audioCtx = openAudioContext(); audioNextAt = 0; soundMeter.heardAt = performance.now(); }
         rampGain(sessionVolume / 100, false);
       }
       showAudioState();
@@ -8785,7 +9091,7 @@
       applyAudio();
       barMuteEl.setAttribute('aria-pressed', muted ? 'true' : 'false');
       drawVolume(v, width);
-      if (commit) keepSessionChange({ volume: sessionVolume });
+      if (commit) keepSound();
     }
     /// Slide to the shown target after the Mute button toggled `muted`: the CSS
     /// transition moves the thumb and fill (or jumps, under reduced motion), and
@@ -8879,7 +9185,7 @@
       if (!barVolumeEl.classList.contains('grabbing')) return;
       barVolumeEl.classList.remove('grabbing', 'dragging');
       volDragging = false;
-      if (commit) keepSessionChange({ volume: sessionVolume });
+      if (commit) keepSound();
       if (e && e.pointerId != null) { try { barVolumeEl.releasePointerCapture(e.pointerId); } catch (_) {} }
     };
     barVolumeEl.addEventListener('pointerup', (e) => endVolDrag(e, true));
@@ -8907,7 +9213,14 @@
       muted = !muted;
       barMuteEl.setAttribute('aria-pressed', muted ? 'true' : 'false');
       slideVolumeTo();
+      keepSound();
     });
+    /// The sound as the person left it, the connection's: its volume and
+    /// whether it is muted, which the next session starts with (Start muted;
+    /// docs/design/2026-11-10-sound-and-pointer-numbers.md, 5).
+    function keepSound() {
+      keepSessionChange({ volume: sessionVolume, startMuted: muted });
+    }
     /// Density is the one display setting a live session *can* change:
     /// unlike audio, which is a static channel fixed at login, this is a
     /// desktop size and a scale factor, and MS-RDPEDISP carries both.
@@ -8940,6 +9253,37 @@
     /// facts above.
     const sessSoundTitleEl = document.getElementById('sessSoundTitle');
     const sessSoundWhyEl = document.getElementById('sessSoundWhy');
+    const soundVisEl = document.getElementById('soundVis');
+    const soundVisStageEl = document.getElementById('soundVisStage');
+    const soundVisTabsRowEl = document.getElementById('soundVisTabsRow');
+    const soundVisOffEl = document.getElementById('soundVisOff');
+    const sessSoundRowEl = document.getElementById('sessSoundRow');
+    document.getElementById('soundVisOffTitle').textContent = VISUAL_OFF_LINE.title;
+    document.getElementById('soundVisOffWhy').textContent = VISUAL_OFF_LINE.subtitle;
+    const soundVisualGroupEl = document.getElementById('soundVisualGroup');
+    /// The visualizer chosen, its look and the values it draws with
+    /// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8): this
+    /// browser's, the values its look's until the tuning window moves them.
+    let visual = prefs.soundVisual;
+    let visPreset = normalisePreset(visual, prefs.soundPresets[visual]);
+    let visValues = presetValues(visual, visPreset);
+    /// Whether the box says nothing is playing, which the half-second tick
+    /// follows (watchSoundQuiet).
+    let soundQuietShown = false;
+    function watchSoundQuiet() {
+      if ((soundQuietMs() >= SOUND_QUIET_MS) !== soundQuietShown) showAudioState();
+    }
+    // Monitor's Sound section: its heading and its charts' boxes.
+    const monSoundEls = [document.getElementById('monSoundHead'),
+      ...monCharts.filter((c) => c.sound).map((c) => c.canvas.parentElement && c.canvas.parentElement.parentElement)].filter(Boolean);
+    /// The box's rows under the tabs: the picture, or with None the line
+    /// saying it is off, or without sound the state's row alone
+    /// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 11 and 12).
+    function showSoundBox() {
+      soundVisStageEl.hidden = !sessionAudio || visual === 'none';
+      soundVisOffEl.hidden = !(sessionAudio && visual === 'none');
+      sessSoundRowEl.hidden = sessionAudio;
+    }
     function showAudioState() {
       audioMarkerLabel.textContent = audioMarkerText(sessionAudio, muted, sessionAudioAgreed);
       // An icon, named by its words, explained by its state and its click,
@@ -8953,9 +9297,730 @@
       // session bar, 2026-11-07): it could do nothing, and the session
       // window's Sound says why instead.
       audioMarkerEl.hidden = !sessionAudio;
-      const line = sessionSoundLine(sessionAudio, muted, sessionAudioAgreed);
+      soundQuietShown = soundQuietMs() >= SOUND_QUIET_MS;
+      const line = sessionSoundLine(sessionAudio, muted, sessionAudioAgreed, soundQuietShown);
       sessSoundTitleEl.textContent = line.title;
       sessSoundWhyEl.textContent = line.subtitle;
+      // The visualizer, its choices and Monitor's Sound, while the session
+      // asked for sound (docs/design/2026-11-10-sound-and-pointer-numbers.md).
+      showSoundBox();
+      soundVisTabsRowEl.hidden = !sessionAudio;
+      soundVisualGroupEl.hidden = !sessionAudio || visual === 'none';
+      for (const el of monSoundEls) el.hidden = !sessionAudio;
+      if (soundVisShown()) startSoundVis();
+    }
+
+    // ── The visualizers (docs/design/2026-11-10-sound-and-pointer-numbers.md, 1 and 8)
+    // The remote desktop's sound off the tap before the volume gain
+    // (openAudioTap), drawn as the person chose: Glow (musializer's look,
+    // github.com/tsoding/musializer, MIT), Bars, Wave or Mountains. Drawn on
+    // the page's animation frames while the session window shows Sound, and
+    // only then. Their rules are input.mjs's (spectrumBands to
+    // soundVisualState, waveLine, peakCaps); this draws.
+    /// What a frame carries on: the bands as drawn and their smear, Bars'
+    /// caps and meters, the analysers' buffers, the state's words the
+    /// canvas is named by, and which drawing is current.
+    let visBands = [];
+    let visSmear = [];
+    let visCaps = [];
+    let visMeters = [0, 0];
+    let visFreq = null;
+    let visSide = null;
+    let visWords = '';
+    let visGen = 0;
+    let visRunning = false;
+    /// Under reduced motion a frame four times a second, set, not eased,
+    /// with no smear, caps or trail.
+    const VIS_REDUCED_MS = 250;
+    const soundVisShown = () => sessionAudio && visual !== 'none' && sessionWinEl.classList.contains('open') && sessionTopic === 'sound';
+    function startSoundVis() {
+      if (visRunning) return;
+      visRunning = true;
+      const gen = ++visGen;
+      let last = 0;
+      let drawnAt = -Infinity;
+      let look = null;
+      let lookAt = -Infinity;
+      const frame = (time) => {
+        if (gen !== visGen) return;
+        if (!soundVisShown()) { visRunning = false; visGen++; return; }
+        // The theme's colours, read at most twice a second so a theme
+        // changed meanwhile is followed.
+        if (time - lookAt > 500) { look = soundVisLook(); lookAt = time; }
+        drawThumbsIfChanged(look);
+        if (!look.reduce || time - drawnAt >= VIS_REDUCED_MS) {
+          drawSoundVis(look, last ? Math.min(time - last, 100) : 0);
+          drawnAt = time;
+        }
+        last = time;
+        window.requestAnimationFrame(frame);
+      };
+      window.requestAnimationFrame(frame);
+    }
+    function soundVisLook() {
+      const look = { accent: '#888888', out: '#888888', line: '#808080', muted: '#808080', field: '#ffffff', font: 'sans-serif', reduce: false };
+      if (typeof window.getComputedStyle === 'function') {
+        const cs = window.getComputedStyle(soundVisEl);
+        const v = (name, fallback) => (cs.getPropertyValue(name) || '').trim() || fallback;
+        Object.assign(look, { accent: v('--accent', look.accent), out: v('--chart-out', look.out), line: v('--line', look.line),
+          muted: v('--muted', look.muted), field: v('--field', look.field), font: cs.fontFamily || look.font });
+      }
+      look.reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true;
+      return look;
+    }
+    /// The analyser's bands for `n` bands under values `t`, as heights.
+    function visShares(n, t) {
+      const a = audioTap.analyser;
+      if (!visFreq || visFreq.length !== a.frequencyBinCount) visFreq = new Float32Array(a.frequencyBinCount);
+      a.getFloatFrequencyData(visFreq);
+      return bandShares(spectrumBands(visFreq, audioCtx.sampleRate, n, { lowHz: t.lowHz, highHz: t.highHz }),
+        { floorDb: t.floorDb, quietTopDb: t.quietTopDb });
+    }
+    /// One frame: the canvas named by the state, the analysers read while
+    /// the sound plays (silence otherwise), eased toward, and painted.
+    function drawSoundVis(look, dt) {
+      const state = soundVisualState(sessionAudio, muted, sessionAudioAgreed, audioCtx ? audioCtx.state : null, soundQuietMs());
+      if (!state || visual === 'none') return;
+      if (visWords !== state.words) {
+        visWords = state.words;
+        soundVisEl.setAttribute('aria-label', 'Sound from the remote desktop: ' + state.words.charAt(0).toLowerCase() + state.words.slice(1));
+        // Why it rests, in its middle, the state's row being gone while the
+        // picture shows (the same design, 11).
+        soundVisRestEl.textContent = state.words;
+        soundVisRestEl.hidden = state.words === 'Playing';
+      }
+      const t = visValues;
+      const live = state.live && audioTap !== null;
+      const step = look.reduce ? NaN : dt;
+      const ctx = visCanvas();
+      if (!ctx) return;
+      const { w, h } = ctx;
+      const n = bandCount(w, t.bandPx);
+      const target = live ? visShares(n, t) : new Array(n).fill(0);
+      if (visual === 'bars') {
+        visBands = easeLevels(visBands, target, step, { riseMs: t.riseMs, fallMs: t.fallMs });
+        let meters = [0, 0];
+        if (live && t.meters) {
+          if (!visSide || visSide.length !== audioTap.left.fftSize) visSide = new Float32Array(audioTap.left.fftSize);
+          audioTap.left.getFloatTimeDomainData(visSide);
+          const left = levelShare(channelPeak(visSide));
+          audioTap.right.getFloatTimeDomainData(visSide);
+          // A mono block leaves the splitter's second output silent.
+          meters = [left, soundMeter.channels === 1 ? left : levelShare(channelPeak(visSide))];
+        }
+        visMeters = easeLevels(visMeters, meters, step, { riseMs: 20, fallMs: 250 });
+      } else {
+        const smooth = 1000 / t.smoothRate, smear = 1000 / t.smearRate;
+        visBands = easeLevels(visBands, target, step, { riseMs: smooth, fallMs: smooth });
+        visSmear = look.reduce ? visBands : easeLevels(visSmear, visBands, step, { riseMs: smear, fallMs: smear });
+      }
+      // The caps, the "top" that hangs and slowly falls, where the look
+      // has them (the same design, 9).
+      visCaps = look.reduce || !t.caps ? [] : peakCaps(visCaps, visBands, dt, { holdMs: t.capHoldMs, fallPerSecond: t.capFall });
+      if (visual === 'bars') paintBars(ctx.c, w, h, t, look, live);
+      else if (visual === 'mountains') paintMountains(ctx.c, w, h, t, look);
+      else paintGlow(ctx.c, w, h, n, t, look);
+    }
+    /// What a frame draws: the live bands, their smear, the caps and the
+    /// meters, as drawSoundVis eased them.
+    const visFrame = () => ({ bands: visBands, smear: visSmear, caps: visCaps, meters: visMeters });
+    /// The canvas at its CSS size in device pixels, its context scaled to
+    /// CSS px: `{ c, w, h }`, or null before it is laid out.
+    function visCanvas() {
+      const w = soundVisEl.clientWidth, h = soundVisEl.clientHeight;
+      if (!(w > 0 && h > 0)) return null;
+      const ratio = window.devicePixelRatio || 1;
+      const pw = Math.round(w * ratio), ph = Math.round(h * ratio);
+      if (soundVisEl.width !== pw) soundVisEl.width = pw;
+      if (soundVisEl.height !== ph) soundVisEl.height = ph;
+      const c = soundVisEl.getContext('2d');
+      if (!c) return null;
+      c.setTransform(ratio, 0, 0, ratio, 0, 0);
+      c.globalCompositeOperation = 'source-over';
+      c.globalAlpha = 1;
+      c.shadowBlur = 0;
+      return { c, w, h };
+    }
+    /// Band `i` of `n`'s colour under values `t`: the theme's two colours
+    /// mixed across the bands, or the hues round the circle.
+    function visBandRgb(i, n, t, look) {
+      // On Glow's dark ground the theme's colours, made for its light or
+      // dark page, are lifted a third of the way to white so they read.
+      if (t.colours === 'theme') return mixColour(look.accent, look.out, n > 1 ? i / (n - 1) : 0).map((c) => Math.round(c + (255 - c) / 3));
+      return bandColour(i, n, { saturation: t.saturation ?? 0.75, value: t.value ?? 1, hueStart: t.hueStart ?? 0, hueSpan: t.hueSpan ?? 360 });
+    }
+    const rgbText = ([r, g, b]) => `rgb(${r}, ${g}, ${b})`;
+    /// The glow sprites, musializer's circle shader drawn once into a small
+    /// canvas a band and kind, the bulb and the smear, made again when the
+    /// count of bands or anything they are drawn with changes.
+    /// A set a key, the picture's and each thumbnail's (smaller), the
+    /// oldest let go past a few dozen.
+    const visSprites = new Map();
+    const VIS_SPRITE_PX = 64;
+    const VIS_THUMB_SPRITE_PX = 16;
+    /// The glow's shape, musializer's circle shader at each pixel
+    /// (glowAlpha), worked out once a radius, power, gain and size and only
+    /// tinted for each band's colour: worked out for every sprite, the
+    /// sprites of one opening of Sound held the page long enough to drop
+    /// sound (10 blocks measured against grd, 2026-11-10).
+    const glowShapes = new Map();
+    function glowShape(radius, power, gain, size) {
+      const key = [radius, power, gain, size].join('|');
+      let shape = glowShapes.get(key);
+      if (!shape) {
+        shape = { alpha: new Uint8ClampedArray(size * size), bright: new Float32Array(size * size) };
+        for (let y = 0; y < size; y++) {
+          for (let x = 0; x < size; x++) {
+            const d = Math.hypot((x + 0.5) / size - 0.5, (y + 0.5) / size - 0.5);
+            const { alpha, bright } = glowAlpha(d, radius, power, gain);
+            shape.alpha[y * size + x] = Math.round(alpha * 255);
+            shape.bright[y * size + x] = bright;
+          }
+        }
+        if (glowShapes.size >= 32) glowShapes.delete(glowShapes.keys().next().value);
+        glowShapes.set(key, shape);
+      }
+      return shape;
+    }
+    /// A look's sprites as one sheet: a column a band, its ball in the top
+    /// row and its smear in the bottom, so a look costs one canvas rather
+    /// than two a band (a thousand for the thumbnails, measured as a stall
+    /// on opening Sound against grd, 2026-11-10).
+    function spritesFor(n, t, look, size = VIS_SPRITE_PX) {
+      const key = [n, size, t.colours, look.accent, look.out, t.saturation, t.value, t.hueStart, t.hueSpan, t.bulbCore, t.bulbPower, t.smearCore, t.smearPower, t.glowGain].join('|');
+      const known = visSprites.get(key);
+      if (known) return known;
+      const colours = Array.from({ length: n }, (_, i) => visBandRgb(i, n, t, look));
+      const sheet = document.createElement('canvas');
+      sheet.width = n * size;
+      sheet.height = size * 2;
+      const ctx = sheet.getContext && sheet.getContext('2d');
+      const made = { colours: colours.map(rgbText), sheet: null, size };
+      if (ctx && typeof ctx.createImageData === 'function') {
+        const img = ctx.createImageData(sheet.width, sheet.height);
+        const rows = [glowShape(t.bulbCore, t.bulbPower, t.glowGain, size), glowShape(t.smearCore, t.smearPower, t.glowGain, size)];
+        rows.forEach(({ alpha, bright }, row) => {
+          for (let i = 0; i < n; i++) {
+            const rgb = colours[i];
+            for (let y = 0; y < size; y++) {
+              for (let x = 0; x < size; x++) {
+                const p = y * size + x;
+                const o = ((row * size + y) * sheet.width + i * size + x) * 4;
+                img.data[o] = Math.min(255, rgb[0] * bright[p]);
+                img.data[o + 1] = Math.min(255, rgb[1] * bright[p]);
+                img.data[o + 2] = Math.min(255, rgb[2] * bright[p]);
+                img.data[o + 3] = alpha[p];
+              }
+            }
+          }
+        });
+        ctx.putImageData(img, 0, 0);
+        made.sheet = sheet;
+      }
+      if (visSprites.size >= 24) visSprites.delete(visSprites.keys().next().value);
+      visSprites.set(key, made);
+      return made;
+    }
+    /// Glow, musializer's frame: the smears, the stems, then the bulbs, each
+    /// band in its own cell, its stem and glow growing with the square root
+    /// of its height, on its own dark ground; a cap over each where the
+    /// look has caps.
+    function paintGlow(ctx, cssW, cssH, n, t, look, f = visFrame(), spritePx = VIS_SPRITE_PX) {
+      ctx.fillStyle = t.background;
+      ctx.fillRect(0, 0, cssW, cssH);
+      const sprites = spritesFor(n, t, look, spritePx);
+      const cell = cssW / n;
+      const bottom = cssH;
+      const reach = Math.max(1, cssH - t.headRoom);
+      const yOf = (v) => bottom - reach * v;
+      const glow = t.additive ? 'lighter' : 'source-over';
+      // The smear: where the bulb was, a soft tail to where it is, its round
+      // end at the smear's side (the sprite's top half above a band that
+      // fell, its bottom half under one that rose).
+      const sheet = sprites.sheet;
+      const size = sprites.size;
+      ctx.globalCompositeOperation = glow;
+      for (let i = 0; i < n; i++) {
+        const v = f.bands[i] || 0, end = f.smear[i] || 0;
+        if (!sheet || !(Math.abs(end - v) > 0.002)) continue;
+        const width = cell * t.smearWidth * Math.sqrt(end);
+        if (!(width > 0)) continue;
+        const x = cell * (i + 0.5) - width / 2;
+        const half = size / 2;
+        if (end > v) ctx.drawImage(sheet, i * size, size, size, half, x, yOf(end), width, yOf(v) - yOf(end));
+        else ctx.drawImage(sheet, i * size, size + half, size, half, x, yOf(v), width, yOf(end) - yOf(v));
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.lineCap = 'butt';
+      for (let i = 0; i < n; i++) {
+        const v = f.bands[i] || 0;
+        const width = cell * t.stemWidth * Math.sqrt(v);
+        if (!(v > 0.002) || !(width > 0)) continue;
+        ctx.strokeStyle = sprites.colours[i];
+        ctx.lineWidth = Math.max(0.5, width);
+        ctx.beginPath();
+        ctx.moveTo(cell * (i + 0.5), bottom);
+        ctx.lineTo(cell * (i + 0.5), yOf(v));
+        ctx.stroke();
+      }
+      ctx.globalCompositeOperation = glow;
+      for (let i = 0; i < n; i++) {
+        const v = f.bands[i] || 0;
+        const r = cell * t.bulbSize * Math.sqrt(v);
+        if (!sheet || !(v > 0.002) || !(r > 0)) continue;
+        ctx.drawImage(sheet, i * size, 0, size, size, cell * (i + 0.5) - r, yOf(v) - r, 2 * r, 2 * r);
+      }
+      ctx.globalCompositeOperation = 'source-over';
+      for (let i = 0; i < f.caps.length; i++) {
+        const cap = f.caps[i].value;
+        if (!(cap > (f.bands[i] || 0) + 0.02)) continue;
+        ctx.fillStyle = sprites.colours[i];
+        ctx.fillRect(cell * (i + 0.15), yOf(cap) - 1, cell * 0.7, 2);
+      }
+    }
+    /// A bar with round ends, where the context draws them.
+    function visBar(ctx, x, y, w, h) {
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') ctx.roundRect(x, y, w, h, Math.min(w, h) / 2);
+      else ctx.rect(x, y, w, h);
+      ctx.fill();
+    }
+    /// Bars: mirrored about the middle or standing on the floor, in the
+    /// theme's accent to its second colour, a colour a bar, a level meter's
+    /// green to red, or the accent alone; solid or in lit segments, glowing
+    /// where the look says; caps over them and each channel's level under
+    /// them where it has them; at rest a row of dots in the line colour.
+    function paintBars(ctx, cssW, cssH, t, look, live, f = visFrame()) {
+      ctx.clearRect(0, 0, cssW, cssH);
+      const side = 16;
+      const meterRoom = t.meters ? 38 : 14;
+      const left = side, width = cssW - 2 * side;
+      const top = 14, bottom = cssH - meterRoom;
+      const n = f.bands.length;
+      const barW = Math.max(1, (width - t.gap * (n - 1)) / n);
+      const middle = t.mirror ? (top + bottom) / 2 : bottom;
+      const reach = t.mirror ? (bottom - top) / 2 : bottom - top;
+      // The fill: one gradient over the whole height for the theme's
+      // colours and the zones, a colour a bar for the rest.
+      let shared = null;
+      if (live && (t.colours === 'theme' || t.colours === 'zones')) {
+        const g = ctx.createLinearGradient(0, top, 0, bottom);
+        if (g && typeof g.addColorStop === 'function') {
+          const stops = t.colours === 'zones'
+            ? [[0, rgbText(zoneColour(1))], [0.4, rgbText(zoneColour(0.6))], [1, rgbText(zoneColour(0))]]
+            : [[0, look.out], [1, look.accent]];
+          if (t.mirror) {
+            for (const [at, c] of stops) { g.addColorStop(at / 2, c); g.addColorStop(1 - at / 2, c); }
+          } else for (const [at, c] of stops) g.addColorStop(at, c);
+          shared = g;
+        }
+      }
+      const barFill = (k) => {
+        if (!live) return look.line;
+        if (shared) return shared;
+        if (t.colours === 'rainbow') return rgbText(bandColour(k, n));
+        return look.accent;
+      };
+      if (live && t.glow > 0) { ctx.shadowBlur = t.glow; ctx.shadowColor = t.colours === 'mono' || t.colours === 'theme' ? look.accent : 'rgba(255, 255, 255, 0.5)'; }
+      const segGap = 2;
+      for (let k = 0; k < n; k++) {
+        const v = Math.max(1, (f.bands[k] || 0) * reach);
+        const x = left + k * (barW + t.gap);
+        ctx.fillStyle = barFill(k);
+        if (t.segment > 0 && live) {
+          // Lit segments, from the middle or the floor outwards.
+          const lit = segmentsIn(v, t.segment, segGap);
+          for (let j = 0; j < lit; j++) {
+            const off = j * (t.segment + segGap);
+            ctx.fillRect(x, middle - off - t.segment, barW, t.segment);
+            if (t.mirror) ctx.fillRect(x, middle + off, barW, t.segment);
+          }
+        } else if (t.mirror) visBar(ctx, x, middle - v, barW, v * 2);
+        else visBar(ctx, x, middle - v, barW, v);
+      }
+      ctx.shadowBlur = 0;
+      if (live && f.caps.length) {
+        ctx.globalAlpha = 0.9;
+        for (let k = 0; k < f.caps.length; k++) {
+          const cap = f.caps[k].value;
+          if (!(cap > (f.bands[k] || 0) + 0.01)) continue;
+          ctx.fillStyle = t.colours === 'zones' ? rgbText(zoneColour(cap)) : t.colours === 'rainbow' ? rgbText(bandColour(k, n)) : look.out;
+          const y = cap * reach;
+          const x = left + k * (barW + t.gap);
+          const capH = t.segment > 0 ? t.segment : 2;
+          ctx.fillRect(x, middle - y - capH - 1, barW, capH);
+          if (t.mirror) ctx.fillRect(x, middle + y + 1, barW, capH);
+        }
+        ctx.globalAlpha = 1;
+      }
+      if (!t.meters) return;
+      ctx.font = `600 10px ${look.font}`;
+      ctx.textBaseline = 'middle';
+      ctx.textAlign = 'start';
+      const track = left + 14, trackW = width - 14;
+      const meter = ctx.createLinearGradient(track, 0, track + trackW, 0);
+      const graded = meter && typeof meter.addColorStop === 'function';
+      if (graded) { meter.addColorStop(0, look.accent); meter.addColorStop(1, look.out); }
+      ['L', 'R'].forEach((label, i) => {
+        const y = cssH - meterRoom + 14 + i * 13;
+        ctx.fillStyle = look.muted;
+        ctx.fillText(label, left, y);
+        ctx.fillStyle = look.line;
+        visBar(ctx, track, y - 2, trackW, 4);
+        const share = live ? f.meters[i] || 0 : 0;
+        if (share > 0) {
+          ctx.fillStyle = graded ? meter : look.accent;
+          visBar(ctx, track, y - 2, Math.max(4, share * trackW), 4);
+        }
+      });
+    }
+    /// Mountains: the bands as a curve through each band's middle, smooth
+    /// (monotonePath, Monitor's) or straight, filled in the accent or every
+    /// colour fading to nothing at the floor, the smear a slower line in the
+    /// second colour, and where the look has caps a line of the peaks.
+    function paintMountains(ctx, cssW, cssH, t, look, f = visFrame()) {
+      ctx.clearRect(0, 0, cssW, cssH);
+      const n = f.bands.length;
+      const top = 12, bottom = cssH - 2;
+      const yOf = (v) => bottom - (bottom - top) * v;
+      const curve = (values) => {
+        const pts = values.map((v, i) => [((i + 0.5) * cssW) / n, yOf(v || 0)]);
+        return [[0, pts[0] ? pts[0][1] : bottom], ...pts, [cssW, pts.length ? pts[pts.length - 1][1] : bottom]];
+      };
+      const trace = (pts) => {
+        ctx.beginPath();
+        if (!t.curve) { pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); return; }
+        for (const cmd of monotonePath(pts)) {
+          if (cmd[0] === 'M') ctx.moveTo(cmd[1], cmd[2]);
+          else ctx.bezierCurveTo(cmd[1], cmd[2], cmd[3], cmd[4], cmd[5], cmd[6]);
+        }
+      };
+      // Every colour, low to high, across the box.
+      const across = (alpha) => {
+        const g = ctx.createLinearGradient(0, 0, cssW, 0);
+        if (!g || typeof g.addColorStop !== 'function') return look.accent;
+        for (let k = 0; k <= 6; k++) {
+          const [r, gr, b] = bandColour(k, 7);
+          g.addColorStop(k / 6, `rgba(${r}, ${gr}, ${b}, ${alpha})`);
+        }
+        return g;
+      };
+      const rainbow = t.colours === 'rainbow';
+      const main = curve(f.bands);
+      if (t.fill > 0) {
+        trace(main);
+        ctx.lineTo(cssW, bottom);
+        ctx.lineTo(0, bottom);
+        ctx.closePath();
+        if (rainbow) ctx.fillStyle = across(t.fill);
+        else {
+          const g = ctx.createLinearGradient(0, top, 0, bottom);
+          if (g && typeof g.addColorStop === 'function') {
+            g.addColorStop(0, monAlpha(look.accent, t.fill));
+            g.addColorStop(1, monAlpha(look.accent, 0));
+            ctx.fillStyle = g;
+          } else ctx.fillStyle = look.accent;
+        }
+        ctx.fill();
+      }
+      ctx.lineJoin = 'round';
+      if (t.glow > 0) ctx.shadowBlur = t.glow;
+      if (t.smear && t.lineWidth > 0) {
+        trace(curve(f.smear));
+        ctx.strokeStyle = look.out;
+        ctx.shadowColor = look.out;
+        ctx.lineWidth = Math.max(1, t.lineWidth * 0.75);
+        ctx.stroke();
+      }
+      if (t.lineWidth > 0) {
+        trace(main);
+        ctx.strokeStyle = rainbow ? across(1) : look.accent;
+        ctx.shadowColor = look.accent;
+        ctx.lineWidth = t.lineWidth;
+        ctx.stroke();
+      }
+      ctx.shadowBlur = 0;
+      if (f.caps.length) {
+        trace(curve(f.caps.map((c) => c.value)));
+        ctx.setLineDash([3, 3]);
+        ctx.strokeStyle = rainbow ? across(0.9) : look.out;
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    // The visualizer and its look, chosen under the picture (VISUALS,
+    // VIS_PRESETS): a segmented choice and a grid of chips over their
+    // hidden selects, the selects the one home of the value, this
+    // browser's (the same design, 9).
+    const soundVisualSel = document.getElementById('soundVisual');
+    const soundPresetSel = document.getElementById('soundPreset');
+    const soundPresetThumbsEl = document.getElementById('soundPresetThumbs');
+    const soundVisRestEl = document.getElementById('soundVisRest');
+    for (const v of VISUALS) {
+      const option = document.createElement('option');
+      option.value = v.key;
+      option.textContent = v.name;
+      option.dataset.sub = v.sub;
+      soundVisualSel.appendChild(option);
+    }
+    const drawVisualChoices = segChoice(soundVisualSel, document.getElementById('soundVisualSeg'));
+    /// The looks' thumbnails: a button each, its drawing and its name,
+    /// built anew for another visualizer, the chosen one marked.
+    let thumbsFor = '';
+    function showThumbs() {
+      const presets = VIS_PRESETS[visual] || [];
+      if (thumbsFor !== visual) {
+        thumbsFor = visual;
+        thumbsDrawn = '';
+        soundPresetThumbsEl.textContent = '';
+        for (const p of presets) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'visThumb';
+          button.dataset.look = p.key;
+          button.title = p.sub;
+          const canvas = document.createElement('canvas');
+          canvas.setAttribute('aria-hidden', 'true');
+          const name = document.createElement('span');
+          name.textContent = p.name;
+          button.append(canvas, name);
+          button.addEventListener('click', () => {
+            if (soundPresetSel.value === p.key) return;
+            soundPresetSel.value = p.key;
+            soundPresetSel.dispatchEvent(new Event('change'));
+          });
+          soundPresetThumbsEl.appendChild(button);
+        }
+      }
+      for (const button of soundPresetThumbsEl.children) {
+        const on = button.dataset.look === visPreset;
+        button.classList.toggle('is-current', on);
+        button.setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    }
+    /// Each look drawn by its own code from the built-in sound
+    /// (sampleBands), at the picture's proportions shrunk into its
+    /// thumbnail: no picture to keep (the same design, 10). Again when the
+    /// visualizer, the theme's colours or the thumbnails' width change.
+    const VIS_THUMB_W = 300, VIS_THUMB_H = 120;
+    let thumbsDrawn = '';
+    function drawThumbsIfChanged(look) {
+      const first = soundPresetThumbsEl.querySelector('canvas');
+      const width = first ? first.clientWidth : 0;
+      const key = [visual, look.accent, look.out, look.field, width].join('|');
+      if (!(width > 0) || key === thumbsDrawn) return;
+      thumbsDrawn = key;
+      const ratio = window.devicePixelRatio || 1;
+      for (const button of soundPresetThumbsEl.children) {
+        const canvas = button.querySelector('canvas');
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        if (!(w > 0 && h > 0)) continue;
+        canvas.width = Math.round(w * ratio);
+        canvas.height = Math.round(h * ratio);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) continue;
+        ctx.setTransform((w * ratio) / VIS_THUMB_W, 0, 0, (h * ratio) / VIS_THUMB_H, 0, 0);
+        const t = { ...presetValues(visual, button.dataset.look), meters: false };
+        const n = bandCount(VIS_THUMB_W, t.bandPx);
+        const bands = sampleBands(n);
+        const f = { bands, smear: bands.map((v) => Math.min(1, v * 1.15 + 0.02)), caps: t.caps ? bands.map((v) => ({ value: Math.min(1, v + 0.12), heldMs: 0 })) : [], meters: [0, 0] };
+        if (visual === 'bars') paintBars(ctx, VIS_THUMB_W, VIS_THUMB_H, t, look, true, f);
+        else if (visual === 'mountains') paintMountains(ctx, VIS_THUMB_W, VIS_THUMB_H, t, look, f);
+        else paintGlow(ctx, VIS_THUMB_W, VIS_THUMB_H, n, t, look, f, VIS_THUMB_SPRITE_PX);
+      }
+    }
+    /// The choices drawn as they stand, the canvas at the visualizer's
+    /// height, the look's name in the picture's corner, and the tuning
+    /// window's rows for it.
+    function showVisualChoice() {
+      soundVisualSel.value = visual;
+      soundPresetSel.textContent = '';
+      for (const p of VIS_PRESETS[visual] || []) {
+        const option = document.createElement('option');
+        option.value = p.key;
+        option.textContent = p.name;
+        soundPresetSel.appendChild(option);
+      }
+      if (visPreset) soundPresetSel.value = visPreset;
+      drawVisualChoices();
+      showThumbs();
+      showSoundBox();
+      soundVisualGroupEl.hidden = !sessionAudio || visual === 'none';
+      if (visValues.heightPx) soundVisEl.style.height = visValues.heightPx + 'px';
+      buildTuneRows();
+    }
+    /// A visualizer or look chosen: what a frame carries on starts over,
+    /// so nothing of the last picture is drawn into the next.
+    function visStartOver() {
+      visBands = []; visSmear = []; visCaps = []; visMeters = [0, 0];
+    }
+    soundVisualSel.addEventListener('change', () => {
+      visual = normaliseVisual(soundVisualSel.value);
+      visPreset = normalisePreset(visual, prefs.soundPresets[visual]);
+      visValues = presetValues(visual, visPreset);
+      visStartOver();
+      changePrefs({ soundVisual: visual });
+      showVisualChoice();
+      if (soundVisShown()) startSoundVis();
+    });
+    function chooseLook(preset) {
+      visPreset = normalisePreset(visual, preset);
+      visValues = presetValues(visual, visPreset);
+      visStartOver();
+      changePrefs({ soundPresets: { ...prefs.soundPresets, [visual]: visPreset } });
+      showVisualChoice();
+    }
+    soundPresetSel.addEventListener('change', () => chooseLook(soundPresetSel.value));
+
+    /// The tuning window, temporary and the maintainer's alone, behind
+    /// ?tune=1 (the same design, 9): a row a value of the chosen
+    /// visualizer's VIS_TUNING, its control setting `visValues` as it
+    /// moves; Copy settings puts the visualizer, its look and the values on
+    /// the clipboard as text, Reset to the look puts the look's values back.
+    const visTuneWinEl = document.getElementById('visTuneWin');
+    const soundVisTuneEl = document.getElementById('soundVisTune');
+    const soundVisTuneOpenEl = document.getElementById('soundVisTuneOpen');
+    soundVisTuneOpenEl.hidden = !/(?:^|[?&])tune=1(?:&|$)/.test(location.search);
+    const visTuneControls = new Map();
+    function visTuneShown(key) {
+      const c = visTuneControls.get(key);
+      if (!c) return;
+      const v = visValues[key];
+      if (c.input.type === 'checkbox') c.input.checked = v;
+      else c.input.value = String(c.options ? Math.max(0, c.options.indexOf(v)) : v);
+      if (c.output) c.output.textContent = String(v);
+      if (key === 'heightPx') soundVisEl.style.height = v + 'px';
+    }
+    function buildTuneRows() {
+      soundVisTuneEl.textContent = '';
+      visTuneControls.clear();
+      const name = (VISUALS.find((v) => v.key === visual) || VISUALS[0]).name;
+      document.getElementById('visTuneTitle').textContent = 'Tune ' + name;
+      for (const spec of VIS_TUNING[visual] || []) {
+        const row = document.createElement('label');
+        row.className = 'tuneRow';
+        const label = document.createElement('span');
+        label.className = 'tuneName';
+        label.textContent = spec.label;
+        const input = document.createElement('input');
+        let output = null;
+        // A choice is a range over its options, its name beside it: the
+        // page draws no native dropdown.
+        const options = spec.kind === 'choice' ? spec.options : null;
+        if (spec.kind === 'colour') input.type = 'color';
+        else if (spec.kind === 'switch') input.type = 'checkbox';
+        else if (options) Object.assign(input, { type: 'range', min: '0', max: String(options.length - 1), step: '1' });
+        else Object.assign(input, { type: 'range', min: String(spec.min), max: String(spec.max), step: String(spec.step) });
+        row.append(label, input);
+        if (!spec.kind || options) {
+          output = document.createElement('span');
+          output.className = 'tuneValue';
+          row.append(output);
+        }
+        input.addEventListener('input', () => {
+          visValues[spec.key] = spec.kind === 'switch' ? input.checked : spec.kind === 'colour' ? input.value
+            : options ? options[Number(input.value)] : Number(input.value);
+          visTuneShown(spec.key);
+        });
+        visTuneControls.set(spec.key, { input, output, options });
+        soundVisTuneEl.append(row);
+        visTuneShown(spec.key);
+      }
+    }
+    function showTuneWin(open) {
+      visTuneWinEl.hidden = !open;
+      soundVisTuneOpenEl.setAttribute('aria-expanded', String(open));
+    }
+    soundVisTuneOpenEl.addEventListener('click', (e) => { e.stopPropagation(); showTuneWin(visTuneWinEl.hidden); });
+    document.getElementById('visTuneClose').addEventListener('click', () => showTuneWin(false));
+    // A click inside stays inside: the session window, which closes at a
+    // click outside it, stays open while the values move.
+    visTuneWinEl.addEventListener('click', (e) => e.stopPropagation());
+    const soundVisCopyEl = document.getElementById('soundVisCopy');
+    soundVisCopyEl.addEventListener('click', () => copyDetails(soundVisCopyEl, 'Copy settings', visTuneText(visual, visPreset, visValues)));
+    document.getElementById('soundVisReset').addEventListener('click', () => {
+      visValues = presetValues(visual, visPreset);
+      for (const key of visTuneControls.keys()) visTuneShown(key);
+    });
+    // Dragged by its title, held inside the window.
+    const visTuneHeadEl = document.getElementById('visTuneHead');
+    let visTuneDrag = null;
+    visTuneHeadEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || e.target.closest('button')) return;
+      const r = visTuneWinEl.getBoundingClientRect();
+      visTuneDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height };
+      visTuneHeadEl.classList.add('dragging');
+      try { visTuneHeadEl.setPointerCapture(e.pointerId); } catch (_) { /* moved without capture */ }
+      e.preventDefault();
+    });
+    visTuneHeadEl.addEventListener('pointermove', (e) => {
+      if (!visTuneDrag) return;
+      const x = Math.min(Math.max(0, e.clientX - visTuneDrag.dx), Math.max(0, window.innerWidth - visTuneDrag.w));
+      const y = Math.min(Math.max(0, e.clientY - visTuneDrag.dy), Math.max(0, window.innerHeight - visTuneDrag.h));
+      visTuneWinEl.style.left = x + 'px';
+      visTuneWinEl.style.top = y + 'px';
+      visTuneWinEl.style.right = 'auto';
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+      visTuneHeadEl.addEventListener(type, () => { visTuneDrag = null; visTuneHeadEl.classList.remove('dragging'); });
+    }
+    showVisualChoice();
+
+    // ── The volume popover's small spectrum ─────────────────────────────────
+    // docs/design/2026-11-10-sound-and-pointer-numbers.md, 10: whether sound
+    // comes through, at a glance, beside the volume: ten small bars of what
+    // the remote desktop sends, off the visualizer's tap, in the accent, a
+    // row of dots in the line colour while muted or nothing comes. Drawn on
+    // animation frames while the popover is open, and only then.
+    const audioMenuEl = document.getElementById('audioMenu');
+    const volVisEl = document.getElementById('volVis');
+    const VOL_VIS_BANDS = 10;
+    let volBands = [];
+    let volFreq = null;
+    let volRunning = false;
+    function startVolVis() {
+      if (volRunning) return;
+      volRunning = true;
+      let last = 0;
+      let look = null;
+      let lookAt = -Infinity;
+      const frame = (time) => {
+        if (!audioMenuEl.classList.contains('open')) { volRunning = false; return; }
+        if (time - lookAt > 500) { look = soundVisLook(); lookAt = time; }
+        let target = new Array(VOL_VIS_BANDS).fill(0);
+        if (audioPlays() && audioTap && soundQuietMs() < SOUND_QUIET_MS) {
+          const a = audioTap.analyser;
+          if (!volFreq || volFreq.length !== a.frequencyBinCount) volFreq = new Float32Array(a.frequencyBinCount);
+          a.getFloatFrequencyData(volFreq);
+          target = bandShares(spectrumBands(volFreq, audioCtx.sampleRate, VOL_VIS_BANDS, { lowHz: 40, highHz: 12000 }), { floorDb: -100, quietTopDb: -70 });
+        }
+        volBands = easeLevels(volBands, target, look.reduce ? NaN : (last ? Math.min(time - last, 100) : 0), { riseMs: 40, fallMs: 250 });
+        last = time;
+        paintVolVis(look);
+        window.requestAnimationFrame(frame);
+      };
+      window.requestAnimationFrame(frame);
+    }
+    function paintVolVis(look) {
+      const w = volVisEl.clientWidth, h = volVisEl.clientHeight;
+      if (!(w > 0 && h > 0)) return;
+      const ratio = window.devicePixelRatio || 1;
+      if (volVisEl.width !== Math.round(w * ratio)) volVisEl.width = Math.round(w * ratio);
+      if (volVisEl.height !== Math.round(h * ratio)) volVisEl.height = Math.round(h * ratio);
+      const ctx = volVisEl.getContext('2d');
+      if (!ctx) return;
+      ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+      const gap = 2;
+      const barW = (w - gap * (VOL_VIS_BANDS - 1)) / VOL_VIS_BANDS;
+      for (let i = 0; i < VOL_VIS_BANDS; i++) {
+        const v = volBands[i] || 0;
+        const bh = Math.max(2, v * h);
+        ctx.fillStyle = v > 0.02 ? look.accent : look.line;
+        visBar(ctx, i * (barW + gap), h - bh, barW, bh);
+      }
     }
 
     // ── The clipboard during a session ────────────────────────────────────────
@@ -9222,10 +10287,15 @@
     function playBuffer(audioBuf) {
       const slot = audioSlot(audioCtx.currentTime, audioNextAt, audioShedding);
       audioShedding = slot.shedding;
-      if (slot.at === null) return;
+      if (slot.at === null) { soundMeter.dropped.shed++; return; }
+      // A queue that had begun and starts over a lookahead ahead ran dry: a
+      // gap heard.
+      if (audioNextAt > 0 && slot.at !== audioNextAt) soundMeter.dry++;
+      soundMeter.played++;
+      soundMeterLevels(audioBuf);
       const src = audioCtx.createBufferSource();
       src.buffer = audioBuf;
-      src.connect(audioGain || audioCtx.destination);
+      src.connect(audioTap ? audioTap.analyser : audioGain || audioCtx.destination);
       src.start(slot.at);
       audioNextAt = slot.at + audioBuf.duration;
     }
@@ -9238,7 +10308,7 @@
     /// (WebCodecs 9.4).
     function playAudioData(data) {
       try {
-        if (!audioPlays()) return;
+        if (!audioPlays()) { soundMeter.dropped.held++; return; }
         const frames = data.numberOfFrames;
         const chans = data.numberOfChannels;
         const buf = audioCtx.createBuffer(chans, frames, data.sampleRate);
@@ -9256,9 +10326,12 @@
     }
 
     function onAudio(sampleRate, channels, bitsPerSample, uint8Data, codec) {
+      // What the server sends, muted or not.
+      soundMeter.bytes += uint8Data.length;
+      Object.assign(soundMeter, { codec: codec === 'opus' ? 'opus' : 'pcm', rate: sampleRate, channels, bits: bitsPerSample });
       if (!audioCtx || audioCtx.state === 'closed') return;
       if (codec === 'opus') { opus.feed(sampleRate, channels, uint8Data); return; }
-      if (!audioPlays()) return;
+      if (!audioPlays()) { soundMeter.dropped.held++; return; }
       const planes = pcmToPlanar(channels, bitsPerSample, uint8Data);
       if (!planes) return;
 
@@ -9268,6 +10341,7 @@
         // browser's range, which is narrower than a server may choose.
         audioBuf = audioCtx.createBuffer(channels, planes[0].length, sampleRate);
       } catch (e) {
+        soundMeter.dropped.refused++;
         if (!audioRefusedSaid) {
           audioRefusedSaid = true;
           pageLog('warn', `sound not played: this browser refused ${sampleRate} Hz, ${channels} channels, ${bitsPerSample}-bit audio`, e);
@@ -9836,7 +10910,30 @@
         lateKeys,
         // The visual viewport, Statistics' row under the desktop.
         visible: visibleArea(window),
+        // The sound's and the pointer's
+        // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 3 and 4).
+        sound: sessionAudio ? soundNumbers() : undefined,
+        pointer: pointerNumbers(),
       };
+    }
+    /// Statistics' Sound: the meter's counts, the state in the visualizer's
+    /// words, the lead now and the levels the tick last read.
+    function soundNumbers() {
+      const state = soundVisualState(sessionAudio, muted, sessionAudioAgreed, audioCtx ? audioCtx.state : null, soundQuietMs());
+      const m = soundMeter;
+      return { state: state ? state.words : undefined, codec: m.codec, rate: m.rate, channels: m.channels, bits: m.bits,
+        bytes: m.bytes, played: m.played, dropped: { ...m.dropped }, dry: m.dry, bufferedMs: soundBuffered() ?? undefined,
+        levelL: m.levelL, levelR: m.levelR };
+    }
+    /// Statistics' pointer rows: the buttons held, where the last move went
+    /// on the desktop, the events handled late, the moves and wheel steps
+    /// sent, and on a touch screen the last gesture.
+    function pointerNumbers() {
+      const numbers = { held: [...pointerMeter.held].sort((a, b) => a - b).map((b) => BUTTON_NAMES[b] || `button ${b}`),
+        x: pointerMeter.x, y: pointerMeter.y, width: debugState.width, height: debugState.height,
+        late: latePointer, moves: pointerMeter.moves, wheel: pointerMeter.wheel };
+      if (onTouchScreen) numbers.gesture = lastGesture;
+      return numbers;
     }
 
     // The server changed the desktop size (ResetGraphics); the wasm task
@@ -10450,9 +11547,10 @@
       // server says its own parts (allScreensSeedParts).
       if (windows) allScreensSeedParts(sessionDesktop.parts);
 
-      // A new session starts muted only when the connection asks for it
-      // (startMuted). Mute is about the sound in front of you and is not
-      // stored; the volume gain goes with the context. A reconnect brings
+      // A new session starts muted or not as the connection's Start muted
+      // says, which the session's Mute writes, so it starts as the person
+      // left it (docs/design/2026-11-10-sound-and-pointer-numbers.md, 5); the
+      // volume gain goes with the context. A reconnect brings
       // back the session it lost, whose sound the person muted or unmuted,
       // so it keeps what they left, as it keeps the size and the typing
       // (R1-03 in docs/audit/2026-11-06-release-review/). applyAudio opens
@@ -10677,14 +11775,63 @@
 
     /// Key events the page handled KEY_LATE_MS or more after the browser
     /// stamped them, for Statistics' Input: whether the page itself ever holds a
-    /// key back. `now` is the clock of the window the event came in.
+    /// key back. `now` is the clock of the window the event came in. Pointer
+    /// events are counted the same way, apart (latePointer).
     const lateKeys = { count: 0, longestMs: 0 };
-    function noteKeyLate(e, now) {
-      const late = now - e.timeStamp;
-      if (!Number.isFinite(late) || late < KEY_LATE_MS) return;
-      lateKeys.count += 1;
-      lateKeys.longestMs = Math.max(lateKeys.longestMs, late);
+    const latePointer = { count: 0, longestMs: 0 };
+    function noteKeyLate(e, now, late = lateKeys) {
+      const wait = now - e.timeStamp;
+      if (!Number.isFinite(wait) || wait < KEY_LATE_MS) return;
+      late.count += 1;
+      late.longestMs = Math.max(late.longestMs, wait);
     }
+    function notePointerLate(e, now) { noteKeyLate(e, now, latePointer); }
+
+    // ── The pointer sent, counted ────────────────────────────────────────────
+    // docs/design/2026-11-10-sound-and-pointer-numbers.md, 4: every pointer
+    // event the page sends goes through pointerSend, which counts it and
+    // keeps where it went and which buttons the remote desktop holds, for
+    // Statistics' Input and Monitor's Click to picture and Moves sent. The
+    // guard in input.test.mjs (pointerGuard) holds every controller.mouse_
+    // call to it.
+    /// The remote desktop's names for the buttons BUTTON_MAP sends.
+    const BUTTON_NAMES = { 1: 'left', 2: 'right', 3: 'middle', 4: 'back', 5: 'forward' };
+    const pointerMeter = { moves: 0, wheel: 0, x: undefined, y: undefined, held: new Set() };
+    function pointerMeterReset() {
+      Object.assign(pointerMeter, { moves: 0, wheel: 0, x: undefined, y: undefined });
+      pointerMeter.held.clear();
+      latePointer.count = 0;
+      latePointer.longestMs = 0;
+      lastGesture = null;
+    }
+    /// The gesture a touch screen's rule last decided, null before one.
+    let lastGesture = null;
+    const pointerSend = {
+      move(x, y) {
+        controller.mouse_move(x, y);
+        pointerMeter.moves++;
+        pointerMeter.x = x;
+        pointerMeter.y = y;
+      },
+      /// `at`, the press's own time where the caller has it, starts Click to
+      /// picture's wait; else the moment it is sent.
+      button(button, down, x, y, at) {
+        controller.mouse_button(button, down, x, y);
+        pointerMeter.x = x;
+        pointerMeter.y = y;
+        if (!down) { pointerMeter.held.delete(button); return; }
+        pointerMeter.held.add(button);
+        monitorClick(Number.isFinite(at) ? at : performance.now());
+      },
+      wheel(rotation) {
+        controller.mouse_wheel(rotation);
+        pointerMeter.wheel++;
+      },
+      hwheel(rotation) {
+        controller.mouse_hwheel(rotation);
+        pointerMeter.wheel++;
+      },
+    };
 
     /// Physical Command came down on a Mac, keydown `e`: every key the
     /// server holds, less the modifiers, is let go now and goes whole from
@@ -10707,7 +11854,7 @@
     function releaseAllInput() {
       if (!controller) { heldKeys.clear(); pressedButtons.clear(); return; }
       releaseHeld();
-      for (const btn of pressedButtons) controller.mouse_button(btn, false, lastMouse.x, lastMouse.y);
+      for (const btn of pressedButtons) pointerSend.button(btn, false, lastMouse.x, lastMouse.y);
       pressedButtons.clear();
     }
     // A new session (or none): nothing is pressed and the lock state is unknown.
@@ -10724,6 +11871,7 @@
       keyTaps.clear();
       lateKeys.count = 0;
       lateKeys.longestMs = 0;
+      pointerMeter.held.clear();
       if (gestures) gestures.reset();
       // A finger down when the session ended may lift with no controller,
       // whose events the stage drops; kept, it made every later gesture
@@ -12006,7 +13154,7 @@
       if (!at) return;
       canvas.focus();
       lastMouse = at;
-      controller.mouse_move(at.x, at.y);
+      pointerSend.move(at.x, at.y);
       pressButton(BUTTON_MAP[0], at, e);
       releaseButton(BUTTON_MAP[0], at);
     }
@@ -12521,6 +13669,7 @@
       set: (fn, ms) => window.setTimeout(fn, ms),
       clear: (id) => window.clearTimeout(id),
       act: touchAct,
+      named: (name) => { lastGesture = name; },
     }) : null;
     // The room the desktop shows in, its corner in client px, and the box
     // as laid out, untransformed.
@@ -12556,8 +13705,8 @@
       if (!rect.width || !rect.height || (!dx && !dy)) return;
       flushOneWindow();
       const page = { width: store.width, height: store.height };
-      for (const r of wheelRotations(wheelAcc, 'y', -dy * store.height / rect.height, 0, page.height)) controller.mouse_wheel(r);
-      for (const r of wheelRotations(wheelAcc, 'x', -dx * store.width / rect.width, 0, page.width)) controller.mouse_hwheel(r);
+      for (const r of wheelRotations(wheelAcc, 'y', -dy * store.height / rect.height, 0, page.height)) pointerSend.wheel(r);
+      for (const r of wheelRotations(wheelAcc, 'x', -dx * store.width / rect.width, 0, page.width)) pointerSend.hwheel(r);
     }
     function touchAct(a) {
       if (!controller) return;
@@ -12570,7 +13719,7 @@
         if (!at) return;
         flushOneWindow();
         lastMouse = at;
-        controller.mouse_move(at.x, at.y);
+        pointerSend.move(at.x, at.y);
       } else if (a.kind === 'button') {
         const btn = a.button === 'left' ? BUTTON_MAP[0] : BUTTON_MAP[2];
         const at = touchCoords(a.x, a.y);
@@ -12648,6 +13797,7 @@
         return;
       }
       if (!e.isPrimary) return;
+      notePointerLate(e, performance.now());
       e.preventDefault();
       canvas.focus();
       clipboardGesture(0);
@@ -12664,6 +13814,7 @@
       if (controller && touchFinger(e)) { onTouchPointer('pointermove', e); return; }
       if (!controller) { if (e.isPrimary && historyButton(e)) cancelWhileReconnecting(e); return; }
       if (!e.isPrimary) return;
+      notePointerLate(e, performance.now());
       if (historyButton(e)) e.preventDefault();
       const chord = pointerChord(e, canvas.hasPointerCapture(e.pointerId));
       const at = pointerCoords(e);
@@ -12671,7 +13822,7 @@
       if (chord) { releaseButton(chord.button, at); return; }
       if (!at) return;
       lastMouse = at;
-      controller.mouse_move(at.x, at.y);
+      pointerSend.move(at.x, at.y);
     });
     // A finger's or a pen's tap activates the window at its pointerup, a
     // mouse's click at its pointerdown (HTML 6.4.2), so a tap's gesture is
@@ -12681,6 +13832,7 @@
       if (controller && touchFinger(e)) { onTouchPointer('pointerup', e); return; }
       if (!controller) { if (e.isPrimary && historyButton(e)) cancelWhileReconnecting(e); return; }
       if (!e.isPrimary) return;
+      notePointerLate(e, performance.now());
       if (historyButton(e)) e.preventDefault();
       if (activatingPointer('pointerup', e.pointerType)) clipboardGesture(0);
       releaseButton(BUTTON_MAP[e.button], pointerCoords(e));
@@ -12709,7 +13861,7 @@
       if (syncPending) syncLocks(e);
       lastMouse = at;
       pressedButtons.add(btn);
-      controller.mouse_button(btn, true, at.x, at.y);
+      pointerSend.button(btn, true, at.x, at.y, e && e.timeStamp);
     }
     // A release whose position maps to nothing still lets its button go,
     // where the pointer last went, as C's views do: dropped, the button would
@@ -12719,12 +13871,12 @@
       flushOneWindow();
       pressedButtons.delete(btn);
       if (at) lastMouse = at;
-      controller.mouse_button(btn, false, lastMouse.x, lastMouse.y);
+      pointerSend.button(btn, false, lastMouse.x, lastMouse.y);
     }
     function releaseButtons() {
       if (!controller) { pressedButtons.clear(); return; }
       if (pressedButtons.size) flushOneWindow();
-      for (const btn of pressedButtons) controller.mouse_button(btn, false, lastMouse.x, lastMouse.y);
+      for (const btn of pressedButtons) pointerSend.button(btn, false, lastMouse.x, lastMouse.y);
       pressedButtons.clear();
     }
 
@@ -12737,8 +13889,8 @@
       // A page in CSS px, as the pixel deltas are: the canvas's store is in
       // device pixels, so at 2x a page counted twice its notches (BR-42).
       const page = canvas.getBoundingClientRect();
-      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) controller.mouse_wheel(r);
-      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) controller.mouse_hwheel(r);
+      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) pointerSend.wheel(r);
+      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) pointerSend.hwheel(r);
     }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -14475,8 +15627,8 @@
         key_down: (flags, scancode, meta) => keyTaps.key_down(flags, scancode, isMac && meta === true),
         key_up: (flags, scancode) => keyTaps.key_up(flags, scancode),
         unheard: (flags, scancode) => keyTaps.unheard(flags, scancode),
-        mouse_button: (button, down, x, y) => { keyTaps.flush(); controller.mouse_button(button, down, x, y); },
-        mouse_move: (x, y) => controller.mouse_move(x, y),
+        mouse_button: (button, down, x, y) => { keyTaps.flush(); pointerSend.button(button, down, x, y); },
+        mouse_move: (x, y) => pointerSend.move(x, y),
       },
     });
     /// A bare Command held back. In C (item 5) every Cmd+Tab in spike 2 left
@@ -14532,6 +15684,7 @@
     /// go of the first's button as it lifted.
     function viewPointerDown(view, e) {
       if (!e.isPrimary) return;
+      notePointerLate(e, view.doc.defaultView.performance.now());
       const i = inputView(view);
       if (i < 0) return;
       e.preventDefault();
@@ -14570,6 +15723,7 @@
     /// elsewhere still presses nothing.
     function viewPointerMove(view, e) {
       if (!e.isPrimary) return;
+      notePointerLate(e, view.doc.defaultView.performance.now());
       if (historyButton(e)) e.preventDefault();
       const i = inputView(view);
       if (i < 0) return;
@@ -14596,6 +15750,7 @@
     /// the pointerup (HTML 6.4.2), where a mouse's comes at the pointerdown.
     function viewPointerUp(view, e) {
       if (!e.isPrimary) return;
+      notePointerLate(e, view.doc.defaultView.performance.now());
       if (historyButton(e)) e.preventDefault();
       const i = inputView(view);
       if (i < 0) return;
@@ -14656,8 +15811,8 @@
       flushCommand();
       allScreensInput.beforeWheel(i, at);
       const page = view.canvas.getBoundingClientRect();
-      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) controller.mouse_wheel(r);
-      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) controller.mouse_hwheel(r);
+      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) pointerSend.wheel(r);
+      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) pointerSend.hwheel(r);
     }
 
     /// A key in view `view`'s window, through the gate, then the record.

@@ -74,6 +74,9 @@ is running.
 | Ask before disconnecting | `askDisconnect` | browser, bar behaviour | session window, Connection (Appearance until 2026-10-29) | exposed |
 | Decoder (Software or Hardware, added 2026-10-30, `docs/design/2026-10-30-decoder-setting.md`) | `decoder` | browser, read at each Connect | — | correct: window only |
 | Show the clipboard button: for files, for every copy, or always (Clipboard settings on the bar until 2026-10-29) | `barClipboard` | browser, bar behaviour (added 2026-10-28) | session window, Appearance | exposed |
+| Visualizer: Glow, Bars, Wave, Mountains or None (added 2026-11-10, `docs/design/2026-11-10-sound-and-pointer-numbers.md`, 8) | `soundVisual` | browser, affects the view now | session window, Sound | exposed |
+| The visualizer's preset, one a visualizer (added 2026-11-10, the same design) | `soundPresets` | browser, affects the view now | session window, Sound | exposed |
+| The session window's last topics (added 2026-11-10, the same design) | `topicSettings`, `topicSession` | browser, window behaviour | the window remembers them itself | correct: no control |
 
 ## The gaps
 
