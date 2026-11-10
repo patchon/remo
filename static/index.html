@@ -1310,16 +1310,18 @@
     #clipSettings[hidden] { display: none; }
     .menu .ghead { margin-top: var(--s-4); }
     /* ── The session window (the Island's In a session) ──────────────────── */
-    /* One popover of the session's settings, placed as the others are: 880
-       px wide, as tall as its topic from 440 to 580 px within the room on
-       its side, only its pane scrolling; its sidebar the connection and the
-       topics, as the card's window's is. */
-    #sessionWin { width: 880px; max-width: calc(100vw - 2 * var(--s-3)); flex-direction: row; padding: 0; overflow: hidden; }
+    /* One popover of the session's settings, placed as the others are, one
+       size whatever the topic, made from the browser's window (56 % of its
+       width from 648 to 936 px, 65 % of its height from 396 to 684 px)
+       within the room on its side, so it does not jump as the topic changes
+       (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10), only its
+       pane scrolling; its sidebar the connection and the topics, as the
+       card's window's is. */
+    #sessionWin { width: clamp(648px, 56vw, 936px); max-width: calc(100vw - 2 * var(--s-3)); flex-direction: row; padding: 0; overflow: hidden; }
     #session:not([data-stand="true"]) #sessionWin {
-      min-height: min(440px, calc(100vh - 3 * var(--inset)), var(--menu-room, 100vh));
-      max-height: min(580px, calc(100vh - 3 * var(--inset)), var(--menu-room, 100vh));
+      height: min(clamp(396px, 65vh, 684px), calc(100vh - 3 * var(--inset)), var(--menu-room, 100vh));
     }
-    #session[data-stand="true"] #sessionWin { min-height: min(440px, calc(100vh - 2 * var(--s-2)), var(--menu-room, 100vh)); max-height: min(580px, calc(100vh - 2 * var(--s-2)), var(--menu-room, 100vh)); }
+    #session[data-stand="true"] #sessionWin { height: min(clamp(396px, 65vh, 684px), calc(100vh - 2 * var(--s-2)), var(--menu-room, 100vh)); }
     #sessSide {
       width: 220px;
       flex-shrink: 0;
@@ -1836,13 +1838,15 @@
     :root[data-touch="true"] #session:not([data-stand="true"]) #sessMain { flex: 1 1 auto; min-height: 0; }
 
     /* ── The window the settings gear opens ────────────────────────────── */
-    /* docs/design/2026-10-26-island.md: the card in place, 960 by 620, its
-       sidebar the topics and its pane the one chosen, Done at its foot. */
-    #islandWrap[data-expanded="true"] { width: 960px; }
+    /* docs/design/2026-10-26-island.md: the card in place, its sidebar the
+       topics and its pane the one chosen, Done at its foot; as big as the
+       session window, from the browser's window
+       (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10). */
+    #islandWrap[data-expanded="true"] { width: clamp(648px, 56vw, 936px); }
     /* At most what shows: 100vh is the viewport with a phone's toolbars
        hidden, and a window that tall scrolled the page behind it (Android
        Chrome, 2026-10-26). 100vh stays as the fallback. */
-    #islandWrap[data-expanded="true"] #island { height: min(620px, calc(100vh - 2 * var(--s-6))); height: min(620px, calc(100dvh - 2 * var(--s-6))); }
+    #islandWrap[data-expanded="true"] #island { height: min(clamp(396px, 65vh, 684px), calc(100vh - 2 * var(--s-6))); height: min(clamp(396px, 65vh, 684px), calc(100dvh - 2 * var(--s-6))); }
     #winSide {
       width: 220px;
       flex-shrink: 0;
@@ -1991,7 +1995,6 @@
     #detailsScroll { flex: 0 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
     #islandWrap[data-expanded="true"] #winBody:has(> #paneLogs:not([hidden])) { display: flex; flex-direction: column; }
     #paneLogs { flex: 1 1 auto; min-height: 0; }
-    #sessionWin:has(#sessPaneLogs:not([hidden])) { height: 100vh; }
     #sessMain:has(> #sessPaneLogs:not([hidden])) { display: flex; flex-direction: column; }
     #sessPaneLogs { flex: 1 1 auto; min-height: 0; }
     #detailsLines:empty { display: none; }
@@ -3510,7 +3513,7 @@
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
-             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
+             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
@@ -6341,7 +6344,7 @@
     /// The window's two views, each its own button's, so nothing shows from
     /// two buttons (the maintainer's ask of 2026-10-28): the dot's, the
     /// session, and Settings', the session's settings.
-    const SESSION_VIEWS = { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about'] };
+    // Which topic is whose: SESSION_VIEWS, store.mjs's one list.
     /// Each topic's pane, held: Pop out moves the session view's into another
     /// document, which the page's getElementById does not search.
     const SESSION_PANE_ELS = Object.fromEntries(Object.entries(SESSION_TOPICS).map(([k, name]) => [k, document.getElementById('sessPane' + name)]));
@@ -6383,6 +6386,11 @@
       sessionTopic = key;
       closeHelp();
       const view = SESSION_VIEWS.session.includes(key) ? 'session' : 'settings';
+      // The topic its view's button opens next, whatever showed it; its
+      // topic and not its scroll: each starts at the top (the same design, 9).
+      const remembered = view === 'session' ? 'topicSession' : 'topicSettings';
+      if (prefs[remembered] !== key) changePrefs({ [remembered]: key });
+      sessMainEl.scrollTop = 0;
       for (const [k, name] of Object.entries(SESSION_TOPICS)) {
         // Popped out, the session view's panes are in their own window.
         if (!(popped && SESSION_VIEWS.session.includes(k))) SESSION_PANE_ELS[k].hidden = k !== key;
@@ -6419,8 +6427,9 @@
       placeMenus();
     }
     // A ? bubble open in it closes with it.
-    registerMenu(settingsBtnEl, sessionWinEl, () => showSessionTopic('display'), () => closeHelp());
-    registerMenu(connBtnEl, sessionWinEl, () => showSessionTopic('details'), () => closeHelp());
+    // Each opens where it was left (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8).
+    registerMenu(settingsBtnEl, sessionWinEl, () => showSessionTopic(sessionTopicFor('settings', prefs.topicSettings, onTouchScreen)), () => closeHelp());
+    registerMenu(connBtnEl, sessionWinEl, () => showSessionTopic(sessionTopicFor('session', prefs.topicSession, onTouchScreen)), () => closeHelp());
     for (const [k, name] of Object.entries(SESSION_TOPICS)) {
       document.getElementById('sessNav' + name).addEventListener('click', () => showSessionTopic(k));
     }
@@ -6751,6 +6760,7 @@
     const capital = (key) => key.charAt(0).toUpperCase() + key.slice(1);
     const paneEl = (key) => document.getElementById('pane' + capital(key));
     const navEl = (key) => document.getElementById('nav' + capital(key));
+    const winBodyEl = document.getElementById('winBody');
     let winOpen = false;
     let winPane = 'display';
     /// The window's offset from where the page lays it out, moved by its
@@ -6764,6 +6774,8 @@
     }
     function showPane(pane) {
       winPane = pane;
+      // A topic shown starts at its top (the same design, 9).
+      winBodyEl.scrollTop = 0;
       if (pane === 'logs') homeDetails(paneEl('logs'));
       if (pane === 'about') homeAbout(paneEl('about'));
       for (const key of Object.keys(PANES)) {

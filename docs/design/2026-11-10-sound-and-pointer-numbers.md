@@ -180,7 +180,7 @@ its two keys, with Copy settings (through `copyDetails`, the page's one
 copy) to hand the values over. Once the maintainer has chosen, the values
 become the rules' defaults and the panel goes.
 
-## 8. Visualizers to choose, presets, one box
+## 8. Visualizers to choose, presets, one box, the topics remembered
 
 Decided 2026-11-10, the maintainer's asks:
 
@@ -208,6 +208,13 @@ Decided 2026-11-10, the maintainer's asks:
   picture stays in view; it shows the chosen visualizer's values, starting
   from its preset, and Copy settings hands over the visualizer, the preset
   and the values.
+- **The topics remembered** (`topicSettings`, `topicSession` in
+  `remo.prefs`, each only when not the first): Settings opens the session
+  window at the settings topic last shown and the connection's button at the
+  session topic last shown (`sessionTopicFor`, which takes a stored topic
+  only where it is offered: Keyboard not on a touch screen), whatever showed
+  it, Keys' Keyboard settings included. `SESSION_VIEWS` moved to store.mjs
+  for it, the one list of which topic is whose.
 
 ## 9. Ten looks each, chosen with the picture in view
 
@@ -235,8 +242,11 @@ Decided 2026-11-10, the maintainer's asks:
   picture; ‹ and › over the picture, shown on hover and focus, step through
   the looks. Where the window is narrow the box keeps to the top of the pane
   as it scrolls.
+- **A window opens at its top**: the session window's and the card window's
+  topic is remembered (8), not where its pane was scrolled; each topic shown
+  starts at the top.
 
-## 10. Tabs and thumbnails, a pill, a spectrum by the volume
+## 10. Tabs and thumbnails, a pill, a spectrum by the volume, windows that keep their size
 
 Decided 2026-11-10, the maintainer's asks, from the mockups of four layouts
 (B and C chosen together):
@@ -258,6 +268,12 @@ Decided 2026-11-10, the maintainer's asks, from the mockups of four layouts
 - **The volume popover shows the sound**: sixteen bars of what the remote
   desktop sends, off the visualizer's tap, in the accent, a row of dots while
   muted or nothing comes, drawn while the popover is open.
+- **Both windows keep one size whatever the topic**, made from the browser's
+  window: 62 % of its width from 720 to 1040 px, 72 % of its height from 440
+  to 760 px, at most the room on the session window's side and what shows of
+  the card's. The session window grew and shrank with its topic, from 440 to
+  580 px, and to its tallest for Logs; the card's window was 960 by 620. A
+  shorter topic leaves room at its foot.
 
 ## 11. Quieter
 
@@ -274,6 +290,8 @@ Decided 2026-11-10, the maintainer's asks:
 - **The volume popover's bars are small**, ten of them, 52 by 14 px, at the
   end of its heading's row beside the percentage.
 - **The picture is 270 px tall**, whichever visualizer.
+- **Both windows a tenth smaller**: 56 % of the browser window's width from
+  648 to 936 px, 65 % of its height from 396 to 684 px.
 
 ## 12. None says so, and the ? says what it is for
 
@@ -295,7 +313,7 @@ Decided 2026-11-10, the maintainer's asks:
   `VIS_PRESETS`, `presetValues`), `levelAboveFloor`, the `db` scale and
   words, `monitorTake` and `monitorRates` with the new readings, the Sound
   and Input rows of `statisticsGroups`, `soundHelp`, `touchGestures`'
-  `named`, the stored choices.
+  `named`, the stored choices and `sessionTopicFor`.
 - The page's wiring: the guard on `controller.mouse_*` (`pointerGuard`), and
   the visualizer and the charts checked against grd with sound playing on
   the remote desktop (docs/test-server.md).

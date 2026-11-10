@@ -23259,9 +23259,11 @@ pageRun("a standing bar's popovers and session window are held to what shows, a 
   // The rules beside a column take that room, as a lying bar's do.
   const rules = (selector) => styleRules(text).filter(([sel]) => sel === selector).map(([, d]) => d).join(';');
   const win = rules('#session[data-stand="true"] #sessionWin'), menu = rules('#session[data-stand="true"] .menu');
-  eq([/min-height:\s*min\(440px,[^;]*var\(--menu-room, 100vh\)\)/.test(win), /max-height:\s*min\(580px,[^;]*var\(--menu-room, 100vh\)\)/.test(win),
+  // One height whatever the topic, from the browser's window
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10).
+  eq([/(?:^|;)\s*height:\s*min\(clamp\(396px, 65vh, 684px\),[^;]*var\(--menu-room, 100vh\)\)/.test(win),
       /max-height:\s*min\([^;]*var\(--menu-room, 100vh\)\)/.test(menu)],
-     [true, true, true], "the session window from 440 to 580 px and every popover, within the room");
+     [true, true], "the session window one height, from the window, and every popover, within the room");
 });
 
 pageRun("leaving a live session asks first, in the browser's own prompt, from go-live to the session's end", async (text) => {
@@ -23510,7 +23512,14 @@ pageRun("the session window: Settings opens the session's settings at Display an
   el('sessNavLogs').dispatch('click');
   eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent], [['Logs'], 'Logs', 'This session'], 'Logs');
   el('settingsBtn').dispatch('click');
-  eq([navShown(), sessionTopic(el)], [['Display', 'Sound', 'Clipboard', 'Keyboard', 'Connection', 'Appearance', 'About'], ['Display']], 'Settings again: its own view, at Display');
+  // Each button opens where it was left, kept as this browser's
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8).
+  eq([navShown(), sessionTopic(el)], [['Display', 'Sound', 'Clipboard', 'Keyboard', 'Connection', 'Appearance', 'About'], ['Appearance']], 'Settings again: its own view, where it was left');
+  el('connBtn').dispatch('click');
+  eq(sessionTopic(el), ['Logs'], 'the name again: where it was left');
+  const storedPrefs = JSON.parse(run.storage.get(store.PREFS_KEY));
+  eq([storedPrefs.topicSettings, storedPrefs.topicSession], ['appearance', 'logs'], 'kept as this browser\'s');
+  el('settingsBtn').dispatch('click');
   // What the panes hold: the controls the popovers had, by their ids.
   const pane = (topic) => text.slice(text.indexOf(`<section id="sessPane${topic}"`), text.indexOf('</section>', text.indexOf(`<section id="sessPane${topic}"`)));
   const holds = { Details: ['connNet', 'connActivity', 'connWho', 'connSince', 'connCopy'], Statistics: ['statsBody'], Connection: ['sessReconnect', 'sessAskDisconnect'],
@@ -23721,7 +23730,11 @@ pageRun("Logs' lines scroll inside their box everywhere, a step in from its bord
     eq([/display:\s*flex/.test(decls(`${body}:has(> ${pane}:not([hidden]))`)), /flex-direction:\s*column/.test(decls(`${body}:has(> ${pane}:not([hidden]))`)),
         /flex:\s*1 1 auto/.test(decls(pane)), /min-height:\s*0/.test(decls(pane))], [true, true, true, true], pane + ': a column its window\'s height');
   }
-  eq(/height:\s*100vh/.test(decls('#sessionWin:has(#sessPaneLogs:not([hidden]))')), true, 'the session window at its tallest while Logs shows');
+  // Every topic the same height, Logs' included: the window does not jump
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10).
+  eq(decls('#sessionWin:has(#sessPaneLogs:not([hidden]))'), '', 'no height of its own while Logs shows');
+  eq([/[{;]\s*height:\s*min\(clamp\(396px, 65vh, 684px\),/.test(decls('#session:not([data-stand="true"]) #sessionWin')),
+      /width:\s*clamp\(648px, 56vw, 936px\)/.test(decls('#sessionWin'))], [true, true], 'one size, from the browser\'s window');
   // It follows the newest line while scrolled to it: at the bottom, and
   // with Newest first never moved, the newest coming at the top.
   const run = await runPage(text);

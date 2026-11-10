@@ -94,7 +94,7 @@ const FILE_PREFS = Object.freeze({ filesClearAfter: true, filesBundle: true, fil
 test('defaultPrefs follows the system and swaps nothing', () => {
   // Use all screens' tab is the platform's: a window on macOS, fullscreen
   // elsewhere, and elsewhere is what a left-out platform means.
-  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {} };
+  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
   eq(defaultPrefs(), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null, ...bar });
   eq(defaultPrefs(true), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'window', lastUsed: null, ...bar });
   eq(defaultPrefs(false), defaultPrefs());
@@ -129,12 +129,26 @@ test('the visualizer turned off says so, and how to turn it back on', () => {
   eq(store.VISUAL_OFF_LINE, { title: 'The visualizer is turned off', subtitle: 'Choose Glow, Bars or Mountains above to turn it back on' });
 });
 
+test('the session window\'s last topics are this browser\'s, and sessionTopicFor takes one only where it is offered', () => {
+  const read = (raw) => parsePrefs(JSON.stringify({ v: PREFS_VERSION, ...raw }));
+  eq([read({}).topicSettings, read({}).topicSession], ['display', 'details']);
+  eq([read({ topicSettings: 'sound' }).topicSettings, read({ topicSettings: 'monitor' }).topicSettings, read({ topicSession: 'logs' }).topicSession, read({ topicSession: 'sound' }).topicSession],
+     ['sound', 'display', 'logs', 'details'], 'a topic of its own view alone');
+  const written = (p) => JSON.parse(serialisePrefs({ ...defaultPrefs(), ...p }));
+  eq(['topicSettings' in written({ topicSettings: 'display' }), written({ topicSettings: 'clipboard' }).topicSettings, written({ topicSession: 'statistics' }).topicSession],
+     [false, 'clipboard', 'statistics']);
+  eq(store.SESSION_VIEWS, { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about'] });
+  eq([store.sessionTopicFor('settings', 'sound', false), store.sessionTopicFor('session', 'monitor', false)], ['sound', 'monitor']);
+  eq(store.sessionTopicFor('settings', 'keyboard', true), 'display', 'no Keyboard topic on a touch screen');
+  eq([store.sessionTopicFor('settings', 'logs', false), store.sessionTopicFor('session', undefined, false)], ['display', 'details'], 'another view\'s, or none: the first');
+});
+
 test('prefs survive a round trip', () => {
   // On macOS 'fullscreen' is the value that is stored, so this proves one
   // stored value is kept.
   const prefs = { v: PREFS_VERSION, theme: 'plum', lightDark: 'dark', swapAltMeta: true, allScreensTab: 'fullscreen', lastUsed: 3,
     barEdge: 'bottom', barAlong: 0.25, barTabAt: 0, barTabSize: 'small', barHints: 2, barMark: 'line', barHide: true, barClipboard: 'copies', askDisconnect: true, debugNewest: true, debugWrap: false, decoder: 'prefer-software', monitorTipAll: false, fixIsoKeys: false,
-    soundVisual: 'mountains', soundPresets: { glow: 'neon', bars: 'led' } };
+    soundVisual: 'mountains', soundPresets: { glow: 'neon', bars: 'led' }, topicSettings: 'sound', topicSession: 'monitor' };
   eq(parsePrefs(serialisePrefs(prefs, true), true), prefs);
 });
 
@@ -198,7 +212,7 @@ test('parsePrefs repairs a field of the wrong type and keeps the rest', () => {
   });
   // 'yes' is no switch's value: off, as the defaults have it (BR-41).
   eq(parsePrefs(stored), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null,
-    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {} });
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' });
 });
 
 test('serialisePrefs writes the known keys and nothing else', () => {
@@ -356,7 +370,7 @@ test("serialisePrefs leaves allScreensTab out while it is the platform's default
     eq(JSON.parse(serialisePrefs({ ...base, allScreensTab: other }, mac)).allScreensTab, other, name);
     for (const tab of [dflt, other]) {
       const prefs = { v: PREFS_VERSION, theme: 'graphite', lightDark: 'light', swapAltMeta: true, allScreensTab: tab, lastUsed: 3,
-        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {} };
+        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
       eq(parsePrefs(serialisePrefs(prefs, mac), mac), prefs, `${name}, ${tab}`);
     }
   }
@@ -374,7 +388,7 @@ test("prefs stored before the field keep the rest and read the platform's defaul
   const before = JSON.stringify({ v: 1, theme: 'dark', swapAltMeta: true, lastUsed: 4 });
   for (const { mac, name, dflt } of PLATFORMS) {
     eq(parsePrefs(before, mac), { v: 1, theme: 'moss', lightDark: 'dark', swapAltMeta: true, allScreensTab: dflt, lastUsed: 4,
-      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {} }, name);
+      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' }, name);
   }
 });
 

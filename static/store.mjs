@@ -83,8 +83,26 @@ export function defaultPrefs(mac) {
     allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
     barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false,
     debugNewest: false, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
-    soundVisual: VISUALS[0].key, soundPresets: {},
+    soundVisual: VISUALS[0].key, soundPresets: {}, topicSettings: SESSION_VIEWS.settings[0], topicSession: SESSION_VIEWS.session[0],
   };
+}
+
+/// The session window's two views and each one's topics, in their order
+/// (the Island's In a session): the one list of which topic is whose, the
+/// first of each where its button opens it until another was shown.
+export const SESSION_VIEWS = Object.freeze({
+  session: Object.freeze(['details', 'statistics', 'monitor', 'logs']),
+  settings: Object.freeze(['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about']),
+});
+
+/// The topic `view`'s button opens the session window at: `stored`, the one
+/// last shown, where the view offers it here (no Keyboard on a touch
+/// screen, `touch`), its first otherwise
+/// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8).
+export function sessionTopicFor(view, stored, touch) {
+  const topics = SESSION_VIEWS[view] || SESSION_VIEWS.settings;
+  if (!topics.includes(stored) || (stored === 'keyboard' && touch)) return topics[0];
+  return stored;
 }
 
 /// The stored presets, a known preset of a known visualizer each, the rest
@@ -182,10 +200,12 @@ export function parsePrefs(text, mac) {
     // Correct the § and < keys, on unless switched off
     // (docs/design/2026-11-05-mac-iso-keys.md).
     fixIsoKeys: raw.fixIsoKeys !== false,
-    // The visualizer and its presets
+    // The visualizer, its presets and the session window's last topics
     // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8).
     soundVisual: normaliseVisual(raw.soundVisual),
     soundPresets: normaliseSoundPresets(raw.soundPresets),
+    topicSettings: SESSION_VIEWS.settings.includes(raw.topicSettings) ? raw.topicSettings : SESSION_VIEWS.settings[0],
+    topicSession: SESSION_VIEWS.session.includes(raw.topicSession) ? raw.topicSession : SESSION_VIEWS.session[0],
   };
 }
 
@@ -256,6 +276,8 @@ export function serialisePrefs(prefs, mac) {
   if (visual !== VISUALS[0].key) out.soundVisual = visual;
   const presets = Object.fromEntries(Object.entries(normaliseSoundPresets(p.soundPresets)).filter(([v, k]) => VIS_PRESETS[v][0].key !== k));
   if (Object.keys(presets).length) out.soundPresets = presets;
+  if (SESSION_VIEWS.settings.includes(p.topicSettings) && p.topicSettings !== SESSION_VIEWS.settings[0]) out.topicSettings = p.topicSettings;
+  if (SESSION_VIEWS.session.includes(p.topicSession) && p.topicSession !== SESSION_VIEWS.session[0]) out.topicSession = p.topicSession;
   return JSON.stringify(out);
 }
 
