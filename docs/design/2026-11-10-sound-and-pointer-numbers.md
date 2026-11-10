@@ -293,7 +293,7 @@ Decided 2026-11-10, the maintainer's asks:
 - **Both windows a tenth smaller**: 56 % of the browser window's width from
   648 to 936 px, 65 % of its height from 396 to 684 px.
 
-## 12. None says so, and the ? says what it is for
+## 12. None says so, the ? says what it is for, About on one line
 
 Decided 2026-11-10, the maintainer's asks:
 
@@ -302,6 +302,10 @@ Decided 2026-11-10, the maintainer's asks:
 - **The ? ends in bold on what the picture is for**: showing that sound is
   flowing from the remote desktop to the browser, and nothing else
   (`soundHelpNote`).
+- **About's licence on one row**, as the manifests' SPDX expression,
+  `AGPL-3.0-or-later and GPL-3.0-only`, the whole sentence its title; the
+  notices' line short enough for one row; About's lines under a heading in
+  line with it, as a heading keeps a hairline in from its box's edge.
 
 ## Checks
 

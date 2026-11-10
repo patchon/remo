@@ -1038,6 +1038,9 @@
     /* The panel opens under the dot, at the bar's start. */
     .connHead { display: flex; align-items: center; gap: var(--s-2); font-size: var(--t-s); font-weight: 600; white-space: nowrap; overflow: hidden; }
     .connLine { margin: 0; font-size: var(--t-s); color: var(--muted); }
+    /* About's lines under a heading, in line with it: a heading keeps a
+       hairline in from its box's edge. */
+    #aboutBody .connLine { margin: 0 var(--s-0); }
     /* Warning words in the warning's text colour, held to 4.5:1; --warn,
        held to 3:1, colours marks alone (R1-25 of
        docs/audit/2026-11-06-release-review/). */
@@ -2651,14 +2654,14 @@
                    version.json names one (sourceLink). -->
               <h4 class="ghead">Licence</h4>
               <div class="boxed stats">
-                <div><span class="k">Licence</span><span class="v">GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later), with the parts of the original work, rustrdp, under the GNU General Public License, version 3 (GPL-3.0-only)</span></div>
+                <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3">AGPL-3.0-or-later and GPL-3.0-only</span></div>
                 <div><span class="k">Source code</span><span class="v" id="aboutSource"><a id="aboutSourceLink" href="https://github.com/patchon/remo" target="_blank" rel="noopener">github.com/patchon/remo</a></span></div>
               </div>
               <!-- The notices themselves, as the proxy serves them, fetched
                    when About first opens (loadNotices) and shown as they
                    are, with no parsing; their box scrolls, as Logs' does. -->
               <h4 class="ghead" id="noticesHead">Third-party notices</h4>
-              <p class="connLine" id="noticesSaid">Each piece of software this page and its proxy are built with, its licence and the notices it ships, as the proxy serves them</p>
+              <p class="connLine" id="noticesSaid">The software remo is built with, and its licences</p>
               <p class="connLine" id="noticesState" role="status">Loading</p>
               <div class="boxed" id="noticesBox"><pre id="noticesText" aria-labelledby="noticesHead" hidden></pre></div>
               </div>
