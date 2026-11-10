@@ -1943,6 +1943,9 @@ export function statisticsGroups(state, rates) {
         // How keys go now (docs/design/2026-11-04-typing-modes.md): with
         // Automatic, whether the session has seen the network stall.
         row('Typing', s.typing && typeof s.typing === 'object' ? typingWords(s.typing.chosen, s.typing.stalled) : '—'),
+        // The pointer's, when the page hands them
+        // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 4).
+        ...pointerRows(s.pointer, r),
       ],
     },
   ];
@@ -2005,6 +2008,32 @@ function levelText(left, right, channels) {
   const r = valueWords(right, 'db');
   if (channels === 1 || r === '—') return l;
   return `${l} left, ${r} right`;
+}
+
+/// Statistics' pointer rows, when the page hands the pointer's numbers:
+/// the buttons held, where the last move went on the desktop, the events
+/// handled late, the moves (and their rate) and wheel steps sent, and on a
+/// touch screen, where `gesture` is given, the last gesture.
+function pointerRows(pointer, rates) {
+  if (!pointer || typeof pointer !== 'object' || Array.isArray(pointer)) return [];
+  const moves = count(pointer.moves);
+  const rows = [
+    row('Held buttons', Array.isArray(pointer.held) ? (pointer.held.length ? pointer.held.join(', ') : 'none') : '—'),
+    row('Pointer', pointerText(pointer.x, pointer.y, pointer.width, pointer.height)),
+    row('Pointer handled late', lateKeysText(pointer.late)),
+    row('Moves sent', rates && moves !== '—' && Number.isFinite(rates.moves) ? `${moves}, ${Math.round(rates.moves)} a second` : moves),
+    row('Wheel steps sent', count(pointer.wheel)),
+  ];
+  if ('gesture' in pointer) rows.push(row('Last gesture', typeof pointer.gesture === 'string' && pointer.gesture ? pointer.gesture : 'None yet'));
+  return rows;
+}
+
+/// Where the last move went: the desktop's pixel, and the desktop it is on
+/// where that is known.
+function pointerText(x, y, width, height) {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return '—';
+  const at = `${Math.round(x)}, ${Math.round(y)}`;
+  return Number.isFinite(width) && Number.isFinite(height) ? `${at} on ${width} × ${height}` : at;
 }
 
 /// The most bytes of one line the page sends to the proxy's journal: the
@@ -2238,11 +2267,13 @@ export function numbersRate(before, after) {
   const grew = (a, b) => growth(a, b, seconds);
   const rate = { in: grew(before.bytesIn, after.bytesIn), out: grew(before.bytesOut, after.bytesOut), pictures: grew(before.frames, after.frames) };
   if (!Object.values(rate).every(Number.isFinite)) return undefined;
-  // The sound's bytes where both readings have them
+  // The sound's bytes and the moves sent, each where both readings have it
   // (docs/design/2026-11-10-sound-and-pointer-numbers.md), saying nothing of
   // the rest.
   const sound = grew(before.soundBytes, after.soundBytes);
   if (Number.isFinite(sound)) rate.sound = sound;
+  const moves = grew(before.moves, after.moves);
+  if (Number.isFinite(moves)) rate.moves = moves;
   return rate;
 }
 
@@ -2270,10 +2301,10 @@ const countOf = (v) => {
 
 /// `samples` with one more reading of the session, `{ at, bytesIn, bytesOut,
 /// frames, dropped, queued, decodeMs, soundBytes, soundPlayed, soundDropped,
-/// buffered, levelL, levelR }` (`at` in ms, `bytes_in` a bigint), kept
+/// buffered, levelL, levelR, moves }` (`at` in ms, `bytes_in` a bigint), kept
 /// as `{ at, in, out, frames, dropped, queued, decode, sound, played,
-/// soundDropped, buffered, levelL, levelR }` in numbers, a value not
-/// measured null (the sound's:
+/// soundDropped, buffered, levelL, levelR, moves }` in numbers, a value not
+/// measured null (the sound's and the pointer's:
 /// docs/design/2026-11-10-sound-and-pointer-numbers.md), those older than MONITOR_KEEP_MS before it
 /// dropped. A reading without both byte totals, or no later than the last,
 /// changes nothing; one whose total went down is a new session's, and the
@@ -2285,7 +2316,7 @@ export function monitorTake(samples, reading) {
   const next = { at: reading.at, in: countOf(reading.bytesIn), out: countOf(reading.bytesOut),
     frames: value(reading.frames), dropped: value(reading.dropped), queued: value(reading.queued), decode: value(reading.decodeMs),
     sound: value(reading.soundBytes), played: value(reading.soundPlayed), soundDropped: value(reading.soundDropped),
-    buffered: value(reading.buffered), levelL: value(reading.levelL), levelR: value(reading.levelR) };
+    buffered: value(reading.buffered), levelL: value(reading.levelL), levelR: value(reading.levelR), moves: value(reading.moves) };
   if (!Number.isFinite(next.in) || !Number.isFinite(next.out)) return kept;
   const last = kept[kept.length - 1];
   if (last && next.at <= last.at) return kept;
@@ -2297,9 +2328,9 @@ export function monitorTake(samples, reading) {
 }
 
 /// Each reading's point, `{ at, in, out, pictures, skipped, queued, decode,
-/// sound, played, soundDropped, buffered, levelL, levelR }`: bytes,
-/// pictures shown and skipped, and the sound's bytes and blocks played and
-/// dropped, each a second over the latest reading a
+/// sound, played, soundDropped, buffered, levelL, levelR, moves }`: bytes,
+/// pictures shown and skipped, the sound's bytes and blocks played and
+/// dropped, and the moves sent, each a second over the latest reading a
 /// second or more before it, by numbersRate's rule (growth), and the queue,
 /// the decode time, the sound's lead and its levels as read; a series not measured, or a count
 /// that went down (the pictures at a redirect), null there. A reading with
@@ -2316,7 +2347,7 @@ export function monitorRates(samples) {
     const grew = (key) => { const g = a[key] === null || b[key] === null ? NaN : growth(a[key], b[key], seconds); return Number.isFinite(g) ? g : null; };
     const at = { at: b.at, in: grew('in'), out: grew('out'), pictures: grew('frames'), skipped: grew('dropped'), queued: b.queued ?? null, decode: b.decode ?? null,
       sound: grew('sound'), played: grew('played'), soundDropped: grew('soundDropped'),
-      buffered: b.buffered ?? null, levelL: b.levelL ?? null, levelR: b.levelR ?? null };
+      buffered: b.buffered ?? null, levelL: b.levelL ?? null, levelR: b.levelR ?? null, moves: grew('moves') };
     if (at.in !== null && at.out !== null) rates.push(at);
   }
   return rates;

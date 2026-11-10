@@ -1834,6 +1834,28 @@ test("Statistics' Sound says PCM's depth, a mono level, every reason a block was
      ['State=—', 'Format=—', 'Received=—', 'Blocks played=—', 'Blocks dropped=—', 'Ran dry=—', 'Buffered=—', 'Level=—']);
 });
 
+/// The pointer's numbers as the page hands them to Statistics' Input.
+function pointerState(over) {
+  return Object.assign({ held: [], x: 812, y: 440, width: 2560, height: 1440, late: { count: 0, longestMs: 0 }, moves: 4210, wheel: 36 }, over || {});
+}
+
+test("Statistics' Input has the pointer's rows after the keyboard's, and a touch screen's last gesture", () => {
+  const input = (over, rates) => rowsOf(statisticsGroups(liveState({ pointer: pointerState(over) }), rates), 'Input');
+  const keys = ['Held keys=0', 'Unmapped key codes=none', 'Keys handled late=0', 'Typing=Automatic, as you type'];
+  eq(input(), [...keys, 'Held buttons=none', 'Pointer=812, 440 on 2560 × 1440', 'Pointer handled late=0', 'Moves sent=4210', 'Wheel steps sent=36']);
+  eq(input({ held: ['left', 'right'] })[4], 'Held buttons=left, right');
+  eq(input({ late: { count: 2, longestMs: 140.6 } })[6], 'Pointer handled late=2, longest 141 ms');
+  eq(input({}, { in: 0, out: 0, pictures: 0, moves: 119.6 })[7], 'Moves sent=4210, 120 a second');
+  eq(input({ width: undefined, height: undefined })[5], 'Pointer=812, 440', 'no desktop yet');
+  eq(input({ x: undefined, y: undefined })[5], 'Pointer=—', 'no move yet');
+  // A touch screen's: `gesture` given, null before the first.
+  eq(input({ gesture: null }).slice(9), ['Last gesture=None yet']);
+  eq(input({ gesture: 'Double tap' }).slice(9), ['Last gesture=Double tap']);
+  eq(rowsOf(statisticsGroups(liveState({ pointer: {} })), 'Input').slice(4),
+     ['Held buttons=—', 'Pointer=—', 'Pointer handled late=—', 'Moves sent=—', 'Wheel steps sent=—'], 'nothing measured');
+  eq(rowsOf(statisticsGroups(liveState()), 'Input'), keys, 'no pointer handed: the keyboard\'s alone, as before');
+});
+
 test('a bigint byte total is a byte total', () => {
   // bytes_in and bytes_out cross from wasm as BigInt.
   eq(rowsOf(statisticsGroups(liveState({ bytesIn: 1024n, bytesOut: 0n })), 'Network').slice(0, 2), ['Received=1.0 KiB', 'Sent=0 B']);
@@ -1848,11 +1870,12 @@ test('numbersRate is how much each count grew a second between two readings, and
   // A count that went down started over (a redirect's decoders): no rate.
   eq(store.numbersRate(at(1000, 1000n, 10, 50), at(3000, 5000n, 30, 2)), undefined, 'frames started over');
   eq(store.numbersRate(at(1000, undefined, 10, 5), at(3000, 5000n, 30, 53)), undefined, 'a count unmeasured');
-  // The sound's bytes, where both readings have them, with no say over the
-  // rest (a session without sound has the network's).
-  const more = (ms, soundBytes) => ({ ...at(ms, 1000n, 10, 5), soundBytes });
-  eq(store.numbersRate(more(1000, 4000), more(3000, 36000)), { in: 0, out: 0, pictures: 0, sound: 16000 });
-  eq(store.numbersRate(more(1000, undefined), more(3000, undefined)), { in: 0, out: 0, pictures: 0 }, 'no sound');
+  // The sound's bytes and the moves sent, where both readings have them,
+  // with no say over the rest (a session without sound has the network's).
+  const more = (ms, soundBytes, moves) => ({ ...at(ms, 1000n, 10, 5), soundBytes, moves });
+  eq(store.numbersRate(more(1000, 4000, 100), more(3000, 36000, 300)), { in: 0, out: 0, pictures: 0, sound: 16000, moves: 100 });
+  eq(store.numbersRate(more(1000, undefined, 100), more(3000, undefined, 300)), { in: 0, out: 0, pictures: 0, moves: 100 }, 'no sound');
+  eq(store.numbersRate(more(1000, 4000, 300), more(3000, 36000, 100)), { in: 0, out: 0, pictures: 0, sound: 16000 }, 'the moves started over');
 });
 
 /// One surface's numbers, as the page hands them to Statistics.
@@ -3105,26 +3128,26 @@ test('the storage keys are namespaced', () => {
 
 /// What monitorTake keeps and monitorRates answers of a reading with no
 /// sound or pointer numbers (docs/design/2026-11-10-sound-and-pointer-numbers.md).
-const NO_SOUND_TAKEN = { sound: null, played: null, soundDropped: null, buffered: null, levelL: null, levelR: null };
+const NO_SOUND_TAKEN = { sound: null, played: null, soundDropped: null, buffered: null, levelL: null, levelR: null, moves: null };
 const NO_SOUND_RATES = NO_SOUND_TAKEN;
 
-test('monitorTake keeps the sound\'s readings as measured, null where not', () => {
-  const reading = { at: 0, bytesIn: 5n, bytesOut: 6, soundBytes: 9600, soundPlayed: 50, soundDropped: 2, buffered: 142.5, levelL: 48, levelR: 0 };
+test('monitorTake keeps the sound\'s and the pointer\'s readings as measured, null where not', () => {
+  const reading = { at: 0, bytesIn: 5n, bytesOut: 6, soundBytes: 9600, soundPlayed: 50, soundDropped: 2, buffered: 142.5, levelL: 48, levelR: 0, moves: 300 };
   eq(store.monitorTake([], reading), [{ at: 0, in: 5, out: 6, frames: null, dropped: null, queued: null, decode: null,
-    sound: 9600, played: 50, soundDropped: 2, buffered: 142.5, levelL: 48, levelR: 0 }]);
-  const junk = { at: 0, bytesIn: 5n, bytesOut: 6, soundBytes: -1, soundPlayed: 'x', soundDropped: NaN, buffered: null, levelL: undefined, levelR: -3 };
+    sound: 9600, played: 50, soundDropped: 2, buffered: 142.5, levelL: 48, levelR: 0, moves: 300 }]);
+  const junk = { at: 0, bytesIn: 5n, bytesOut: 6, soundBytes: -1, soundPlayed: 'x', soundDropped: NaN, buffered: null, levelL: undefined, levelR: -3, moves: Infinity };
   eq(store.monitorTake([], junk)[0], { at: 0, in: 5, out: 6, frames: null, dropped: null, queued: null, decode: null, ...NO_SOUND_TAKEN }, 'unmeasured: null');
 });
 
-test("monitorRates gives the sound's bytes and blocks a second, and its lead and levels as read", () => {
-  const r = (at, sound, played, soundDropped, buffered, levelL, levelR) => ({ at, in: at, out: 0, frames: null, dropped: null, queued: null, decode: null,
-    sound, played, soundDropped, buffered, levelL, levelR });
-  const rates = store.monitorRates([r(0, 0, 0, 0, null, null, null), r(1000, 16000, 50, 1, 140, 42, 40), r(2000, 32000, 100, 1, 155, 30, null)]);
-  eq(rates.map((p) => [p.sound, p.played, p.soundDropped, p.buffered, p.levelL, p.levelR]),
-     [[16000, 50, 1, 140, 42, 40], [16000, 50, 0, 155, 30, null]]);
+test("monitorRates gives the sound's bytes, blocks and the moves a second, and its lead and levels as read", () => {
+  const r = (at, sound, played, soundDropped, moves, buffered, levelL, levelR) => ({ at, in: at, out: 0, frames: null, dropped: null, queued: null, decode: null,
+    sound, played, soundDropped, buffered, levelL, levelR, moves });
+  const rates = store.monitorRates([r(0, 0, 0, 0, 0, null, null, null), r(1000, 16000, 50, 1, 120, 140, 42, 40), r(2000, 32000, 100, 1, 120, 155, 30, null)]);
+  eq(rates.map((p) => [p.sound, p.played, p.soundDropped, p.moves, p.buffered, p.levelL, p.levelR]),
+     [[16000, 50, 1, 120, 140, 42, 40], [16000, 50, 0, 0, 155, 30, null]]);
   // A count that went down (a new login's) has no rate there.
-  const again = store.monitorRates([r(0, 5000, 80, 3, 1, 1, 1), r(1000, 100, 2, 0, 1, 1, 1)]);
-  eq([again[0].sound, again[0].played, again[0].soundDropped], [null, null, null]);
+  const again = store.monitorRates([r(0, 5000, 80, 3, 50, 1, 1, 1), r(1000, 100, 2, 0, 1, 1, 1, 1)]);
+  eq([again[0].sound, again[0].played, again[0].soundDropped, again[0].moves], [null, null, null, null]);
 });
 
 test('monitorTake keeps the last 62 seconds of readings as numbers, and starts over when a total goes down', () => {

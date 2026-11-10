@@ -2211,7 +2211,10 @@ const middle = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
 /// started and now, `[[x, y], [x, y]]`, first finger first;
 /// `{ kind: 'pan', dx, dy }` the two fingers' midpoint moved since the last;
 /// and `{ kind: 'viewEnd' }` when a pinch or a two-finger drag ends.
-export function touchGestures({ set, clear, act }) {
+/// `named`, when given, hears each gesture's name as it is decided, for
+/// Statistics' Last gesture (docs/design/2026-11-10-sound-and-pointer-numbers.md,
+/// 4), the acts unchanged.
+export function touchGestures({ set, clear, act, named = () => {} }) {
   let state = 'idle';
   // Every finger down, by id, its position now; the gesture's own two.
   const fingers = new Map();
@@ -2243,6 +2246,7 @@ export function touchGestures({ set, clear, act }) {
           timer = null;
           if (state !== 'one') return;
           state = 'held';
+          named('Hold, a right click');
           act({ kind: 'held' });
           click('right', first.at);
         }, LONG_PRESS_MS);
@@ -2265,6 +2269,7 @@ export function touchGestures({ set, clear, act }) {
         if (span(first.at, [x, y]) < TAP_SLOP_PX) return;
         stopTimer();
         state = 'drag';
+        named('Drag');
         button('left', true, first.at);
         point(x, y);
         return;
@@ -2278,9 +2283,11 @@ export function touchGestures({ set, clear, act }) {
         const m0 = middle(first.at, second.at);
         if (Math.abs(span(a, b) - span(first.at, second.at)) >= PINCH_PX) {
           state = 'pinch';
+          named('Pinch');
           pinchFrom = [first.at, second.at];
         } else if (span(m0, middle(a, b)) >= PAN_PX) {
           state = 'pan';
+          named('Two-finger drag');
           point(m0[0], m0[1]);
           mid = m0;
         } else return;
@@ -2295,6 +2302,7 @@ export function touchGestures({ set, clear, act }) {
       if (state === 'one' && id === first.id) {
         stopTimer();
         const near = lastTap && first.t - lastTap.t <= DOUBLE_TAP_MS && span(lastTap.at, first.at) <= DOUBLE_TAP_PX;
+        named(near ? 'Double tap' : 'Tap');
         if (near) point(lastTap.at[0], lastTap.at[1]);
         const at = near ? lastTap.at : first.at;
         click('left', at);
@@ -2306,7 +2314,7 @@ export function touchGestures({ set, clear, act }) {
       } else if (state === 'held' && id === first.id) {
         lastTap = null;
       } else if (state === 'two' && (id === first.id || id === second.id)) {
-        if (t - twoAt <= TWO_TAP_MS) click('right', first.at);
+        if (t - twoAt <= TWO_TAP_MS) { named('Two-finger tap, a right click'); click('right', first.at); }
         lastTap = null;
         state = 'done';
       } else if ((state === 'pinch' || state === 'pan') && (id === first.id || id === second.id)) {

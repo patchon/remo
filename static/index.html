@@ -3134,6 +3134,20 @@
               <div class="boxed monBox"><canvas id="monKeys" class="monCanvas" role="img" aria-label="Key to picture in the last minute: nothing measured yet"></canvas></div>
               <p class="monPeak" id="monKeysPeak"></p>
             </div>
+            <!-- The pointer's (the same design, 4): a dot a button press,
+                 from the press to the next picture, and the moves sent. -->
+            <div class="monChart">
+              <div class="monHead"><span class="monKey in" aria-hidden="true"></span><h5 class="monTitle">Click to picture</h5>
+                <span class="monNow" id="monClicksNow">—</span></div>
+              <div class="boxed monBox"><canvas id="monClicks" class="monCanvas" role="img" aria-label="Click to picture in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monClicksPeak"></p>
+            </div>
+            <div class="monChart">
+              <div class="monHead"><span class="monKey in" aria-hidden="true"></span><h5 class="monTitle">Moves sent</h5>
+                <span class="monNow" id="monMovesNow">—</span></div>
+              <div class="boxed monBox"><canvas id="monMoves" class="monCanvas" role="img" aria-label="Moves sent in the last minute: nothing measured yet"></canvas></div>
+              <p class="monPeak" id="monMovesPeak"></p>
+            </div>
             <!-- The crosshair's tooltip, the pointer's alone: the moment,
                  then every value measured nearest it (or the pointed
                  chart's alone), its value first and
@@ -3154,6 +3168,8 @@
               <div class="monTipRow" id="monTipRowLevelL"><span class="monKey in"></span><span class="monTipVal" id="monTipLevelL"></span><span class="monTipName">Left</span></div>
               <div class="monTipRow" id="monTipRowLevelR"><span class="monKey out"></span><span class="monTipVal" id="monTipLevelR"></span><span class="monTipName">Right</span></div>
               <div class="monTipRow" id="monTipRowKeys"><span class="monKey in"></span><span class="monTipVal" id="monTipKeys"></span><span class="monTipName">Key to picture</span></div>
+              <div class="monTipRow" id="monTipRowClicks"><span class="monKey in"></span><span class="monTipVal" id="monTipClicks"></span><span class="monTipName">Click to picture</span></div>
+              <div class="monTipRow" id="monTipRowMoves"><span class="monKey in"></span><span class="monTipVal" id="monTipMoves"></span><span class="monTipName">Moves sent</span></div>
             </div>
           </div>
         </section>
@@ -3848,7 +3864,7 @@
     function drawStatistics() {
       const s = statisticsState();
       const reading = { at: performance.now(), bytesIn: s.bytesIn, bytesOut: s.bytesOut, frames: s.frames,
-        soundBytes: s.sound ? s.sound.bytes : undefined };
+        soundBytes: s.sound ? s.sound.bytes : undefined, moves: s.pointer.moves };
       if (!numbersRead) {
         numbersRead = reading;
         numbersRates = undefined;
@@ -3979,6 +3995,10 @@
     const monAsking = (at) => monRttAskedAt !== null && at - monRttAskedAt <= MON_ASKING_MS;
     let monKeyEvents = [];
     let monKeysWaiting = [];
+    /// The button presses a picture answered, and those waiting for one
+    /// (Click to picture: docs/design/2026-11-10-sound-and-pointer-numbers.md, 4).
+    let monClickEvents = [];
+    let monClicksWaiting = [];
     let monVersion = 0;
     function monitorReset() {
       linkState = null;
@@ -3990,7 +4010,10 @@
       monRttAskedAt = null;
       monKeyEvents = [];
       monKeysWaiting = [];
+      monClickEvents = [];
+      monClicksWaiting = [];
       soundMeterReset();
+      pointerMeterReset();
       monVersion++;
     }
     function monitorSample() {
@@ -4002,14 +4025,14 @@
       // asking is also what keeps a session's end note's numbers fresh.
       const counts = video.counts();
       const now = performance.now();
-      // The sound's numbers while the session asked for sound
-      // (docs/design/2026-11-10-sound-and-pointer-numbers.md).
+      // The sound's numbers while the session asked for sound, and the
+      // pointer's moves (docs/design/2026-11-10-sound-and-pointer-numbers.md).
       soundMeterTick();
       const sound = sessionAudio ? { soundBytes: soundMeter.bytes, soundPlayed: soundMeter.played,
         soundDropped: soundMeter.dropped.shed + soundMeter.dropped.held + soundMeter.dropped.refused,
         buffered: soundBuffered(), levelL: soundMeter.levelL, levelR: soundMeter.levelR } : {};
       const next = monitorTake(monitorSamples, { at: now, bytesIn, bytesOut, frames: counts.frames, dropped: counts.dropped, queued, decodeMs: debugState.decodeMs,
-        ...sound });
+        ...sound, moves: pointerMeter.moves });
       if (next !== monitorSamples) { monitorSamples = next; monitorRatesKept = null; monVersion++; }
       watchRoundTrip(now);
       watchLink(now, bytesIn);
@@ -4049,12 +4072,20 @@
     function monitorKey(at) {
       monKeysWaiting = keyPressed(monKeysWaiting, at);
     }
+    /// A button pressed at `at` waits for the next picture, as a key does.
+    function monitorClick(at) {
+      monClicksWaiting = keyPressed(monClicksWaiting, at);
+    }
     function monitorPicture() {
-      if (!monKeysWaiting.length) return;
-      const { answered, waiting } = keysAnswered(monKeysWaiting, performance.now());
-      monKeysWaiting = waiting;
-      for (const e of answered) monKeyEvents = monitorEvents(monKeyEvents, e);
-      if (answered.length) monVersion++;
+      if (!monKeysWaiting.length && !monClicksWaiting.length) return;
+      const now = performance.now();
+      const keys = keysAnswered(monKeysWaiting, now);
+      monKeysWaiting = keys.waiting;
+      for (const e of keys.answered) monKeyEvents = monitorEvents(monKeyEvents, e);
+      const clicks = keysAnswered(monClicksWaiting, now);
+      monClicksWaiting = clicks.waiting;
+      for (const e of clicks.answered) monClickEvents = monitorEvents(monClickEvents, e);
+      if (keys.answered.length || clicks.answered.length) monVersion++;
     }
     const monChartsEl = document.getElementById('monCharts');
     const monTipEl = document.getElementById('monTip');
@@ -4082,6 +4113,8 @@
       { name: 'Level', title: 'Sound level', kind: 'db', scale: 'db', from: 'rates', sound: true, words: ['left', 'right'],
         series: [{ key: 'levelL', colour: '--accent', tip: 'LevelL', now: 'LevelL' }, { key: 'levelR', colour: '--chart-out', tip: 'LevelR', now: 'LevelR' }] },
       { name: 'Keys', title: 'Key to picture', kind: 'ms', scale: 'ms', from: 'keys', dots: true, series: [{ key: 'value', colour: '--accent', tip: 'Keys' }] },
+      { name: 'Clicks', title: 'Click to picture', kind: 'ms', scale: 'ms', from: 'clicks', dots: true, series: [{ key: 'value', colour: '--accent', tip: 'Clicks' }] },
+      { name: 'Moves', title: 'Moves sent', kind: 'count', scale: 'count', from: 'rates', series: [{ key: 'moves', colour: '--accent', tip: 'Moves' }] },
     ];
     const monCharts = MON_CHARTS.map((c) => ({
       ...c, canvas: document.getElementById('mon' + c.name), peakEl: document.getElementById('mon' + c.name + 'Peak'), shownTop: 0,
@@ -4090,7 +4123,7 @@
     const monTipRows = Object.fromEntries(MON_CHARTS.flatMap((c) => c.series).map((x) => [x.tip,
       { row: document.getElementById('monTipRow' + x.tip), value: document.getElementById('monTip' + x.tip) }]));
     /// A chart's points: the readings', the round trips' or the keys'.
-    const monPoints = (c) => (c.from === 'rates' ? monitorRatesNow() : c.from === 'rtt' ? monRtt : monKeyEvents);
+    const monPoints = (c) => (c.from === 'rates' ? monitorRatesNow() : c.from === 'rtt' ? monRtt : c.from === 'clicks' ? monClickEvents : monKeyEvents);
     /// The room inside each canvas around its plot: over it for the top
     /// gridline's label, at its right for the dot at the newest point, and
     /// under it for a dot at 0, ringed, and the clock times.
@@ -10855,9 +10888,10 @@
         lateKeys,
         // The visual viewport, Statistics' row under the desktop.
         visible: visibleArea(window),
-        // The sound's
-        // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 3).
+        // The sound's and the pointer's
+        // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 3 and 4).
         sound: sessionAudio ? soundNumbers() : undefined,
+        pointer: pointerNumbers(),
       };
     }
     /// Statistics' Sound: the meter's counts, the state in the visualizer's
@@ -10868,6 +10902,16 @@
       return { state: state ? state.words : undefined, codec: m.codec, rate: m.rate, channels: m.channels, bits: m.bits,
         bytes: m.bytes, played: m.played, dropped: { ...m.dropped }, dry: m.dry, bufferedMs: soundBuffered() ?? undefined,
         levelL: m.levelL, levelR: m.levelR };
+    }
+    /// Statistics' pointer rows: the buttons held, where the last move went
+    /// on the desktop, the events handled late, the moves and wheel steps
+    /// sent, and on a touch screen the last gesture.
+    function pointerNumbers() {
+      const numbers = { held: [...pointerMeter.held].sort((a, b) => a - b).map((b) => BUTTON_NAMES[b] || `button ${b}`),
+        x: pointerMeter.x, y: pointerMeter.y, width: debugState.width, height: debugState.height,
+        late: latePointer, moves: pointerMeter.moves, wheel: pointerMeter.wheel };
+      if (onTouchScreen) numbers.gesture = lastGesture;
+      return numbers;
     }
 
     // The server changed the desktop size (ResetGraphics); the wasm task
@@ -11708,14 +11752,63 @@
 
     /// Key events the page handled KEY_LATE_MS or more after the browser
     /// stamped them, for Statistics' Input: whether the page itself ever holds a
-    /// key back. `now` is the clock of the window the event came in.
+    /// key back. `now` is the clock of the window the event came in. Pointer
+    /// events are counted the same way, apart (latePointer).
     const lateKeys = { count: 0, longestMs: 0 };
-    function noteKeyLate(e, now) {
-      const late = now - e.timeStamp;
-      if (!Number.isFinite(late) || late < KEY_LATE_MS) return;
-      lateKeys.count += 1;
-      lateKeys.longestMs = Math.max(lateKeys.longestMs, late);
+    const latePointer = { count: 0, longestMs: 0 };
+    function noteKeyLate(e, now, late = lateKeys) {
+      const wait = now - e.timeStamp;
+      if (!Number.isFinite(wait) || wait < KEY_LATE_MS) return;
+      late.count += 1;
+      late.longestMs = Math.max(late.longestMs, wait);
     }
+    function notePointerLate(e, now) { noteKeyLate(e, now, latePointer); }
+
+    // ── The pointer sent, counted ────────────────────────────────────────────
+    // docs/design/2026-11-10-sound-and-pointer-numbers.md, 4: every pointer
+    // event the page sends goes through pointerSend, which counts it and
+    // keeps where it went and which buttons the remote desktop holds, for
+    // Statistics' Input and Monitor's Click to picture and Moves sent. The
+    // guard in input.test.mjs (pointerGuard) holds every controller.mouse_
+    // call to it.
+    /// The remote desktop's names for the buttons BUTTON_MAP sends.
+    const BUTTON_NAMES = { 1: 'left', 2: 'right', 3: 'middle', 4: 'back', 5: 'forward' };
+    const pointerMeter = { moves: 0, wheel: 0, x: undefined, y: undefined, held: new Set() };
+    function pointerMeterReset() {
+      Object.assign(pointerMeter, { moves: 0, wheel: 0, x: undefined, y: undefined });
+      pointerMeter.held.clear();
+      latePointer.count = 0;
+      latePointer.longestMs = 0;
+      lastGesture = null;
+    }
+    /// The gesture a touch screen's rule last decided, null before one.
+    let lastGesture = null;
+    const pointerSend = {
+      move(x, y) {
+        controller.mouse_move(x, y);
+        pointerMeter.moves++;
+        pointerMeter.x = x;
+        pointerMeter.y = y;
+      },
+      /// `at`, the press's own time where the caller has it, starts Click to
+      /// picture's wait; else the moment it is sent.
+      button(button, down, x, y, at) {
+        controller.mouse_button(button, down, x, y);
+        pointerMeter.x = x;
+        pointerMeter.y = y;
+        if (!down) { pointerMeter.held.delete(button); return; }
+        pointerMeter.held.add(button);
+        monitorClick(Number.isFinite(at) ? at : performance.now());
+      },
+      wheel(rotation) {
+        controller.mouse_wheel(rotation);
+        pointerMeter.wheel++;
+      },
+      hwheel(rotation) {
+        controller.mouse_hwheel(rotation);
+        pointerMeter.wheel++;
+      },
+    };
 
     /// Physical Command came down on a Mac, keydown `e`: every key the
     /// server holds, less the modifiers, is let go now and goes whole from
@@ -11738,7 +11831,7 @@
     function releaseAllInput() {
       if (!controller) { heldKeys.clear(); pressedButtons.clear(); return; }
       releaseHeld();
-      for (const btn of pressedButtons) controller.mouse_button(btn, false, lastMouse.x, lastMouse.y);
+      for (const btn of pressedButtons) pointerSend.button(btn, false, lastMouse.x, lastMouse.y);
       pressedButtons.clear();
     }
     // A new session (or none): nothing is pressed and the lock state is unknown.
@@ -11755,6 +11848,7 @@
       keyTaps.clear();
       lateKeys.count = 0;
       lateKeys.longestMs = 0;
+      pointerMeter.held.clear();
       if (gestures) gestures.reset();
       // A finger down when the session ended may lift with no controller,
       // whose events the stage drops; kept, it made every later gesture
@@ -13037,7 +13131,7 @@
       if (!at) return;
       canvas.focus();
       lastMouse = at;
-      controller.mouse_move(at.x, at.y);
+      pointerSend.move(at.x, at.y);
       pressButton(BUTTON_MAP[0], at, e);
       releaseButton(BUTTON_MAP[0], at);
     }
@@ -13552,6 +13646,7 @@
       set: (fn, ms) => window.setTimeout(fn, ms),
       clear: (id) => window.clearTimeout(id),
       act: touchAct,
+      named: (name) => { lastGesture = name; },
     }) : null;
     // The room the desktop shows in, its corner in client px, and the box
     // as laid out, untransformed.
@@ -13587,8 +13682,8 @@
       if (!rect.width || !rect.height || (!dx && !dy)) return;
       flushOneWindow();
       const page = { width: store.width, height: store.height };
-      for (const r of wheelRotations(wheelAcc, 'y', -dy * store.height / rect.height, 0, page.height)) controller.mouse_wheel(r);
-      for (const r of wheelRotations(wheelAcc, 'x', -dx * store.width / rect.width, 0, page.width)) controller.mouse_hwheel(r);
+      for (const r of wheelRotations(wheelAcc, 'y', -dy * store.height / rect.height, 0, page.height)) pointerSend.wheel(r);
+      for (const r of wheelRotations(wheelAcc, 'x', -dx * store.width / rect.width, 0, page.width)) pointerSend.hwheel(r);
     }
     function touchAct(a) {
       if (!controller) return;
@@ -13601,7 +13696,7 @@
         if (!at) return;
         flushOneWindow();
         lastMouse = at;
-        controller.mouse_move(at.x, at.y);
+        pointerSend.move(at.x, at.y);
       } else if (a.kind === 'button') {
         const btn = a.button === 'left' ? BUTTON_MAP[0] : BUTTON_MAP[2];
         const at = touchCoords(a.x, a.y);
@@ -13679,6 +13774,7 @@
         return;
       }
       if (!e.isPrimary) return;
+      notePointerLate(e, performance.now());
       e.preventDefault();
       canvas.focus();
       clipboardGesture(0);
@@ -13695,6 +13791,7 @@
       if (controller && touchFinger(e)) { onTouchPointer('pointermove', e); return; }
       if (!controller) { if (e.isPrimary && historyButton(e)) cancelWhileReconnecting(e); return; }
       if (!e.isPrimary) return;
+      notePointerLate(e, performance.now());
       if (historyButton(e)) e.preventDefault();
       const chord = pointerChord(e, canvas.hasPointerCapture(e.pointerId));
       const at = pointerCoords(e);
@@ -13702,7 +13799,7 @@
       if (chord) { releaseButton(chord.button, at); return; }
       if (!at) return;
       lastMouse = at;
-      controller.mouse_move(at.x, at.y);
+      pointerSend.move(at.x, at.y);
     });
     // A finger's or a pen's tap activates the window at its pointerup, a
     // mouse's click at its pointerdown (HTML 6.4.2), so a tap's gesture is
@@ -13712,6 +13809,7 @@
       if (controller && touchFinger(e)) { onTouchPointer('pointerup', e); return; }
       if (!controller) { if (e.isPrimary && historyButton(e)) cancelWhileReconnecting(e); return; }
       if (!e.isPrimary) return;
+      notePointerLate(e, performance.now());
       if (historyButton(e)) e.preventDefault();
       if (activatingPointer('pointerup', e.pointerType)) clipboardGesture(0);
       releaseButton(BUTTON_MAP[e.button], pointerCoords(e));
@@ -13740,7 +13838,7 @@
       if (syncPending) syncLocks(e);
       lastMouse = at;
       pressedButtons.add(btn);
-      controller.mouse_button(btn, true, at.x, at.y);
+      pointerSend.button(btn, true, at.x, at.y, e && e.timeStamp);
     }
     // A release whose position maps to nothing still lets its button go,
     // where the pointer last went, as C's views do: dropped, the button would
@@ -13750,12 +13848,12 @@
       flushOneWindow();
       pressedButtons.delete(btn);
       if (at) lastMouse = at;
-      controller.mouse_button(btn, false, lastMouse.x, lastMouse.y);
+      pointerSend.button(btn, false, lastMouse.x, lastMouse.y);
     }
     function releaseButtons() {
       if (!controller) { pressedButtons.clear(); return; }
       if (pressedButtons.size) flushOneWindow();
-      for (const btn of pressedButtons) controller.mouse_button(btn, false, lastMouse.x, lastMouse.y);
+      for (const btn of pressedButtons) pointerSend.button(btn, false, lastMouse.x, lastMouse.y);
       pressedButtons.clear();
     }
 
@@ -13768,8 +13866,8 @@
       // A page in CSS px, as the pixel deltas are: the canvas's store is in
       // device pixels, so at 2x a page counted twice its notches (BR-42).
       const page = canvas.getBoundingClientRect();
-      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) controller.mouse_wheel(r);
-      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) controller.mouse_hwheel(r);
+      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) pointerSend.wheel(r);
+      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) pointerSend.hwheel(r);
     }, { passive: false });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -15506,8 +15604,8 @@
         key_down: (flags, scancode, meta) => keyTaps.key_down(flags, scancode, isMac && meta === true),
         key_up: (flags, scancode) => keyTaps.key_up(flags, scancode),
         unheard: (flags, scancode) => keyTaps.unheard(flags, scancode),
-        mouse_button: (button, down, x, y) => { keyTaps.flush(); controller.mouse_button(button, down, x, y); },
-        mouse_move: (x, y) => controller.mouse_move(x, y),
+        mouse_button: (button, down, x, y) => { keyTaps.flush(); pointerSend.button(button, down, x, y); },
+        mouse_move: (x, y) => pointerSend.move(x, y),
       },
     });
     /// A bare Command held back. In C (item 5) every Cmd+Tab in spike 2 left
@@ -15563,6 +15661,7 @@
     /// go of the first's button as it lifted.
     function viewPointerDown(view, e) {
       if (!e.isPrimary) return;
+      notePointerLate(e, view.doc.defaultView.performance.now());
       const i = inputView(view);
       if (i < 0) return;
       e.preventDefault();
@@ -15601,6 +15700,7 @@
     /// elsewhere still presses nothing.
     function viewPointerMove(view, e) {
       if (!e.isPrimary) return;
+      notePointerLate(e, view.doc.defaultView.performance.now());
       if (historyButton(e)) e.preventDefault();
       const i = inputView(view);
       if (i < 0) return;
@@ -15627,6 +15727,7 @@
     /// the pointerup (HTML 6.4.2), where a mouse's comes at the pointerdown.
     function viewPointerUp(view, e) {
       if (!e.isPrimary) return;
+      notePointerLate(e, view.doc.defaultView.performance.now());
       if (historyButton(e)) e.preventDefault();
       const i = inputView(view);
       if (i < 0) return;
@@ -15687,8 +15788,8 @@
       flushCommand();
       allScreensInput.beforeWheel(i, at);
       const page = view.canvas.getBoundingClientRect();
-      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) controller.mouse_wheel(r);
-      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) controller.mouse_hwheel(r);
+      for (const r of wheelRotations(wheelAcc, 'y', e.deltaY, e.deltaMode, page.height)) pointerSend.wheel(r);
+      for (const r of wheelRotations(wheelAcc, 'x', e.deltaX, e.deltaMode, page.width)) pointerSend.hwheel(r);
     }
 
     /// A key in view `view`'s window, through the gate, then the record.

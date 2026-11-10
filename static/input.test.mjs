@@ -6233,10 +6233,13 @@ function gesturesOnClock() {
   let timers = [];
   let next = 1;
   const acts = [];
+  // The gestures it named (`named`), for Statistics' Last gesture.
+  const names = [];
   const g = input.touchGestures({
     set: (fn, ms) => { const id = next++; timers.push({ id, due: now + ms, fn }); return id; },
     clear: (id) => { timers = timers.filter((t) => t.id !== id); },
     act: (a) => acts.push(a),
+    named: (name) => names.push(name),
   });
   const at = (ms) => {
     now = ms;
@@ -6254,8 +6257,35 @@ function gesturesOnClock() {
     if (a.kind === 'pinch') return `pinch ${a.from.flat().join(',')} -> ${a.to.flat().join(',')}`;
     return a.kind;
   });
-  return { g, at, said, pending: () => timers.length, now: () => now };
+  return { g, at, said, named: () => names.splice(0), pending: () => timers.length, now: () => now };
 }
+
+test('touchGestures names each gesture as it decides it, beside its acts, for Statistics\' Last gesture', () => {
+  const { g, at, said, named } = gesturesOnClock();
+  g.down(1, 100, 200, 0); at(100); g.up(1, 100, 200, 100);
+  eq(named(), ['Tap']);
+  g.down(1, 104, 202, 300); at(350); g.up(1, 104, 202, 350);
+  eq(named(), ['Double tap']);
+  at(2000); g.down(1, 100, 200, 2000); at(2050); g.move(1, 150, 200, 2050);
+  eq(named(), ['Drag'], 'named as it becomes a drag');
+  g.move(1, 180, 200, 2080); g.up(1, 180, 200, 2100);
+  eq(named(), [], 'once');
+  at(3000); g.down(1, 100, 200, 3000); at(3600);
+  eq(named(), ['Hold, a right click']);
+  g.up(1, 100, 200, 3700);
+  at(5000); g.down(1, 100, 200, 5000); g.down(2, 200, 200, 5050); g.up(1, 100, 200, 5100); g.up(2, 200, 200, 5120);
+  eq(named(), ['Two-finger tap, a right click']);
+  at(6000); g.down(1, 100, 200, 6000); g.down(2, 200, 200, 6010); g.move(2, 240, 200, 6050);
+  eq(named(), ['Pinch']);
+  g.up(1, 100, 200, 6100); g.up(2, 240, 200, 6100);
+  at(7000); g.down(1, 100, 200, 7000); g.down(2, 200, 200, 7010); g.move(1, 100, 230, 7050); g.move(2, 200, 230, 7050);
+  eq(named(), ['Two-finger drag']);
+  g.up(1, 100, 230, 7100); g.up(2, 200, 230, 7100);
+  said();
+  // A rule handed no `named` works as before.
+  const plain = input.touchGestures({ set: () => 1, clear() {}, act() {} });
+  plain.down(1, 0, 0, 0); plain.up(1, 0, 0, 10);
+});
 
 test('touchGestures: a tap is a left click where the finger landed, the pointer there at once', () => {
   const { g, at, said, pending } = gesturesOnClock();
@@ -11057,13 +11087,15 @@ function dropWiring(raw, code) {
   const clicker = functionBody(code, 'clickWhereDropped');
   const at = (clicker.match(/\b(?:const|let)\s+([\w$]+)\s*=\s*pointerCoords\(\s*[\w$]+\s*\)/) || [])[1];
   const sends = (re) => at && re.test(clicker);
-  if (!sends(new RegExp('\\bcontroller\\.mouse_move\\(\\s*' + at + '\\.x\\s*,\\s*' + at + '\\.y\\s*\\)'))
+  // The move goes through pointerSend, as every pointer event does
+  // (POINTER_GUARD; docs/design/2026-11-10-sound-and-pointer-numbers.md, 4).
+  if (!sends(new RegExp('\\bpointerSend\\.move\\(\\s*' + at + '\\.x\\s*,\\s*' + at + '\\.y\\s*\\)'))
     || !sends(new RegExp('\\bpressButton\\(\\s*BUTTON_MAP\\[0\\]\\s*,\\s*' + at + '\\s*,'))
     || !sends(new RegExp('\\breleaseButton\\(\\s*BUTTON_MAP\\[0\\]\\s*,\\s*' + at + '\\s*\\)'))
     || clicker.search(/\bpressButton\(/) > clicker.search(/\breleaseButton\(/)
-    || clicker.search(/\bmouse_move\(/) > clicker.search(/\bpressButton\(/)) {
+    || clicker.search(/\bpointerSend\.move\(/) > clicker.search(/\bpressButton\(/)) {
     missing.push("the drop's click is the canvas's: a move, then the left button pressed and let go where pointerCoords maps the drop "
-      + '(const at = pointerCoords(e); controller.mouse_move(at.x, at.y); pressButton(BUTTON_MAP[0], at, e); releaseButton(BUTTON_MAP[0], at), '
+      + '(const at = pointerCoords(e); pointerSend.move(at.x, at.y); pressButton(BUTTON_MAP[0], at, e); releaseButton(BUTTON_MAP[0], at), '
       + 'in clickWhereDropped)');
   }
   // The drop's offer marked as one, by the stage's drop alone, so that it
@@ -11285,7 +11317,7 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
       + '  if (dropClicks(e.shiftKey, stageTakesDrop() && filesDragged(e), e.target === canvas)) clickWhereDropped(e);\n'
       + '  entriesOfDrop(e.dataTransfer.items).then((entries) => offerFiles(entries, true));\n});\n'
       + 'function clickWhereDropped(e) {\n  const at = pointerCoords(e);\n  if (!at) return;\n  canvas.focus();\n'
-      + '  lastMouse = at;\n  controller.mouse_move(at.x, at.y);\n  pressButton(BUTTON_MAP[0], at, e);\n  releaseButton(BUTTON_MAP[0], at);\n}',
+      + '  lastMouse = at;\n  pointerSend.move(at.x, at.y);\n  pressButton(BUTTON_MAP[0], at, e);\n  releaseButton(BUTTON_MAP[0], at);\n}',
     // What is on the remote clipboard (the same design, 2): one record,
     // kept from the wasm's reports and the page's own offers, a redirect
     // and the end, and summarised in the popover alone.
@@ -11578,7 +11610,7 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
       ['  if (dropClicks(e.shiftKey, stageTakesDrop() && filesDragged(e), e.target === canvas)) clickWhereDropped(e);\n  entriesOfDrop(e.dataTransfer.items).then((entries) => offerFiles(entries, true));\n',
        '  entriesOfDrop(e.dataTransfer.items).then((entries) => offerFiles(entries, true));\n  if (dropClicks(e.shiftKey, stageTakesDrop() && filesDragged(e), e.target === canvas)) clickWhereDropped(e);\n'],
       ['function clickWhereDropped(e) {', 'function later(e) {\n  clickWhereDropped(e);\n}\nfunction clickWhereDropped(e) {'],
-      ['  controller.mouse_move(at.x, at.y);\n', ''],
+      ['  pointerSend.move(at.x, at.y);\n', ''],
       ['pressButton(BUTTON_MAP[0], at, e)', 'pressButton(BUTTON_MAP[2], at, e)'],
       ['releaseButton(BUTTON_MAP[0], at)', 'releaseButton(BUTTON_MAP[2], at)'],
       ['  pressButton(BUTTON_MAP[0], at, e);\n  releaseButton(BUTTON_MAP[0], at);\n', '  releaseButton(BUTTON_MAP[0], at);\n  pressButton(BUTTON_MAP[0], at, e);\n'],
@@ -11776,6 +11808,28 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
 });
 
 const WIRING_GUARD = 'index.html wires up two monitors in this window';
+
+// ── Guard: every pointer event goes through pointerSend ──────────────────
+// docs/design/2026-11-10-sound-and-pointer-numbers.md, 4: Statistics and
+// Monitor count the moves, buttons and wheel steps the page sends, and keep
+// where the last went, in the one place they are sent, so a send of its own
+// elsewhere would go uncounted.
+const POINTER_GUARD = 'index.html sends every pointer event through pointerSend';
+/// Null, or what is wrong: a `controller.mouse_` call in the page's script
+/// outside `pointerSend`'s object, or that object missing or sending fewer
+/// than its four kinds.
+function pointerGuard(html) {
+  const code = pageCode(html);
+  const start = code.indexOf('const pointerSend = {');
+  if (start < 0) return 'the page has no pointerSend';
+  const end = closing(code, code.indexOf('{', start));
+  const calls = [...code.matchAll(/\bcontroller\.mouse_(\w+)\s*\(/g)];
+  const inside = calls.filter((m) => m.index > start && m.index < end);
+  const kinds = new Set(inside.map((m) => m[1]));
+  if (!['move', 'button', 'wheel', 'hwheel'].every((k) => kinds.has(k))) return 'pointerSend sends ' + [...kinds].join(', ') + ', not every kind';
+  const outside = calls.length - inside.length;
+  return outside ? outside + ' controller.mouse_ call(s) outside pointerSend' : null;
+}
 
 // ── Guard: the page keeps no copy of core's display geometry ─────────────
 // Step 7 of docs/design/2026-10-02-page-geometry-onto-core.md, begun with
@@ -31779,6 +31833,7 @@ if (page.reason) {
   console.log('skip - ' + MARKER_GUARD + ' # ' + page.reason);
   console.log('skip - ' + POLICY_GUARD + ' # ' + page.reason);
   console.log('skip - ' + WIRING_GUARD + ' # ' + page.reason);
+  console.log('skip - ' + POINTER_GUARD + ' # ' + page.reason);
   console.log('skip - ' + GEOMETRY_GUARD + ' # ' + page.reason);
   console.log('skip - ' + COOKIE_GUARD + ' # ' + page.reason);
   console.log('skip - ' + ALL_SCREENS_GUARD + ' # ' + page.reason);
@@ -31797,6 +31852,13 @@ else {
   test(MARKER_GUARD, () => eq(markerPlaces(page.text), []));
   test(POLICY_GUARD, () => eq(policyBreaches(page.text), []));
   test(WIRING_GUARD, () => eq(wiringGuard(page.text), null));
+  test(POINTER_GUARD, () => eq(pointerGuard(page.text), null));
+  test(POINTER_GUARD + ', and fails a send of its own', () => {
+    // A wheel step sent beside pointerSend, uncounted, and pointerSend without its move.
+    eq(pointerGuard(page.text.replace('pointerSend.wheel(r)', 'controller.mouse_wheel(r)')), '1 controller.mouse_ call(s) outside pointerSend');
+    eq(pointerGuard(page.text.replace('controller.mouse_move(x, y);', '')), 'pointerSend sends button, wheel, hwheel, not every kind');
+    eq(pointerGuard(page.text.replace('const pointerSend = {', 'const sendPointer = {')), 'the page has no pointerSend');
+  });
   test(COOKIE_GUARD, () => eq(cookieUses({
     'index.html': page.text, 'input.mjs': helpers['input.mjs'].text, 'store.mjs': helpers['store.mjs'].text,
   }), []));

@@ -1,11 +1,13 @@
 # Design: the sound drawn, and the pointer counted
 
 Decided 2026-11-10, the maintainer's asks: a visualizer in the session
-window's Sound while the session has sound; and a Sound section in Monitor
-and in Statistics.
+window's Sound while the session has sound; a Sound section in Monitor and in
+Statistics; and the pointer's numbers beside the keyboard's in Statistics'
+Input and Monitor's Input, which counted keys alone.
 
 Every number here is a count, a size, a time or a level. Nothing records what
-was played.
+was played or where on the remote desktop something was clicked beyond the
+pointer's last position, which Statistics shows for geometry checks.
 
 ## 1. The visualizer (Settings, Sound)
 
@@ -101,6 +103,38 @@ After Video, while the session asked for sound:
   the lookahead, a gap heard.
 - **Buffered**: the queue's lead now.
 - **Level**: left and right now.
+
+## 4. The pointer
+
+Every pointer event the page sends goes through one place, `pointerSend`
+in the page (a move, a button, a wheel step either way), which counts it and
+keeps the position it went to; the guard in `input.test.mjs` holds the
+page's `controller.mouse_*` calls to it.
+
+Statistics' Input gains, after the keyboard's rows:
+
+- **Held buttons**: which buttons the remote desktop holds down now
+  (`left`, `right`, `middle`, `back`, `forward`), `none` for none.
+- **Pointer**: where the last move went on the desktop, `812, 440 on
+  2560 × 1440`.
+- **Pointer handled late**: pointer events the page handled `KEY_LATE_MS`
+  or more after the browser stamped them, and the longest wait, as Keys
+  handled late.
+- **Moves sent**: the moves sent and their rate: every `pointermove` is one
+  Input PDU, so a mouse polling at 1000 Hz sends a thousand a second.
+- **Wheel steps sent**: the wheel events sent, either way.
+- **Last gesture**, on a touch screen alone: the gesture `touchGestures` last
+  decided (`Tap`, `Double tap`, `Drag`, `Hold, a right click`, `Two-finger
+  tap, a right click`, `Pinch`, `Two-finger drag`), which it names through a
+  `named` callback beside `act`, so its acts are unchanged.
+
+Monitor's Input gains:
+
+- **Click to picture**: a dot a button press, from the press to the next
+  picture, as Key to picture (`keyPressed`, `keysAnswered`, its own list).
+  The cursor is drawn here, so a move has no latency to show; a click that
+  changes the picture does.
+- **Moves sent**: moves a second.
 
 ## 6. Nothing playing
 
@@ -249,6 +283,8 @@ Decided 2026-11-10, the maintainer's asks:
   visualizers, their tuning and looks (`VISUALS`, `VIS_TUNING`,
   `VIS_PRESETS`, `presetValues`), `levelAboveFloor`, the `db` scale and
   words, `monitorTake` and `monitorRates` with the new readings, the Sound
-  rows of `statisticsGroups`, `soundHelp`, the stored choices.
-- The page's wiring: the visualizer and the charts checked against grd with sound playing on
+  and Input rows of `statisticsGroups`, `soundHelp`, `touchGestures`'
+  `named`, the stored choices.
+- The page's wiring: the guard on `controller.mouse_*` (`pointerGuard`), and
+  the visualizer and the charts checked against grd with sound playing on
   the remote desktop (docs/test-server.md).
