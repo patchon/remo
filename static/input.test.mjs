@@ -5886,6 +5886,24 @@ test('barMenuBox: a touch popover as wide as the bar, centred on it, inside the 
   eq(input.barMenuBox(null, view(412), 280), { left: 8, width: 396 }, 'a missing bar falls back to full width');
 });
 
+test('carouselLeft: the chosen item brought to the start of its sliding row, where a snap keeps it', () => {
+  // docs/design/2026-11-10-narrow-windows.md, 1 and 2: an item wholly
+  // shown moves nothing, so a row the person slid stays; one cut at either
+  // end comes to the row's start, a margin before it, since a row that
+  // snaps its items to their start moves any other place again.
+  // (scrollLeft, the row's width, the item's left from the row's shown
+  // left, the item's width, margin)
+  eq(input.carouselLeft(0, 300, 20, 100, 8), 0, 'wholly shown: nothing moves');
+  eq(input.carouselLeft(50, 300, 0, 100, 8), 50, 'flush with the start: shown');
+  eq(input.carouselLeft(50, 300, 200, 100, 8), 50, 'flush with the end: shown');
+  eq(input.carouselLeft(0, 300, 250, 100, 8), 242, 'cut at the end: to the start, the margin before it');
+  eq(input.carouselLeft(200, 300, -40, 100, 8), 152, 'cut at the start: to the start, the margin before it');
+  eq(input.carouselLeft(20, 300, -30, 100, 8), 0, 'never before the row\'s start');
+  eq(input.carouselLeft(0, 80, 10, 100, 8), 2, 'wider than the row: its start shown');
+  eq(input.carouselLeft(0, 0, 10, 100, 8), 0, 'a row not laid out: nothing');
+  eq(input.carouselLeft(0, 300, NaN, 100, 8), 0, 'nothing measured: nothing');
+});
+
 test('centredBox: the Disconnect question in the middle of what shows, in whole pixels, inside the margins', () => {
   // The maintainer's ask of 2026-11-03 (docs/design/2026-11-03-leaving-a-session.md).
   const view = (width, height, x = 0, y = 0) => ({ width, height, shift: { x, y } });
@@ -18867,11 +18885,21 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
   eq([run.fetched.includes('version.json'), el('version').textContent, el('version').hidden], [true, 'remo c0ffee4d', false], 'under the card');
   el('optionsBtn').dispatch('click');
   el('navAbout').dispatch('click');
-  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutDirtyRow').hidden],
-     [['About'], 'About', sha, true], 'the whole commit and the licence');
-  // Where the source is: the build's own commit (sourceLink).
-  eq([el('aboutSourceLink').getAttribute('href'), el('aboutSourceLink').textContent],
-     ['https://github.com/patchon/remo/tree/' + sha, 'github.com/patchon/remo at c0ffee4d'],
+  // docs/design/2026-11-10-narrow-windows.md, 4: the commit's first 12,
+  // the whole its tooltip, and Copy beside it copying the whole.
+  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutCommit').getAttribute('title'), el('aboutDirtyRow').hidden, el('aboutCopy').hidden],
+     [['About'], 'About', 'c0ffee4d9a1b', sha, true, false], 'the commit, short, and the licence');
+  run.tab.navigator.userActivation = { isActive: true };
+  let copied = '';
+  run.tab.navigator.clipboard = { writeText: (t) => { copied = t; return Promise.resolve(); } };
+  el('aboutCopy').dispatch('click');
+  await flush();
+  eq([copied, el('aboutCopy').getAttribute('aria-label'), el('aboutCopy').classList.contains('copied')], [sha, 'Copied', true],
+     'the whole commit copied, a tick for a moment');
+  // Where the source is: the build's own commit (sourceLink), as the
+  // GitHub mark and its word.
+  eq([el('aboutSourceLink').getAttribute('href'), el('aboutSourceText').textContent, el('aboutSourceLink').getAttribute('title')],
+     ['https://github.com/patchon/remo/tree/' + sha, 'GitHub', "This build's source, commit c0ffee4d9a1b, on GitHub"],
      "the source of the build's own commit");
   eq(text.includes('AGPL-3.0-or-later'), true, 'the licence named');
   // RD-1 in docs/audit/2026-11-06-release-review/: the notices the
@@ -18885,10 +18913,13 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
      [false, false], 'no row linking the notices: their section shows them');
   eq(/nakagami|upstream/i.test(text.slice(text.indexOf('<section id="paneAbout"'), text.indexOf('</section>', text.indexOf('<section id="paneAbout"')))), false,
      'no credit to upstream: the README carries it (the maintainer)');
+  // The notices under their own heading, with no line repeating it.
+  eq([/<h4 class="ghead" id="noticesHead">Built on the shoulders of giants<\/h4>/.test(about), about.includes('noticesSaid'), /<a id="aboutSourceLink"[^>]*>\s*<svg/.test(about)],
+     [true, false, true], "the notices' heading, and the link's mark");
   // No version: nothing said under the card, a dash in About.
   const none = await runPage(text);
   await flush();
-  eq([none.el('version').hidden, none.el('aboutCommit').textContent], [true, '—'], 'unread: nothing claimed');
+  eq([none.el('version').hidden, none.el('aboutCommit').textContent, none.el('aboutCopy').hidden], [true, '—', true], 'unread: nothing claimed, nothing to copy');
   eq(none.el('aboutSourceLink').getAttribute('href'), 'https://github.com/patchon/remo', 'no commit: the repository');
 });
 
@@ -18904,7 +18935,7 @@ pageRun("About is a topic of the session window's settings too: the one About, m
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).slice(-1), ['About'], "the settings view's last topic, as the card window's");
   el('sessNavAbout').dispatch('click');
   eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent, el('aboutBody').parent.id, el('aboutCommit').textContent],
-     [['About'], 'About', 'This page and what it keeps', 'sessPaneAbout', sha], 'moved into the session window, under its line');
+     [['About'], 'About', 'This page and what it keeps', 'sessPaneAbout', sha.slice(0, 12)], 'moved into the session window, under its line');
   el('connBtn').dispatch('click');
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).includes('About'), false, "not the session view's");
   el('disconnectBtn').dispatch('click');
@@ -19509,7 +19540,7 @@ pageRun("on a touch screen the session window a lying bar opens lays its topics 
     ['#sessionWin', [/flex-direction:\s*column/]],
     ['#sessSide', [/width:\s*auto/, /flex-direction:\s*row/, /overflow-x:\s*auto/, /border-right:\s*0/, /border-bottom:\s*1px solid var\(--line\)/]],
     ['#sessSide :is(.connHead, .sessConn)', [/display:\s*none/]],
-    ['#sessSide .nav', [/flex-shrink:\s*0/]],
+    ['#sessSide .nav', [/flex:\s*1 1 0/, /min-width:\s*calc\(var\(--s-6\) \+ var\(--s-1\)\)/]],
     ['#sessMain', [/flex:\s*1 1 auto/, /min-height:\s*0/]],
   ];
   for (const [selector, decls] of want) {
@@ -19519,6 +19550,61 @@ pageRun("on a touch screen the session window a lying bar opens lays its topics 
   // A standing bar's window takes the room beside the bar (its max-width
   // 100vw less 80 px) and keeps its sidebar.
   eq(styleRules(text).filter(([sel]) => /^:root\[data-touch="true"\] (#sessionWin|#sessSide|#sessMain)/.test(sel)).map(([sel]) => sel), [], "not a standing bar's");
+});
+
+pageRun("a topic row is its icons, the shown topic its icon and word, wherever a window lays its topics across", async (text) => {
+  // docs/design/2026-11-10-narrow-windows.md, 1: eleven words on a phone
+  // scrolled sideways and could hide the topic shown.
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  const narrow = style.slice(style.indexOf('@media (max-width: 760px)'));
+  const touch = ':root[data-touch="true"] #session:not([data-stand="true"]) #sessSide';
+  const places = [[style, touch], [narrow, '#sessSide'], [narrow, '#winSide']];
+  for (const [where, side] of places) {
+    const decls = (selector) => {
+      const at = where.indexOf(selector + ' {');
+      return at < 0 ? '' : where.slice(at, where.indexOf('}', at));
+    };
+    const all = decls(`${side} .nav`);
+    const shown = decls(`${side} .nav[aria-current="true"]`);
+    const word = decls(`${side} .nav:not([aria-current="true"]) > span`);
+    eq([/flex:\s*1 1 0/.test(all), /justify-content:\s*center/.test(all), /min-width:\s*calc\(var\(--s-6\) \+ var\(--s-1\)\)/.test(all), /flex:\s*0 0 auto/.test(shown)],
+       [true, true, true, true], side + ': the icons share the row, the shown topic takes its word\'s room');
+    eq([/clip-path:\s*inset\(50%\)/.test(word), /position:\s*absolute/.test(word), /display:\s*none/.test(word)], [true, true, false],
+       side + ': a hidden word clipped from sight, its name kept');
+  }
+  // Every topic button has its word in a span after its icon, the name it keeps.
+  const navs = [...text.matchAll(/<button type="button" class="nav" id="(?:sessNav|nav)\w+"[^>]*>([^]*?)<\/button>/g)].map((m) => m[1]);
+  eq([navs.length > 15, navs.filter((inner) => !/<\/svg><span>[^<]+<\/span>$/.test(inner)).length], [true, 0], 'icon then word, in every topic');
+});
+
+pageRun("the looks slide as one row while their group is narrow, and a row with two choices stacks in a narrow box", async (text) => {
+  // docs/design/2026-11-10-narrow-windows.md, 2 and 3: container queries,
+  // the group's and the panes' boxes' own widths, not the viewport's.
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  const rule = (where, selector) => {
+    const at = where.indexOf(selector + ' {');
+    return at < 0 ? '' : where.slice(at, where.indexOf('}', at));
+  };
+  eq(/container:\s*looks \/ inline-size/.test(rule(style, '#soundVisualGroup')), true, 'the looks\' group a container');
+  const looks = style.slice(style.indexOf('@container looks (max-width: 400px)'));
+  eq(style.includes('@container looks (max-width: 400px)'), true, 'its query');
+  const row = rule(looks, '.visThumbs');
+  eq([/display:\s*flex/.test(row), /overflow-x:\s*auto/.test(row), /scroll-snap-type:\s*x mandatory/.test(row)], [true, true, true], 'one row that slides: ' + row);
+  const thumb = rule(looks, '.visThumb');
+  eq([/flex:\s*0 0 calc\(\(100% - 2 \* var\(--s-2\)\) \/ 2\.6\)/.test(thumb), /scroll-snap-align:\s*start/.test(thumb)], [true, true], 'two and a half shown: ' + thumb);
+  eq(/scrollbar-width:\s*none/.test(rule(looks, ':root[data-touch="true"] .visThumbs')), true, 'no scrollbar under a finger');
+  eq(/@media \(max-width: 560px\) \{\s*\.visThumbs/.test(style), false, 'the viewport query gone');
+  // The panes' boxes alone are containers: a popover sizes to its content.
+  eq(/container:\s*rows \/ inline-size/.test(rule(style, ':is(#sessMain, #winBody) .boxed')), true, "the panes' boxes containers");
+  eq(styleRules(text).filter(([sel, decls]) => /container/.test(decls) && /\.boxed/.test(sel)).map(([sel]) => sel), [':is(#sessMain, #winBody) .boxed'], 'no other box');
+  const rows = style.slice(style.indexOf('@container rows (max-width: 460px)'));
+  eq(style.includes('@container rows (max-width: 460px)'), true, 'its query');
+  const stacked = rule(rows, '.prow:has(> .seg)');
+  eq([/flex-direction:\s*column/.test(stacked), /align-items:\s*stretch/.test(stacked)], [true, true], 'the text over the choice: ' + stacked);
+  eq(/flex:\s*1 1 0/.test(rule(rows, '.prow:has(> .seg) > .seg button')), true, 'the choice\'s buttons equal');
+  eq(/display:\s*flex/.test(rule(rows, '.prow:has(> .seg) > .seg')), true, 'the choice the row\'s width');
+  eq([/flex-wrap:\s*wrap/.test(rule(rows, '#soundVisTabsRow')), /order:\s*-1/.test(rule(rows, '#soundVisTabsRow > .scope')), /flex:\s*1 0 100%/.test(rule(rows, '.visTabs'))],
+     [true, true, true], "the visualizer's tabs across, its chip a line over them");
 });
 
 pageRun('the chosen chip shows a focus ring apart from its accent border (BR-6)', async (text) => {

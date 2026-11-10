@@ -2950,6 +2950,22 @@ export function barMenuBox(bar, view, min, margin = 8) {
   return { left, width };
 }
 
+/// Where a sliding row goes to show its chosen item whole
+/// (docs/design/2026-11-10-narrow-windows.md, 1 and 2): `scrollLeft` as
+/// it is, the row's shown width, the item's left from the row's shown left
+/// edge and its width, and the margin to keep before it. An item wholly
+/// shown moves nothing, so a row the person slid stays; one cut at either
+/// end comes to the row's start, a margin before it, which is where a row
+/// that snaps its items to their start keeps it (a position between two
+/// snaps is moved again by the browser, measured: a look slid to show its
+/// end was snapped back cut); never before the row's start. Nothing
+/// measured moves nothing.
+export function carouselLeft(scrollLeft, viewWidth, itemLeft, itemWidth, margin = 8) {
+  if (![scrollLeft, viewWidth, itemLeft, itemWidth].every(Number.isFinite) || viewWidth <= 0) return scrollLeft;
+  if (itemLeft >= 0 && itemLeft + itemWidth <= viewWidth) return scrollLeft;
+  return Math.max(0, scrollLeft + itemLeft - margin);
+}
+
 /// Where the Disconnect question opens: in the middle of what shows, over
 /// the dimmed desktop, whichever edge the bar is on (the maintainer's ask of
 /// 2026-11-03, docs/design/2026-11-03-leaving-a-session.md). `view` is the

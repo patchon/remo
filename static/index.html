@@ -533,6 +533,14 @@
     #msgBox:not([hidden]) ~ .note { display: none; }
     .note { text-align: center; text-wrap: balance; font-size: var(--t-xxs); color: var(--muted); margin-top: calc(-1 * var(--s-1)); }
     .version { text-align: center; font-size: var(--t-xxs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    /* The commit and its Copy, the link and its mark, each one line. */
+    /* A licence's name never broken at its hyphens: the line breaks at "and". */
+    .whole { white-space: nowrap; }
+    .aboutCommitV, #aboutSourceLink { display: inline-flex; align-items: center; gap: var(--s-1); }
+    /* Its icon in line with the values under it: the button's room
+       outside the icon taken back at the row's end. */
+    #aboutCopy { margin-block: calc(-1 * var(--s-1)); margin-inline-end: calc(-1 * var(--s-1)); }
+    :root[data-touch="true"] #aboutCopy { margin-inline-end: calc(-1 * var(--s-3)); }
     #aboutCommit { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
     /* The notices as served, in Logs' type, a step in from their box's
        border as Logs' are. Their lines wrap where the box ends, so it
@@ -552,7 +560,6 @@
       scrollbar-width: thin;
       scrollbar-color: var(--field-line) transparent;
     }
-    #noticesSaid { margin-bottom: var(--s-2); }
     /* A row that only says something, with no control to press. */
     :is(#aboutBody, #sessPaneSound) div.prow { cursor: default; }
     .okmark { display: inline-block; width: 7px; height: 7px; margin-right: var(--s-1); vertical-align: -0.4px; }
@@ -707,6 +714,21 @@
     .boxed > :not([hidden]) ~ * { border-top: 1px solid var(--line); }
     /* A radiogroup inside a box: its rows divided as the box's are. */
     .boxed > .choices > * + * { border-top: 1px solid var(--line); }
+    /* A narrow box in a window's pane lays a row's text over its two
+       choices, which then fill the row, the buttons equal; a popover's box
+       sizes to its content and is no container
+       (docs/design/2026-11-10-narrow-windows.md, 3). */
+    :is(#sessMain, #winBody) .boxed { container: rows / inline-size; }
+    @container rows (max-width: 460px) {
+      .prow:has(> .seg) { flex-direction: column; align-items: stretch; }
+      .prow:has(> .seg) > .seg { display: flex; }
+      .prow:has(> .seg) > .seg button { flex: 1 1 0; }
+      /* The visualizer's tabs take the row across, its chip a line of its
+         own over them: beside them it was cut to "Every conne". */
+      #soundVisTabsRow { flex-wrap: wrap; }
+      #soundVisTabsRow > .scope { order: -1; margin: var(--s-2) 0 0 auto; }
+      .visTabs { flex: 1 0 100%; justify-content: space-between; }
+    }
 
     /* ── Switches ─────────────────────────────────────────────────────────── */
     /* A real checkbox over the pill, kept focusable and labelled, with the
@@ -1105,7 +1127,7 @@
       border-radius: var(--r-l); background: rgba(0, 0, 0, 0.55); color: #ffffff; font-size: var(--t-xs); white-space: nowrap; pointer-events: none; }
     /* The looks as thumbnails, five a row, each its drawing and its name,
        the chosen one ringed in the accent. */
-    #soundVisualGroup { margin-top: var(--s-3); }
+    #soundVisualGroup { margin-top: var(--s-3); container: looks / inline-size; }
     .visThumbs { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--s-2); }
     .visThumb { display: flex; flex-direction: column; gap: var(--s-1); padding: var(--s-1); min-height: var(--control); border: 2px solid transparent;
       border-radius: var(--r-m); background: transparent; color: var(--muted); font: inherit; font-size: var(--t-xs); cursor: pointer; min-width: 0; }
@@ -1113,7 +1135,16 @@
     .visThumb:hover { color: var(--text); }
     .visThumb.is-current { border-color: var(--accent); color: var(--text); font-weight: 600; }
     :root:not([data-input="pointer"]) .visThumb:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
-    @media (max-width: 560px) { .visThumbs { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+    /* Narrow, the looks are one row that slides, a look snapping to its
+       start, about two and a half shown so the half says there are more;
+       a finger slides it with no scrollbar, a mouse keeps a thin one
+       (docs/design/2026-11-10-narrow-windows.md, 2). The padding keeps
+       the chosen look's ring inside the row's clip. */
+    @container looks (max-width: 400px) {
+      .visThumbs { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; padding: var(--s-0); scroll-padding-inline: var(--s-0); scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
+      .visThumb { flex: 0 0 calc((100% - 2 * var(--s-2)) / 2.6); scroll-snap-align: start; }
+      :root[data-touch="true"] .visThumbs { scrollbar-width: none; }
+    }
     /* The volume popover's small spectrum. */
     .volHead { display: flex; align-items: center; gap: var(--s-2); }
     #volVis { display: block; margin-left: auto; width: 52px; height: 14px; }
@@ -1835,9 +1866,18 @@
        narrow even for these scrolls the row. A standing bar's window takes
        the room beside the bar and keeps its sidebar. */
     :root[data-touch="true"] #session:not([data-stand="true"]) #sessionWin { flex-direction: column; }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #sessSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--s-2); }
+    :root[data-touch="true"] #session:not([data-stand="true"]) #sessSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--s-2); gap: 0; }
     :root[data-touch="true"] #session:not([data-stand="true"]) #sessSide :is(.connHead, .sessConn) { display: none; }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #sessSide .nav { padding: 0 var(--s-1); gap: var(--s-1); flex-shrink: 0; }
+    /* Each topic its icon alone, the topic shown its icon and word, the
+       icons sharing the row, so a phone needs no sideways scroll and the
+       shown topic is in sight; a hidden word clipped from sight, never
+       display: none, so each button keeps its name; an icon down to 28 px
+       wide, a finger's 44 px tall, so the card window's eight fit a phone,
+       and a row too narrow even so slides its shown topic into view
+       (keepTopicInView; docs/design/2026-11-10-narrow-windows.md, 1). */
+    :root[data-touch="true"] #session:not([data-stand="true"]) #sessSide .nav { flex: 1 1 0; justify-content: center; min-width: calc(var(--s-6) + var(--s-1)); padding: 0; gap: var(--s-1); position: relative; }
+    :root[data-touch="true"] #session:not([data-stand="true"]) #sessSide .nav[aria-current="true"] { flex: 0 0 auto; padding: 0 var(--s-2); }
+    :root[data-touch="true"] #session:not([data-stand="true"]) #sessSide .nav:not([aria-current="true"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
     :root[data-touch="true"] #session:not([data-stand="true"]) #sessMain { flex: 1 1 auto; min-height: 0; }
 
     /* ── The window the settings gear opens ────────────────────────────── */
@@ -2072,9 +2112,13 @@
     @media (max-width: 760px) {
       #islandWrap[data-expanded="true"] { width: 100%; }
       #islandWrap[data-expanded="true"] #island { flex-direction: column; height: calc(100vh - 2 * var(--s-6)); height: calc(100dvh - 2 * var(--s-6)); }
-      #winSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+      #winSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); gap: 0; }
       #winSide .wordmark, .sidehead { display: none; }
-      .nav { flex-shrink: 0; }
+      /* Icons, the shown topic its word too, as a lying bar's session
+         window on a touch screen (above). */
+      #winSide .nav { flex: 1 1 0; justify-content: center; min-width: calc(var(--s-6) + var(--s-1)); padding: 0; gap: var(--s-1); position: relative; }
+      #winSide .nav[aria-current="true"] { flex: 0 0 auto; padding: 0 var(--s-2); }
+      #winSide .nav:not([aria-current="true"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
       /* The session window the same way: its topics a row over the pane,
          the connection's lines and Disconnect, which the bar has, left out;
          on a touch screen a lying bar's window is so at any width (above).
@@ -2082,9 +2126,11 @@
          tighter, so the last one is not clipped (the maintainer's ask of
          2026-11-02); a window too narrow even for these scrolls the row. */
       #sessionWin { flex-direction: column; }
-      #sessSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--s-2); }
+      #sessSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--s-2); gap: 0; }
       #sessSide :is(.connHead, .sessConn) { display: none; }
-      #sessSide .nav { padding: 0 var(--s-1); gap: var(--s-1); }
+      #sessSide .nav { flex: 1 1 0; justify-content: center; min-width: calc(var(--s-6) + var(--s-1)); padding: 0; gap: var(--s-1); position: relative; }
+      #sessSide .nav[aria-current="true"] { flex: 0 0 auto; padding: 0 var(--s-2); }
+      #sessSide .nav:not([aria-current="true"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
       #sessMain { flex: 1 1 auto; min-height: 0; }
     }
     .primary {
@@ -2638,7 +2684,7 @@
               <div id="aboutBody">
               <h4 class="ghead">This build</h4>
               <div class="boxed stats">
-                <div><span class="k">Commit</span><span class="v" id="aboutCommit">—</span></div>
+                <div><span class="k">Commit</span><span class="v aboutCommitV"><span id="aboutCommit">—</span><button type="button" id="aboutCopy" class="logBtn" aria-label="Copy commit" title="Copy the whole commit" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="sheets"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5"/></g><path class="check" d="M3 8.5l3 3 7-7"/></svg></button></span></div>
                 <div><span class="k">Committed</span><span class="v" id="aboutDate">—</span></div>
                 <div id="aboutDirtyRow" hidden><span class="k">Local changes</span><span class="v">Built with changes not yet committed</span></div>
               </div>
@@ -2654,14 +2700,13 @@
                    version.json names one (sourceLink). -->
               <h4 class="ghead">Licence</h4>
               <div class="boxed stats">
-                <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3">AGPL-3.0-or-later and GPL-3.0-only</span></div>
-                <div><span class="k">Source code</span><span class="v" id="aboutSource"><a id="aboutSourceLink" href="https://github.com/patchon/remo" target="_blank" rel="noopener">github.com/patchon/remo</a></span></div>
+                <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3"><span class="whole">AGPL-3.0-or-later</span> and <span class="whole">GPL-3.0-only</span></span></div>
+                <div><span class="k">Source code</span><span class="v" id="aboutSource"><a id="aboutSourceLink" href="https://github.com/patchon/remo" target="_blank" rel="noopener" title="remo's source on GitHub"><svg class="ghMark" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span id="aboutSourceText">GitHub</span></a></span></div>
               </div>
               <!-- The notices themselves, as the proxy serves them, fetched
                    when About first opens (loadNotices) and shown as they
                    are, with no parsing; their box scrolls, as Logs' does. -->
-              <h4 class="ghead" id="noticesHead">Third-party notices</h4>
-              <p class="connLine" id="noticesSaid">The software remo is built with, and its licences</p>
+              <h4 class="ghead" id="noticesHead">Built on the shoulders of giants</h4>
               <p class="connLine" id="noticesState" role="status">Loading</p>
               <div class="boxed" id="noticesBox"><pre id="noticesText" aria-labelledby="noticesHead" hidden></pre></div>
               </div>
@@ -3501,7 +3546,7 @@
              windowGeometry, tabPlacement, pointerSample, viewportCorner, PLACEMENT_OUTSIDE,
              ONE_SCREEN_ADVICE, sameWindow, zoomed, ZOOM_ADVICE, UNPLACED,
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
-             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, scrollbarRoom, windowOffset,
+             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, viewTransform,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
@@ -5874,6 +5919,10 @@
       }, 1500);
     }
     detailsCopyEl.addEventListener('click', () => copyDetails());
+    const aboutCopyEl = document.getElementById('aboutCopy');
+    aboutCopyEl.addEventListener('click', () => {
+      if (pageVersion && pageVersion.commit) copyDetails(aboutCopyEl, 'Copy commit', pageVersion.commit);
+    });
     // Newest first, this browser's: the column reversed, nothing reordered.
     const detailsOrderEl = document.getElementById('detailsOrder');
     function showDetailsOrder() {
@@ -5981,13 +6030,19 @@
       const line = versionLine(version);
       versionEl.textContent = line;
       versionEl.hidden = !line;
-      document.getElementById('aboutCommit').textContent = version ? version.commit : '—';
+      // The commit's first 12, the whole its tooltip and what Copy copies
+      // (docs/design/2026-11-10-narrow-windows.md, 4).
+      const commitEl = document.getElementById('aboutCommit');
+      commitEl.textContent = version && version.commit ? version.commit.slice(0, 12) : '—';
+      if (version && version.commit) commitEl.setAttribute('title', version.commit); else commitEl.removeAttribute('title');
+      document.getElementById('aboutCopy').hidden = !(version && version.commit);
       document.getElementById('aboutDate').textContent = version ? versionDate(version.date) : '—';
       document.getElementById('aboutDirtyRow').hidden = !(version && version.dirty);
       const source = sourceLink(version);
       const sourceEl = document.getElementById('aboutSourceLink');
       sourceEl.setAttribute('href', source.href);
-      sourceEl.textContent = source.text;
+      sourceEl.setAttribute('title', source.title);
+      document.getElementById('aboutSourceText').textContent = source.text;
     }
     showVersion(null);
     // The log from the page's load (docs/design/2026-10-29-one-log.md, "From
@@ -6385,6 +6440,17 @@
       }
       return tags;
     }
+    /// A row of topics too narrow even for its icons slides the topic shown
+    /// into view, by the looks' rule (carouselLeft;
+    /// docs/design/2026-11-10-narrow-windows.md, 1); a column, or a row
+    /// that fits, moves nothing.
+    function keepTopicInView(side) {
+      const shown = side.querySelector('.nav[aria-current="true"]');
+      if (!shown || !(side.scrollWidth > side.clientWidth)) return;
+      const left = carouselLeft(side.scrollLeft, side.clientWidth,
+        shown.getBoundingClientRect().left - side.getBoundingClientRect().left - side.clientLeft, shown.offsetWidth, 8);
+      if (left !== side.scrollLeft) side.scrollLeft = left;
+    }
     function showSessionTopic(key) {
       sessionTopic = key;
       closeHelp();
@@ -6403,6 +6469,7 @@
         // and Meta, a physical keyboard's.
         nav.hidden = !SESSION_VIEWS[view].includes(k) || (k === 'keyboard' && onTouchScreen);
       }
+      keepTopicInView(document.getElementById('sessSide'));
       document.getElementById('sessConnHead').hidden = view !== 'session';
       // While Pop out has them, where they are, and Pop out in the session
       // view alone, where a window can be opened (canPopOut).
@@ -6785,6 +6852,7 @@
         paneEl(key).hidden = key !== pane;
         navEl(key).setAttribute('aria-current', key === pane ? 'true' : 'false');
       }
+      keepTopicInView(document.getElementById('winSide'));
       winTitleEl.textContent = PANES[pane];
       winSubEl.textContent = paneSub(pane);
       cardScopeTags = drawScopes(document.querySelectorAll('.scope[data-conn="card"]'), findConnection(connections.items, chosenId));
@@ -9348,6 +9416,7 @@
         // changed meanwhile is followed.
         if (time - lookAt > 500) { look = soundVisLook(); lookAt = time; }
         drawThumbsIfChanged(look);
+        showChosenThumb(look.reduce);
         if (!look.reduce || time - drawnAt >= VIS_REDUCED_MS) {
           drawSoundVis(look, last ? Math.min(time - last, 100) : 0);
           drawnAt = time;
@@ -9804,6 +9873,26 @@
     /// (sampleBands), at the picture's proportions shrunk into its
     /// thumbnail: no picture to keep (the same design, 10). Again when the
     /// visualizer, the theme's colours or the thumbnails' width change.
+    /// The chosen look brought into the sliding row's view (carouselLeft,
+    /// its margin the row's padding, which the snap keeps too)
+    /// when the visualizer, the look or the row's width changes, and only
+    /// then, so a row the person slid is not pulled back while they look;
+    /// a pick slides, but under reduced motion
+    /// (docs/design/2026-11-10-narrow-windows.md, 2).
+    let thumbShown = '';
+    function showChosenThumb(reduce) {
+      const row = soundPresetThumbsEl;
+      const width = row.clientWidth;
+      const key = [visual, visPreset, width].join('|');
+      if (!(width > 0) || key === thumbShown) return;
+      const picked = thumbShown.startsWith(visual + '|') && thumbShown.endsWith('|' + width);
+      thumbShown = key;
+      const chosen = row.querySelector('.visThumb.is-current');
+      if (!chosen || row.scrollWidth <= width) return;
+      const left = carouselLeft(row.scrollLeft, width, chosen.getBoundingClientRect().left - row.getBoundingClientRect().left - row.clientLeft,
+        chosen.offsetWidth, 2);
+      if (left !== row.scrollLeft) row.scrollTo({ left, behavior: picked && !reduce ? 'smooth' : 'auto' });
+    }
     const VIS_THUMB_W = 300, VIS_THUMB_H = 120;
     let thumbsDrawn = '';
     function drawThumbsIfChanged(look) {

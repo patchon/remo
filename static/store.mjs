@@ -1727,8 +1727,8 @@ export function parseVersion(text) {
 /// repository.
 export const SOURCE_REPOSITORY = 'https://github.com/patchon/remo';
 export function sourceLink(version) {
-  if (!version || !version.commit) return { href: SOURCE_REPOSITORY, text: 'github.com/patchon/remo' };
-  return { href: SOURCE_REPOSITORY + '/tree/' + version.commit, text: 'github.com/patchon/remo at ' + version.short };
+  if (!version || !version.commit) return { href: SOURCE_REPOSITORY, text: 'GitHub', title: "remo's source on GitHub" };
+  return { href: SOURCE_REPOSITORY + '/tree/' + version.commit, text: 'GitHub', title: "This build's source, commit " + version.commit.slice(0, 12) + ', on GitHub' };
 }
 
 /// What the proxy takes from the page, from its proxy.json: whether it
