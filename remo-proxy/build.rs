@@ -34,7 +34,7 @@ use std::path::{Path, PathBuf};
 /// copy rule in the Makefile plus the file in `PROXY_ASSETS`, and a route
 /// with its `serve_*` function in `src/lib.rs`; all four, or the page loads
 /// without it.
-pub const ASSETS: [&str; 10] = [
+pub const ASSETS: [&str; 13] = [
     "index.html",
     "input.mjs",
     "store.mjs",
@@ -42,6 +42,9 @@ pub const ASSETS: [&str; 10] = [
     "video-worker.mjs",
     "version.json",
     "favicon.ico",
+    "robot-at-laptop.webp",
+    "robot-flying.webp",
+    "robot-reconnecting.webp",
     "third-party-notices.txt",
     "pkg/rdp_wasm.js",
     "pkg/rdp_wasm_bg.wasm",

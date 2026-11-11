@@ -94,7 +94,7 @@ const FILE_PREFS = Object.freeze({ filesClearAfter: true, filesBundle: true, fil
 test('defaultPrefs follows the system and swaps nothing', () => {
   // Use all screens' tab is the platform's: a window on macOS, fullscreen
   // elsewhere, and elsewhere is what a left-out platform means.
-  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
+  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
   eq(defaultPrefs(), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null, ...bar });
   eq(defaultPrefs(true), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'window', lastUsed: null, ...bar });
   eq(defaultPrefs(false), defaultPrefs());
@@ -151,7 +151,7 @@ test('prefs survive a round trip', () => {
   // On macOS 'fullscreen' is the value that is stored, so this proves one
   // stored value is kept.
   const prefs = { v: PREFS_VERSION, theme: 'plum', lightDark: 'dark', swapAltMeta: true, allScreensTab: 'fullscreen', lastUsed: 3,
-    barEdge: 'bottom', barAlong: 0.25, barTabAt: 0, barTabSize: 'small', barHints: 2, barMark: 'line', barHide: true, barClipboard: 'copies', askDisconnect: true, debugNewest: true, debugWrap: false, decoder: 'prefer-software', monitorTipAll: false, fixIsoKeys: false,
+    barEdge: 'bottom', barAlong: 0.25, barTabAt: 0, barTabSize: 'small', barHints: 2, barMark: 'line', barHide: true, barClipboard: 'copies', askDisconnect: true, debugNewest: false, debugWrap: false, decoder: 'prefer-software', monitorTipAll: false, fixIsoKeys: false,
     soundVisual: 'mountains', soundPresets: { glow: 'neon', bars: 'led' }, topicSettings: 'sound', topicSession: 'monitor' };
   eq(parsePrefs(serialisePrefs(prefs, true), true), prefs);
 });
@@ -216,7 +216,7 @@ test('parsePrefs repairs a field of the wrong type and keeps the rest', () => {
   });
   // 'yes' is no switch's value: off, as the defaults have it (BR-41).
   eq(parsePrefs(stored), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null,
-    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' });
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' });
 });
 
 test('serialisePrefs writes the known keys and nothing else', () => {
@@ -266,14 +266,16 @@ test('hiding the session bar is off unless switched on, and stored only then', (
   eq('barKeep' in JSON.parse(serialisePrefs({ ...defaultPrefs(), barKeep: true })), false, 'nor the old key');
 });
 
-test("Logs' newest first is off unless switched on, and stored only then", () => {
+test("Logs' newest first is on unless switched off, and stored only then", () => {
   // The maintainer's ask of 2026-10-28: the lines of an attempt read as a
   // story, oldest first, until this browser asks otherwise.
-  eq(parsePrefs(JSON.stringify({ v: PREFS_VERSION })).debugNewest, false, 'absent');
-  eq(parsePrefs(JSON.stringify({ v: PREFS_VERSION, debugNewest: true })).debugNewest, true, 'on');
-  for (const odd of ['true', 1, null]) eq(parsePrefs(JSON.stringify({ v: PREFS_VERSION, debugNewest: odd })).debugNewest, false, JSON.stringify(odd));
-  eq('debugNewest' in JSON.parse(serialisePrefs({ ...defaultPrefs(), debugNewest: false })), false, 'off: not written');
-  eq(JSON.parse(serialisePrefs({ ...defaultPrefs(), debugNewest: true })).debugNewest, true, 'on: written');
+  // Newest first by default since 2026-11-11 (the maintainer's ask): only
+  // an explicit false is oldest first, and only that is written.
+  eq(parsePrefs(JSON.stringify({ v: PREFS_VERSION })).debugNewest, true, 'absent: newest first');
+  eq(parsePrefs(JSON.stringify({ v: PREFS_VERSION, debugNewest: false })).debugNewest, false, 'off');
+  for (const odd of ['false', 0, null, true]) eq(parsePrefs(JSON.stringify({ v: PREFS_VERSION, debugNewest: odd })).debugNewest, true, JSON.stringify(odd));
+  eq('debugNewest' in JSON.parse(serialisePrefs({ ...defaultPrefs(), debugNewest: true })), false, 'on: not written');
+  eq(JSON.parse(serialisePrefs({ ...defaultPrefs(), debugNewest: false })).debugNewest, false, 'off: written');
 });
 
 test("Logs' long lines wrap unless Wrap lines is off, stored only then", () => {
@@ -374,7 +376,7 @@ test("serialisePrefs leaves allScreensTab out while it is the platform's default
     eq(JSON.parse(serialisePrefs({ ...base, allScreensTab: other }, mac)).allScreensTab, other, name);
     for (const tab of [dflt, other]) {
       const prefs = { v: PREFS_VERSION, theme: 'graphite', lightDark: 'light', swapAltMeta: true, allScreensTab: tab, lastUsed: 3,
-        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
+        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
       eq(parsePrefs(serialisePrefs(prefs, mac), mac), prefs, `${name}, ${tab}`);
     }
   }
@@ -392,7 +394,7 @@ test("prefs stored before the field keep the rest and read the platform's defaul
   const before = JSON.stringify({ v: 1, theme: 'dark', swapAltMeta: true, lastUsed: 4 });
   for (const { mac, name, dflt } of PLATFORMS) {
     eq(parsePrefs(before, mac), { v: 1, theme: 'moss', lightDark: 'dark', swapAltMeta: true, allScreensTab: dflt, lastUsed: 4,
-      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: false, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' }, name);
+      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' }, name);
   }
 });
 
@@ -766,6 +768,35 @@ test('recordLive stores a typed target when its session goes live, named by its 
   eq(entry, normaliseConnection({ ...ran, id: 2, name: 'typed.example', usedAt: 1793030000000 }), 'named by its host, used now');
   eq([items[1] === entry, items[0]], [true, conn()], 'appended, the others as they were');
   eq(JSON.stringify(items).includes('hunter2'), false, 'no password');
+});
+
+test("newConnectionColour: the theme's colour, else the nearest no saved connection uses, the cooler side first", () => {
+  // docs/design/2026-11-11-theme-coloured-connections.md.
+  eq(store.THEME_HUES, { moss: 5, adwaita: 11, silver: 11, steel: 10, graphite: null, plum: 13 }, "each theme's colour; Graphite's accent has no hue");
+  eq(store.THEMES.filter((t) => !(t in store.THEME_HUES)), [], 'every theme named');
+  eq(store.newConnectionColour('adwaita', []), 11, 'nothing saved: the theme\'s own');
+  const coloured = (...cs) => cs.map((colour, k) => conn({ id: k + 1, colour }));
+  eq(store.newConnectionColour('adwaita', coloured(11)), 10, 'the theme\'s taken: one step cooler');
+  eq(store.newConnectionColour('adwaita', coloured(11, 10)), 12, 'then one step warmer');
+  eq(store.newConnectionColour('adwaita', coloured(11, 10, 12)), 9, 'then two steps cooler');
+  eq(store.newConnectionColour('moss', coloured(5, 4, 6, 3, 7)), 2, 'Moss the same way');
+  eq(store.newConnectionColour('plum', coloured(...Array.from({ length: 16 }, (_, k) => k))), 13, 'all sixteen in use: the theme\'s own');
+  // A connection never coloured by hand counts by the colour its id gives.
+  const fromId = conn({ id: 1, colour: null });
+  eq(store.connectionColour(fromId), 10, 'id 1 is colour 10');
+  eq(store.newConnectionColour('steel', [fromId]), 9, "its id's colour taken too");
+  eq([store.newConnectionColour('graphite', []), store.newConnectionColour(undefined, []), store.newConnectionColour('nonsense', [])], [null, null, null],
+     'no hue to match: none, its id deciding as before');
+});
+
+test("recordLive keeps a new connection's colour, the theme's nearest free one, and leaves a saved one's as it was", () => {
+  const ran = { host: 'typed.example', user: 'me' };
+  eq(store.recordLive([], ran, 1, undefined, 'plum').entry.colour, 13, 'the theme\'s own, kept');
+  eq(store.recordLive([conn({ id: 1, colour: 13 })], ran, 1, undefined, 'plum').entry.colour, 12, 'the nearest free one');
+  eq([store.recordLive([], ran, 1, undefined, 'graphite').entry.colour, store.recordLive([], ran, 1).entry.colour], [null, null],
+     'Graphite, or no theme: none, the id deciding');
+  const held = conn({ id: 1, host: 'typed.example', user: 'me', colour: null });
+  eq(store.recordLive([held], ran, 9, undefined, 'plum').entry.colour, null, 'a saved connection keeps the colour it had');
 });
 
 test("recordLive marks the entry that holds the target used, and leaves its settings to what was stored as they changed", () => {
@@ -1593,17 +1624,22 @@ test('parseVersion reads the build\'s version.json, and anything unreadable is n
   eq(store.versionLine(null), '', 'nothing said without one');
 });
 
-test("sourceLink: About's link to the source, the build's own commit where it names one", () => {
-  // AGPL-3.0 section 13 offers the source to whoever uses remo over a
-  // network (CLAUDE.md, The window's About): the commit the page was built
-  // from, which a later push to the repository cannot change.
+test("sourceLink: About's link to the source, the repository's root whatever the build", () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2: the
+  // build's own commit is the commit's link (commitLink), which still
+  // offers that source (AGPL-3.0 section 13).
   const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';
   const v = store.parseVersion(JSON.stringify({ commit: sha, date: '2026-10-28T21:33:58+01:00', dirty: false }));
-  // docs/design/2026-11-10-narrow-windows.md, 4: the word GitHub beside
-  // its mark, the tooltip saying which source.
-  eq(store.sourceLink(v), { href: 'https://github.com/patchon/remo/tree/' + sha, text: 'GitHub', title: "This build's source, commit c0ffee4d9a1b, on GitHub" });
-  eq(store.sourceLink({ ...v, dirty: true }), store.sourceLink(v), 'a build with local changes still names its commit, which About says it changed');
-  eq(store.sourceLink(null), { href: 'https://github.com/patchon/remo', text: 'GitHub', title: "remo's source on GitHub" }, 'no commit: the repository');
+  const repo = { href: 'https://github.com/patchon/remo', text: 'GitHub', title: "remo's source on GitHub" };
+  eq([store.sourceLink(v), store.sourceLink({ ...v, dirty: true }), store.sourceLink(null)], [repo, repo, repo]);
+});
+
+test("commitLink: About's commit, its first 12 linking the commit on GitHub, none without a commit", () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2.
+  const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';
+  const v = store.parseVersion(JSON.stringify({ commit: sha, date: '2026-10-28T21:33:58+01:00', dirty: false }));
+  eq(store.commitLink(v), { href: 'https://github.com/patchon/remo/commit/' + sha, text: 'c0ffee4d9a1b', title: 'Commit ' + sha + ' on GitHub' });
+  for (const none of [null, undefined, { commit: null }]) eq(store.commitLink(none), null, JSON.stringify(none));
 });
 
 test('versionDate is a commit date as the About says it, in local time', () => {
@@ -1647,16 +1683,16 @@ test("statisticsLines writes one line a section: its title in lower case, its ro
   const groups = statisticsGroups(liveState());
   const lines = store.statisticsLines(groups);
   eq(lines.length, groups.length, 'one a section');
-  eq(lines[0], 'network: Received 48.2 MiB; Sent 5.1 KiB; Queued 0 B; Redirects 0');
+  eq(lines[0], 'network: Connection Not measured yet; Received 48.2 MiB; Sent 5.1 KiB; Queued 0 B; Redirects 0');
   eq(lines[1], 'video: Pictures 312 shown; Decoding 6.4 ms a picture; Codec H.264 (avc1.64082A); Decoder hint prefer-software');
   eq(lines, groups.map((g) => g.title.toLowerCase() + ': ' + g.rows.map((r) => r.key + ' ' + r.value).join('; ')), 'what the pane says, nothing else');
   eq(store.statisticsLines(statisticsGroups(liveState({ redirects: 1 }), { in: 1536, out: 120, pictures: 23.6 }))[0],
-     'network: Received 48.2 MiB, 1.5 KiB a second; Sent 5.1 KiB, 120 B a second; Queued 0 B; Redirects 1', 'the rates, once measured, as drawn');
+     'network: Connection Not measured yet; Received 48.2 MiB, 1.5 KiB a second; Sent 5.1 KiB, 120 B a second; Queued 0 B; Redirects 1', 'the rates, once measured, as drawn');
 });
 
 test('a row the pane marks as a warning says so in its line', () => {
   const lines = store.statisticsLines(statisticsGroups(liveState({ queuedBytes: 4 * 1024 * 1024 })));
-  eq(lines[0], 'network: Received 48.2 MiB; Sent 5.1 KiB; Queued 4.0 MiB [warn]; Redirects 0');
+  eq(lines[0], 'network: Connection Not measured yet; Received 48.2 MiB; Sent 5.1 KiB; Queued 4.0 MiB [warn]; Redirects 0');
   eq(lines.filter((l) => l.includes('[warn]')).length, 1, 'the one row that warns');
 });
 
@@ -1801,17 +1837,39 @@ test('Statistics is in the sections the design names, in their order', () => {
 });
 
 test('Network reads both totals, their rates once measured, the queue and the redirects', () => {
-  eq(rowsOf(statisticsGroups(liveState()), 'Network'), ['Received=48.2 MiB', 'Sent=5.1 KiB', 'Queued=0 B', 'Redirects=0']);
+  eq(rowsOf(statisticsGroups(liveState()), 'Network'), ['Connection=Not measured yet', 'Received=48.2 MiB', 'Sent=5.1 KiB', 'Queued=0 B', 'Redirects=0']);
   eq(rowsOf(statisticsGroups(liveState({ redirects: 1 }), { in: 1536, out: 120, pictures: 23.6 }), 'Network'),
-     ['Received=48.2 MiB, 1.5 KiB a second', 'Sent=5.1 KiB, 120 B a second', 'Queued=0 B', 'Redirects=1']);
+     ['Connection=Not measured yet', 'Received=48.2 MiB, 1.5 KiB a second', 'Sent=5.1 KiB, 120 B a second', 'Queued=0 B', 'Redirects=1']);
+});
+
+test("connectionRating says the round trip last reported in words, its age once old, and warns from Poor", () => {
+  // docs/design/2026-11-11-quiet-connection-and-rating.md, 2.
+  const r = store.connectionRating;
+  eq(r(undefined, undefined, false), { text: 'Not measured yet', warn: false });
+  eq(r(NaN, 0, false), { text: 'Not measured yet', warn: false });
+  eq([r(3, 0), r(14.4, 0), r(14.6, 0), r(29, 0), r(30, 0), r(79, 0), r(80, 0), r(149, 0), r(150, 0), r(299, 0), r(300, 0), r(2000, 0)].map((x) => x.text),
+     ['Local (3 ms)', 'Local (14 ms)', 'Excellent (15 ms)', 'Excellent (29 ms)', 'Good (30 ms)', 'Good (79 ms)', 'Fair (80 ms)',
+      'Fair (149 ms)', 'Poor (150 ms)', 'Poor (299 ms)', 'Bad (300 ms)', 'Bad (2000 ms)']);
+  eq([r(149, 0).warn, r(150, 0).warn, r(300, 0).warn], [false, true, true], 'Poor and Bad warn');
+  eq(store.TYPING_STALL_MS, 300, "Bad starts where Automatic typing's stall does");
+  eq(r(45, 9999).text, 'Good (45 ms)', 'under 10 s: now');
+  eq(r(45, 12000).text, 'Good (45 ms, 12 s ago)');
+  eq(r(45, 125000).text, 'Good (45 ms, 2 min ago)');
+  eq(r(45, 2 * 3600000 + 60000).text, 'Good (45 ms, 2 h ago)');
+  eq(r(45, 0, true), { text: 'Not answering', warn: true }, 'quiet, whatever was last reported');
+  eq(r(undefined, undefined, true), { text: 'Not answering', warn: true });
+  const rows = statisticsGroups(liveState({ roundTrip: { ms: 45, ageMs: 0 } })).find((g) => g.title === 'Network').rows;
+  eq(rows[0], { key: 'Connection', value: 'Good (45 ms)', warn: false }, 'the first row of Network');
+  eq(statisticsGroups(liveState({ roundTrip: { ms: 45, ageMs: 0 }, quiet: true })).find((g) => g.title === 'Network').rows[0],
+     { key: 'Connection', value: 'Not answering', warn: true });
 });
 
 test('a queue the page is behind on is the one row of Network that warns', () => {
   // The session bar's threshold, so the two never disagree.
   const rows = statisticsGroups(liveState({ queuedBytes: 4 * 1024 * 1024 })).find((g) => g.title === 'Network').rows;
-  eq(rows[2], { key: 'Queued', value: '4.0 MiB', warn: true });
-  eq([rows[0].warn, rows[1].warn, rows[3].warn], [false, false, false], 'the totals are not a problem, however big');
-  eq(statisticsGroups(liveState()).find((g) => g.title === 'Network').rows[2].warn, false);
+  eq(rows[3], { key: 'Queued', value: '4.0 MiB', warn: true });
+  eq([rows[1].warn, rows[2].warn, rows[4].warn], [false, false, false], 'the totals are not a problem, however big');
+  eq(statisticsGroups(liveState()).find((g) => g.title === 'Network').rows[3].warn, false);
 });
 
 test('Video reads the pictures shown, a second and skipped, the decode time, the codec and the decoder hint', () => {
@@ -1845,12 +1903,12 @@ test('Statistics says what it does not know instead of printing NaN', () => {
   // It is drawn from the moment it opens, before a decoder is configured
   // and before a picture has been drawn.
   const groups = statisticsGroups({});
-  eq(rowsOf(groups, 'Network'), ['Received=—', 'Sent=—', 'Queued=—', 'Redirects=—']);
+  eq(rowsOf(groups, 'Network'), ['Connection=Not measured yet', 'Received=—', 'Sent=—', 'Queued=—', 'Redirects=—']);
   eq(rowsOf(groups, 'Video'), ['Pictures=—', 'Decoding=—', 'Codec=—', 'Decoder hint=—']);
   eq(rowsOf(groups, 'Display'), ['Desktop=—', 'Visible area=—']);
   eq(rowsOf(groups, 'Input'), ['Held keys=—', 'Unmapped key codes=—', 'Keys handled late=—', 'Typing=—']);
   for (const junk of [null, undefined, 'state', 7]) eq(statisticsGroups(junk).map((g) => g.title), BASE, String(junk));
-  eq(rowsOf(statisticsGroups(liveState(), 'rates'), 'Network')[0], 'Received=48.2 MiB', 'rates that are not rates are none');
+  eq(rowsOf(statisticsGroups(liveState(), 'rates'), 'Network')[1], 'Received=48.2 MiB', 'rates that are not rates are none');
 });
 
 /// A session's sound as the page hands it to Statistics
@@ -1906,7 +1964,7 @@ test("Statistics' Input has the pointer's rows after the keyboard's, and a touch
 
 test('a bigint byte total is a byte total', () => {
   // bytes_in and bytes_out cross from wasm as BigInt.
-  eq(rowsOf(statisticsGroups(liveState({ bytesIn: 1024n, bytesOut: 0n })), 'Network').slice(0, 2), ['Received=1.0 KiB', 'Sent=0 B']);
+  eq(rowsOf(statisticsGroups(liveState({ bytesIn: 1024n, bytesOut: 0n })), 'Network').slice(1, 3), ['Received=1.0 KiB', 'Sent=0 B']);
 });
 
 test('numbersRate is how much each count grew a second between two readings, and nothing it cannot measure', () => {

@@ -82,7 +82,7 @@ export function defaultPrefs(mac) {
     v: PREFS_VERSION, theme: THEMES[0], lightDark: 'auto', swapAltMeta: false,
     allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
     barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false,
-    debugNewest: false, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
+    debugNewest: true, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
     soundVisual: VISUALS[0].key, soundPresets: {}, topicSettings: SESSION_VIEWS.settings[0], topicSession: SESSION_VIEWS.session[0],
   };
 }
@@ -188,7 +188,8 @@ export function parsePrefs(text, mac) {
     // Ask before disconnecting (docs/design/2026-10-22-bar-popovers.md, 7).
     askDisconnect: raw.askDisconnect === true,
     // Logs' lines newest first (the maintainer's ask of 2026-10-28).
-    debugNewest: raw.debugNewest === true,
+    // Newest first unless switched off (the maintainer's ask of 2026-11-11).
+    debugNewest: raw.debugNewest !== false,
     // Logs' long lines wrapped unless switched off, one line each then
     // (the same day's).
     debugWrap: raw.debugWrap !== false,
@@ -267,7 +268,7 @@ export function serialisePrefs(prefs, mac) {
   if (p.barHide === true) out.barHide = true;
   if (p.barClipboard === 'copies' || p.barClipboard === 'always') out.barClipboard = p.barClipboard;
   if (p.askDisconnect === true) out.askDisconnect = true;
-  if (p.debugNewest === true) out.debugNewest = true;
+  if (p.debugNewest === false) out.debugNewest = false;
   if (DECODER_HINTS.includes(p.decoder) && p.decoder !== DEFAULT_DECODER_HINT) out.decoder = p.decoder;
   if (p.debugWrap === false) out.debugWrap = false;
   if (p.monitorTipAll === false) out.monitorTipAll = false;
@@ -1325,6 +1326,31 @@ export function connectionColour(entry) {
   return (id * 7 + 3) % COLOUR_COUNT;
 }
 
+/// Each theme's connection colour: the one of the 16 hues nearest its
+/// accent's OKLCH hue, its light and dark accents naming the same one;
+/// none for Graphite, whose accent is black or white, with no hue
+/// (docs/design/2026-11-11-theme-coloured-connections.md). A page test
+/// holds the table to the page's accents.
+export const THEME_HUES = Object.freeze({ moss: 5, adwaita: 11, silver: 11, steel: 10, graphite: null, plum: 13 });
+
+/// The colour a new connection is saved with under `theme`: the theme's
+/// own, else the nearest no saved connection in `items` uses (their colours
+/// as connectionColour gives them, picked or from their ids), one step
+/// either side, the cooler first, then two, and so on; with all 16 in use
+/// the theme's own. Null under a theme that names none, the connection's
+/// colour then coming from its id as before.
+export function newConnectionColour(theme, items) {
+  const base = Object.prototype.hasOwnProperty.call(THEME_HUES, theme) ? THEME_HUES[theme] : null;
+  if (!Number.isInteger(base)) return null;
+  const used = new Set((Array.isArray(items) ? items : []).filter(Boolean).map(connectionColour));
+  for (let step = 0; step < COLOUR_COUNT; step++) {
+    const offset = step === 0 ? 0 : (step % 2 ? -(step + 1) / 2 : step / 2);
+    const colour = (((base + offset) % COLOUR_COUNT) + COLOUR_COUNT) % COLOUR_COUNT;
+    if (!used.has(colour)) return colour;
+  }
+  return base;
+}
+
 /// What a group's chip of a connection's settings says (the maintainer's
 /// ask of 2026-10-28): `entry`'s name, `hue` its colour of the 16 for the
 /// dot, and as its tooltip that the settings are remembered for it as they
@@ -1445,8 +1471,10 @@ export function entryFor(items, target) {
 /// by its host with the settings the session ran with. `ran` is what the
 /// card connected with; only the known keys are read from it, so nothing
 /// else it carries reaches storage. `issued` is the list's next id never
-/// given (nextConnectionId). Returns the new list and the entry.
-export function recordLive(items, ran, now, issued) {
+/// given (nextConnectionId). `theme` colours a new entry, the theme's
+/// nearest free colour (newConnectionColour). Returns the new list and the
+/// entry.
+export function recordLive(items, ran, now, issued, theme) {
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
   const target = normaliseConnection(ran);
   const used = Number.isInteger(now) && now > 0 ? now : 0;
@@ -1455,7 +1483,10 @@ export function recordLive(items, ran, now, issued) {
     const entry = normaliseConnection(Object.assign({}, held, { usedAt: used }));
     return { items: list.map((e) => (e === held ? entry : e)), entry };
   }
-  const made = upsertConnection(list, Object.assign({}, target, { id: 0, name: target.host, usedAt: used, colour: null }), issued);
+  // A new connection is saved in the theme's nearest free colour, kept so a
+  // later change of theme recolours nothing (newConnectionColour).
+  const colour = newConnectionColour(theme, list);
+  const made = upsertConnection(list, Object.assign({}, target, { id: 0, name: target.host, usedAt: used, colour }), issued);
   return { items: made.items, entry: made.saved };
 }
 
@@ -1753,14 +1784,23 @@ export function parseVersion(text) {
   };
 }
 
-/// Where remo's source is, for About (AGPL-3.0 section 13: the source is
-/// offered to whoever uses remo over a network): the build's own commit
-/// where version.json names one, which a later push cannot change, else the
-/// repository.
+/// Where remo's source is, for About's Source code: the repository's root,
+/// whatever the build. The build's own commit, which a later push cannot
+/// change, is the commit's link (commitLink), so About still offers the
+/// source of what runs (AGPL-3.0 section 13;
+/// docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
 export const SOURCE_REPOSITORY = 'https://github.com/patchon/remo';
-export function sourceLink(version) {
-  if (!version || !version.commit) return { href: SOURCE_REPOSITORY, text: 'GitHub', title: "remo's source on GitHub" };
-  return { href: SOURCE_REPOSITORY + '/tree/' + version.commit, text: 'GitHub', title: "This build's source, commit " + version.commit.slice(0, 12) + ', on GitHub' };
+export function sourceLink() {
+  return { href: SOURCE_REPOSITORY, text: 'GitHub', title: "remo's source on GitHub" };
+}
+
+/// About's commit (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2): its first 12 characters,
+/// linking the commit on GitHub, the whole hash and where it goes the
+/// tooltip; null for a build that names no commit, which About says as a
+/// dash with no link.
+export function commitLink(version) {
+  if (!version || !version.commit) return null;
+  return { href: SOURCE_REPOSITORY + '/commit/' + version.commit, text: version.commit.slice(0, 12), title: 'Commit ' + version.commit + ' on GitHub' };
 }
 
 /// What the proxy takes from the page, from its proxy.json: whether it
@@ -1957,6 +1997,13 @@ export function statisticsGroups(state, rates) {
     {
       title: 'Network',
       rows: [
+        // The round trip last reported, in words
+        // (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
+        (() => {
+          const rt = s.roundTrip && typeof s.roundTrip === 'object' ? s.roundTrip : {};
+          const c = connectionRating(rt.ms, rt.ageMs, s.quiet === true);
+          return row('Connection', c.text, c.warn);
+        })(),
         row('Received', total(s.bytesIn, r && r.in)),
         row('Sent', total(s.bytesOut, r && r.out)),
         // The one row that can be a problem, marked so a screenshot says
@@ -2677,6 +2724,32 @@ function lateKeysText(late) {
   if (!late || !Number.isInteger(late.count) || late.count < 0) return '—';
   if (late.count === 0) return '0';
   return `${late.count}, longest ${Math.round(late.longestMs)} ms`;
+}
+
+/// The bounds of connectionRating's words, each the round trip under which
+/// it is said, in ms; past the last, Bad (TYPING_STALL_MS, so Statistics and
+/// Automatic typing agree on what is unsteady).
+const RATINGS = [[15, 'Local'], [30, 'Excellent'], [80, 'Good'], [150, 'Fair'], [TYPING_STALL_MS, 'Poor']];
+/// How old a report is before its age is said with it.
+const RATING_OLD_MS = 10000;
+
+/// Statistics' Connection row: the round trip the remote desktop last
+/// reported (`rttMs`, `ageMs` since it came) in words, and whether it warns
+/// (Poor, Bad, Not answering); Not answering while the connection is
+/// `quiet` (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
+export function connectionRating(rttMs, ageMs, quiet = false) {
+  if (quiet) return { text: 'Not answering', warn: true };
+  if (typeof rttMs !== 'number' || !Number.isFinite(rttMs) || rttMs < 0) return { text: 'Not measured yet', warn: false };
+  // Rated as written, so the word and the number never disagree.
+  const ms = Math.round(rttMs);
+  const found = RATINGS.find(([under]) => ms < under);
+  const word = found ? found[1] : 'Bad';
+  let ago = '';
+  if (typeof ageMs === 'number' && ageMs >= RATING_OLD_MS) {
+    const sec = Math.floor(ageMs / 1000);
+    ago = sec < 60 ? `, ${sec} s ago` : sec < 3600 ? `, ${Math.floor(sec / 60)} min ago` : `, ${Math.floor(sec / 3600)} h ago`;
+  }
+  return { text: `${word} (${ms} ms${ago})`, warn: ms >= RATINGS[RATINGS.length - 2][0] };
 }
 
 function row(key, value, warn) {

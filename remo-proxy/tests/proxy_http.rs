@@ -188,6 +188,59 @@ async fn the_pages_icon_is_served_as_an_icon_with_no_store() {
 }
 
 #[tokio::test]
+async fn the_robot_on_the_login_card_is_served_as_webp_with_no_store() {
+    // remo peeking over the login card
+    // (docs/design/2026-11-11-robot-on-the-card.md), served as every
+    // embedded file is; image/webp is the type IANA registers for WebP
+    // (RFC 9649).
+    let addr = serve(build_router(
+        None,
+        TargetPolicy::default(),
+        OriginPolicy::default(),
+        SessionLimits::default(),
+    ))
+    .await;
+    let resp = http_get(addr, "/robot-at-laptop.webp").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("content-type"), Some("image/webp"));
+    assert_eq!(resp.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
+async fn the_flying_robot_of_the_loading_view_is_served_as_webp_with_no_store() {
+    // remo flying while the page connects
+    // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+    let addr = serve(build_router(
+        None,
+        TargetPolicy::default(),
+        OriginPolicy::default(),
+        SessionLimits::default(),
+    ))
+    .await;
+    let resp = http_get(addr, "/robot-flying.webp").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("content-type"), Some("image/webp"));
+    assert_eq!(resp.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
+async fn the_reconnecting_robot_of_the_loading_view_is_served_as_webp_with_no_store() {
+    // remo standing by while a reconnect is under way
+    // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+    let addr = serve(build_router(
+        None,
+        TargetPolicy::default(),
+        OriginPolicy::default(),
+        SessionLimits::default(),
+    ))
+    .await;
+    let resp = http_get(addr, "/robot-reconnecting.webp").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("content-type"), Some("image/webp"));
+    assert_eq!(resp.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
 async fn the_third_party_notices_are_served_as_text_with_no_store() {
     // RD-1 of docs/audit/2026-11-06-release-review/: the notices of every
     // crate the proxy and the bundle compile in, which their licences ask

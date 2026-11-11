@@ -5131,13 +5131,62 @@ test('linkWatch takes a connection for lost after 20 s of silence on a visible p
   eq(ticks(40, nothing).indexOf(true), 39, 'it asked on three ticks: watched');
   // A reading with nothing read changes nothing.
   const kept = s;
-  eq(input.linkWatch(kept, { at: at + 500, bytesIn: undefined, requests: 3, watching: true }), { state: kept, lost: false });
-  eq(input.linkWatch(kept, null), { state: kept, lost: false });
+  eq(input.linkWatch(kept, { at: at + 500, bytesIn: undefined, requests: 3, watching: true }), { state: kept, lost: false, quiet: false });
+  eq(input.linkWatch(kept, null), { state: kept, lost: false, quiet: false });
+});
+
+test('linkWatch says a connection is quiet after 3 s of the same silence, until anything is heard', () => {
+  // docs/design/2026-11-11-quiet-connection-and-rating.md: the picture greys
+  // long before the connection is taken for lost.
+  eq(input.LINK_QUIET_MS, 3000);
+  let s = null;
+  let at = 1000;
+  let bytes = 0;
+  let asked = 4;
+  const tick = (watching = true, gap = 500) => {
+    at += gap;
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, watching });
+    s = r.state;
+    return r;
+  };
+  const ticks = (n, step, watching = true) => Array.from({ length: n }, (_, i) => { step(i); return tick(watching); });
+  const still = (i) => { bytes += 35; asked = 4 + Math.floor(((i + 1) * 5) / 7); };
+  const nothing = () => {};
+  eq(ticks(240, still).some((r) => r.quiet), false, 'two minutes of a still desktop grd keeps asking about: never quiet');
+  const dead = ticks(40, nothing);
+  eq(dead.findIndex((r) => r.quiet), 5, 'quiet at the sixth silent tick, 3 s');
+  eq(dead.slice(5).every((r) => r.quiet), true, 'and quiet until it is lost');
+  eq(dead[39].lost, true);
+  // Anything heard clears it at once.
+  s = null;
+  ticks(10, still);
+  eq(ticks(8, nothing)[7].quiet, true);
+  bytes += 10;
+  eq(tick().quiet, false, 'a byte heard');
+  asked += 1;
+  eq(tick().quiet, false, 'a request heard');
+  eq(ticks(8, nothing)[7].quiet, true, 'quiet again after 3 s more');
+  // Not while unwatched, nor for a server that never kept asking.
+  s = null;
+  ticks(10, still);
+  eq(ticks(20, nothing, false).some((r) => r.quiet), false, 'unwatched, never');
+  s = null;
+  asked = 6;
+  ticks(8, () => { bytes += 1000; });
+  eq(ticks(20, nothing).some((r) => r.quiet), false, 'asked only while connecting');
 });
 
 test("reconnectLine says what was lost and when the next attempt is, on the bar", () => {
   eq(input.reconnectLine({ delayMs: 2000, attempt: 2, of: 8 }, 1006), 'Connection lost (code 1006). Reconnecting in 2 s, attempt 2 of 8');
   eq(input.reconnectLine({ delayMs: 30000, attempt: 8, of: 8 }, null), 'Connection lost. Reconnecting in 30 s, attempt 8 of 8');
+});
+
+test("reconnectLines: the loading view's two lines, what happened over what happens next, each a phrase", () => {
+  // docs/design/2026-11-11-remo-flying-while-connecting.md, While a
+  // reconnect is under way: the bar keeps reconnectLine's one line.
+  eq(input.reconnectLines({ delayMs: 2000, attempt: 2, of: 8 }, 1006), ['Connection lost (code 1006)', 'Reconnecting in 2 s, attempt 2 of 8']);
+  eq(input.reconnectLines({ delayMs: 0, attempt: 3, of: 8 }, null), ['Connection lost', 'Reconnecting now, attempt 3 of 8']);
+  eq(input.reconnectLine({ delayMs: 2000, attempt: 2, of: 8 }, 1006), input.reconnectLines({ delayMs: 2000, attempt: 2, of: 8 }, 1006).join('. '), 'the bar\'s line is the two joined');
 });
 
 // ── Details: every step, and what went wrong ──────────────────────────────
@@ -5886,6 +5935,27 @@ test('barMenuBox: a touch popover as wide as the bar, centred on it, inside the 
   eq(input.barMenuBox(null, view(412), 280), { left: 8, width: 396 }, 'a missing bar falls back to full width');
 });
 
+test('restingFrame: a visualizer at rest fades out once its bands and meters have fallen', () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1: not
+  // while it plays, nor while a band or a meter is still falling; a smear
+  // or a cap goes with the picture as it fades.
+  const still = { bands: [0, 0.009], smear: [0.3], caps: [{ value: 0.4, heldMs: 30 }], meters: [0, 0] };
+  eq([input.restingFrame(still, false), input.restingFrame(still, true)], [true, false], 'fallen: resting, the smear and cap fading with it; playing: never');
+  eq(input.restingFrame({ ...still, bands: [0, 0.2] }, false), false, 'a band still falling');
+  eq(input.restingFrame({ ...still, meters: [0, 0.1] }, false), false, 'a meter still falling');
+  eq([input.restingFrame({}, false), input.restingFrame(null, false)], [true, true], 'nothing drawn: resting');
+});
+
+test('fadeToward: the picture fades evenly over its time, all at once with no time to go by', () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1: an
+  // even step, which ends, where an easing only nears its end.
+  const ms = { inMs: 250, outMs: 300 };
+  eq([input.fadeToward(1, 0, 150, ms), input.fadeToward(1, 0, 300, ms), input.fadeToward(0.1, 0, 300, ms)], [0.5, 0, 0], 'out over 300 ms, never below 0');
+  eq([input.fadeToward(0, 1, 125, ms), input.fadeToward(0.9, 1, 250, ms)], [0.5, 1], 'in over 250 ms, never above 1');
+  eq([input.fadeToward(0.4, 0, NaN, ms), input.fadeToward(0.4, 1, NaN, ms)], [0, 1], 'reduced motion: set at once');
+  eq([input.fadeToward(0.4, 0, 0, ms), input.fadeToward(0.4, 0, -5, ms)], [0.4, 0.4], 'no time: where it was');
+});
+
 test('labelsTight: a choice whose long labels overflow it shows its short ones', () => {
   // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3: by
   // each button's measured widths, its text's and its box's, with half a
@@ -6182,6 +6252,11 @@ test('connState says the session is busy while a reconnect, a redirect or a resi
   eq(input.connState({ resizing: 'Resizing to 1920 × 1080' }), { busy: true, line: 'Resizing to 1920 × 1080', word: 'Resizing' });
   eq(input.connState({ reconnecting: { attempt: 1, of: 8 }, resizing: 'Resizing to 1920 × 1080' }).line,
      'Reconnecting, attempt 1 of 8', 'a reconnect first');
+  // A quiet connection (docs/design/2026-11-11-quiet-connection-and-rating.md):
+  // after a reconnect, which is already further along, before the rest.
+  eq(input.connState({ quiet: true }), { busy: true, line: 'The remote desktop is not answering', word: 'Not answering' });
+  eq(input.connState({ quiet: true, reconnecting: { attempt: 1, of: 8 } }).word, 'Reconnecting');
+  eq(input.connState({ quiet: true, resizing: 'Resizing to 1920 × 1080' }).word, 'Not answering');
 });
 test('connSince says since when, in local time, and for how long', () => {
   const at = new Date(2026, 9, 21, 9, 3, 30).getTime();
@@ -7173,19 +7248,22 @@ test("glowAlpha is musializer's circle shader: a core brighter than the colour, 
 
 test('soundVisualState says whether the visualizer moves and why not, in the page\'s words', () => {
   eq(input.soundVisualState(false, false, true, 'running'), null, 'a session without sound shows none');
-  eq(input.soundVisualState(true, false, false, 'running'), { live: false, words: 'Waiting for the remote desktop to set up sound' });
-  eq(input.soundVisualState(true, true, true, null), { live: false, words: 'Muted here' });
-  eq(input.soundVisualState(true, false, true, 'suspended'), { live: false, words: 'Held by the browser until you click or press a key' });
-  eq(input.soundVisualState(true, false, true, 'interrupted'), { live: false, words: 'Held by the browser until you click or press a key' });
-  eq(input.soundVisualState(true, false, true, null), { live: false, words: 'Waiting for sound' });
-  eq(input.soundVisualState(true, false, true, 'closed'), { live: false, words: 'Waiting for sound' });
-  eq(input.soundVisualState(true, false, true, 'running'), { live: true, words: 'Playing' });
+  eq(input.soundVisualState(true, false, false, 'running'), { live: false, playing: false, words: 'Waiting for the remote desktop to set up sound' });
+  eq(input.soundVisualState(true, true, true, null), { live: false, playing: false, words: 'Muted here' });
+  eq(input.soundVisualState(true, false, true, 'suspended'), { live: false, playing: false, words: 'Held by the browser until you click or press a key' });
+  eq(input.soundVisualState(true, false, true, 'interrupted'), { live: false, playing: false, words: 'Held by the browser until you click or press a key' });
+  eq(input.soundVisualState(true, false, true, null), { live: false, playing: false, words: 'Waiting for sound' });
+  eq(input.soundVisualState(true, false, true, 'closed'), { live: false, playing: false, words: 'Waiting for sound' });
+  eq(input.soundVisualState(true, false, true, 'running'), { live: true, playing: true, words: 'Playing' });
   // Nothing louder than -60 dBFS for 1.5 s: still read, since it may start
   // again at any moment, but said (docs/design/2026-11-10-sound-and-pointer-numbers.md, 6).
   eq([input.SOUND_QUIET_MS, input.SOUND_QUIET_PEAK], [1500, 0.001]);
-  eq(input.soundVisualState(true, false, true, 'running', 1500), { live: true, words: 'Nothing is playing on the remote desktop' });
-  eq(input.soundVisualState(true, false, true, 'running', 1499), { live: true, words: 'Playing' });
-  eq(input.soundVisualState(true, true, true, null, 9000), { live: false, words: 'Muted here' }, 'muted first');
+  // Quiet is read live, so a sound that comes back shows at once, but is
+  // not playing: at rest it is drawn as nothing
+  // (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+  eq(input.soundVisualState(true, false, true, 'running', 1500), { live: true, playing: false, words: 'Nothing is playing on the remote desktop' });
+  eq(input.soundVisualState(true, false, true, 'running', 1499), { live: true, playing: true, words: 'Playing' });
+  eq(input.soundVisualState(true, true, true, null, 9000), { live: false, playing: false, words: 'Muted here' }, 'muted first');
 });
 
 test('the visualizer\'s rules take the tuning panel\'s values, their defaults the ones above', () => {
@@ -18884,6 +18962,31 @@ pageRun("the tab's one icon link: the page's icon, the connection's circle while
   eq(doc.head.children.filter((c) => c.tagName === 'LINK').length, 0, 'nothing appended to the head');
 });
 
+pageRun("remo peeks over the login card: the robot at the card's left, the name on it at its right in the accent", async (text) => {
+  // docs/design/2026-11-11-robot-on-the-card.md.
+  const head = (text.match(/<div id="loginHead"[^>]*>[\s\S]*?<\/div>/) || [''])[0];
+  eq([/<img src="robot-at-laptop\.webp" width="330" height="298" alt="" aria-hidden="true"/.test(head), /<h1>remo<\/h1>/.test(head), head.includes('wmark')],
+     [true, true, false], 'the robot, decoration, its size named; the name; no monitor mark: ' + head.slice(0, 160));
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  const rule = (selector) => { const at = style.indexOf(selector + ' {'); return at < 0 ? '' : style.slice(at, style.indexOf('}', at)); };
+  const robot = rule('#loginHead img');
+  // The maintainer's sizes of 2026-11-11, on every screen.
+  eq([/position:\s*absolute/.test(robot), /height:\s*86px/.test(robot), /bottom:\s*-13px/.test(robot), /left:\s*24px/.test(robot)], [true, true, true, true],
+     '86 px tall, 73 over the card, 24 in: ' + robot);
+  eq(/height:\s*73px/.test(rule('#loginHead')), true, 'the heading as tall as the robot over the card');
+  const name = rule('#loginHead h1');
+  eq([/color:\s*var\(--accent\)/.test(name), /font-size:\s*var\(--t-mark\)/.test(name), /font-weight:\s*400/.test(name), /right:\s*32px/.test(name), /bottom:\s*5px/.test(name)],
+     [true, true, true, true, true], 'the name in the accent, at its size and weight, at its place: ' + name);
+  eq([/z-index:\s*1/.test(rule('#islandWrap')), /margin-bottom:\s*calc\(-1 \* var\(--s-4\)\)/.test(rule('#loginHead'))], [true, true],
+     "the card over the heading, the heading down to the card's edge");
+  eq([/--t-mark:\s*15px/.test(style), style.includes('--t-mark-s'), style.includes('@media (max-width: 560px) {\n      #loginHead')], [true, false, false],
+     "the name's size in the type scale, one size on every screen");
+  // Hidden with the heading while the window is open, as it was.
+  const run = await runPage(text);
+  run.el('optionsBtn').dispatch('click');
+  eq(run.el('loginHead').hidden, true, 'the window open: no robot');
+});
+
 pageRun("the password's eye shows the password until pressed again, and every Connect and every card hides it", async (text) => {
   // docs/design/2026-11-10-sound-page-volume-password-notices.md, 4.
   const passLabel = (text.match(/<label class="field" for="pass">[\s\S]*?<\/label>/) || [''])[0];
@@ -18927,9 +19030,21 @@ pageRun("Sound has a Visualizer heading with its ? while the session asked for s
   eq([/display:\s*flex/.test(rule('#sessMain:has(> #sessPaneSound:not([hidden]))')), /min-height:\s*0/.test(rule('#sessPaneSound'))], [true, true],
      'the pane a column held to the window, as Details is');
   const stage = rule('#soundVisStage');
-  eq([/flex:\s*0 1 var\(--vis-h, 270px\)/.test(stage), /min-height:\s*140px/.test(stage)], [true, true], 'the picture gives way to 140 px: ' + stage);
+  eq([/flex:\s*1 1 var\(--vis-h, 270px\)/.test(stage), /min-height:\s*140px/.test(stage)], [true, true], 'the picture fills the room, down to 140 px: ' + stage);
+  // It grows only while it shows (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+  eq([/flex:\s*0 1 auto/.test(rule('#sessPaneSound > #soundVisBox')), /flex-grow:\s*1/.test(rule('#sessPaneSound > #soundVisBox:has(> #soundVisStage:not([hidden]))'))],
+     [true, true], 'the box grows with the picture alone');
   eq(/height:\s*100%/.test(rule('#soundVis')), true, "the canvas its stage's height");
-  eq([/soundVisEl\.style\.height/.test(pageCode(text)), /setProperty\('--vis-h'/.test(pageCode(text))], [false, true], "the tuning's Height is the ceiling");
+  // At rest it clears to the box's ground, Glow's eased away, and the
+  // tabs carry no underline (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+  eq([/restingFrame\(/.test(pageCode(text)), /fadeToward\(/.test(pageCode(text)), /soundVisEl\.style\.opacity/.test(pageCode(text))], [true, true, true],
+     'at rest the picture fades out by its opacity, and is then not drawn');
+  // A row of the box that gives way to the picture leaves at once, never
+  // keeping its place while it fades (the same design, 1).
+  eq(/display:\s*none;\s*transition:\s*none/.test(rule('#soundVisBox > .prow[hidden]')), true, "the box's rows leave at once");
+  eq([/border-bottom-color/.test(rule('.visTabs button.is-current')), /font-weight:\s*600/.test(rule('.visTabs button.is-current')),
+      /inset 0 -2px/.test(rule(':root:not([data-input="pointer"]) .visTabs button:focus-visible'))], [false, true, false], 'bold, no underline');
+  eq([/soundVisEl\.style\.height/.test(pageCode(text)), /setProperty\('--vis-h'/.test(pageCode(text))], [false, true], "the tuning's Height is where it starts");
   const run = await barLive(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
   const { el } = run;
   el('settingsBtn').dispatch('click');
@@ -18989,22 +19104,27 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
   eq([run.fetched.includes('version.json'), el('version').textContent, el('version').hidden], [true, 'remo c0ffee4d', false], 'under the card');
   el('optionsBtn').dispatch('click');
   el('navAbout').dispatch('click');
-  // docs/design/2026-11-10-narrow-windows.md, 4: the commit's first 12,
-  // the whole its tooltip, and Copy beside it copying the whole.
-  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutCommit').getAttribute('title'), el('aboutDirtyRow').hidden, el('aboutCopy').hidden],
-     [['About'], 'About', 'c0ffee4d9a1b', sha, true, false], 'the commit, short, and the licence');
-  run.tab.navigator.userActivation = { isActive: true };
-  let copied = '';
-  run.tab.navigator.clipboard = { writeText: (t) => { copied = t; return Promise.resolve(); } };
-  el('aboutCopy').dispatch('click');
-  await flush();
-  eq([copied, el('aboutCopy').getAttribute('aria-label'), el('aboutCopy').classList.contains('copied')], [sha, 'Copied', true],
-     'the whole commit copied, a tick for a moment');
-  // Where the source is: the build's own commit (sourceLink), as the
-  // GitHub mark and its word.
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2: the
+  // commit's first 12, a link to the commit on GitHub, the whole its
+  // tooltip; no copy button.
+  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutDirtyRow').hidden],
+     [['About'], 'About', 'c0ffee4d9a1b', true], 'the commit, short, and the licence');
+  eq([el('aboutCommitLink').getAttribute('href'), el('aboutCommitLink').getAttribute('title'), /<a id="aboutCommitLink" target="_blank" rel="noopener">/.test(text)],
+     ['https://github.com/patchon/remo/commit/' + sha, 'Commit ' + sha + ' on GitHub', true], 'a link to the commit, in a new tab');
+  eq([text.includes('aboutCopy'), /<a id="aboutCommitLink"[^>]*>\s*<svg class="commitMark"/.test(text)], [false, true], 'no copy button; a commit mark before it');
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  eq([/\.stats \.v a \{[^}]*text-decoration:\s*none/.test(style), /#aboutCommitLink:not\(\[href\]\) \.commitMark \{\s*display:\s*none/.test(style),
+      /\.stats \.v:has\(> a\) \{[^}]*display:\s*flex[^}]*align-items:\s*center/.test(style)],
+     [true, true, true], 'no underline; no mark without a commit; a link held in its row\'s middle');
+  // Where the source is: the repository's root (sourceLink), as the GitHub
+  // mark and its word; the commit's link is the build's own source.
   eq([el('aboutSourceLink').getAttribute('href'), el('aboutSourceText').textContent, el('aboutSourceLink').getAttribute('title')],
-     ['https://github.com/patchon/remo/tree/' + sha, 'GitHub', "This build's source, commit c0ffee4d9a1b, on GitHub"],
-     "the source of the build's own commit");
+     ['https://github.com/patchon/remo', 'GitHub', "remo's source on GitHub"], 'the repository');
+  // Like the other values: their muted colour and type, marks included,
+  // and no line under About's title
+  // (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
+  eq([/\.stats \.v a \{[^}]*color:\s*var\(--muted\)/.test(style), /#aboutCommit \{[^}]*monospace/.test(style), el('winSub').textContent],
+     [true, false, ''], 'muted, the values\' type, no line under the title');
   eq(text.includes('AGPL-3.0-or-later'), true, 'the licence named');
   // RD-1 in docs/audit/2026-11-06-release-review/: the notices the
   // third-party licences ask to go with what ships, which the proxy serves
@@ -19023,7 +19143,7 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
   // No version: nothing said under the card, a dash in About.
   const none = await runPage(text);
   await flush();
-  eq([none.el('version').hidden, none.el('aboutCommit').textContent, none.el('aboutCopy').hidden], [true, '—', true], 'unread: nothing claimed, nothing to copy');
+  eq([none.el('version').hidden, none.el('aboutCommit').textContent, none.el('aboutCommitLink').getAttribute('href')], [true, '—', null], 'unread: nothing claimed, no link');
   eq(none.el('aboutSourceLink').getAttribute('href'), 'https://github.com/patchon/remo', 'no commit: the repository');
 });
 
@@ -19039,7 +19159,7 @@ pageRun("About is a topic of the session window's settings too: the one About, m
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).slice(-1), ['About'], "the settings view's last topic, as the card window's");
   el('sessNavAbout').dispatch('click');
   eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent, el('aboutBody').parent.id, el('aboutCommit').textContent],
-     [['About'], 'About', 'This page and what it keeps', 'sessPaneAbout', sha.slice(0, 12)], 'moved into the session window, under its line');
+     [['About'], 'About', '', 'sessPaneAbout', sha.slice(0, 12)], 'moved into the session window, with no line under its title');
   el('connBtn').dispatch('click');
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).includes('About'), false, "not the session view's");
   el('disconnectBtn').dispatch('click');
@@ -19943,6 +20063,33 @@ function oklchToRgb(l, c, h) {
 // --danger since 2026-10-28: Disconnect's cross on the bar (the Island's
 // picture of its bar).
 const TINT_PAIRS = [['--text', 4.5], ['--muted', 4.5], ['--field-line', 3], ['--accent', 3], ['--ok', 3], ['--warn', 3], ['--danger', 3]];
+
+pageRun("each theme's connection colour is the hue nearest its accent, light and dark, and none for an accent with no hue", async (text) => {
+  // docs/design/2026-11-11-theme-coloured-connections.md: THEME_HUES held to
+  // the page's own accents, so a change of a theme's accent fails here.
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>'));
+  const hues = Array.from({ length: 16 }, (_, k) => Number((cssRule(style, `.hue-${k}`).match(/--hue:\s*([\d.]+)/) || [])[1]));
+  const oklch = ([r, g, b]) => {
+    const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const [R, G, B] = [r, g, b].map(lin);
+    const [l, m, q] = [0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B, 0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B,
+      0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B].map(Math.cbrt);
+    const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * q, Bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * q;
+    return { c: Math.hypot(A, Bb), h: ((Math.atan2(Bb, A) * 180 / Math.PI) + 360) % 360 };
+  };
+  const nearest = (h) => hues.reduce((best, hue, k) => (Math.min(Math.abs(hue - h), 360 - Math.abs(hue - h)) < Math.min(Math.abs(hues[best] - h), 360 - Math.abs(hues[best] - h)) ? k : best), 0);
+  for (const [name, t] of Object.entries(themeTokens(text))) {
+    const theme = name.split(' ')[0];
+    const { c, h } = oklch(rgb(t['--accent']));
+    eq(c < 0.02 ? null : nearest(h), store.THEME_HUES[theme], `${name}: accent ${t['--accent']}, hue ${h.toFixed(0)}, chroma ${c.toFixed(3)}`);
+  }
+  // A typed target that goes live under a theme is saved in its colour.
+  const run = await runPage(text, { prefs: { theme: 'plum' } });
+  run.el('target').value = 'typed.example';
+  await clipboardLive(run);
+  const saved = storedEntries(run).find((e) => e.host === 'typed.example');
+  eq(saved && saved.colour, 13, "saved in Plum's colour");
+});
 
 pageRun("the session bar's colours meet their contrast on every connection's tint, in every theme, light and dark (tintPairs)", async (text) => {
   // docs/design/2026-10-26-island.md, In a session: the bar's background is
@@ -22904,7 +23051,7 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   const run = await live();
   const old = run.o;
   await silent(run, 19500);
-  eq([run.controller.freed, run.el('sessionStatus').textContent, run.el('loading').hidden], [0, '', true], 'heard nothing for 19.5 s: still the session');
+  eq([run.controller.freed, run.el('sessionStatus').textContent, run.el('loading').hidden], [0, input.QUIET_LINE, true], 'heard nothing for 19.5 s: still the session, quiet');
   await silent(run, 500);
   eq([run.controller.freed, run.el('session').hidden, run.el('sessionStatus').textContent, run.el('loading').hidden],
      [1, false, 'Connection lost. Reconnecting in 1 s, attempt 1 of 8', false], '20 s: lost, the session view kept while it reconnects');
@@ -22956,6 +23103,56 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   const off = await live({ reconnect: false });
   await silent(off, 60000);
   eq(off.controller.freed, 0, 'Reconnect automatically off: kept');
+});
+
+pageRun('a quiet connection greys the picture after 3 s, says so on the bar, and comes back when anything is heard', async (text) => {
+  // docs/design/2026-11-11-quiet-connection-and-rating.md.
+  const live = async (how = {}) => {
+    const run = await oneWindowLive(text, '1280 × 800', await runPage(text, how));
+    const wire = { bytes: 0n, requests: 4 };
+    run.controller.bytes_in = () => wire.bytes;
+    run.controller.round_trip_requests = () => wire.requests;
+    run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+    for (let i = 0; i < 10; i++) {
+      wire.bytes += 35n;
+      wire.requests += i % 7 < 5 ? 1 : 0;
+      await waitOut(run, 500);
+    }
+    return Object.assign(run, { wire });
+  };
+  const silent = async (run, ms) => { for (let t = 0; t < ms; t += 500) await waitOut(run, 500); };
+  const state = (run) => [run.el('canvasWrapper').dataset.quiet, run.el('dot').classList.contains('busy'),
+    run.el('connState').textContent, run.el('sessionStatus').textContent];
+  const run = await live();
+  await silent(run, 2500);
+  eq(state(run), [undefined, false, 'Connected', ''], '2.5 s: nothing yet');
+  await silent(run, 500);
+  eq(state(run), ['true', true, 'Not answering', input.QUIET_LINE], '3 s: grey, amber, said');
+  eq(run.el('dot').classList.contains('ring'), true, 'a notice');
+  const connection = () => run.tab.remoStatistics().find((g) => g.title === 'Network').rows[0];
+  eq(connection(), { key: 'Connection', value: 'Not answering', warn: true }, "Statistics' rating says so");
+  run.wire.bytes += 35n;
+  await waitOut(run, 500);
+  eq(state(run), ['false', false, 'Connected', input.ANSWERING_LINE], 'heard: back, said');
+  eq(connection().value, 'Not measured yet', 'and the rating back to what was reported');
+  // With Reconnect automatically off it greys all the same and ends nothing.
+  const off = await live({ reconnect: false });
+  await silent(off, 60000);
+  eq([off.controller.freed, ...state(off).slice(0, 3)], [0, 'true', true, 'Not answering'], 'off: grey for a minute, kept');
+  // The browser going offline: quiet at once, until something is heard.
+  const gone = await live();
+  gone.tab.dispatch('offline');
+  await flush();
+  eq(state(gone), ['true', true, 'Not answering', input.QUIET_LINE], 'offline: at once');
+  gone.wire.requests += 1;
+  await waitOut(gone, 500);
+  eq(state(gone)[0], 'false', 'heard again');
+  // The session's end clears it, without a word.
+  const ended = await live({ reconnect: false });
+  await silent(ended, 3000);
+  ended.o.onStatus('closed', 'closed by the server', { kind: 'server', code: 1000, reason: '' });
+  await flush();
+  eq(ended.el('canvasWrapper').dataset.quiet, 'false', 'ended: cleared');
 });
 
 pageRun("a reconnect whose server is not back yet, the proxy's target unavailable, waits for the next delay and keeps the rejoin token", async (text) => {
@@ -23803,13 +24000,14 @@ pageRun("the session window keeps its header still, Details shows the visible ar
   eq(detailLines(el).some(([, source, line]) => source === 'page' && line.startsWith(input.windowLine(run.tab, null))), true, 'a line of the log at go-live');
   el('sessNavLogs').dispatch('click');
   run.stepSink('info', 'core', 'a line during the session');
-  eq([el('detailsTools').hidden, el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order], [false, 'false', undefined], 'oldest first');
-  el('detailsOrder').dispatch('click');
-  eq([el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order, storedPrefs(run).debugNewest], ['true', 'newest', true],
-     'newest first, this browser\'s');
+  // Newest first by default since 2026-11-11 (the maintainer's ask).
+  eq([el('detailsTools').hidden, el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order], [false, 'true', 'newest'], 'newest first');
   eq(/flex-direction:\s*column-reverse/.test(cssRule(text, '#detailsLines[data-order="newest"]')), true, 'drawn reversed, the lines in the order they came');
   el('detailsOrder').dispatch('click');
-  eq([el('detailsLines').dataset.order, 'debugNewest' in storedPrefs(run) ? storedPrefs(run).debugNewest : false], [undefined, false], 'and back');
+  eq([el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order, storedPrefs(run).debugNewest], ['false', undefined, false],
+     'oldest first, this browser\'s, stored');
+  el('detailsOrder').dispatch('click');
+  eq([el('detailsLines').dataset.order, 'debugNewest' in storedPrefs(run)], ['newest', false], 'and back, the default stored as nothing');
 });
 
 pageRun("Details fits its window: Copy details an icon at Activity's heading, the activity the part that gives way", async (text) => {
@@ -23934,6 +24132,8 @@ pageRun("Logs' lines scroll inside their box everywhere, a step in from its bord
   const { el } = run;
   el('optionsBtn').dispatch('click');
   el('navLogs').dispatch('click');
+  // Oldest first for the follow, newest first being the default since 2026-11-11.
+  el('detailsOrder').dispatch('click');
   run.stepSink('info', 'core', 'first');
   const scroll = el('detailsScroll');
   Object.defineProperty(scroll, 'scrollHeight', { configurable: true, get: () => 1000 });
@@ -24099,17 +24299,19 @@ pageRun('Statistics updates its numbers in place, building its rows anew only wh
   el('sessNavStatistics').dispatch('click');
   const body = el('statsBody');
   const network = body.children[1];
-  const received = network.children[0];
+  // After Connection, the round trip's rating
+  // (docs/design/2026-11-11-quiet-connection-and-rating.md).
+  const received = network.children[1];
   const value = received.children[1];
   eq(value.textContent, '1000 B');
   bytesIn = 5096n;
   await waitOut(run, 1000);
-  eq([body.children[1] === network, network.children[0] === received, received.children[1] === value, value.textContent],
+  eq([body.children[1] === network, network.children[1] === received, received.children[1] === value, value.textContent],
      [true, true, true, '5.0 KiB, 4.0 KiB a second'], 'the same rows, a value changed');
   run.controller.queued_bytes = () => 64 * 1024 * 1024;
   await waitOut(run, 500);
-  const queued = network.children[2].children[1];
-  eq([network.children[2].children[0].textContent, queued.className], ['Queued', 'v warn'], 'a warning set in place');
+  const queued = network.children[3].children[1];
+  eq([network.children[3].children[0].textContent, queued.className], ['Queued', 'v warn'], 'a warning set in place');
   // A new shape, the clipboard's section, is built anew.
   run.o.onClipboard({ kind: 'channel', open: true });
   await waitOut(run, 500);
@@ -24183,17 +24385,18 @@ pageRun("Statistics is a topic of the session's own, its sections drawn while it
   el('sessNavStatistics').dispatch('click');
   eq([el('sessTitle').textContent, el('sessSub').textContent, el('sessPaneStatistics').hidden], ['Statistics', 'This session', false], 'its topic');
   eq(statsDrawn(el).filter((r) => !r.includes('=')), ['Network', 'Video', 'Display', 'Input'], 'its sections');
-  eq(statsDrawn(el).slice(1, 3), ['Received=1000 B', 'Sent=500 B'], 'the totals at once');
+  eq(statsDrawn(el)[1], 'Connection=Not measured yet', 'the rating first, nothing reported yet');
+  eq(statsDrawn(el).slice(2, 4), ['Received=1000 B', 'Sent=500 B'], 'the totals at once');
   bytesIn = 3048n;
   await waitOut(run, 1000);
-  eq(statsDrawn(el).slice(1, 3), ['Received=3.0 KiB, 2.0 KiB a second', 'Sent=500 B, 0 B a second'], 'a second on, the rates');
+  eq(statsDrawn(el).slice(2, 4), ['Received=3.0 KiB, 2.0 KiB a second', 'Sent=500 B, 0 B a second'], 'a second on, the rates');
   eq(run.tab.remoStatistics().map((g) => g.title), ['Network', 'Video', 'Display', 'Input'], 'the same sections for tools');
   el('sessNavDetails').dispatch('click');
   bytesIn = 9000n;
   await waitOut(run, 1000);
-  eq(statsDrawn(el)[1], 'Received=3.0 KiB, 2.0 KiB a second', 'not drawn while another topic shows');
+  eq(statsDrawn(el)[2], 'Received=3.0 KiB, 2.0 KiB a second', 'not drawn while another topic shows');
   el('sessNavStatistics').dispatch('click');
-  eq(statsDrawn(el)[1], 'Received=8.8 KiB', 'opened again, its rates start over');
+  eq(statsDrawn(el)[2], 'Received=8.8 KiB', 'opened again, its rates start over');
   // The overlay is gone, its flag with it.
   eq(['debugPanel', 'debugBody', 'debugClose'].filter((id) => text.includes(`id="${id}"`)), [], 'no overlay');
   eq(/debug_requested|debugGroups|connectionNumbers/.test(pageCode(text)), false, 'nor its code');
@@ -25262,7 +25465,7 @@ pageRun("Statistics' Send to the server's log sends the pane as lines, one a sec
   send.dispatch('click');
   const sent = run.controller.debugLines.slice();
   eq(sent, store.statisticsLines(run.tab.remoStatistics()), 'the pane as statisticsLines writes it');
-  eq([sent.length >= 4, sent[0].startsWith('network: Received '), sent[1].startsWith('video: Pictures ')], [true, true, true], 'a line a section, in order');
+  eq([sent.length >= 4, sent[0].startsWith('network: Connection '), sent[1].startsWith('video: Pictures ')], [true, true, true], 'a line a section, in order');
   eq(sent.every((l) => new TextEncoder().encode(l).length <= store.DEBUG_LINE_BYTES), true, "within the proxy's bound");
   const lines = detailLines(el).map(([, source, line]) => source + ' ' + line);
   eq(sent.filter((l) => !lines.includes('page ' + l)), [], "each one a line of Logs, the page's own");
@@ -25824,17 +26027,30 @@ pageRun("Use all screens: a decoder given up before go-live is made anew as its 
 
 pageRun("the loading view says the stage over the black canvas from go-live until the first picture, keeps the last frame through a handover redirect, and shows again while a reconnect waits, with the whimsy under it", async (text) => {
   // docs/design/2026-10-30-connect-progress.md.
-  eq(/<div id="loading" hidden>\s*<span class="spinner" aria-hidden="true"><\/span>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
-     'the spinner, the stage as a polite live region, the whimsy hidden from a screen reader');
+  // remo flies in place of the spinner
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq(/<div id="loading" hidden>\s*<img id="loadingRobot" src="robot-flying\.webp" width="379" height="291" alt="" aria-hidden="true" \/>\s*<img id="loadingReconnect" src="robot-reconnecting\.webp" width="354" height="309" alt="" aria-hidden="true" \/>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
+     'remo flying, decoration; the stage as a polite live region, the whimsy hidden from a screen reader');
+  const flying = styleRules(text).find(([sel]) => sel === '#loadingRobot');
+  eq([Boolean(flying) && /animation:\s*remoFly/.test(flying[1]), /@keyframes remoFly/.test(text),
+      styleRules(text).some(([sel, d]) => sel === '#loading[data-stuck="true"] #loadingRobot' && /animation:\s*none/.test(d))], [true, true, true],
+     'he floats, and holds still while no picture can come');
+  // While a reconnect is under way the cloud robot stands in his place, still.
+  const rule = (sel) => (styleRules(text).find(([s]) => s === sel) || ['', ''])[1];
+  eq([/display:\s*none/.test(rule('#loading:not([data-mode="reconnect"]) #loadingReconnect')), /display:\s*none/.test(rule('#loading[data-mode="reconnect"] #loadingRobot')),
+      /animation/.test(rule('#loadingReconnect')), /height:\s*90px/.test(rule('#loadingReconnect')), /white-space:\s*pre-line/.test(rule('#loadingStage > span'))],
+     [true, true, false, true, true], 'one robot at a time, the reconnect\'s still and 90 px tall, the line break kept');
+  eq(/font-size:\s*var\(--t-stage\)/.test(rule('#loadingStage')) && /--t-stage:\s*12px/.test(text), true, 'the stage line at 12 px (the maintainer\'s size)');
   eq(/#loading \{[^}]*pointer-events: none/.test(text), true, 'it takes no input');
   // How the words move (the maintainer's choice from the prototype): the
   // stage line slides up, the whimsy crossfades, nothing under reduced motion.
   eq([/#loadingStage > span\.in \{ transform: translateY\(100%\); opacity: 0; \}/.test(text), /#loadingStage > span\.out \{ transform: translateY\(-100%\); opacity: 0; \}/.test(text),
       /#loadingWhim > span \{[^}]*transition: opacity var\(--quick\)/.test(text), /#loadingStage > span \{[^}]*transition: transform var\(--slide\) var\(--ease\)/.test(text)],
      [true, true, true, true], 'the stage line slides, the whimsy fades, on the motion tokens');
-  const reduced = text.slice(text.indexOf('@media (prefers-reduced-motion: reduce) {\n      .menu'), text.indexOf('}\n', text.indexOf('#loading .spinner { border-color')));
-  eq([/#loadingStage > span, #loadingWhim > span \{ transition: none; \}/.test(reduced), /#loadingStage > span\.out, #loadingWhim > span\.out \{ display: none; \}/.test(reduced)], [true, true],
-     'under reduced motion the words change in place');
+  const reduced = text.slice(text.indexOf('@media (prefers-reduced-motion: reduce) {\n      .menu'), text.indexOf('}\n', text.indexOf('\n      #loadingRobot { animation: none; }') + 1) + 2);
+  eq([/#loadingStage > span, #loadingWhim > span \{ transition: none; \}/.test(reduced), /#loadingStage > span\.out, #loadingWhim > span\.out \{ display: none; \}/.test(reduced),
+      /#loadingRobot \{ animation: none; \}/.test(reduced), /#loading\.leaving \{ transition: none; \}/.test(reduced)], [true, true, true, true],
+     'under reduced motion the words change in place, remo stands still and the view goes at once');
   const run = await runPage(text, { videoWorker: true });
   const { el } = run;
   const w = run.workers[0];
@@ -25876,7 +26092,11 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
   eq(newest('loadingWhim') !== second, true, 'and goes on changing');
   const start = w.posted.map((p) => p.message).find((m) => m.type === 'start');
   w.answer({ type: 'decodeTime', surfaceId: 1, ms: 3, generation: start.generation });
-  eq([el('loading').hidden, spans('loadingStage').length, spans('loadingWhim').length], [true, 0, 0], 'the first picture: gone');
+  // The first picture fades the view out over 300 ms, its words kept while
+  // it fades (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq([el('loading').hidden, el('loading').classList.contains('leaving'), spans('loadingStage').length > 0], [false, true, true], 'the first picture: fading out');
+  await waitOut(run, 400);
+  eq([el('loading').hidden, el('loading').classList.contains('leaving'), spans('loadingStage').length, spans('loadingWhim').length], [true, false, 0, 0], 'then gone');
   await waitOut(run, 5000);
   eq(spans('loadingWhim').length, 0, 'and quiet');
   // A handover redirect after a picture (grd's greeter handing over to the
@@ -25892,34 +26112,34 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
   live.o.onStatus('closed', LOST_1006);
   await flush();
   eq([el('loading').hidden, newest('loadingStage').startsWith('Connection lost')], [false, true], "a lost connection: the reconnect's words while it waits");
+  // Two lines, and the cloud robot standing by in remo's place
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq([newest('loadingStage'), el('loading').dataset.mode], ['Connection lost (code 1006)\nReconnecting in 1 s, attempt 1 of 8', 'reconnect'], 'two lines, the reconnect\'s robot');
+  live.o.onStatus('stage', 'authenticating');
+  await flush();
+  eq(el('loading').dataset.mode, 'reconnect', 'kept through an attempt\'s stages');
   el('disconnectBtn').dispatch('click');
   await flush();
-  eq(el('loading').hidden, true, 'Disconnect: gone');
+  eq([el('loading').hidden, el('loading').classList.contains('leaving')], [true, false], 'Disconnect: gone at once');
 });
 
-pageRun("the loading view's words and spinner read on the black stage in every theme, light and dark (WCAG 2.2 1.4.3, 1.4.11)", async (text) => {
-  // R1-23 (docs/audit/2026-11-06-release-review/): the view has no ground
-  // of its own and the stage is black whatever Light or dark says, so in a
-  // light scheme the theme's text was dark on black (Moss 1.31:1, Graphite
-  // 1.11:1, its spinner the same colour) and the view looked empty.
+pageRun("the loading view has the theme's ground, and its words read on it in every theme, light and dark (WCAG 2.2 1.4.3)", async (text) => {
+  // docs/design/2026-11-11-remo-flying-while-connecting.md: the theme's own
+  // ground, light or dark as chosen, so nothing changes behind the card when
+  // Connect goes live; the stage around a picture that does not fill the
+  // window stays black. R1-23's dark-scheme colours were for words with no
+  // ground of their own over that black.
   const rules = (selector) => styleRules(text).filter(([sel]) => sel === selector).map(([, d]) => d);
-  eq(rules('#canvasWrapper').some((d) => /\bbackground:\s*#000;/.test(d)), true, 'the stage is black in every theme');
-  eq(['#loading', '#loadingStage', '#loadingWhim'].flatMap(rules).some((d) => /\bbackground/.test(d)), false, 'the view draws no ground of its own');
+  eq(rules('#canvasWrapper').some((d) => /\bbackground:\s*#000;/.test(d)), true, 'the stage stays black');
   const ink = (rule, prop) => (rule.match(new RegExp(`(?:^|[;\\s])${prop}:\\s*var\\((--[\\w-]+)\\)`)) || [])[1];
-  const spinners = rules('#loading .spinner');
-  eq(spinners.length, 2, 'the spinner, and its standing ring under reduced motion');
-  // [what, token, least]: the stage line and the whimsy are text, the
-  // spinner's arc a graphical object.
-  const drawn = [['the stage line', ink(rules('#loading').join(';'), 'color'), 4.5], ['the whimsy', ink(rules('#loadingWhim').join(';'), 'color'), 4.5],
-    ...spinners.map((d, k) => [k ? 'the standing spinner' : 'the spinner', ink(d, 'border-top-color'), 3])];
-  eq(drawn.every(([, token]) => Boolean(token)), true, 'each colour a token: ' + JSON.stringify(drawn));
-  const blocks = themeBlocks(text);
+  const view = rules('#loading').join(';');
+  eq([ink(view, 'background'), ink(view, 'color'), ink(rules('#loadingWhim').join(';'), 'color')], ['--bg', '--text', '--muted'], "the theme's ground and words");
+  eq(/transition:\s*opacity/.test(rules('#loading').join(';')) && rules('#loading.leaving').some((d) => /opacity:\s*0/.test(d)), true, 'it fades by its opacity alone');
   const failing = [];
   for (const [name, t] of Object.entries(themeTokens(text))) {
-    const own = blocks[name.split(' ')[0]];
-    for (const [what, token, least] of drawn) {
-      const ratio = contrast(rgb(t[token] || own[token]), [0, 0, 0]);
-      if (!(ratio >= least)) failing.push(`${name}: ${what} (${token}) ${ratio.toFixed(2)}:1 on black, under ${least}:1`);
+    for (const [what, token] of [['the stage line', '--text'], ['the whimsy', '--muted']]) {
+      const ratio = contrast(rgb(t[token]), rgb(t['--bg']));
+      if (!(ratio >= 4.5)) failing.push(`${name}: ${what} (${token}) ${ratio.toFixed(2)}:1 on --bg`);
     }
   }
   eq(failing, [], 'every theme, light and dark');
@@ -25935,20 +26155,24 @@ pageRun("the loading view's stage line has two lines of room, so a phone shows a
   const rules = (selector) => styleRules(text).filter(([sel]) => sel === selector).map(([, d]) => d).join(';');
   const box = rules('#loadingStage'), words = rules('#loadingStage > span');
   eq([/(?:^|[;\s])height:\s*3em/.test(box), /line-height:\s*1\.5em/.test(words)], [true, true], 'two lines of room, whatever the words say, so nothing moves as they change');
-  eq([/white-space:\s*normal/.test(words), /display:\s*-webkit-box/.test(words), /-webkit-box-orient:\s*vertical/.test(words), /-webkit-line-clamp:\s*2/.test(words)],
-     [true, true, true, true], 'its words wrapped, two lines at most');
+  // pre-line wraps as normal does and keeps a reconnect's line break
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq([/white-space:\s*pre-line/.test(words), /display:\s*-webkit-box/.test(words), /-webkit-box-orient:\s*vertical/.test(words), /-webkit-line-clamp:\s*2/.test(words)],
+     [true, true, true, true], 'its words wrapped, its line breaks kept, two lines at most');
   // A line of one stands in the middle of the room: centred by its own
   // translate, which the slide's transform adds to (CSS Transforms 2, 3).
   eq([/(?:^|[;\s])top:\s*50%/.test(words), /(?:^|[;\s])translate:\s*0 -50%/.test(words)], [true, true], 'a line of one in the middle');
   eq(/white-space:\s*nowrap/.test(rules('#loadingWhim > span')), true, 'the whimsy, decoration, keeps to one line');
 });
 
-pageRun('the loading view says why when no picture can come, its spinner and whimsy gone, and waits again when one may', async (text) => {
+pageRun('the loading view says why when no picture can come, remo still and the whimsy gone, and waits again when one may', async (text) => {
   // R3-08 (docs/audit/2026-11-06-release-review/): only a picture hides
   // the loading view, so with no decoder that takes the stream it spun
   // "Waiting for the first picture", a new whimsy word every 2.5 s, for the
   // whole session, the reason a click away behind the dot.
-  eq(/#loading\[data-stuck="true"\] \.spinner \{ visibility: hidden; \}/.test(text), true, 'no spinner while it says why');
+  // remo holds still while it says why, keeping his room
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq(/#loading\[data-stuck="true"\] #loadingRobot \{ animation: none; \}/.test(text), true, 'remo still while it says why');
   const parts = [{ x: 0, y: 0, width: 1280, height: 800 }];
   const newest = (r, id) => { const c = r.el(id).children; return c.length ? c[c.length - 1].textContent : ''; };
   const stuck = (r) => r.el('loading').dataset.stuck === 'true';
@@ -25985,6 +26209,8 @@ pageRun('the loading view says why when no picture can come, its spinner and whi
   await flush();
   eq([newest(run, 'loadingStage'), stuck(run)], ['This browser refused to decode the picture', true], 'refused again: said again');
   w.answer({ type: 'decodeTime', surfaceId: 1, ms: 3, generation: gen });
+  // It fades out over --slide (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  await waitOut(run, 400);
   eq([run.el('loading').hidden, stuck(run)], [true, false], 'a picture after all: gone');
   // No VideoDecoder at all: said from go-live, and through every resize.
   const none = await runPage(text, { noVideoDecoder: true });

@@ -208,11 +208,18 @@ fn every_asset_is_embedded_with_its_own_compressed_copies() {
     let lib = fs::read_to_string(root.join("src/lib.rs")).expect("src/lib.rs is readable");
     for asset in ASSETS {
         let embed = format!("include_bytes!(concat!(env!(\"REMO_ASSET_DIR\"), \"/{asset}\"))");
+        // The const before the embed, on its line or, where rustfmt wraps a
+        // long one, the line before.
         let name = lib
-            .lines()
-            .find(|line| line.contains(&embed))
-            .and_then(|line| line.trim().strip_prefix("const "))
-            .and_then(|line| line.split_once(':'))
+            .find(&embed)
+            .map(|at| &lib[..at])
+            .and_then(|before| {
+                before
+                    .rfind("const ")
+                    .map(|from| &before[from + "const ".len()..])
+            })
+            .and_then(|decl| decl.split_once(": &[u8] ="))
+            .filter(|(_, between)| between.trim().is_empty())
             .map(|(name, _)| name)
             .unwrap_or_else(|| panic!("src/lib.rs does not embed {asset} as a const"));
         let pair = format!("const {name}_CODINGS: Codings = codings!({name}, \"{asset}\");");

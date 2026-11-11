@@ -133,6 +133,11 @@
          macOS's, a few pixels rounder and bigger. Two sizes carry the text,
          13 px for labels, buttons and rows and 16 px for what is typed. */
       --t-xxs: 9px; --t-xs: 11px; --t-s: 13px; --t-l: 16px; --t-h: 19px; --t-xl: 21px;
+      /* The name on the login card (docs/design/2026-11-11-robot-on-the-card.md). */
+      --t-mark: 15px;
+      /* The loading view's stage line, what the page is doing (the
+         maintainer's size of 2026-11-11). */
+      --t-stage: 12px;
       /* A control; a side row, icon button or segmented group; a boxed list;
          a dialog or menu; the card; a pill. Text: a window's topic title is --t-h. */
       --r-s: 8px; --r-m: 10px; --r-l: 12px; --r-xl: 14px; --r-card: 16px; --r-pill: 999px;
@@ -189,7 +194,16 @@
     .wordmark .wmark { color: var(--accent); flex-shrink: 0; }
     .wordmark.small { padding: var(--s-1) var(--s-2) var(--s-3); }
     .wordmark.small span { font-size: var(--t-l); }
-    #islandWrap { position: relative; width: 500px; max-width: 100%; }
+    /* remo peeking over the card, the name on it at its right, in the
+       maintainer's sizes (docs/design/2026-11-11-robot-on-the-card.md): the
+       heading reaches down to the card's edge, the gap of #login taken
+       back, and is as tall as the robot over it; the card is drawn over
+       it, its ground hiding the robot's lower part. The robot is 86 px
+       tall, 73 of it over the edge, 24 px in, on every screen. */
+    #loginHead { position: relative; flex: none; width: 500px; max-width: 100%; height: 73px; margin-bottom: calc(-1 * var(--s-4)); }
+    #loginHead img { position: absolute; left: 24px; bottom: -13px; height: 86px; width: auto; }
+    #loginHead h1 { position: absolute; right: 32px; bottom: 5px; margin: 0; font-size: var(--t-mark); line-height: 1; font-weight: 400; letter-spacing: 0; color: var(--accent); }
+    #islandWrap { position: relative; z-index: 1; width: 500px; max-width: 100%; }
     #island {
       display: flex;
       background: var(--card);
@@ -276,19 +290,29 @@
       animation: spin 0.8s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    /* While the page connects and has no picture: the spinner, the stage
+    /* While the page connects and has no picture: remo flying, the stage
        in words and the whimsy under it, over the stage, taking no input
-       (docs/design/2026-10-30-connect-progress.md). The stage is black
-       whatever Light or dark says and the view draws no ground of its own,
-       so it is in the dark scheme's colours, as the Disconnect question's
-       panel is: a light scheme's text was dark on black (R1-23 of
-       docs/audit/2026-11-06-release-review/; held on black in every theme
-       in input.test.mjs). */
-    #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: var(--inset); pointer-events: none; color: var(--d-text); text-align: center; }
-    #loading .spinner { display: inline-block; width: 36px; height: 36px; border-width: 3px; border-color: color-mix(in srgb, var(--d-accent) 30%, transparent); border-top-color: var(--d-accent); }
-    /* While its words say no picture can come (noPicture), nothing turns:
-       the spinner keeps its room, so the line does not move as it stops. */
-    #loading[data-stuck="true"] .spinner { visibility: hidden; }
+       (docs/design/2026-10-30-connect-progress.md). On the theme's own
+       ground, light or dark as chosen, so nothing changes behind the card
+       when Connect goes live, in the theme's colours, held to 4.5:1 on it
+       in every theme; the first picture fades it out by its opacity, the
+       stage's black around a picture that does not fill the window coming
+       up with the picture
+       (docs/design/2026-11-11-remo-flying-while-connecting.md). */
+    #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: var(--inset); pointer-events: none; background: var(--bg); color: var(--text); text-align: center; transition: opacity var(--slide) var(--ease); }
+    #loading.leaving { opacity: 0; }
+    /* remo flies, floating and tilting a little, in place of a spinner;
+       while the words say no picture can come (noPicture) he holds still,
+       keeping his room, so the line does not move as he stops. */
+    #loadingRobot { width: 150px; height: auto; animation: remoFly 1.8s ease-in-out infinite; }
+    @keyframes remoFly { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(2deg); } }
+    #loading[data-stuck="true"] #loadingRobot { animation: none; }
+    /* While a reconnect is under way, waiting or trying, the cloud robot
+       stands by in his place, still: the countdown under it says what is
+       happening (docs/design/2026-11-11-remo-flying-while-connecting.md). */
+    #loadingReconnect { width: auto; height: 90px; }
+    #loading:not([data-mode="reconnect"]) #loadingReconnect { display: none; }
+    #loading[data-mode="reconnect"] #loadingRobot { display: none; }
     /* Each line is a box that clips, its words a span inside: a change adds
        the new span and lets the old leave. The stage line slides up, the
        whimsy crossfades (the maintainer's choice from the design's
@@ -300,10 +324,10 @@
        that grew with its words would move the spinner as they changed. The
        whimsy, decoration, keeps to one line. */
     #loadingStage, #loadingWhim { position: relative; overflow: hidden; width: min(92vw, 520px); margin: 0; }
-    #loadingStage { height: 3em; font-size: var(--t-l); }
-    #loadingWhim { height: 1.6em; font-size: var(--t-xs); color: var(--d-muted); }
+    #loadingStage { height: 3em; font-size: var(--t-stage); }
+    #loadingWhim { height: 1.6em; font-size: var(--t-xs); color: var(--muted); }
     #loadingStage > span, #loadingWhim > span { position: absolute; left: 0; right: 0; overflow: hidden; }
-    #loadingStage > span { top: 50%; translate: 0 -50%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.5em; transition: transform var(--slide) var(--ease), opacity var(--slide) var(--ease); }
+    #loadingStage > span { top: 50%; translate: 0 -50%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: pre-line; line-height: 1.5em; transition: transform var(--slide) var(--ease), opacity var(--slide) var(--ease); }
     #loadingStage > span.in { transform: translateY(100%); opacity: 0; }
     #loadingStage > span.in.go { transform: translateY(0); opacity: 1; }
     #loadingStage > span.out { transform: translateY(-100%); opacity: 0; }
@@ -560,15 +584,13 @@
     #msgBox:not([hidden]) ~ .note { display: none; }
     .note { text-align: center; text-wrap: balance; font-size: var(--t-xxs); color: var(--muted); margin-top: calc(-1 * var(--s-1)); }
     .version { text-align: center; font-size: var(--t-xxs); color: var(--muted); font-variant-numeric: tabular-nums; }
-    /* The commit and its Copy, the link and its mark, each one line. */
     /* A licence's name never broken at its hyphens: the line breaks at "and". */
     .whole { white-space: nowrap; }
-    .aboutCommitV, #aboutSourceLink { display: inline-flex; align-items: center; gap: var(--s-1); }
-    /* Its icon in line with the values under it: the button's room
-       outside the icon taken back at the row's end. */
-    #aboutCopy { margin-block: calc(-1 * var(--s-1)); margin-inline-end: calc(-1 * var(--s-1)); }
-    :root[data-touch="true"] #aboutCopy { margin-inline-end: calc(-1 * var(--s-3)); }
-    #aboutCommit { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
+    /* The commit and the source, each a link of its mark and its words on
+       one line, the commit's mark only where there is a commit to link
+       (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2). */
+    #aboutCommitLink, #aboutSourceLink { display: inline-flex; align-items: center; gap: var(--s-1); }
+    #aboutCommitLink:not([href]) .commitMark { display: none; }
     /* The notices as served, in Logs' type, a step in from their box's
        border as Logs' are. Their lines wrap where the box ends, so it
        scrolls up and down alone (the maintainer's ask of 2026-11-08). */
@@ -1117,7 +1139,15 @@
     .stats .v.warn { color: var(--warn-text); }
     /* About's link to the notices: the row's text colour, told from it by
        its underline rather than by a colour alone (WCAG 2.2, 1.4.1). */
-    .stats .v a { color: var(--text); text-decoration: underline; }
+    /* About's links, marks included, in the values' muted colour and type
+       with no underline but under a mouse's hover, the mark saying they are
+       links, each value holding one a flex box, so the link stands
+       in its row's middle as the key does: an inline flex box on the
+       value's text baseline stood 1.5 px high (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2). */
+    .stats .v a { color: var(--muted); text-decoration: none; }
+    .stats .v:has(> a) { display: flex; align-items: center; justify-content: flex-end; }
+    @media (hover: hover) { .stats .v a[href]:hover :is(#aboutCommit, #aboutSourceText) { text-decoration: underline; } }
+    :root:not([data-input="pointer"]) .stats .v a:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-s); }
     /* Monitor (docs/design/2026-11-04-monitor.md): two charts, each its
        head over a boxed canvas, the tooltip over both. The canvas is drawn
        by the page; its colours are the theme's (--accent, --chart-out,
@@ -1145,16 +1175,22 @@
        page draws in musializer's look, dark in every theme, its state's
        words under it in the theme's. */
     #soundVis { display: block; width: 100%; height: 100%; }
-    /* The picture gives way in height, from its own (270 px, the tuning
-       window's Height) to 140 px, so the Sound page fits a phone's session
-       window without scrolling: the pane a column held to the window, as
-       Details is, and the box and its stage the part that gives way
-       (docs/design/2026-11-10-sound-page-volume-password-notices.md, 1). */
-    #soundVisStage { position: relative; flex: 0 1 var(--vis-h, 270px); min-height: 140px; }
+    /* The picture takes the room the pane has, from 140 px up, starting
+       from its own height (270 px, the tuning window's Height), so the
+       Sound page fits a phone's session window with neither a scroll nor a
+       band under the looks: the pane a column held to the window, as
+       Details is, and the box and its stage the part that gives way and
+       grows (docs/design/2026-11-10-sound-page-volume-password-notices.md,
+       1; docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). */
+    #soundVisStage { position: relative; flex: 1 1 var(--vis-h, 270px); min-height: 140px; }
     #sessMain:has(> #sessPaneSound:not([hidden])) { display: flex; flex-direction: column; }
     #sessPaneSound { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
     #sessPaneSound > * { flex-shrink: 0; }
     #sessPaneSound > #soundVisBox { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    /* And grows past its height into the room the pane has, while it shows
+       alone: with None, or without sound, the box is its one line
+       (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). */
+    #sessPaneSound > #soundVisBox:has(> #soundVisStage:not([hidden])) { flex-grow: 1; }
     #soundVisBox > :not(#soundVisStage) { flex-shrink: 0; }
     #soundVisStage[hidden] { display: none; }
     /* The visualizers as tabs on the picture's box, the chosen one
@@ -1166,8 +1202,10 @@
     .visTabs button { font: inherit; font-size: var(--t-s); color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent;
       margin-bottom: -1px; padding: 0; min-height: var(--control); cursor: pointer; }
     .visTabs button:hover { color: var(--text); }
-    .visTabs button.is-current { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
-    :root:not([data-input="pointer"]) .visTabs button:focus-visible { box-shadow: inset 0 -2px 0 var(--accent), 0 0 0 2px var(--accent); }
+    /* The chosen visualizer bold, with no underline; a keyboard's focus its
+       ring (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). */
+    .visTabs button.is-current { color: var(--text); font-weight: 600; }
+    :root:not([data-input="pointer"]) .visTabs button:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-s); }
     /* Why the picture rests, small, in its middle. */
     #soundVisOff { justify-content: center; text-align: center; padding: var(--s-6) var(--s-4); }
     #soundVisRest { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: var(--s-1) var(--s-3);
@@ -2232,6 +2270,11 @@
     @starting-style {
       :is(.prow, .ghead, .boxed, .choices, .menuNote):not([hidden]) { opacity: 0; translate: 0 calc(-1 * var(--s-1)); }
     }
+    /* But a row of the visualizer's box gives way to the picture at once:
+       fading, it kept its place while the picture beside it took only
+       what was left, and the rest line jumped as it went
+       (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). A row that comes still fades in. */
+    #soundVisBox > .prow[hidden] { display: none; transition: none; }
     /* A row, a heading or a choice is a control, not text: a double click
        toggles twice and selects nothing (11). Fields keep their selection. */
     :is(.prow, .ghead, .choices, .menuNote, .seg) { user-select: none; }
@@ -2260,6 +2303,11 @@
        view too: a pinch there zooms the picture, not the page
        (docs/design/2026-10-20-phone-step-2.md). */
     :root[data-touch="true"] #canvasWrapper { touch-action: none; }
+    /* A quiet connection greys and dims the picture, ending nothing: anything
+       heard brings it back (docs/design/2026-11-11-quiet-connection-and-rating.md). */
+    #canvasWrapper canvas { transition: filter var(--slide) var(--ease); }
+    #canvasWrapper[data-quiet="true"] canvas { filter: grayscale(1) brightness(0.7); }
+    @media (prefers-reduced-motion: reduce) { #canvasWrapper canvas { transition: none; } }
     /* While files are dragged over the desktop, what a drop will do
        (docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 1):
        over the stage, which is the whole window, under the bar, and
@@ -2309,11 +2357,13 @@
       :is(.prow, .ghead, .boxed, .choices, .menuNote) { transition: none; }
       /* The spinner stands still; Connect's words say it is working. */
       .spinner { animation: none; border-color: var(--on-accent); border-top-color: transparent; }
-      /* The loading view's words change in place, and its ring stands. */
+      /* The loading view's words change in place, it goes at once, and
+         remo stands still. */
       #loadingStage > span, #loadingWhim > span { transition: none; }
       #loadingStage > span.in { transform: none; opacity: 1; }
       #loadingStage > span.out, #loadingWhim > span.out { display: none; }
-      #loading .spinner { border-color: color-mix(in srgb, var(--d-accent) 30%, transparent); border-top-color: var(--d-accent); }
+      #loading.leaving { transition: none; }
+      #loadingRobot { animation: none; }
     }
   </style>
 </head>
@@ -2329,7 +2379,10 @@
        setting's control keeps the id it had in the Options sheet, the
        connection editor or Preferences, which the window replaces. -->
   <div id="login">
-    <div id="loginHead" class="wordmark"><svg class="wmark" width="24" height="20" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="2" y="2" width="20" height="13" rx="3"/><path d="M7 18.5h10"/></svg><h1>remo</h1></div>
+    <!-- remo peeking over the card, the name on it at its right
+         (docs/design/2026-11-11-robot-on-the-card.md): the robot is
+         decoration, the heading is the name. -->
+    <div id="loginHead"><img src="robot-at-laptop.webp" width="330" height="298" alt="" aria-hidden="true" /><h1>remo</h1></div>
     <div id="islandWrap" data-expanded="false">
       <div id="island">
         <nav id="winSide" aria-label="Settings" hidden>
@@ -2741,7 +2794,7 @@
               <div id="aboutBody">
               <h4 class="ghead">This build</h4>
               <div class="boxed stats">
-                <div><span class="k">Commit</span><span class="v aboutCommitV"><span id="aboutCommit">—</span><button type="button" id="aboutCopy" class="logBtn" aria-label="Copy commit" title="Copy the whole commit" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="sheets"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5"/></g><path class="check" d="M3 8.5l3 3 7-7"/></svg></button></span></div>
+                <div><span class="k">Commit</span><span class="v"><a id="aboutCommitLink" target="_blank" rel="noopener"><svg class="commitMark" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M1.5 8h3.5M11 8h3.5"/></svg><span id="aboutCommit">—</span></a></span></div>
                 <div><span class="k">Committed</span><span class="v" id="aboutDate">—</span></div>
                 <div id="aboutDirtyRow" hidden><span class="k">Local changes</span><span class="v">Built with changes not yet committed</span></div>
               </div>
@@ -2753,8 +2806,9 @@
                   <span class="subtitle">Your browser may keep a password itself, if you let it</span></span></div>
               </div>
               <!-- AGPL-3.0 section 13: the source is offered to whoever uses
-                   the program over a network, the build's own commit where
-                   version.json names one (sourceLink). -->
+                   the program over a network: the repository (sourceLink),
+                   and the build's own commit as This build's commit link
+                   (commitLink). -->
               <h4 class="ghead">Licence</h4>
               <div class="boxed stats">
                 <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3"><span class="whole">AGPL-3.0-or-later</span> and <span class="whole">GPL-3.0-only</span></span></div>
@@ -3555,7 +3609,8 @@
          words, and under it the whimsy, which claims nothing
          (docs/design/2026-10-30-connect-progress.md). -->
     <div id="loading" hidden>
-      <span class="spinner" aria-hidden="true"></span>
+      <img id="loadingRobot" src="robot-flying.webp" width="379" height="291" alt="" aria-hidden="true" />
+      <img id="loadingReconnect" src="robot-reconnecting.webp" width="354" height="309" alt="" aria-hidden="true" />
       <p id="loadingStage" role="status" aria-live="polite"></p>
       <p id="loadingWhim" aria-hidden="true"></p>
     </div>
@@ -3606,7 +3661,7 @@
              windowGeometry, tabPlacement, pointerSample, viewportCorner, PLACEMENT_OUTSIDE,
              ONE_SCREEN_ADVICE, sameWindow, zoomed, ZOOM_ADVICE, UNPLACED,
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
-             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, scrollbarRoom, windowOffset,
+             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, viewTransform,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
@@ -3628,11 +3683,11 @@
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
-             clipboardAutoOption, scopeChip, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
+             clipboardAutoOption, scopeChip, commitLink, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, linkWatch, LINK_SILENT_LINE,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, LINK_SILENT_LINE, QUIET_LINE, ANSWERING_LINE,
              clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logMatches, logLineText, volumeShown,
@@ -3731,15 +3786,33 @@
       noPictureWhy = why;
       if (loading) stageSaid(why);
     }
+    /// The view's fade as the first picture comes, while it runs: its end
+    /// hides the view ( + D + ).
+    let loadingLeave = null;
+    /// The view's fade, --slide's 320 ms.
+    const LOADING_FADE_MS = 320;
     function showLoading(text) {
       // Not in Use all screens: its views have their own words for a window
       // without a picture (item 5's hint), and its windows open under
       // gestures the card's flow says its steps for.
       if (inAllScreens()) return;
+      // Shown again while it fades: it stays, its old words gone.
+      if (loadingLeave) {
+        window.clearTimeout(loadingLeave);
+        loadingLeave = null;
+        loadingEl.classList.remove('leaving');
+        loadingStageEl.textContent = '';
+        loadingWhimEl.textContent = '';
+      }
       if (!loading) {
         loading = { timer: window.setInterval(whimTick, 500), shownAt: performance.now(), stage: '', stageDue: false, whim: null, whimAt: 0, stuck: false };
         loadingEl.dataset.stuck = 'false';
+        loadingEl.dataset.mode = 'connect';
       }
+      // A reconnect under way shows the robot standing by, from its first
+      // wait to its end, through each attempt's stages
+      // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+      if (reconnecting) loadingEl.dataset.mode = 'reconnect';
       loadingEl.hidden = false;
       stageSaid(text);
     }
@@ -3817,11 +3890,30 @@
       loading.whimAt = now;
       swapWords(loadingWhimEl, loading.whim);
     }
-    function hideLoading() {
-      if (!loading) return;
+    /// The view gone: with `fade`, the first picture's, over LOADING_FADE_MS
+    /// by its opacity, its words kept while it fades; any other end at once,
+    /// a fade under way included ( + D + ).
+    function hideLoading(fade = false) {
+      if (!loading) {
+        if (loadingLeave && !fade) {
+          window.clearTimeout(loadingLeave);
+          loadingLeave = null;
+          loadingGone();
+        }
+        return;
+      }
       window.clearInterval(loading.timer);
       loading = null;
+      if (fade) {
+        loadingEl.classList.add('leaving');
+        loadingLeave = window.setTimeout(() => { loadingLeave = null; loadingGone(); }, LOADING_FADE_MS);
+        return;
+      }
+      loadingGone();
+    }
+    function loadingGone() {
       loadingEl.hidden = true;
+      loadingEl.classList.remove('leaving');
       loadingEl.dataset.stuck = 'false';
       loadingStageEl.textContent = '';
       loadingWhimEl.textContent = '';
@@ -3929,6 +4021,7 @@
         reconnecting: reconnecting && { attempt: reconnecting.attempt, of: reconnecting.of },
         redirecting: connRedirecting,
         resizing: sizeAsked ? resizingLine(sizeAsked) : null,
+        quiet: linkQuiet,
       });
       const dot = document.getElementById('dot');
       for (const el of [dot, connDotEl]) el.classList.toggle('busy', state.busy);
@@ -4112,7 +4205,7 @@
     let monClicksWaiting = [];
     let monVersion = 0;
     function monitorReset() {
-      linkState = null;
+      linkReset();
       monitorSamples = [];
       monitorRatesKept = null;
       monRtt = [];
@@ -4155,25 +4248,54 @@
     /// go-live and again from each redirected login's sign-in; null before a
     /// reading.
     let linkState = null;
-    /// The tick's reading for the watch: a silence counts on a visible page,
-    /// with no redirect under way, in a session the reconnect would mend (its
-    /// switch on, outside Use all screens), since what the watch does is end
-    /// the session as lost for the reconnect to rejoin.
+    /// Whether the connection is quiet: the picture greyed, the dot amber
+    /// (docs/design/2026-11-11-quiet-connection-and-rating.md).
+    let linkQuiet = false;
+    /// Where the watch watches: a visible page, with no redirect under way,
+    /// outside Use all screens.
+    const linkWatched = () => !document.hidden && !connRedirecting && !inAllScreens();
+    /// The tick's reading for the watch. Quiet is judged wherever it
+    /// watches, since greying ends nothing; the end at LINK_SILENT_MS only
+    /// in a session the reconnect would mend (its switch on), since what it
+    /// does is end the session as lost for the reconnect to rejoin.
     function watchLink(now, bytesIn) {
       if (!controller) return;
       let requests;
       try { requests = controller.round_trip_requests(); } catch (_) { return; }
-      const watching = !document.hidden && !connRedirecting && sessionSettings.reconnect === true && !inAllScreens();
-      const { state, lost } = linkWatch(linkState, { at: now, bytesIn, requests, watching });
+      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, watching: linkWatched() });
       linkState = state;
-      if (lost) linkLost();
+      if (lost && sessionSettings.reconnect === true) { linkLost(); return; }
+      // Quiet until something is heard: a hidden page's reading that does
+      // not count clears nothing, nor does a quiet the offline event set.
+      if (quiet) setQuiet(true);
+      else if (linkQuiet && state && state.heardAt === now) setQuiet(false);
     }
+    /// The connection quiet or heard again: the picture, the dot and a word
+    /// on the bar; `said` false clears it without a word (a new login, an
+    /// end, a reconnect).
+    function setQuiet(on, said = true) {
+      if (linkQuiet === on) return;
+      linkQuiet = on;
+      stageEl.dataset.quiet = on ? 'true' : 'false';
+      if (said) sayOnBar(on ? QUIET_LINE : ANSWERING_LINE, on ? 'notice' : 'news');
+      else showConnState();
+    }
+    /// The watch started over, a quiet connection cleared without a word.
+    function linkReset() {
+      linkState = null;
+      setQuiet(false, false);
+    }
+    /// The browser says it went offline (HTML 8.10.1): quiet at once, in a
+    /// live session the watch would judge, until something is heard.
+    window.addEventListener('offline', () => {
+      if (controller && !stageEl.hidden && !reconnecting && linkWatched()) setQuiet(true);
+    });
     /// The connection taken for lost: ended as a dead socket's end would be,
     /// its rejoin token kept, and reconnected. The ending task's own word on
     /// its end, once its socket at last closes, goes nowhere: its attempt is
     /// done with (connectAttempts).
     function linkLost() {
-      linkState = null;
+      linkReset();
       attempts.cancel();
       onStatus('closed', LINK_SILENT_LINE, { kind: 'lost', code: null, reason: '' });
     }
@@ -5692,6 +5814,7 @@
         if (gestures) showTouchView(null);
       }
       hideLoading();
+      linkReset();
       shownPicture = false;
       stageEl.hidden = true;
       loginEl.hidden = false;
@@ -5989,10 +6112,6 @@
       }, 1500);
     }
     detailsCopyEl.addEventListener('click', () => copyDetails());
-    const aboutCopyEl = document.getElementById('aboutCopy');
-    aboutCopyEl.addEventListener('click', () => {
-      if (pageVersion && pageVersion.commit) copyDetails(aboutCopyEl, 'Copy commit', pageVersion.commit);
-    });
     // Newest first, this browser's: the column reversed, nothing reordered.
     const detailsOrderEl = document.getElementById('detailsOrder');
     function showDetailsOrder() {
@@ -6100,15 +6219,21 @@
       const line = versionLine(version);
       versionEl.textContent = line;
       versionEl.hidden = !line;
-      // The commit's first 12, the whole its tooltip and what Copy copies
-      // (docs/design/2026-11-10-narrow-windows.md, 4).
-      const commitEl = document.getElementById('aboutCommit');
-      commitEl.textContent = version && version.commit ? version.commit.slice(0, 12) : '—';
-      if (version && version.commit) commitEl.setAttribute('title', version.commit); else commitEl.removeAttribute('title');
-      document.getElementById('aboutCopy').hidden = !(version && version.commit);
+      // The commit's first 12, linking the commit on GitHub, or a dash
+      // with no link (commitLink, docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
+      const commit = commitLink(version);
+      const commitLinkEl = document.getElementById('aboutCommitLink');
+      document.getElementById('aboutCommit').textContent = commit ? commit.text : '—';
+      if (commit) {
+        commitLinkEl.setAttribute('href', commit.href);
+        commitLinkEl.setAttribute('title', commit.title);
+      } else {
+        commitLinkEl.removeAttribute('href');
+        commitLinkEl.removeAttribute('title');
+      }
       document.getElementById('aboutDate').textContent = version ? versionDate(version.date) : '—';
       document.getElementById('aboutDirtyRow').hidden = !(version && version.dirty);
-      const source = sourceLink(version);
+      const source = sourceLink();
       const sourceEl = document.getElementById('aboutSourceLink');
       sourceEl.setAttribute('href', source.href);
       sourceEl.setAttribute('title', source.title);
@@ -6547,7 +6672,7 @@
       sessPopEl.hidden = !(view === 'session' && !popped && canPopOut());
       document.getElementById('sessSide').setAttribute('aria-label', view === 'session' ? 'This session' : 'Settings');
       sessTitleEl.textContent = SESSION_TOPICS[key];
-      sessSubEl.textContent = view === 'session' ? 'This session' : paneSub(key);
+      sessSubEl.textContent = view === 'session' ? 'This session' : '';
       sessScopeTags = drawScopes(document.querySelectorAll('.scope[data-conn="session"]'),
         findConnection(connections.items, sessionEntryId), { name: whoEl.textContent, title: '' });
       if (key === 'logs' && !popped) homeDetails(SESSION_PANE_ELS.logs);
@@ -6907,11 +7032,6 @@
     /// title row, and the drag under way (placeWindow).
     let winOffset = { x: 0, y: 0 };
     let winDrag = null;
-    /// The line under a topic's title, About's alone: whose settings the
-    /// others are, their groups' chips say (the maintainer, 2026-10-28).
-    function paneSub(pane) {
-      return pane === 'about' ? 'This page and what it keeps' : '';
-    }
     function showPane(pane) {
       winPane = pane;
       // A topic shown starts at its top (the same design, 9).
@@ -6924,7 +7044,10 @@
       }
       keepTopicInView(document.getElementById('winSide'));
       winTitleEl.textContent = PANES[pane];
-      winSubEl.textContent = paneSub(pane);
+      // No line under a settings topic's title: whose its settings are, its
+      // groups' chips say (the maintainer, 2026-10-28), and About's went on
+      // 2026-11-11 (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
+      winSubEl.textContent = '';
       cardScopeTags = drawScopes(document.querySelectorAll('.scope[data-conn="card"]'), findConnection(connections.items, chosenId));
       closeColours();
       closeHelp();
@@ -8192,7 +8315,9 @@
     // target stored as a new one with the settings it ran with, and the
     // card choosing it. `ran` is what Connect read off the card.
     function rememberLive(ran, inAllScreens) {
-      const { entry } = changeConnections((items, issued) => recordLive(items, ran, Date.now(), issued));
+      // A new connection takes the theme's nearest free colour
+      // (docs/design/2026-11-11-theme-coloured-connections.md).
+      const { entry } = changeConnections((items, issued) => recordLive(items, ran, Date.now(), issued, normaliseTheme(prefs.theme)));
       sessionEntryId = entry.id;
       chosenId = entry.id;
       rememberLastUsed(entry.id);
@@ -8858,7 +8983,7 @@
     // to be a million iterations of it on this thread (WASM-04). The image
     // is a view of the wasm heap and must be used before this returns.
     function onBitmap(x, y, image) {
-      hideLoading();
+      hideLoading(true);
       shownPicture = true;
       monitorPicture();
       if (desk) { allScreensBitmap(x, y, image); return; }
@@ -9602,6 +9727,19 @@
       // The caps, the "top" that hangs and slowly falls, where the look
       // has them (the same design, 9).
       visCaps = look.reduce || !t.caps ? [] : peakCaps(visCaps, visBands, dt, { holdMs: t.capHoldMs, fallPerSecond: t.capFall });
+      // At rest, once the bands have fallen, the whole picture fades out by
+      // the canvas's opacity, which the browser composites, and is then not
+      // drawn: the box's own ground shows, with the rest line in its middle;
+      // it fades back in as sound plays (restingFrame, fadeToward;
+      // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+      const resting = restingFrame(visFrame(), state.playing);
+      visFade = fadeToward(visFade, resting ? 0 : 1, step, { inMs: VIS_FADE_IN_MS, outMs: VIS_FADE_OUT_MS });
+      const opacity = String(Math.round(visFade * 1000) / 1000);
+      if (soundVisEl.style.opacity !== opacity) soundVisEl.style.opacity = opacity;
+      if (visFade <= 0) {
+        ctx.c.clearRect(0, 0, w, h);
+        return;
+      }
       if (visual === 'bars') paintBars(ctx.c, w, h, t, look, live);
       else if (visual === 'mountains') paintMountains(ctx.c, w, h, t, look);
       else paintGlow(ctx.c, w, h, n, t, look);
@@ -9706,6 +9844,10 @@
       visSprites.set(key, made);
       return made;
     }
+    /// The picture's opacity as it fades in with sound and out at rest
+    /// (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+    const VIS_FADE_IN_MS = 250, VIS_FADE_OUT_MS = 300;
+    let visFade = 0;
     /// Glow, musializer's frame: the smears, the stems, then the bulbs, each
     /// band in its own cell, its stem and glow growing with the square root
     /// of its height, on its own dark ground; a cap over each where the
@@ -10907,7 +11049,7 @@
           // reads what the decoders are doing now rather than what they
           // managed at login.
           decoded(surfaceId, took) {
-            hideLoading();
+            hideLoading(true);
             shownPicture = true;
             silentWatch.decoded(surfaceId);
             // Monitor's Key to picture: a picture answers the keys waiting.
@@ -11133,6 +11275,11 @@
         // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 3 and 4).
         sound: sessionAudio ? soundNumbers() : undefined,
         pointer: pointerNumbers(),
+        // The round trip last reported and how old it is, and whether the
+        // connection is quiet: Network's Connection row
+        // (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
+        roundTrip: monRtt.length ? { ms: monRtt[monRtt.length - 1].value, ageMs: performance.now() - monRtt[monRtt.length - 1].at } : undefined,
+        quiet: linkQuiet,
       };
     }
     /// Statistics' Sound: the meter's counts, the state in the visualizer's
@@ -11236,7 +11383,7 @@
         // the first login's does from go-live: a redirected login's
         // connect-time requests say nothing of a cadence (T1-18,
         // docs/audit/2026-11-06-release-review/).
-        linkState = null;
+        linkReset();
         // A redirected login's socket has the journal's room afresh: an
         // armed stream paused at the room goes on (before the first login
         // is live there is no controller, and live() resumes it instead).
@@ -11268,7 +11415,7 @@
         debugState.redirects++;
         debugSocketNew();
         // The redirected login is watched afresh from its sign-in on.
-        linkState = null;
+        linkReset();
         // After a picture (the greeter), the handover keeps the last frame;
         // the spinner is for the initial connect's redirect, before any.
         if (!shownPicture) showLoading(stageWords('redirecting'));
@@ -11290,6 +11437,8 @@
         lastClosed = { text: detail, status: status && typeof status === 'object' ? status : null };
         pauseStream();
         hideLoading();
+        // An ended connection is no quiet one: a reconnect says its own.
+        linkReset();
         // Use all screens' session can end before its connect() settles:
         // the wasm reports the login's end first when it failed, and when
         // the message that finished it also ended the session. The flow
@@ -11375,7 +11524,8 @@
       // The bar says what is happening, and Disconnect is how to stop it.
       bar.hold('reconnect', true);
       sayOnBar(reconnectLine(plan, closeCodeIn(text)));
-      showLoading(reconnectLine(plan, closeCodeIn(text)));
+      // The view's words on two lines, what happened over what happens next.
+      showLoading(reconnectLines(plan, closeCodeIn(text)).join('\n'));
       if (text) step('warn', 'page', text);
       step('info', 'page', reconnectLine(plan, closeCodeIn(text)).toLowerCase());
     }
