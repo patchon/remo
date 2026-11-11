@@ -115,6 +115,10 @@ const VERSION_JSON_CODINGS: Codings = codings!(VERSION_JSON, "version.json");
 /// browser asks for unbidden as well as the one the page names.
 const FAVICON_ICO: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/favicon.ico"));
 const FAVICON_ICO_CODINGS: Codings = codings!(FAVICON_ICO, "favicon.ico");
+/// remo peeking over the login card
+/// (docs/design/2026-11-11-robot-on-the-card.md).
+const ROBOT_WEBP: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/robot-at-laptop.webp"));
+const ROBOT_WEBP_CODINGS: Codings = codings!(ROBOT_WEBP, "robot-at-laptop.webp");
 /// The notices of every third-party crate the proxy and the bundle compile
 /// in (RD-1 of docs/audit/2026-11-06-release-review/), which the page's
 /// About links to: written by tools/third_party_notices.py, held to
@@ -1485,6 +1489,10 @@ async fn serve_favicon_ico() -> impl IntoResponse {
     serve_embedded("image/vnd.microsoft.icon", FAVICON_ICO_CODINGS, FRAMING_CSP)
 }
 
+/// `image/webp`, the type IANA registers for WebP (RFC 9649).
+async fn serve_robot_webp() -> impl IntoResponse {
+    serve_embedded("image/webp", ROBOT_WEBP_CODINGS, FRAMING_CSP)
+}
 /// The third-party notices, plain text in UTF-8 (RFC 2046 4.1.2), as the
 /// licence texts in them are.
 async fn serve_notices_txt() -> impl IntoResponse {
@@ -1738,6 +1746,7 @@ pub fn build_router_with(
                 .route("/video-worker.mjs", get(serve_worker_mjs))
                 .route("/version.json", get(serve_version_json))
                 .route("/favicon.ico", get(serve_favicon_ico))
+                .route("/robot-at-laptop.webp", get(serve_robot_webp))
                 .route("/third-party-notices.txt", get(serve_notices_txt))
                 .route("/pkg/rdp_wasm.js", get(serve_wasm_js))
                 .route("/pkg/rdp_wasm_bg.wasm", get(serve_wasm_bg))

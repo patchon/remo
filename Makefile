@@ -70,6 +70,7 @@ PROXY_ASSETS     := $(PROXY_ASSETS_DIR)/index.html \
                     $(PROXY_ASSETS_DIR)/video-worker.mjs \
                     $(PROXY_ASSETS_DIR)/version.json \
                     $(PROXY_ASSETS_DIR)/favicon.ico \
+                    $(PROXY_ASSETS_DIR)/robot-at-laptop.webp \
                     $(PROXY_ASSETS_DIR)/third-party-notices.txt \
                     $(PROXY_ASSETS_DIR)/pkg/rdp_wasm.js \
                     $(PROXY_ASSETS_DIR)/pkg/rdp_wasm_bg.wasm
@@ -202,6 +203,11 @@ $(PROXY_ASSETS_DIR)/favicon.ico: static/favicon.ico
 	@mkdir -p $(PROXY_ASSETS_DIR)
 	cp $< $@
 
+# remo peeking over the login card (docs/design/2026-11-11-robot-on-the-card.md),
+# made by docs/images/src/robot-at-laptop/make.py.
+$(PROXY_ASSETS_DIR)/robot-at-laptop.webp: static/robot-at-laptop.webp
+	@mkdir -p $(PROXY_ASSETS_DIR)
+	cp $< $@
 # The notices of every crate the proxy and the bundle compile in (RD-1 of
 # docs/audit/2026-11-06-release-review/), written by
 # tools/third_party_notices.py and committed; check_notices holds them to

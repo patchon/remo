@@ -133,6 +133,8 @@
          macOS's, a few pixels rounder and bigger. Two sizes carry the text,
          13 px for labels, buttons and rows and 16 px for what is typed. */
       --t-xxs: 9px; --t-xs: 11px; --t-s: 13px; --t-l: 16px; --t-h: 19px; --t-xl: 21px;
+      /* The name on the login card (docs/design/2026-11-11-robot-on-the-card.md). */
+      --t-mark: 15px;
       /* A control; a side row, icon button or segmented group; a boxed list;
          a dialog or menu; the card; a pill. Text: a window's topic title is --t-h. */
       --r-s: 8px; --r-m: 10px; --r-l: 12px; --r-xl: 14px; --r-card: 16px; --r-pill: 999px;
@@ -189,7 +191,16 @@
     .wordmark .wmark { color: var(--accent); flex-shrink: 0; }
     .wordmark.small { padding: var(--s-1) var(--s-2) var(--s-3); }
     .wordmark.small span { font-size: var(--t-l); }
-    #islandWrap { position: relative; width: 500px; max-width: 100%; }
+    /* remo peeking over the card, the name on it at its right, in the
+       maintainer's sizes (docs/design/2026-11-11-robot-on-the-card.md): the
+       heading reaches down to the card's edge, the gap of #login taken
+       back, and is as tall as the robot over it; the card is drawn over
+       it, its ground hiding the robot's lower part. The robot is 86 px
+       tall, 73 of it over the edge, 24 px in, on every screen. */
+    #loginHead { position: relative; flex: none; width: 500px; max-width: 100%; height: 73px; margin-bottom: calc(-1 * var(--s-4)); }
+    #loginHead img { position: absolute; left: 24px; bottom: -13px; height: 86px; width: auto; }
+    #loginHead h1 { position: absolute; right: 32px; bottom: 5px; margin: 0; font-size: var(--t-mark); line-height: 1; font-weight: 400; letter-spacing: 0; color: var(--accent); }
+    #islandWrap { position: relative; z-index: 1; width: 500px; max-width: 100%; }
     #island {
       display: flex;
       background: var(--card);
@@ -2348,7 +2359,10 @@
        setting's control keeps the id it had in the Options sheet, the
        connection editor or Preferences, which the window replaces. -->
   <div id="login">
-    <div id="loginHead" class="wordmark"><svg class="wmark" width="24" height="20" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="2" y="2" width="20" height="13" rx="3"/><path d="M7 18.5h10"/></svg><h1>remo</h1></div>
+    <!-- remo peeking over the card, the name on it at its right
+         (docs/design/2026-11-11-robot-on-the-card.md): the robot is
+         decoration, the heading is the name. -->
+    <div id="loginHead"><img src="robot-at-laptop.webp" width="330" height="298" alt="" aria-hidden="true" /><h1>remo</h1></div>
     <div id="islandWrap" data-expanded="false">
       <div id="island">
         <nav id="winSide" aria-label="Settings" hidden>

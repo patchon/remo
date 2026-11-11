@@ -18908,6 +18908,31 @@ pageRun("the tab's one icon link: the page's icon, the connection's circle while
   eq(doc.head.children.filter((c) => c.tagName === 'LINK').length, 0, 'nothing appended to the head');
 });
 
+pageRun("remo peeks over the login card: the robot at the card's left, the name on it at its right in the accent", async (text) => {
+  // docs/design/2026-11-11-robot-on-the-card.md.
+  const head = (text.match(/<div id="loginHead"[^>]*>[\s\S]*?<\/div>/) || [''])[0];
+  eq([/<img src="robot-at-laptop\.webp" width="330" height="298" alt="" aria-hidden="true"/.test(head), /<h1>remo<\/h1>/.test(head), head.includes('wmark')],
+     [true, true, false], 'the robot, decoration, its size named; the name; no monitor mark: ' + head.slice(0, 160));
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  const rule = (selector) => { const at = style.indexOf(selector + ' {'); return at < 0 ? '' : style.slice(at, style.indexOf('}', at)); };
+  const robot = rule('#loginHead img');
+  // The maintainer's sizes of 2026-11-11, on every screen.
+  eq([/position:\s*absolute/.test(robot), /height:\s*86px/.test(robot), /bottom:\s*-13px/.test(robot), /left:\s*24px/.test(robot)], [true, true, true, true],
+     '86 px tall, 73 over the card, 24 in: ' + robot);
+  eq(/height:\s*73px/.test(rule('#loginHead')), true, 'the heading as tall as the robot over the card');
+  const name = rule('#loginHead h1');
+  eq([/color:\s*var\(--accent\)/.test(name), /font-size:\s*var\(--t-mark\)/.test(name), /font-weight:\s*400/.test(name), /right:\s*32px/.test(name), /bottom:\s*5px/.test(name)],
+     [true, true, true, true, true], 'the name in the accent, at its size and weight, at its place: ' + name);
+  eq([/z-index:\s*1/.test(rule('#islandWrap')), /margin-bottom:\s*calc\(-1 \* var\(--s-4\)\)/.test(rule('#loginHead'))], [true, true],
+     "the card over the heading, the heading down to the card's edge");
+  eq([/--t-mark:\s*15px/.test(style), style.includes('--t-mark-s'), style.includes('@media (max-width: 560px) {\n      #loginHead')], [true, false, false],
+     "the name's size in the type scale, one size on every screen");
+  // Hidden with the heading while the window is open, as it was.
+  const run = await runPage(text);
+  run.el('optionsBtn').dispatch('click');
+  eq(run.el('loginHead').hidden, true, 'the window open: no robot');
+});
+
 pageRun("the password's eye shows the password until pressed again, and every Connect and every card hides it", async (text) => {
   // docs/design/2026-11-10-sound-page-volume-password-notices.md, 4.
   const passLabel = (text.match(/<label class="field" for="pass">[\s\S]*?<\/label>/) || [''])[0];
