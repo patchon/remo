@@ -770,6 +770,35 @@ test('recordLive stores a typed target when its session goes live, named by its 
   eq(JSON.stringify(items).includes('hunter2'), false, 'no password');
 });
 
+test("newConnectionColour: the theme's colour, else the nearest no saved connection uses, the cooler side first", () => {
+  // docs/design/2026-11-11-theme-coloured-connections.md.
+  eq(store.THEME_HUES, { moss: 5, adwaita: 11, silver: 11, steel: 10, graphite: null, plum: 13 }, "each theme's colour; Graphite's accent has no hue");
+  eq(store.THEMES.filter((t) => !(t in store.THEME_HUES)), [], 'every theme named');
+  eq(store.newConnectionColour('adwaita', []), 11, 'nothing saved: the theme\'s own');
+  const coloured = (...cs) => cs.map((colour, k) => conn({ id: k + 1, colour }));
+  eq(store.newConnectionColour('adwaita', coloured(11)), 10, 'the theme\'s taken: one step cooler');
+  eq(store.newConnectionColour('adwaita', coloured(11, 10)), 12, 'then one step warmer');
+  eq(store.newConnectionColour('adwaita', coloured(11, 10, 12)), 9, 'then two steps cooler');
+  eq(store.newConnectionColour('moss', coloured(5, 4, 6, 3, 7)), 2, 'Moss the same way');
+  eq(store.newConnectionColour('plum', coloured(...Array.from({ length: 16 }, (_, k) => k))), 13, 'all sixteen in use: the theme\'s own');
+  // A connection never coloured by hand counts by the colour its id gives.
+  const fromId = conn({ id: 1, colour: null });
+  eq(store.connectionColour(fromId), 10, 'id 1 is colour 10');
+  eq(store.newConnectionColour('steel', [fromId]), 9, "its id's colour taken too");
+  eq([store.newConnectionColour('graphite', []), store.newConnectionColour(undefined, []), store.newConnectionColour('nonsense', [])], [null, null, null],
+     'no hue to match: none, its id deciding as before');
+});
+
+test("recordLive keeps a new connection's colour, the theme's nearest free one, and leaves a saved one's as it was", () => {
+  const ran = { host: 'typed.example', user: 'me' };
+  eq(store.recordLive([], ran, 1, undefined, 'plum').entry.colour, 13, 'the theme\'s own, kept');
+  eq(store.recordLive([conn({ id: 1, colour: 13 })], ran, 1, undefined, 'plum').entry.colour, 12, 'the nearest free one');
+  eq([store.recordLive([], ran, 1, undefined, 'graphite').entry.colour, store.recordLive([], ran, 1).entry.colour], [null, null],
+     'Graphite, or no theme: none, the id deciding');
+  const held = conn({ id: 1, host: 'typed.example', user: 'me', colour: null });
+  eq(store.recordLive([held], ran, 9, undefined, 'plum').entry.colour, null, 'a saved connection keeps the colour it had');
+});
+
 test("recordLive marks the entry that holds the target used, and leaves its settings to what was stored as they changed", () => {
   const items = [conn({ id: 1 }), conn({ id: 2, host: 'other', name: 'Other', user: 'me', audio: true })];
   const ran = conn({ id: 0, host: 'other', user: 'me', audio: false });

@@ -1326,6 +1326,31 @@ export function connectionColour(entry) {
   return (id * 7 + 3) % COLOUR_COUNT;
 }
 
+/// Each theme's connection colour: the one of the 16 hues nearest its
+/// accent's OKLCH hue, its light and dark accents naming the same one;
+/// none for Graphite, whose accent is black or white, with no hue
+/// (docs/design/2026-11-11-theme-coloured-connections.md). A page test
+/// holds the table to the page's accents.
+export const THEME_HUES = Object.freeze({ moss: 5, adwaita: 11, silver: 11, steel: 10, graphite: null, plum: 13 });
+
+/// The colour a new connection is saved with under `theme`: the theme's
+/// own, else the nearest no saved connection in `items` uses (their colours
+/// as connectionColour gives them, picked or from their ids), one step
+/// either side, the cooler first, then two, and so on; with all 16 in use
+/// the theme's own. Null under a theme that names none, the connection's
+/// colour then coming from its id as before.
+export function newConnectionColour(theme, items) {
+  const base = Object.prototype.hasOwnProperty.call(THEME_HUES, theme) ? THEME_HUES[theme] : null;
+  if (!Number.isInteger(base)) return null;
+  const used = new Set((Array.isArray(items) ? items : []).filter(Boolean).map(connectionColour));
+  for (let step = 0; step < COLOUR_COUNT; step++) {
+    const offset = step === 0 ? 0 : (step % 2 ? -(step + 1) / 2 : step / 2);
+    const colour = (((base + offset) % COLOUR_COUNT) + COLOUR_COUNT) % COLOUR_COUNT;
+    if (!used.has(colour)) return colour;
+  }
+  return base;
+}
+
 /// What a group's chip of a connection's settings says (the maintainer's
 /// ask of 2026-10-28): `entry`'s name, `hue` its colour of the 16 for the
 /// dot, and as its tooltip that the settings are remembered for it as they
@@ -1446,8 +1471,10 @@ export function entryFor(items, target) {
 /// by its host with the settings the session ran with. `ran` is what the
 /// card connected with; only the known keys are read from it, so nothing
 /// else it carries reaches storage. `issued` is the list's next id never
-/// given (nextConnectionId). Returns the new list and the entry.
-export function recordLive(items, ran, now, issued) {
+/// given (nextConnectionId). `theme` colours a new entry, the theme's
+/// nearest free colour (newConnectionColour). Returns the new list and the
+/// entry.
+export function recordLive(items, ran, now, issued, theme) {
   const list = Array.isArray(items) ? items.filter(Boolean) : [];
   const target = normaliseConnection(ran);
   const used = Number.isInteger(now) && now > 0 ? now : 0;
@@ -1456,7 +1483,10 @@ export function recordLive(items, ran, now, issued) {
     const entry = normaliseConnection(Object.assign({}, held, { usedAt: used }));
     return { items: list.map((e) => (e === held ? entry : e)), entry };
   }
-  const made = upsertConnection(list, Object.assign({}, target, { id: 0, name: target.host, usedAt: used, colour: null }), issued);
+  // A new connection is saved in the theme's nearest free colour, kept so a
+  // later change of theme recolours nothing (newConnectionColour).
+  const colour = newConnectionColour(theme, list);
+  const made = upsertConnection(list, Object.assign({}, target, { id: 0, name: target.host, usedAt: used, colour }), issued);
   return { items: made.items, entry: made.saved };
 }
 

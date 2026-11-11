@@ -8212,7 +8212,9 @@
     // target stored as a new one with the settings it ran with, and the
     // card choosing it. `ran` is what Connect read off the card.
     function rememberLive(ran, inAllScreens) {
-      const { entry } = changeConnections((items, issued) => recordLive(items, ran, Date.now(), issued));
+      // A new connection takes the theme's nearest free colour
+      // (docs/design/2026-11-11-theme-coloured-connections.md).
+      const { entry } = changeConnections((items, issued) => recordLive(items, ran, Date.now(), issued, normaliseTheme(prefs.theme)));
       sessionEntryId = entry.id;
       chosenId = entry.id;
       rememberLastUsed(entry.id);

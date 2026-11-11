@@ -19985,6 +19985,33 @@ function oklchToRgb(l, c, h) {
 // picture of its bar).
 const TINT_PAIRS = [['--text', 4.5], ['--muted', 4.5], ['--field-line', 3], ['--accent', 3], ['--ok', 3], ['--warn', 3], ['--danger', 3]];
 
+pageRun("each theme's connection colour is the hue nearest its accent, light and dark, and none for an accent with no hue", async (text) => {
+  // docs/design/2026-11-11-theme-coloured-connections.md: THEME_HUES held to
+  // the page's own accents, so a change of a theme's accent fails here.
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>'));
+  const hues = Array.from({ length: 16 }, (_, k) => Number((cssRule(style, `.hue-${k}`).match(/--hue:\s*([\d.]+)/) || [])[1]));
+  const oklch = ([r, g, b]) => {
+    const lin = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+    const [R, G, B] = [r, g, b].map(lin);
+    const [l, m, q] = [0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B, 0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B,
+      0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B].map(Math.cbrt);
+    const A = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * q, Bb = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * q;
+    return { c: Math.hypot(A, Bb), h: ((Math.atan2(Bb, A) * 180 / Math.PI) + 360) % 360 };
+  };
+  const nearest = (h) => hues.reduce((best, hue, k) => (Math.min(Math.abs(hue - h), 360 - Math.abs(hue - h)) < Math.min(Math.abs(hues[best] - h), 360 - Math.abs(hues[best] - h)) ? k : best), 0);
+  for (const [name, t] of Object.entries(themeTokens(text))) {
+    const theme = name.split(' ')[0];
+    const { c, h } = oklch(rgb(t['--accent']));
+    eq(c < 0.02 ? null : nearest(h), store.THEME_HUES[theme], `${name}: accent ${t['--accent']}, hue ${h.toFixed(0)}, chroma ${c.toFixed(3)}`);
+  }
+  // A typed target that goes live under a theme is saved in its colour.
+  const run = await runPage(text, { prefs: { theme: 'plum' } });
+  run.el('target').value = 'typed.example';
+  await clipboardLive(run);
+  const saved = storedEntries(run).find((e) => e.host === 'typed.example');
+  eq(saved && saved.colour, 13, "saved in Plum's colour");
+});
+
 pageRun("the session bar's colours meet their contrast on every connection's tint, in every theme, light and dark (tintPairs)", async (text) => {
   // docs/design/2026-10-26-island.md, In a session: the bar's background is
   // the connection's tint, its text and icons the theme's.
