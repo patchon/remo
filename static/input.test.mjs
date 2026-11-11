@@ -5131,8 +5131,49 @@ test('linkWatch takes a connection for lost after 20 s of silence on a visible p
   eq(ticks(40, nothing).indexOf(true), 39, 'it asked on three ticks: watched');
   // A reading with nothing read changes nothing.
   const kept = s;
-  eq(input.linkWatch(kept, { at: at + 500, bytesIn: undefined, requests: 3, watching: true }), { state: kept, lost: false });
-  eq(input.linkWatch(kept, null), { state: kept, lost: false });
+  eq(input.linkWatch(kept, { at: at + 500, bytesIn: undefined, requests: 3, watching: true }), { state: kept, lost: false, quiet: false });
+  eq(input.linkWatch(kept, null), { state: kept, lost: false, quiet: false });
+});
+
+test('linkWatch says a connection is quiet after 3 s of the same silence, until anything is heard', () => {
+  // docs/design/2026-11-11-quiet-connection-and-rating.md: the picture greys
+  // long before the connection is taken for lost.
+  eq(input.LINK_QUIET_MS, 3000);
+  let s = null;
+  let at = 1000;
+  let bytes = 0;
+  let asked = 4;
+  const tick = (watching = true, gap = 500) => {
+    at += gap;
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, watching });
+    s = r.state;
+    return r;
+  };
+  const ticks = (n, step, watching = true) => Array.from({ length: n }, (_, i) => { step(i); return tick(watching); });
+  const still = (i) => { bytes += 35; asked = 4 + Math.floor(((i + 1) * 5) / 7); };
+  const nothing = () => {};
+  eq(ticks(240, still).some((r) => r.quiet), false, 'two minutes of a still desktop grd keeps asking about: never quiet');
+  const dead = ticks(40, nothing);
+  eq(dead.findIndex((r) => r.quiet), 5, 'quiet at the sixth silent tick, 3 s');
+  eq(dead.slice(5).every((r) => r.quiet), true, 'and quiet until it is lost');
+  eq(dead[39].lost, true);
+  // Anything heard clears it at once.
+  s = null;
+  ticks(10, still);
+  eq(ticks(8, nothing)[7].quiet, true);
+  bytes += 10;
+  eq(tick().quiet, false, 'a byte heard');
+  asked += 1;
+  eq(tick().quiet, false, 'a request heard');
+  eq(ticks(8, nothing)[7].quiet, true, 'quiet again after 3 s more');
+  // Not while unwatched, nor for a server that never kept asking.
+  s = null;
+  ticks(10, still);
+  eq(ticks(20, nothing, false).some((r) => r.quiet), false, 'unwatched, never');
+  s = null;
+  asked = 6;
+  ticks(8, () => { bytes += 1000; });
+  eq(ticks(20, nothing).some((r) => r.quiet), false, 'asked only while connecting');
 });
 
 test("reconnectLine says what was lost and when the next attempt is, on the bar", () => {
@@ -6211,6 +6252,11 @@ test('connState says the session is busy while a reconnect, a redirect or a resi
   eq(input.connState({ resizing: 'Resizing to 1920 × 1080' }), { busy: true, line: 'Resizing to 1920 × 1080', word: 'Resizing' });
   eq(input.connState({ reconnecting: { attempt: 1, of: 8 }, resizing: 'Resizing to 1920 × 1080' }).line,
      'Reconnecting, attempt 1 of 8', 'a reconnect first');
+  // A quiet connection (docs/design/2026-11-11-quiet-connection-and-rating.md):
+  // after a reconnect, which is already further along, before the rest.
+  eq(input.connState({ quiet: true }), { busy: true, line: 'The remote desktop is not answering', word: 'Not answering' });
+  eq(input.connState({ quiet: true, reconnecting: { attempt: 1, of: 8 } }).word, 'Reconnecting');
+  eq(input.connState({ quiet: true, resizing: 'Resizing to 1920 × 1080' }).word, 'Not answering');
 });
 test('connSince says since when, in local time, and for how long', () => {
   const at = new Date(2026, 9, 21, 9, 3, 30).getTime();
@@ -23005,7 +23051,7 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   const run = await live();
   const old = run.o;
   await silent(run, 19500);
-  eq([run.controller.freed, run.el('sessionStatus').textContent, run.el('loading').hidden], [0, '', true], 'heard nothing for 19.5 s: still the session');
+  eq([run.controller.freed, run.el('sessionStatus').textContent, run.el('loading').hidden], [0, input.QUIET_LINE, true], 'heard nothing for 19.5 s: still the session, quiet');
   await silent(run, 500);
   eq([run.controller.freed, run.el('session').hidden, run.el('sessionStatus').textContent, run.el('loading').hidden],
      [1, false, 'Connection lost. Reconnecting in 1 s, attempt 1 of 8', false], '20 s: lost, the session view kept while it reconnects');
@@ -23057,6 +23103,56 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   const off = await live({ reconnect: false });
   await silent(off, 60000);
   eq(off.controller.freed, 0, 'Reconnect automatically off: kept');
+});
+
+pageRun('a quiet connection greys the picture after 3 s, says so on the bar, and comes back when anything is heard', async (text) => {
+  // docs/design/2026-11-11-quiet-connection-and-rating.md.
+  const live = async (how = {}) => {
+    const run = await oneWindowLive(text, '1280 × 800', await runPage(text, how));
+    const wire = { bytes: 0n, requests: 4 };
+    run.controller.bytes_in = () => wire.bytes;
+    run.controller.round_trip_requests = () => wire.requests;
+    run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+    for (let i = 0; i < 10; i++) {
+      wire.bytes += 35n;
+      wire.requests += i % 7 < 5 ? 1 : 0;
+      await waitOut(run, 500);
+    }
+    return Object.assign(run, { wire });
+  };
+  const silent = async (run, ms) => { for (let t = 0; t < ms; t += 500) await waitOut(run, 500); };
+  const state = (run) => [run.el('canvasWrapper').dataset.quiet, run.el('dot').classList.contains('busy'),
+    run.el('connState').textContent, run.el('sessionStatus').textContent];
+  const run = await live();
+  await silent(run, 2500);
+  eq(state(run), [undefined, false, 'Connected', ''], '2.5 s: nothing yet');
+  await silent(run, 500);
+  eq(state(run), ['true', true, 'Not answering', input.QUIET_LINE], '3 s: grey, amber, said');
+  eq(run.el('dot').classList.contains('ring'), true, 'a notice');
+  const connection = () => run.tab.remoStatistics().find((g) => g.title === 'Network').rows[0];
+  eq(connection(), { key: 'Connection', value: 'Not answering', warn: true }, "Statistics' rating says so");
+  run.wire.bytes += 35n;
+  await waitOut(run, 500);
+  eq(state(run), ['false', false, 'Connected', input.ANSWERING_LINE], 'heard: back, said');
+  eq(connection().value, 'Not measured yet', 'and the rating back to what was reported');
+  // With Reconnect automatically off it greys all the same and ends nothing.
+  const off = await live({ reconnect: false });
+  await silent(off, 60000);
+  eq([off.controller.freed, ...state(off).slice(0, 3)], [0, 'true', true, 'Not answering'], 'off: grey for a minute, kept');
+  // The browser going offline: quiet at once, until something is heard.
+  const gone = await live();
+  gone.tab.dispatch('offline');
+  await flush();
+  eq(state(gone), ['true', true, 'Not answering', input.QUIET_LINE], 'offline: at once');
+  gone.wire.requests += 1;
+  await waitOut(gone, 500);
+  eq(state(gone)[0], 'false', 'heard again');
+  // The session's end clears it, without a word.
+  const ended = await live({ reconnect: false });
+  await silent(ended, 3000);
+  ended.o.onStatus('closed', 'closed by the server', { kind: 'server', code: 1000, reason: '' });
+  await flush();
+  eq(ended.el('canvasWrapper').dataset.quiet, 'false', 'ended: cleared');
 });
 
 pageRun("a reconnect whose server is not back yet, the proxy's target unavailable, waits for the next delay and keeps the rejoin token", async (text) => {
@@ -24203,17 +24299,19 @@ pageRun('Statistics updates its numbers in place, building its rows anew only wh
   el('sessNavStatistics').dispatch('click');
   const body = el('statsBody');
   const network = body.children[1];
-  const received = network.children[0];
+  // After Connection, the round trip's rating
+  // (docs/design/2026-11-11-quiet-connection-and-rating.md).
+  const received = network.children[1];
   const value = received.children[1];
   eq(value.textContent, '1000 B');
   bytesIn = 5096n;
   await waitOut(run, 1000);
-  eq([body.children[1] === network, network.children[0] === received, received.children[1] === value, value.textContent],
+  eq([body.children[1] === network, network.children[1] === received, received.children[1] === value, value.textContent],
      [true, true, true, '5.0 KiB, 4.0 KiB a second'], 'the same rows, a value changed');
   run.controller.queued_bytes = () => 64 * 1024 * 1024;
   await waitOut(run, 500);
-  const queued = network.children[2].children[1];
-  eq([network.children[2].children[0].textContent, queued.className], ['Queued', 'v warn'], 'a warning set in place');
+  const queued = network.children[3].children[1];
+  eq([network.children[3].children[0].textContent, queued.className], ['Queued', 'v warn'], 'a warning set in place');
   // A new shape, the clipboard's section, is built anew.
   run.o.onClipboard({ kind: 'channel', open: true });
   await waitOut(run, 500);
@@ -24287,17 +24385,18 @@ pageRun("Statistics is a topic of the session's own, its sections drawn while it
   el('sessNavStatistics').dispatch('click');
   eq([el('sessTitle').textContent, el('sessSub').textContent, el('sessPaneStatistics').hidden], ['Statistics', 'This session', false], 'its topic');
   eq(statsDrawn(el).filter((r) => !r.includes('=')), ['Network', 'Video', 'Display', 'Input'], 'its sections');
-  eq(statsDrawn(el).slice(1, 3), ['Received=1000 B', 'Sent=500 B'], 'the totals at once');
+  eq(statsDrawn(el)[1], 'Connection=Not measured yet', 'the rating first, nothing reported yet');
+  eq(statsDrawn(el).slice(2, 4), ['Received=1000 B', 'Sent=500 B'], 'the totals at once');
   bytesIn = 3048n;
   await waitOut(run, 1000);
-  eq(statsDrawn(el).slice(1, 3), ['Received=3.0 KiB, 2.0 KiB a second', 'Sent=500 B, 0 B a second'], 'a second on, the rates');
+  eq(statsDrawn(el).slice(2, 4), ['Received=3.0 KiB, 2.0 KiB a second', 'Sent=500 B, 0 B a second'], 'a second on, the rates');
   eq(run.tab.remoStatistics().map((g) => g.title), ['Network', 'Video', 'Display', 'Input'], 'the same sections for tools');
   el('sessNavDetails').dispatch('click');
   bytesIn = 9000n;
   await waitOut(run, 1000);
-  eq(statsDrawn(el)[1], 'Received=3.0 KiB, 2.0 KiB a second', 'not drawn while another topic shows');
+  eq(statsDrawn(el)[2], 'Received=3.0 KiB, 2.0 KiB a second', 'not drawn while another topic shows');
   el('sessNavStatistics').dispatch('click');
-  eq(statsDrawn(el)[1], 'Received=8.8 KiB', 'opened again, its rates start over');
+  eq(statsDrawn(el)[2], 'Received=8.8 KiB', 'opened again, its rates start over');
   // The overlay is gone, its flag with it.
   eq(['debugPanel', 'debugBody', 'debugClose'].filter((id) => text.includes(`id="${id}"`)), [], 'no overlay');
   eq(/debug_requested|debugGroups|connectionNumbers/.test(pageCode(text)), false, 'nor its code');
@@ -25366,7 +25465,7 @@ pageRun("Statistics' Send to the server's log sends the pane as lines, one a sec
   send.dispatch('click');
   const sent = run.controller.debugLines.slice();
   eq(sent, store.statisticsLines(run.tab.remoStatistics()), 'the pane as statisticsLines writes it');
-  eq([sent.length >= 4, sent[0].startsWith('network: Received '), sent[1].startsWith('video: Pictures ')], [true, true, true], 'a line a section, in order');
+  eq([sent.length >= 4, sent[0].startsWith('network: Connection '), sent[1].startsWith('video: Pictures ')], [true, true, true], 'a line a section, in order');
   eq(sent.every((l) => new TextEncoder().encode(l).length <= store.DEBUG_LINE_BYTES), true, "within the proxy's bound");
   const lines = detailLines(el).map(([, source, line]) => source + ' ' + line);
   eq(sent.filter((l) => !lines.includes('page ' + l)), [], "each one a line of Logs, the page's own");

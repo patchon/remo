@@ -2086,9 +2086,12 @@ export function activityAdd(list, at, text, kind = 'news') {
 
 /// The dot's state and the panel's first line: busy while a reconnect
 /// (`{ attempt, of }`), a redirect's login or a resize (its line) is under
-/// way, a reconnect said first.
-export function connState({ reconnecting = null, redirecting = false, resizing = null } = {}) {
+/// way, a reconnect said first, and while the connection is quiet (heard
+/// nothing for LINK_QUIET_MS, linkWatch's), said after a reconnect alone
+/// (docs/design/2026-11-11-quiet-connection-and-rating.md).
+export function connState({ reconnecting = null, redirecting = false, resizing = null, quiet = false } = {}) {
   if (reconnecting) return { busy: true, line: `Reconnecting, attempt ${reconnecting.attempt} of ${reconnecting.of}`, word: 'Reconnecting' };
+  if (quiet) return { busy: true, line: QUIET_LINE, word: 'Not answering' };
   if (redirecting) return { busy: true, line: "Signing in again after the server's handover", word: 'Signing in' };
   if (resizing) return { busy: true, line: resizing, word: 'Resizing' };
   return { busy: false, line: 'Connected', word: 'Connected' };
@@ -2681,6 +2684,14 @@ export const LINK_LATE_MS = 1000;
 /// grd's requests, so a stall the network recovers from is let be, and a
 /// wrong call costs a rejoin, which lands back in the session.
 export const LINK_SILENT_MS = 20000;
+/// How long the same silence lasts before the watch says the connection is
+/// quiet, which greys the picture and ends nothing: about four times the
+/// longest gap measured between grd's requests
+/// (docs/design/2026-11-11-quiet-connection-and-rating.md).
+export const LINK_QUIET_MS = 3000;
+/// What the bar says as the connection goes quiet, and as it is heard again.
+export const QUIET_LINE = 'The remote desktop is not answering';
+export const ANSWERING_LINE = 'The remote desktop is answering again';
 /// The readings that must each see a new request this login before the
 /// watch counts a silence at all: a server that asked only while connecting
 /// (2.2.14 leaves the session's measuring to the server) never arms it, so
@@ -2701,14 +2712,15 @@ export const LINK_SILENT_LINE = `the connection went silent: nothing heard from 
 /// }`, `state` the next reading's: lost once LINK_SILENT_MS of on-time
 /// watched readings in a row have heard nothing, a new request or a new
 /// byte, from a server that asked on LINK_ASKED_TICKS readings this login,
-/// the last within LINK_ASKING_MS of the last thing heard. A login's count
-/// below the last read is a new login's, watched afresh.
+/// the last within LINK_ASKING_MS of the last thing heard, and `quiet`
+/// once LINK_QUIET_MS of them have, until anything is heard. A login's
+/// count below the last read is a new login's, watched afresh.
 export function linkWatch(state, reading) {
   const r = reading && typeof reading === 'object' ? reading : {};
   const bytes = typeof r.bytesIn === 'bigint' || typeof r.bytesIn === 'number' ? Number(r.bytesIn) : NaN;
-  if (!Number.isFinite(r.at) || !Number.isFinite(bytes) || !Number.isInteger(r.requests)) return { state, lost: false };
+  if (!Number.isFinite(r.at) || !Number.isFinite(bytes) || !Number.isInteger(r.requests)) return { state, lost: false, quiet: false };
   if (!state || r.requests < state.requests) {
-    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, asked: 0, askedAt: null, heardAt: r.at, silent: 0 }, lost: false };
+    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, asked: 0, askedAt: null, heardAt: r.at, silent: 0 }, lost: false, quiet: false };
   }
   const asked = r.requests > state.requests;
   const heard = asked || bytes > state.bytesIn;
@@ -2719,10 +2731,11 @@ export function linkWatch(state, reading) {
     heardAt: heard ? r.at : state.heardAt,
     silent: 0,
   };
-  if (heard || r.watching !== true || r.at - state.at > LINK_LATE_MS) return { state: next, lost: false };
+  if (heard || r.watching !== true || r.at - state.at > LINK_LATE_MS) return { state: next, lost: false, quiet: false };
   next.silent = state.silent + 1;
   const kept = next.asked >= LINK_ASKED_TICKS && next.heardAt - next.askedAt <= LINK_ASKING_MS;
-  return { state: next, lost: kept && next.silent * LINK_TICK_MS >= LINK_SILENT_MS };
+  const silentMs = next.silent * LINK_TICK_MS;
+  return { state: next, lost: kept && silentMs >= LINK_SILENT_MS, quiet: kept && silentMs >= LINK_QUIET_MS };
 }
 
 /// The bar's line while a reconnect waits, for `plan` (reconnectPlan's)

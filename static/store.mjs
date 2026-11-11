@@ -1997,6 +1997,13 @@ export function statisticsGroups(state, rates) {
     {
       title: 'Network',
       rows: [
+        // The round trip last reported, in words
+        // (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
+        (() => {
+          const rt = s.roundTrip && typeof s.roundTrip === 'object' ? s.roundTrip : {};
+          const c = connectionRating(rt.ms, rt.ageMs, s.quiet === true);
+          return row('Connection', c.text, c.warn);
+        })(),
         row('Received', total(s.bytesIn, r && r.in)),
         row('Sent', total(s.bytesOut, r && r.out)),
         // The one row that can be a problem, marked so a screenshot says
@@ -2717,6 +2724,32 @@ function lateKeysText(late) {
   if (!late || !Number.isInteger(late.count) || late.count < 0) return '—';
   if (late.count === 0) return '0';
   return `${late.count}, longest ${Math.round(late.longestMs)} ms`;
+}
+
+/// The bounds of connectionRating's words, each the round trip under which
+/// it is said, in ms; past the last, Bad (TYPING_STALL_MS, so Statistics and
+/// Automatic typing agree on what is unsteady).
+const RATINGS = [[15, 'Local'], [30, 'Excellent'], [80, 'Good'], [150, 'Fair'], [TYPING_STALL_MS, 'Poor']];
+/// How old a report is before its age is said with it.
+const RATING_OLD_MS = 10000;
+
+/// Statistics' Connection row: the round trip the remote desktop last
+/// reported (`rttMs`, `ageMs` since it came) in words, and whether it warns
+/// (Poor, Bad, Not answering); Not answering while the connection is
+/// `quiet` (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
+export function connectionRating(rttMs, ageMs, quiet = false) {
+  if (quiet) return { text: 'Not answering', warn: true };
+  if (typeof rttMs !== 'number' || !Number.isFinite(rttMs) || rttMs < 0) return { text: 'Not measured yet', warn: false };
+  // Rated as written, so the word and the number never disagree.
+  const ms = Math.round(rttMs);
+  const found = RATINGS.find(([under]) => ms < under);
+  const word = found ? found[1] : 'Bad';
+  let ago = '';
+  if (typeof ageMs === 'number' && ageMs >= RATING_OLD_MS) {
+    const sec = Math.floor(ageMs / 1000);
+    ago = sec < 60 ? `, ${sec} s ago` : sec < 3600 ? `, ${Math.floor(sec / 60)} min ago` : `, ${Math.floor(sec / 3600)} h ago`;
+  }
+  return { text: `${word} (${ms} ms${ago})`, warn: ms >= RATINGS[RATINGS.length - 2][0] };
 }
 
 function row(key, value, warn) {

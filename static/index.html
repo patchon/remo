@@ -2303,6 +2303,11 @@
        view too: a pinch there zooms the picture, not the page
        (docs/design/2026-10-20-phone-step-2.md). */
     :root[data-touch="true"] #canvasWrapper { touch-action: none; }
+    /* A quiet connection greys and dims the picture, ending nothing: anything
+       heard brings it back (docs/design/2026-11-11-quiet-connection-and-rating.md). */
+    #canvasWrapper canvas { transition: filter var(--slide) var(--ease); }
+    #canvasWrapper[data-quiet="true"] canvas { filter: grayscale(1) brightness(0.7); }
+    @media (prefers-reduced-motion: reduce) { #canvasWrapper canvas { transition: none; } }
     /* While files are dragged over the desktop, what a drop will do
        (docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 1):
        over the stage, which is the whole window, under the bar, and
@@ -3682,7 +3687,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, LINK_SILENT_LINE,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, LINK_SILENT_LINE, QUIET_LINE, ANSWERING_LINE,
              clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logMatches, logLineText, volumeShown,
@@ -4016,6 +4021,7 @@
         reconnecting: reconnecting && { attempt: reconnecting.attempt, of: reconnecting.of },
         redirecting: connRedirecting,
         resizing: sizeAsked ? resizingLine(sizeAsked) : null,
+        quiet: linkQuiet,
       });
       const dot = document.getElementById('dot');
       for (const el of [dot, connDotEl]) el.classList.toggle('busy', state.busy);
@@ -4199,7 +4205,7 @@
     let monClicksWaiting = [];
     let monVersion = 0;
     function monitorReset() {
-      linkState = null;
+      linkReset();
       monitorSamples = [];
       monitorRatesKept = null;
       monRtt = [];
@@ -4242,25 +4248,54 @@
     /// go-live and again from each redirected login's sign-in; null before a
     /// reading.
     let linkState = null;
-    /// The tick's reading for the watch: a silence counts on a visible page,
-    /// with no redirect under way, in a session the reconnect would mend (its
-    /// switch on, outside Use all screens), since what the watch does is end
-    /// the session as lost for the reconnect to rejoin.
+    /// Whether the connection is quiet: the picture greyed, the dot amber
+    /// (docs/design/2026-11-11-quiet-connection-and-rating.md).
+    let linkQuiet = false;
+    /// Where the watch watches: a visible page, with no redirect under way,
+    /// outside Use all screens.
+    const linkWatched = () => !document.hidden && !connRedirecting && !inAllScreens();
+    /// The tick's reading for the watch. Quiet is judged wherever it
+    /// watches, since greying ends nothing; the end at LINK_SILENT_MS only
+    /// in a session the reconnect would mend (its switch on), since what it
+    /// does is end the session as lost for the reconnect to rejoin.
     function watchLink(now, bytesIn) {
       if (!controller) return;
       let requests;
       try { requests = controller.round_trip_requests(); } catch (_) { return; }
-      const watching = !document.hidden && !connRedirecting && sessionSettings.reconnect === true && !inAllScreens();
-      const { state, lost } = linkWatch(linkState, { at: now, bytesIn, requests, watching });
+      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, watching: linkWatched() });
       linkState = state;
-      if (lost) linkLost();
+      if (lost && sessionSettings.reconnect === true) { linkLost(); return; }
+      // Quiet until something is heard: a hidden page's reading that does
+      // not count clears nothing, nor does a quiet the offline event set.
+      if (quiet) setQuiet(true);
+      else if (linkQuiet && state && state.heardAt === now) setQuiet(false);
     }
+    /// The connection quiet or heard again: the picture, the dot and a word
+    /// on the bar; `said` false clears it without a word (a new login, an
+    /// end, a reconnect).
+    function setQuiet(on, said = true) {
+      if (linkQuiet === on) return;
+      linkQuiet = on;
+      stageEl.dataset.quiet = on ? 'true' : 'false';
+      if (said) sayOnBar(on ? QUIET_LINE : ANSWERING_LINE, on ? 'notice' : 'news');
+      else showConnState();
+    }
+    /// The watch started over, a quiet connection cleared without a word.
+    function linkReset() {
+      linkState = null;
+      setQuiet(false, false);
+    }
+    /// The browser says it went offline (HTML 8.10.1): quiet at once, in a
+    /// live session the watch would judge, until something is heard.
+    window.addEventListener('offline', () => {
+      if (controller && !stageEl.hidden && !reconnecting && linkWatched()) setQuiet(true);
+    });
     /// The connection taken for lost: ended as a dead socket's end would be,
     /// its rejoin token kept, and reconnected. The ending task's own word on
     /// its end, once its socket at last closes, goes nowhere: its attempt is
     /// done with (connectAttempts).
     function linkLost() {
-      linkState = null;
+      linkReset();
       attempts.cancel();
       onStatus('closed', LINK_SILENT_LINE, { kind: 'lost', code: null, reason: '' });
     }
@@ -5779,6 +5814,7 @@
         if (gestures) showTouchView(null);
       }
       hideLoading();
+      linkReset();
       shownPicture = false;
       stageEl.hidden = true;
       loginEl.hidden = false;
@@ -11239,6 +11275,11 @@
         // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 3 and 4).
         sound: sessionAudio ? soundNumbers() : undefined,
         pointer: pointerNumbers(),
+        // The round trip last reported and how old it is, and whether the
+        // connection is quiet: Network's Connection row
+        // (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
+        roundTrip: monRtt.length ? { ms: monRtt[monRtt.length - 1].value, ageMs: performance.now() - monRtt[monRtt.length - 1].at } : undefined,
+        quiet: linkQuiet,
       };
     }
     /// Statistics' Sound: the meter's counts, the state in the visualizer's
@@ -11342,7 +11383,7 @@
         // the first login's does from go-live: a redirected login's
         // connect-time requests say nothing of a cadence (T1-18,
         // docs/audit/2026-11-06-release-review/).
-        linkState = null;
+        linkReset();
         // A redirected login's socket has the journal's room afresh: an
         // armed stream paused at the room goes on (before the first login
         // is live there is no controller, and live() resumes it instead).
@@ -11374,7 +11415,7 @@
         debugState.redirects++;
         debugSocketNew();
         // The redirected login is watched afresh from its sign-in on.
-        linkState = null;
+        linkReset();
         // After a picture (the greeter), the handover keeps the last frame;
         // the spinner is for the initial connect's redirect, before any.
         if (!shownPicture) showLoading(stageWords('redirecting'));
@@ -11396,6 +11437,8 @@
         lastClosed = { text: detail, status: status && typeof status === 'object' ? status : null };
         pauseStream();
         hideLoading();
+        // An ended connection is no quiet one: a reconnect says its own.
+        linkReset();
         // Use all screens' session can end before its connect() settles:
         // the wasm reports the login's end first when it failed, and when
         // the message that finished it also ended the session. The flow

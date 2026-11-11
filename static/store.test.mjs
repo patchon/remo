@@ -1683,16 +1683,16 @@ test("statisticsLines writes one line a section: its title in lower case, its ro
   const groups = statisticsGroups(liveState());
   const lines = store.statisticsLines(groups);
   eq(lines.length, groups.length, 'one a section');
-  eq(lines[0], 'network: Received 48.2 MiB; Sent 5.1 KiB; Queued 0 B; Redirects 0');
+  eq(lines[0], 'network: Connection Not measured yet; Received 48.2 MiB; Sent 5.1 KiB; Queued 0 B; Redirects 0');
   eq(lines[1], 'video: Pictures 312 shown; Decoding 6.4 ms a picture; Codec H.264 (avc1.64082A); Decoder hint prefer-software');
   eq(lines, groups.map((g) => g.title.toLowerCase() + ': ' + g.rows.map((r) => r.key + ' ' + r.value).join('; ')), 'what the pane says, nothing else');
   eq(store.statisticsLines(statisticsGroups(liveState({ redirects: 1 }), { in: 1536, out: 120, pictures: 23.6 }))[0],
-     'network: Received 48.2 MiB, 1.5 KiB a second; Sent 5.1 KiB, 120 B a second; Queued 0 B; Redirects 1', 'the rates, once measured, as drawn');
+     'network: Connection Not measured yet; Received 48.2 MiB, 1.5 KiB a second; Sent 5.1 KiB, 120 B a second; Queued 0 B; Redirects 1', 'the rates, once measured, as drawn');
 });
 
 test('a row the pane marks as a warning says so in its line', () => {
   const lines = store.statisticsLines(statisticsGroups(liveState({ queuedBytes: 4 * 1024 * 1024 })));
-  eq(lines[0], 'network: Received 48.2 MiB; Sent 5.1 KiB; Queued 4.0 MiB [warn]; Redirects 0');
+  eq(lines[0], 'network: Connection Not measured yet; Received 48.2 MiB; Sent 5.1 KiB; Queued 4.0 MiB [warn]; Redirects 0');
   eq(lines.filter((l) => l.includes('[warn]')).length, 1, 'the one row that warns');
 });
 
@@ -1837,17 +1837,39 @@ test('Statistics is in the sections the design names, in their order', () => {
 });
 
 test('Network reads both totals, their rates once measured, the queue and the redirects', () => {
-  eq(rowsOf(statisticsGroups(liveState()), 'Network'), ['Received=48.2 MiB', 'Sent=5.1 KiB', 'Queued=0 B', 'Redirects=0']);
+  eq(rowsOf(statisticsGroups(liveState()), 'Network'), ['Connection=Not measured yet', 'Received=48.2 MiB', 'Sent=5.1 KiB', 'Queued=0 B', 'Redirects=0']);
   eq(rowsOf(statisticsGroups(liveState({ redirects: 1 }), { in: 1536, out: 120, pictures: 23.6 }), 'Network'),
-     ['Received=48.2 MiB, 1.5 KiB a second', 'Sent=5.1 KiB, 120 B a second', 'Queued=0 B', 'Redirects=1']);
+     ['Connection=Not measured yet', 'Received=48.2 MiB, 1.5 KiB a second', 'Sent=5.1 KiB, 120 B a second', 'Queued=0 B', 'Redirects=1']);
+});
+
+test("connectionRating says the round trip last reported in words, its age once old, and warns from Poor", () => {
+  // docs/design/2026-11-11-quiet-connection-and-rating.md, 2.
+  const r = store.connectionRating;
+  eq(r(undefined, undefined, false), { text: 'Not measured yet', warn: false });
+  eq(r(NaN, 0, false), { text: 'Not measured yet', warn: false });
+  eq([r(3, 0), r(14.4, 0), r(14.6, 0), r(29, 0), r(30, 0), r(79, 0), r(80, 0), r(149, 0), r(150, 0), r(299, 0), r(300, 0), r(2000, 0)].map((x) => x.text),
+     ['Local (3 ms)', 'Local (14 ms)', 'Excellent (15 ms)', 'Excellent (29 ms)', 'Good (30 ms)', 'Good (79 ms)', 'Fair (80 ms)',
+      'Fair (149 ms)', 'Poor (150 ms)', 'Poor (299 ms)', 'Bad (300 ms)', 'Bad (2000 ms)']);
+  eq([r(149, 0).warn, r(150, 0).warn, r(300, 0).warn], [false, true, true], 'Poor and Bad warn');
+  eq(store.TYPING_STALL_MS, 300, "Bad starts where Automatic typing's stall does");
+  eq(r(45, 9999).text, 'Good (45 ms)', 'under 10 s: now');
+  eq(r(45, 12000).text, 'Good (45 ms, 12 s ago)');
+  eq(r(45, 125000).text, 'Good (45 ms, 2 min ago)');
+  eq(r(45, 2 * 3600000 + 60000).text, 'Good (45 ms, 2 h ago)');
+  eq(r(45, 0, true), { text: 'Not answering', warn: true }, 'quiet, whatever was last reported');
+  eq(r(undefined, undefined, true), { text: 'Not answering', warn: true });
+  const rows = statisticsGroups(liveState({ roundTrip: { ms: 45, ageMs: 0 } })).find((g) => g.title === 'Network').rows;
+  eq(rows[0], { key: 'Connection', value: 'Good (45 ms)', warn: false }, 'the first row of Network');
+  eq(statisticsGroups(liveState({ roundTrip: { ms: 45, ageMs: 0 }, quiet: true })).find((g) => g.title === 'Network').rows[0],
+     { key: 'Connection', value: 'Not answering', warn: true });
 });
 
 test('a queue the page is behind on is the one row of Network that warns', () => {
   // The session bar's threshold, so the two never disagree.
   const rows = statisticsGroups(liveState({ queuedBytes: 4 * 1024 * 1024 })).find((g) => g.title === 'Network').rows;
-  eq(rows[2], { key: 'Queued', value: '4.0 MiB', warn: true });
-  eq([rows[0].warn, rows[1].warn, rows[3].warn], [false, false, false], 'the totals are not a problem, however big');
-  eq(statisticsGroups(liveState()).find((g) => g.title === 'Network').rows[2].warn, false);
+  eq(rows[3], { key: 'Queued', value: '4.0 MiB', warn: true });
+  eq([rows[1].warn, rows[2].warn, rows[4].warn], [false, false, false], 'the totals are not a problem, however big');
+  eq(statisticsGroups(liveState()).find((g) => g.title === 'Network').rows[3].warn, false);
 });
 
 test('Video reads the pictures shown, a second and skipped, the decode time, the codec and the decoder hint', () => {
@@ -1881,12 +1903,12 @@ test('Statistics says what it does not know instead of printing NaN', () => {
   // It is drawn from the moment it opens, before a decoder is configured
   // and before a picture has been drawn.
   const groups = statisticsGroups({});
-  eq(rowsOf(groups, 'Network'), ['Received=—', 'Sent=—', 'Queued=—', 'Redirects=—']);
+  eq(rowsOf(groups, 'Network'), ['Connection=Not measured yet', 'Received=—', 'Sent=—', 'Queued=—', 'Redirects=—']);
   eq(rowsOf(groups, 'Video'), ['Pictures=—', 'Decoding=—', 'Codec=—', 'Decoder hint=—']);
   eq(rowsOf(groups, 'Display'), ['Desktop=—', 'Visible area=—']);
   eq(rowsOf(groups, 'Input'), ['Held keys=—', 'Unmapped key codes=—', 'Keys handled late=—', 'Typing=—']);
   for (const junk of [null, undefined, 'state', 7]) eq(statisticsGroups(junk).map((g) => g.title), BASE, String(junk));
-  eq(rowsOf(statisticsGroups(liveState(), 'rates'), 'Network')[0], 'Received=48.2 MiB', 'rates that are not rates are none');
+  eq(rowsOf(statisticsGroups(liveState(), 'rates'), 'Network')[1], 'Received=48.2 MiB', 'rates that are not rates are none');
 });
 
 /// A session's sound as the page hands it to Statistics
@@ -1942,7 +1964,7 @@ test("Statistics' Input has the pointer's rows after the keyboard's, and a touch
 
 test('a bigint byte total is a byte total', () => {
   // bytes_in and bytes_out cross from wasm as BigInt.
-  eq(rowsOf(statisticsGroups(liveState({ bytesIn: 1024n, bytesOut: 0n })), 'Network').slice(0, 2), ['Received=1.0 KiB', 'Sent=0 B']);
+  eq(rowsOf(statisticsGroups(liveState({ bytesIn: 1024n, bytesOut: 0n })), 'Network').slice(1, 3), ['Received=1.0 KiB', 'Sent=0 B']);
 });
 
 test('numbersRate is how much each count grew a second between two readings, and nothing it cannot measure', () => {
