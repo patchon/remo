@@ -560,15 +560,13 @@
     #msgBox:not([hidden]) ~ .note { display: none; }
     .note { text-align: center; text-wrap: balance; font-size: var(--t-xxs); color: var(--muted); margin-top: calc(-1 * var(--s-1)); }
     .version { text-align: center; font-size: var(--t-xxs); color: var(--muted); font-variant-numeric: tabular-nums; }
-    /* The commit and its Copy, the link and its mark, each one line. */
     /* A licence's name never broken at its hyphens: the line breaks at "and". */
     .whole { white-space: nowrap; }
-    .aboutCommitV, #aboutSourceLink { display: inline-flex; align-items: center; gap: var(--s-1); }
-    /* Its icon in line with the values under it: the button's room
-       outside the icon taken back at the row's end. */
-    #aboutCopy { margin-block: calc(-1 * var(--s-1)); margin-inline-end: calc(-1 * var(--s-1)); }
-    :root[data-touch="true"] #aboutCopy { margin-inline-end: calc(-1 * var(--s-3)); }
-    #aboutCommit { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; user-select: all; }
+    /* The commit and the source, each a link of its mark and its words on
+       one line, the commit's mark only where there is a commit to link
+       (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2). */
+    #aboutCommitLink, #aboutSourceLink { display: inline-flex; align-items: center; gap: var(--s-1); }
+    #aboutCommitLink:not([href]) .commitMark { display: none; }
     /* The notices as served, in Logs' type, a step in from their box's
        border as Logs' are. Their lines wrap where the box ends, so it
        scrolls up and down alone (the maintainer's ask of 2026-11-08). */
@@ -1117,7 +1115,15 @@
     .stats .v.warn { color: var(--warn-text); }
     /* About's link to the notices: the row's text colour, told from it by
        its underline rather than by a colour alone (WCAG 2.2, 1.4.1). */
-    .stats .v a { color: var(--text); text-decoration: underline; }
+    /* About's links, marks included, in the values' muted colour and type
+       with no underline but under a mouse's hover, the mark saying they are
+       links, each value holding one a flex box, so the link stands
+       in its row's middle as the key does: an inline flex box on the
+       value's text baseline stood 1.5 px high (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2). */
+    .stats .v a { color: var(--muted); text-decoration: none; }
+    .stats .v:has(> a) { display: flex; align-items: center; justify-content: flex-end; }
+    @media (hover: hover) { .stats .v a[href]:hover :is(#aboutCommit, #aboutSourceText) { text-decoration: underline; } }
+    :root:not([data-input="pointer"]) .stats .v a:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-s); }
     /* Monitor (docs/design/2026-11-04-monitor.md): two charts, each its
        head over a boxed canvas, the tooltip over both. The canvas is drawn
        by the page; its colours are the theme's (--accent, --chart-out,
@@ -2754,7 +2760,7 @@
               <div id="aboutBody">
               <h4 class="ghead">This build</h4>
               <div class="boxed stats">
-                <div><span class="k">Commit</span><span class="v aboutCommitV"><span id="aboutCommit">—</span><button type="button" id="aboutCopy" class="logBtn" aria-label="Copy commit" title="Copy the whole commit" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="sheets"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5"/></g><path class="check" d="M3 8.5l3 3 7-7"/></svg></button></span></div>
+                <div><span class="k">Commit</span><span class="v"><a id="aboutCommitLink" target="_blank" rel="noopener"><svg class="commitMark" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="3"/><path d="M1.5 8h3.5M11 8h3.5"/></svg><span id="aboutCommit">—</span></a></span></div>
                 <div><span class="k">Committed</span><span class="v" id="aboutDate">—</span></div>
                 <div id="aboutDirtyRow" hidden><span class="k">Local changes</span><span class="v">Built with changes not yet committed</span></div>
               </div>
@@ -2766,8 +2772,9 @@
                   <span class="subtitle">Your browser may keep a password itself, if you let it</span></span></div>
               </div>
               <!-- AGPL-3.0 section 13: the source is offered to whoever uses
-                   the program over a network, the build's own commit where
-                   version.json names one (sourceLink). -->
+                   the program over a network: the repository (sourceLink),
+                   and the build's own commit as This build's commit link
+                   (commitLink). -->
               <h4 class="ghead">Licence</h4>
               <div class="boxed stats">
                 <div><span class="k">Licence</span><span class="v" title="remo under the GNU Affero General Public License, version 3 or later, and the parts of the original work, rustrdp, under the GNU General Public License, version 3"><span class="whole">AGPL-3.0-or-later</span> and <span class="whole">GPL-3.0-only</span></span></div>
@@ -3641,7 +3648,7 @@
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
-             clipboardAutoOption, scopeChip, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
+             clipboardAutoOption, scopeChip, commitLink, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
@@ -6002,10 +6009,6 @@
       }, 1500);
     }
     detailsCopyEl.addEventListener('click', () => copyDetails());
-    const aboutCopyEl = document.getElementById('aboutCopy');
-    aboutCopyEl.addEventListener('click', () => {
-      if (pageVersion && pageVersion.commit) copyDetails(aboutCopyEl, 'Copy commit', pageVersion.commit);
-    });
     // Newest first, this browser's: the column reversed, nothing reordered.
     const detailsOrderEl = document.getElementById('detailsOrder');
     function showDetailsOrder() {
@@ -6113,15 +6116,21 @@
       const line = versionLine(version);
       versionEl.textContent = line;
       versionEl.hidden = !line;
-      // The commit's first 12, the whole its tooltip and what Copy copies
-      // (docs/design/2026-11-10-narrow-windows.md, 4).
-      const commitEl = document.getElementById('aboutCommit');
-      commitEl.textContent = version && version.commit ? version.commit.slice(0, 12) : '—';
-      if (version && version.commit) commitEl.setAttribute('title', version.commit); else commitEl.removeAttribute('title');
-      document.getElementById('aboutCopy').hidden = !(version && version.commit);
+      // The commit's first 12, linking the commit on GitHub, or a dash
+      // with no link (commitLink, docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
+      const commit = commitLink(version);
+      const commitLinkEl = document.getElementById('aboutCommitLink');
+      document.getElementById('aboutCommit').textContent = commit ? commit.text : '—';
+      if (commit) {
+        commitLinkEl.setAttribute('href', commit.href);
+        commitLinkEl.setAttribute('title', commit.title);
+      } else {
+        commitLinkEl.removeAttribute('href');
+        commitLinkEl.removeAttribute('title');
+      }
       document.getElementById('aboutDate').textContent = version ? versionDate(version.date) : '—';
       document.getElementById('aboutDirtyRow').hidden = !(version && version.dirty);
-      const source = sourceLink(version);
+      const source = sourceLink();
       const sourceEl = document.getElementById('aboutSourceLink');
       sourceEl.setAttribute('href', source.href);
       sourceEl.setAttribute('title', source.title);
@@ -6560,7 +6569,7 @@
       sessPopEl.hidden = !(view === 'session' && !popped && canPopOut());
       document.getElementById('sessSide').setAttribute('aria-label', view === 'session' ? 'This session' : 'Settings');
       sessTitleEl.textContent = SESSION_TOPICS[key];
-      sessSubEl.textContent = view === 'session' ? 'This session' : paneSub(key);
+      sessSubEl.textContent = view === 'session' ? 'This session' : '';
       sessScopeTags = drawScopes(document.querySelectorAll('.scope[data-conn="session"]'),
         findConnection(connections.items, sessionEntryId), { name: whoEl.textContent, title: '' });
       if (key === 'logs' && !popped) homeDetails(SESSION_PANE_ELS.logs);
@@ -6920,11 +6929,6 @@
     /// title row, and the drag under way (placeWindow).
     let winOffset = { x: 0, y: 0 };
     let winDrag = null;
-    /// The line under a topic's title, About's alone: whose settings the
-    /// others are, their groups' chips say (the maintainer, 2026-10-28).
-    function paneSub(pane) {
-      return pane === 'about' ? 'This page and what it keeps' : '';
-    }
     function showPane(pane) {
       winPane = pane;
       // A topic shown starts at its top (the same design, 9).
@@ -6937,7 +6941,10 @@
       }
       keepTopicInView(document.getElementById('winSide'));
       winTitleEl.textContent = PANES[pane];
-      winSubEl.textContent = paneSub(pane);
+      // No line under a settings topic's title: whose its settings are, its
+      // groups' chips say (the maintainer, 2026-10-28), and About's went on
+      // 2026-11-11 (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
+      winSubEl.textContent = '';
       cardScopeTags = drawScopes(document.querySelectorAll('.scope[data-conn="card"]'), findConnection(connections.items, chosenId));
       closeColours();
       closeHelp();

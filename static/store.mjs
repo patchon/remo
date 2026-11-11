@@ -1754,14 +1754,23 @@ export function parseVersion(text) {
   };
 }
 
-/// Where remo's source is, for About (AGPL-3.0 section 13: the source is
-/// offered to whoever uses remo over a network): the build's own commit
-/// where version.json names one, which a later push cannot change, else the
-/// repository.
+/// Where remo's source is, for About's Source code: the repository's root,
+/// whatever the build. The build's own commit, which a later push cannot
+/// change, is the commit's link (commitLink), so About still offers the
+/// source of what runs (AGPL-3.0 section 13;
+/// docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
 export const SOURCE_REPOSITORY = 'https://github.com/patchon/remo';
-export function sourceLink(version) {
-  if (!version || !version.commit) return { href: SOURCE_REPOSITORY, text: 'GitHub', title: "remo's source on GitHub" };
-  return { href: SOURCE_REPOSITORY + '/tree/' + version.commit, text: 'GitHub', title: "This build's source, commit " + version.commit.slice(0, 12) + ', on GitHub' };
+export function sourceLink() {
+  return { href: SOURCE_REPOSITORY, text: 'GitHub', title: "remo's source on GitHub" };
+}
+
+/// About's commit (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2): its first 12 characters,
+/// linking the commit on GitHub, the whole hash and where it goes the
+/// tooltip; null for a build that names no commit, which About says as a
+/// dash with no link.
+export function commitLink(version) {
+  if (!version || !version.commit) return null;
+  return { href: SOURCE_REPOSITORY + '/commit/' + version.commit, text: version.commit.slice(0, 12), title: 'Commit ' + version.commit + ' on GitHub' };
 }
 
 /// What the proxy takes from the page, from its proxy.json: whether it

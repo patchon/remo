@@ -1595,17 +1595,22 @@ test('parseVersion reads the build\'s version.json, and anything unreadable is n
   eq(store.versionLine(null), '', 'nothing said without one');
 });
 
-test("sourceLink: About's link to the source, the build's own commit where it names one", () => {
-  // AGPL-3.0 section 13 offers the source to whoever uses remo over a
-  // network (CLAUDE.md, The window's About): the commit the page was built
-  // from, which a later push to the repository cannot change.
+test("sourceLink: About's link to the source, the repository's root whatever the build", () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2: the
+  // build's own commit is the commit's link (commitLink), which still
+  // offers that source (AGPL-3.0 section 13).
   const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';
   const v = store.parseVersion(JSON.stringify({ commit: sha, date: '2026-10-28T21:33:58+01:00', dirty: false }));
-  // docs/design/2026-11-10-narrow-windows.md, 4: the word GitHub beside
-  // its mark, the tooltip saying which source.
-  eq(store.sourceLink(v), { href: 'https://github.com/patchon/remo/tree/' + sha, text: 'GitHub', title: "This build's source, commit c0ffee4d9a1b, on GitHub" });
-  eq(store.sourceLink({ ...v, dirty: true }), store.sourceLink(v), 'a build with local changes still names its commit, which About says it changed');
-  eq(store.sourceLink(null), { href: 'https://github.com/patchon/remo', text: 'GitHub', title: "remo's source on GitHub" }, 'no commit: the repository');
+  const repo = { href: 'https://github.com/patchon/remo', text: 'GitHub', title: "remo's source on GitHub" };
+  eq([store.sourceLink(v), store.sourceLink({ ...v, dirty: true }), store.sourceLink(null)], [repo, repo, repo]);
+});
+
+test("commitLink: About's commit, its first 12 linking the commit on GitHub, none without a commit", () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2.
+  const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';
+  const v = store.parseVersion(JSON.stringify({ commit: sha, date: '2026-10-28T21:33:58+01:00', dirty: false }));
+  eq(store.commitLink(v), { href: 'https://github.com/patchon/remo/commit/' + sha, text: 'c0ffee4d9a1b', title: 'Commit ' + sha + ' on GitHub' });
+  for (const none of [null, undefined, { commit: null }]) eq(store.commitLink(none), null, JSON.stringify(none));
 });
 
 test('versionDate is a commit date as the About says it, in local time', () => {

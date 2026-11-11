@@ -19025,22 +19025,27 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
   eq([run.fetched.includes('version.json'), el('version').textContent, el('version').hidden], [true, 'remo c0ffee4d', false], 'under the card');
   el('optionsBtn').dispatch('click');
   el('navAbout').dispatch('click');
-  // docs/design/2026-11-10-narrow-windows.md, 4: the commit's first 12,
-  // the whole its tooltip, and Copy beside it copying the whole.
-  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutCommit').getAttribute('title'), el('aboutDirtyRow').hidden, el('aboutCopy').hidden],
-     [['About'], 'About', 'c0ffee4d9a1b', sha, true, false], 'the commit, short, and the licence');
-  run.tab.navigator.userActivation = { isActive: true };
-  let copied = '';
-  run.tab.navigator.clipboard = { writeText: (t) => { copied = t; return Promise.resolve(); } };
-  el('aboutCopy').dispatch('click');
-  await flush();
-  eq([copied, el('aboutCopy').getAttribute('aria-label'), el('aboutCopy').classList.contains('copied')], [sha, 'Copied', true],
-     'the whole commit copied, a tick for a moment');
-  // Where the source is: the build's own commit (sourceLink), as the
-  // GitHub mark and its word.
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2: the
+  // commit's first 12, a link to the commit on GitHub, the whole its
+  // tooltip; no copy button.
+  eq([panesShown(el), el('winTitle').textContent, el('aboutCommit').textContent, el('aboutDirtyRow').hidden],
+     [['About'], 'About', 'c0ffee4d9a1b', true], 'the commit, short, and the licence');
+  eq([el('aboutCommitLink').getAttribute('href'), el('aboutCommitLink').getAttribute('title'), /<a id="aboutCommitLink" target="_blank" rel="noopener">/.test(text)],
+     ['https://github.com/patchon/remo/commit/' + sha, 'Commit ' + sha + ' on GitHub', true], 'a link to the commit, in a new tab');
+  eq([text.includes('aboutCopy'), /<a id="aboutCommitLink"[^>]*>\s*<svg class="commitMark"/.test(text)], [false, true], 'no copy button; a commit mark before it');
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  eq([/\.stats \.v a \{[^}]*text-decoration:\s*none/.test(style), /#aboutCommitLink:not\(\[href\]\) \.commitMark \{\s*display:\s*none/.test(style),
+      /\.stats \.v:has\(> a\) \{[^}]*display:\s*flex[^}]*align-items:\s*center/.test(style)],
+     [true, true, true], 'no underline; no mark without a commit; a link held in its row\'s middle');
+  // Where the source is: the repository's root (sourceLink), as the GitHub
+  // mark and its word; the commit's link is the build's own source.
   eq([el('aboutSourceLink').getAttribute('href'), el('aboutSourceText').textContent, el('aboutSourceLink').getAttribute('title')],
-     ['https://github.com/patchon/remo/tree/' + sha, 'GitHub', "This build's source, commit c0ffee4d9a1b, on GitHub"],
-     "the source of the build's own commit");
+     ['https://github.com/patchon/remo', 'GitHub', "remo's source on GitHub"], 'the repository');
+  // Like the other values: their muted colour and type, marks included,
+  // and no line under About's title
+  // (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 2).
+  eq([/\.stats \.v a \{[^}]*color:\s*var\(--muted\)/.test(style), /#aboutCommit \{[^}]*monospace/.test(style), el('winSub').textContent],
+     [true, false, ''], 'muted, the values\' type, no line under the title');
   eq(text.includes('AGPL-3.0-or-later'), true, 'the licence named');
   // RD-1 in docs/audit/2026-11-06-release-review/: the notices the
   // third-party licences ask to go with what ships, which the proxy serves
@@ -19059,7 +19064,7 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
   // No version: nothing said under the card, a dash in About.
   const none = await runPage(text);
   await flush();
-  eq([none.el('version').hidden, none.el('aboutCommit').textContent, none.el('aboutCopy').hidden], [true, '—', true], 'unread: nothing claimed, nothing to copy');
+  eq([none.el('version').hidden, none.el('aboutCommit').textContent, none.el('aboutCommitLink').getAttribute('href')], [true, '—', null], 'unread: nothing claimed, no link');
   eq(none.el('aboutSourceLink').getAttribute('href'), 'https://github.com/patchon/remo', 'no commit: the repository');
 });
 
@@ -19075,7 +19080,7 @@ pageRun("About is a topic of the session window's settings too: the one About, m
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).slice(-1), ['About'], "the settings view's last topic, as the card window's");
   el('sessNavAbout').dispatch('click');
   eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent, el('aboutBody').parent.id, el('aboutCommit').textContent],
-     [['About'], 'About', 'This page and what it keeps', 'sessPaneAbout', sha.slice(0, 12)], 'moved into the session window, under its line');
+     [['About'], 'About', '', 'sessPaneAbout', sha.slice(0, 12)], 'moved into the session window, with no line under its title');
   el('connBtn').dispatch('click');
   eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).includes('About'), false, "not the session view's");
   el('disconnectBtn').dispatch('click');
