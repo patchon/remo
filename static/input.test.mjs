@@ -23803,13 +23803,14 @@ pageRun("the session window keeps its header still, Details shows the visible ar
   eq(detailLines(el).some(([, source, line]) => source === 'page' && line.startsWith(input.windowLine(run.tab, null))), true, 'a line of the log at go-live');
   el('sessNavLogs').dispatch('click');
   run.stepSink('info', 'core', 'a line during the session');
-  eq([el('detailsTools').hidden, el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order], [false, 'false', undefined], 'oldest first');
-  el('detailsOrder').dispatch('click');
-  eq([el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order, storedPrefs(run).debugNewest], ['true', 'newest', true],
-     'newest first, this browser\'s');
+  // Newest first by default since 2026-11-11 (the maintainer's ask).
+  eq([el('detailsTools').hidden, el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order], [false, 'true', 'newest'], 'newest first');
   eq(/flex-direction:\s*column-reverse/.test(cssRule(text, '#detailsLines[data-order="newest"]')), true, 'drawn reversed, the lines in the order they came');
   el('detailsOrder').dispatch('click');
-  eq([el('detailsLines').dataset.order, 'debugNewest' in storedPrefs(run) ? storedPrefs(run).debugNewest : false], [undefined, false], 'and back');
+  eq([el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order, storedPrefs(run).debugNewest], ['false', undefined, false],
+     'oldest first, this browser\'s, stored');
+  el('detailsOrder').dispatch('click');
+  eq([el('detailsLines').dataset.order, 'debugNewest' in storedPrefs(run)], ['newest', false], 'and back, the default stored as nothing');
 });
 
 pageRun("Details fits its window: Copy details an icon at Activity's heading, the activity the part that gives way", async (text) => {
@@ -23934,6 +23935,8 @@ pageRun("Logs' lines scroll inside their box everywhere, a step in from its bord
   const { el } = run;
   el('optionsBtn').dispatch('click');
   el('navLogs').dispatch('click');
+  // Oldest first for the follow, newest first being the default since 2026-11-11.
+  el('detailsOrder').dispatch('click');
   run.stepSink('info', 'core', 'first');
   const scroll = el('detailsScroll');
   Object.defineProperty(scroll, 'scrollHeight', { configurable: true, get: () => 1000 });
