@@ -2950,6 +2950,31 @@ export function barMenuBox(bar, view, min, margin = 8) {
   return { left, width };
 }
 
+/// Whether a visualizer is at rest, so that its whole picture fades out
+/// and is then not drawn, the box's own ground showing
+/// (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1): not
+/// while sound plays (`playing`, soundVisualState's), and not while a band
+/// or a meter is above a hundredth of the height (falling still, or a sound
+/// under the quiet line). A smear or a cap fades with the picture: waiting
+/// for them kept Glow dark and empty for seconds after a mute.
+export function restingFrame(frame, playing) {
+  if (playing) return false;
+  const f = frame && typeof frame === 'object' ? frame : {};
+  return ['bands', 'meters'].every((key) => !Array.isArray(f[key]) || f[key].every((v) => !(v > 0.01)));
+}
+
+/// The picture's opacity `current` stepped toward `target` (0 or 1) by
+/// `dtMs`, evenly over `inMs` rising and `outMs` falling, held to 0..1, so
+/// a fade ends where an easing only nears its end; set at once with no
+/// finite step (reduced motion), and left where it was with none to take.
+export function fadeToward(current, target, dtMs, { inMs = 250, outMs = 300 } = {}) {
+  if (!Number.isFinite(dtMs)) return target;
+  const from = Number.isFinite(current) ? current : 0;
+  if (!(dtMs > 0)) return from;
+  const step = dtMs / (target > from ? inMs : outMs);
+  return target > from ? Math.min(target, from + step) : Math.max(target, from - step);
+}
+
 /// Whether a segmented choice's long labels overflow it, so that it shows
 /// its short ones (docs/design/2026-11-10-sound-page-volume-password-
 /// notices.md, 3): `sizes` the measured boxes, each its content's width
@@ -3641,11 +3666,16 @@ export const SOUND_QUIET_PEAK = 0.001;
 
 export function soundVisualState(asked, muted, agreed, contextState, quietMs = 0) {
   if (!asked) return null;
-  if (!agreed) return { live: false, words: 'Waiting for the remote desktop to set up sound' };
-  if (muted) return { live: false, words: 'Muted here' };
-  if (contextState === 'running') return { live: true, words: quietMs >= SOUND_QUIET_MS ? 'Nothing is playing on the remote desktop' : 'Playing' };
-  if (contextState === 'suspended' || contextState === 'interrupted') return { live: false, words: 'Held by the browser until you click or press a key' };
-  return { live: false, words: 'Waiting for sound' };
+  if (!agreed) return { live: false, playing: false, words: 'Waiting for the remote desktop to set up sound' };
+  if (muted) return { live: false, playing: false, words: 'Muted here' };
+  if (contextState === 'running') {
+    // Quiet is still read (live), so sound coming back shows at once, but
+    // it is not playing: at rest a visualizer draws nothing (restingFrame).
+    const quiet = quietMs >= SOUND_QUIET_MS;
+    return { live: true, playing: !quiet, words: quiet ? 'Nothing is playing on the remote desktop' : 'Playing' };
+  }
+  if (contextState === 'suspended' || contextState === 'interrupted') return { live: false, playing: false, words: 'Held by the browser until you click or press a key' };
+  return { live: false, playing: false, words: 'Waiting for sound' };
 }
 
 // ── The clipboard ──────────────────────────────────────────────────────────

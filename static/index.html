@@ -1145,16 +1145,22 @@
        page draws in musializer's look, dark in every theme, its state's
        words under it in the theme's. */
     #soundVis { display: block; width: 100%; height: 100%; }
-    /* The picture gives way in height, from its own (270 px, the tuning
-       window's Height) to 140 px, so the Sound page fits a phone's session
-       window without scrolling: the pane a column held to the window, as
-       Details is, and the box and its stage the part that gives way
-       (docs/design/2026-11-10-sound-page-volume-password-notices.md, 1). */
-    #soundVisStage { position: relative; flex: 0 1 var(--vis-h, 270px); min-height: 140px; }
+    /* The picture takes the room the pane has, from 140 px up, starting
+       from its own height (270 px, the tuning window's Height), so the
+       Sound page fits a phone's session window with neither a scroll nor a
+       band under the looks: the pane a column held to the window, as
+       Details is, and the box and its stage the part that gives way and
+       grows (docs/design/2026-11-10-sound-page-volume-password-notices.md,
+       1; docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). */
+    #soundVisStage { position: relative; flex: 1 1 var(--vis-h, 270px); min-height: 140px; }
     #sessMain:has(> #sessPaneSound:not([hidden])) { display: flex; flex-direction: column; }
     #sessPaneSound { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
     #sessPaneSound > * { flex-shrink: 0; }
     #sessPaneSound > #soundVisBox { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+    /* And grows past its height into the room the pane has, while it shows
+       alone: with None, or without sound, the box is its one line
+       (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). */
+    #sessPaneSound > #soundVisBox:has(> #soundVisStage:not([hidden])) { flex-grow: 1; }
     #soundVisBox > :not(#soundVisStage) { flex-shrink: 0; }
     #soundVisStage[hidden] { display: none; }
     /* The visualizers as tabs on the picture's box, the chosen one
@@ -1166,8 +1172,10 @@
     .visTabs button { font: inherit; font-size: var(--t-s); color: var(--muted); background: transparent; border: 0; border-bottom: 2px solid transparent;
       margin-bottom: -1px; padding: 0; min-height: var(--control); cursor: pointer; }
     .visTabs button:hover { color: var(--text); }
-    .visTabs button.is-current { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
-    :root:not([data-input="pointer"]) .visTabs button:focus-visible { box-shadow: inset 0 -2px 0 var(--accent), 0 0 0 2px var(--accent); }
+    /* The chosen visualizer bold, with no underline; a keyboard's focus its
+       ring (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). */
+    .visTabs button.is-current { color: var(--text); font-weight: 600; }
+    :root:not([data-input="pointer"]) .visTabs button:focus-visible { box-shadow: 0 0 0 2px var(--accent); border-radius: var(--r-s); }
     /* Why the picture rests, small, in its middle. */
     #soundVisOff { justify-content: center; text-align: center; padding: var(--s-6) var(--s-4); }
     #soundVisRest { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: var(--s-1) var(--s-3);
@@ -2232,6 +2240,11 @@
     @starting-style {
       :is(.prow, .ghead, .boxed, .choices, .menuNote):not([hidden]) { opacity: 0; translate: 0 calc(-1 * var(--s-1)); }
     }
+    /* But a row of the visualizer's box gives way to the picture at once:
+       fading, it kept its place while the picture beside it took only
+       what was left, and the rest line jumped as it went
+       (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1). A row that comes still fades in. */
+    #soundVisBox > .prow[hidden] { display: none; transition: none; }
     /* A row, a heading or a choice is a control, not text: a double click
        toggles twice and selects nothing (11). Fields keep their selection. */
     :is(.prow, .ghead, .choices, .menuNote, .seg) { user-select: none; }
@@ -3606,7 +3619,7 @@
              windowGeometry, tabPlacement, pointerSample, viewportCorner, PLACEMENT_OUTSIDE,
              ONE_SCREEN_ADVICE, sameWindow, zoomed, ZOOM_ADVICE, UNPLACED,
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
-             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, scrollbarRoom, windowOffset,
+             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, viewTransform,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
@@ -9602,6 +9615,19 @@
       // The caps, the "top" that hangs and slowly falls, where the look
       // has them (the same design, 9).
       visCaps = look.reduce || !t.caps ? [] : peakCaps(visCaps, visBands, dt, { holdMs: t.capHoldMs, fallPerSecond: t.capFall });
+      // At rest, once the bands have fallen, the whole picture fades out by
+      // the canvas's opacity, which the browser composites, and is then not
+      // drawn: the box's own ground shows, with the rest line in its middle;
+      // it fades back in as sound plays (restingFrame, fadeToward;
+      // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+      const resting = restingFrame(visFrame(), state.playing);
+      visFade = fadeToward(visFade, resting ? 0 : 1, step, { inMs: VIS_FADE_IN_MS, outMs: VIS_FADE_OUT_MS });
+      const opacity = String(Math.round(visFade * 1000) / 1000);
+      if (soundVisEl.style.opacity !== opacity) soundVisEl.style.opacity = opacity;
+      if (visFade <= 0) {
+        ctx.c.clearRect(0, 0, w, h);
+        return;
+      }
       if (visual === 'bars') paintBars(ctx.c, w, h, t, look, live);
       else if (visual === 'mountains') paintMountains(ctx.c, w, h, t, look);
       else paintGlow(ctx.c, w, h, n, t, look);
@@ -9706,6 +9732,10 @@
       visSprites.set(key, made);
       return made;
     }
+    /// The picture's opacity as it fades in with sound and out at rest
+    /// (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+    const VIS_FADE_IN_MS = 250, VIS_FADE_OUT_MS = 300;
+    let visFade = 0;
     /// Glow, musializer's frame: the smears, the stems, then the bulbs, each
     /// band in its own cell, its stem and glow growing with the square root
     /// of its height, on its own dark ground; a cap over each where the

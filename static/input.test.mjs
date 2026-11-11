@@ -5886,6 +5886,27 @@ test('barMenuBox: a touch popover as wide as the bar, centred on it, inside the 
   eq(input.barMenuBox(null, view(412), 280), { left: 8, width: 396 }, 'a missing bar falls back to full width');
 });
 
+test('restingFrame: a visualizer at rest fades out once its bands and meters have fallen', () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1: not
+  // while it plays, nor while a band or a meter is still falling; a smear
+  // or a cap goes with the picture as it fades.
+  const still = { bands: [0, 0.009], smear: [0.3], caps: [{ value: 0.4, heldMs: 30 }], meters: [0, 0] };
+  eq([input.restingFrame(still, false), input.restingFrame(still, true)], [true, false], 'fallen: resting, the smear and cap fading with it; playing: never');
+  eq(input.restingFrame({ ...still, bands: [0, 0.2] }, false), false, 'a band still falling');
+  eq(input.restingFrame({ ...still, meters: [0, 0.1] }, false), false, 'a meter still falling');
+  eq([input.restingFrame({}, false), input.restingFrame(null, false)], [true, true], 'nothing drawn: resting');
+});
+
+test('fadeToward: the picture fades evenly over its time, all at once with no time to go by', () => {
+  // docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1: an
+  // even step, which ends, where an easing only nears its end.
+  const ms = { inMs: 250, outMs: 300 };
+  eq([input.fadeToward(1, 0, 150, ms), input.fadeToward(1, 0, 300, ms), input.fadeToward(0.1, 0, 300, ms)], [0.5, 0, 0], 'out over 300 ms, never below 0');
+  eq([input.fadeToward(0, 1, 125, ms), input.fadeToward(0.9, 1, 250, ms)], [0.5, 1], 'in over 250 ms, never above 1');
+  eq([input.fadeToward(0.4, 0, NaN, ms), input.fadeToward(0.4, 1, NaN, ms)], [0, 1], 'reduced motion: set at once');
+  eq([input.fadeToward(0.4, 0, 0, ms), input.fadeToward(0.4, 0, -5, ms)], [0.4, 0.4], 'no time: where it was');
+});
+
 test('labelsTight: a choice whose long labels overflow it shows its short ones', () => {
   // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3: by
   // each button's measured widths, its text's and its box's, with half a
@@ -7173,19 +7194,22 @@ test("glowAlpha is musializer's circle shader: a core brighter than the colour, 
 
 test('soundVisualState says whether the visualizer moves and why not, in the page\'s words', () => {
   eq(input.soundVisualState(false, false, true, 'running'), null, 'a session without sound shows none');
-  eq(input.soundVisualState(true, false, false, 'running'), { live: false, words: 'Waiting for the remote desktop to set up sound' });
-  eq(input.soundVisualState(true, true, true, null), { live: false, words: 'Muted here' });
-  eq(input.soundVisualState(true, false, true, 'suspended'), { live: false, words: 'Held by the browser until you click or press a key' });
-  eq(input.soundVisualState(true, false, true, 'interrupted'), { live: false, words: 'Held by the browser until you click or press a key' });
-  eq(input.soundVisualState(true, false, true, null), { live: false, words: 'Waiting for sound' });
-  eq(input.soundVisualState(true, false, true, 'closed'), { live: false, words: 'Waiting for sound' });
-  eq(input.soundVisualState(true, false, true, 'running'), { live: true, words: 'Playing' });
+  eq(input.soundVisualState(true, false, false, 'running'), { live: false, playing: false, words: 'Waiting for the remote desktop to set up sound' });
+  eq(input.soundVisualState(true, true, true, null), { live: false, playing: false, words: 'Muted here' });
+  eq(input.soundVisualState(true, false, true, 'suspended'), { live: false, playing: false, words: 'Held by the browser until you click or press a key' });
+  eq(input.soundVisualState(true, false, true, 'interrupted'), { live: false, playing: false, words: 'Held by the browser until you click or press a key' });
+  eq(input.soundVisualState(true, false, true, null), { live: false, playing: false, words: 'Waiting for sound' });
+  eq(input.soundVisualState(true, false, true, 'closed'), { live: false, playing: false, words: 'Waiting for sound' });
+  eq(input.soundVisualState(true, false, true, 'running'), { live: true, playing: true, words: 'Playing' });
   // Nothing louder than -60 dBFS for 1.5 s: still read, since it may start
   // again at any moment, but said (docs/design/2026-11-10-sound-and-pointer-numbers.md, 6).
   eq([input.SOUND_QUIET_MS, input.SOUND_QUIET_PEAK], [1500, 0.001]);
-  eq(input.soundVisualState(true, false, true, 'running', 1500), { live: true, words: 'Nothing is playing on the remote desktop' });
-  eq(input.soundVisualState(true, false, true, 'running', 1499), { live: true, words: 'Playing' });
-  eq(input.soundVisualState(true, true, true, null, 9000), { live: false, words: 'Muted here' }, 'muted first');
+  // Quiet is read live, so a sound that comes back shows at once, but is
+  // not playing: at rest it is drawn as nothing
+  // (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+  eq(input.soundVisualState(true, false, true, 'running', 1500), { live: true, playing: false, words: 'Nothing is playing on the remote desktop' });
+  eq(input.soundVisualState(true, false, true, 'running', 1499), { live: true, playing: true, words: 'Playing' });
+  eq(input.soundVisualState(true, true, true, null, 9000), { live: false, playing: false, words: 'Muted here' }, 'muted first');
 });
 
 test('the visualizer\'s rules take the tuning panel\'s values, their defaults the ones above', () => {
@@ -18927,9 +18951,21 @@ pageRun("Sound has a Visualizer heading with its ? while the session asked for s
   eq([/display:\s*flex/.test(rule('#sessMain:has(> #sessPaneSound:not([hidden]))')), /min-height:\s*0/.test(rule('#sessPaneSound'))], [true, true],
      'the pane a column held to the window, as Details is');
   const stage = rule('#soundVisStage');
-  eq([/flex:\s*0 1 var\(--vis-h, 270px\)/.test(stage), /min-height:\s*140px/.test(stage)], [true, true], 'the picture gives way to 140 px: ' + stage);
+  eq([/flex:\s*1 1 var\(--vis-h, 270px\)/.test(stage), /min-height:\s*140px/.test(stage)], [true, true], 'the picture fills the room, down to 140 px: ' + stage);
+  // It grows only while it shows (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+  eq([/flex:\s*0 1 auto/.test(rule('#sessPaneSound > #soundVisBox')), /flex-grow:\s*1/.test(rule('#sessPaneSound > #soundVisBox:has(> #soundVisStage:not([hidden]))'))],
+     [true, true], 'the box grows with the picture alone');
   eq(/height:\s*100%/.test(rule('#soundVis')), true, "the canvas its stage's height");
-  eq([/soundVisEl\.style\.height/.test(pageCode(text)), /setProperty\('--vis-h'/.test(pageCode(text))], [false, true], "the tuning's Height is the ceiling");
+  // At rest it clears to the box's ground, Glow's eased away, and the
+  // tabs carry no underline (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
+  eq([/restingFrame\(/.test(pageCode(text)), /fadeToward\(/.test(pageCode(text)), /soundVisEl\.style\.opacity/.test(pageCode(text))], [true, true, true],
+     'at rest the picture fades out by its opacity, and is then not drawn');
+  // A row of the box that gives way to the picture leaves at once, never
+  // keeping its place while it fades (the same design, 1).
+  eq(/display:\s*none;\s*transition:\s*none/.test(rule('#soundVisBox > .prow[hidden]')), true, "the box's rows leave at once");
+  eq([/border-bottom-color/.test(rule('.visTabs button.is-current')), /font-weight:\s*600/.test(rule('.visTabs button.is-current')),
+      /inset 0 -2px/.test(rule(':root:not([data-input="pointer"]) .visTabs button:focus-visible'))], [false, true, false], 'bold, no underline');
+  eq([/soundVisEl\.style\.height/.test(pageCode(text)), /setProperty\('--vis-h'/.test(pageCode(text))], [false, true], "the tuning's Height is where it starts");
   const run = await barLive(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
   const { el } = run;
   el('settingsBtn').dispatch('click');
