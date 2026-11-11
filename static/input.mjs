@@ -2726,11 +2726,18 @@ export function linkWatch(state, reading) {
 }
 
 /// The bar's line while a reconnect waits, for `plan` (reconnectPlan's)
-/// and the lost connection's `code`, or null.
+/// and the lost connection's `code`: reconnectLines' two, as sentences.
 export function reconnectLine(plan, code) {
+  return reconnectLines(plan, code).join('. ');
+}
+
+/// What a reconnect's wait says, as two phrases, what happened and what
+/// happens next: the loading view's two lines
+/// (docs/design/2026-11-11-remo-flying-while-connecting.md).
+export function reconnectLines(plan, code) {
   const what = Number.isInteger(code) ? `Connection lost (code ${code})` : 'Connection lost';
   const when = plan.delayMs > 0 ? `in ${Math.round(plan.delayMs / 1000)} s` : 'now';
-  return `${what}. Reconnecting ${when}, attempt ${plan.attempt} of ${plan.of}`;
+  return [what, `Reconnecting ${when}, attempt ${plan.attempt} of ${plan.of}`];
 }
 
 /// Whether a reconnect's attempt that rejoined (carried the lost session's

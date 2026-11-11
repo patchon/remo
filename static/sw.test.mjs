@@ -158,7 +158,7 @@ function tests(text) {
     const routed = (url) => rules.find((r) => r.condition.urlPattern.test(url)).source;
     eq(routed(SCOPE + '__stream/' + ID), 'fetch-event', 'a streamed Save');
     for (const url of [SCOPE, SCOPE + 'index.html', SCOPE + 'input.mjs', SCOPE + 'store.mjs', SCOPE + 'video-worker.mjs',
-      SCOPE + 'sw.js', SCOPE + 'version.json', SCOPE + 'proxy.json', SCOPE + 'favicon.ico', SCOPE + 'robot-at-laptop.webp', SCOPE + 'pkg/rdp_wasm.js',
+      SCOPE + 'sw.js', SCOPE + 'version.json', SCOPE + 'proxy.json', SCOPE + 'favicon.ico', SCOPE + 'robot-at-laptop.webp', SCOPE + 'robot-flying.webp', SCOPE + 'robot-reconnecting.webp', SCOPE + 'pkg/rdp_wasm.js',
       SCOPE + 'pkg/rdp_wasm_bg.wasm', SCOPE + '__streams/' + ID, SCOPE + 'x/__stream/' + ID,
       'https://testhost.example/__stream/' + ID, 'https://other.example/rdp/__stream/' + ID]) {
       eq(routed(url), 'network', url);

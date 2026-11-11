@@ -135,6 +135,9 @@
       --t-xxs: 9px; --t-xs: 11px; --t-s: 13px; --t-l: 16px; --t-h: 19px; --t-xl: 21px;
       /* The name on the login card (docs/design/2026-11-11-robot-on-the-card.md). */
       --t-mark: 15px;
+      /* The loading view's stage line, what the page is doing (the
+         maintainer's size of 2026-11-11). */
+      --t-stage: 12px;
       /* A control; a side row, icon button or segmented group; a boxed list;
          a dialog or menu; the card; a pill. Text: a window's topic title is --t-h. */
       --r-s: 8px; --r-m: 10px; --r-l: 12px; --r-xl: 14px; --r-card: 16px; --r-pill: 999px;
@@ -287,19 +290,29 @@
       animation: spin 0.8s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    /* While the page connects and has no picture: the spinner, the stage
+    /* While the page connects and has no picture: remo flying, the stage
        in words and the whimsy under it, over the stage, taking no input
-       (docs/design/2026-10-30-connect-progress.md). The stage is black
-       whatever Light or dark says and the view draws no ground of its own,
-       so it is in the dark scheme's colours, as the Disconnect question's
-       panel is: a light scheme's text was dark on black (R1-23 of
-       docs/audit/2026-11-06-release-review/; held on black in every theme
-       in input.test.mjs). */
-    #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: var(--inset); pointer-events: none; color: var(--d-text); text-align: center; }
-    #loading .spinner { display: inline-block; width: 36px; height: 36px; border-width: 3px; border-color: color-mix(in srgb, var(--d-accent) 30%, transparent); border-top-color: var(--d-accent); }
-    /* While its words say no picture can come (noPicture), nothing turns:
-       the spinner keeps its room, so the line does not move as it stops. */
-    #loading[data-stuck="true"] .spinner { visibility: hidden; }
+       (docs/design/2026-10-30-connect-progress.md). On the theme's own
+       ground, light or dark as chosen, so nothing changes behind the card
+       when Connect goes live, in the theme's colours, held to 4.5:1 on it
+       in every theme; the first picture fades it out by its opacity, the
+       stage's black around a picture that does not fill the window coming
+       up with the picture
+       (docs/design/2026-11-11-remo-flying-while-connecting.md). */
+    #loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-3); padding: var(--inset); pointer-events: none; background: var(--bg); color: var(--text); text-align: center; transition: opacity var(--slide) var(--ease); }
+    #loading.leaving { opacity: 0; }
+    /* remo flies, floating and tilting a little, in place of a spinner;
+       while the words say no picture can come (noPicture) he holds still,
+       keeping his room, so the line does not move as he stops. */
+    #loadingRobot { width: 150px; height: auto; animation: remoFly 1.8s ease-in-out infinite; }
+    @keyframes remoFly { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(2deg); } }
+    #loading[data-stuck="true"] #loadingRobot { animation: none; }
+    /* While a reconnect is under way, waiting or trying, the cloud robot
+       stands by in his place, still: the countdown under it says what is
+       happening (docs/design/2026-11-11-remo-flying-while-connecting.md). */
+    #loadingReconnect { width: auto; height: 90px; }
+    #loading:not([data-mode="reconnect"]) #loadingReconnect { display: none; }
+    #loading[data-mode="reconnect"] #loadingRobot { display: none; }
     /* Each line is a box that clips, its words a span inside: a change adds
        the new span and lets the old leave. The stage line slides up, the
        whimsy crossfades (the maintainer's choice from the design's
@@ -311,10 +324,10 @@
        that grew with its words would move the spinner as they changed. The
        whimsy, decoration, keeps to one line. */
     #loadingStage, #loadingWhim { position: relative; overflow: hidden; width: min(92vw, 520px); margin: 0; }
-    #loadingStage { height: 3em; font-size: var(--t-l); }
-    #loadingWhim { height: 1.6em; font-size: var(--t-xs); color: var(--d-muted); }
+    #loadingStage { height: 3em; font-size: var(--t-stage); }
+    #loadingWhim { height: 1.6em; font-size: var(--t-xs); color: var(--muted); }
     #loadingStage > span, #loadingWhim > span { position: absolute; left: 0; right: 0; overflow: hidden; }
-    #loadingStage > span { top: 50%; translate: 0 -50%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.5em; transition: transform var(--slide) var(--ease), opacity var(--slide) var(--ease); }
+    #loadingStage > span { top: 50%; translate: 0 -50%; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: pre-line; line-height: 1.5em; transition: transform var(--slide) var(--ease), opacity var(--slide) var(--ease); }
     #loadingStage > span.in { transform: translateY(100%); opacity: 0; }
     #loadingStage > span.in.go { transform: translateY(0); opacity: 1; }
     #loadingStage > span.out { transform: translateY(-100%); opacity: 0; }
@@ -2339,11 +2352,13 @@
       :is(.prow, .ghead, .boxed, .choices, .menuNote) { transition: none; }
       /* The spinner stands still; Connect's words say it is working. */
       .spinner { animation: none; border-color: var(--on-accent); border-top-color: transparent; }
-      /* The loading view's words change in place, and its ring stands. */
+      /* The loading view's words change in place, it goes at once, and
+         remo stands still. */
       #loadingStage > span, #loadingWhim > span { transition: none; }
       #loadingStage > span.in { transform: none; opacity: 1; }
       #loadingStage > span.out, #loadingWhim > span.out { display: none; }
-      #loading .spinner { border-color: color-mix(in srgb, var(--d-accent) 30%, transparent); border-top-color: var(--d-accent); }
+      #loading.leaving { transition: none; }
+      #loadingRobot { animation: none; }
     }
   </style>
 </head>
@@ -3589,7 +3604,8 @@
          words, and under it the whimsy, which claims nothing
          (docs/design/2026-10-30-connect-progress.md). -->
     <div id="loading" hidden>
-      <span class="spinner" aria-hidden="true"></span>
+      <img id="loadingRobot" src="robot-flying.webp" width="379" height="291" alt="" aria-hidden="true" />
+      <img id="loadingReconnect" src="robot-reconnecting.webp" width="354" height="309" alt="" aria-hidden="true" />
       <p id="loadingStage" role="status" aria-live="polite"></p>
       <p id="loadingWhim" aria-hidden="true"></p>
     </div>
@@ -3666,7 +3682,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, linkWatch, LINK_SILENT_LINE,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, LINK_SILENT_LINE,
              clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logMatches, logLineText, volumeShown,
@@ -3765,15 +3781,33 @@
       noPictureWhy = why;
       if (loading) stageSaid(why);
     }
+    /// The view's fade as the first picture comes, while it runs: its end
+    /// hides the view ( + D + ).
+    let loadingLeave = null;
+    /// The view's fade, --slide's 320 ms.
+    const LOADING_FADE_MS = 320;
     function showLoading(text) {
       // Not in Use all screens: its views have their own words for a window
       // without a picture (item 5's hint), and its windows open under
       // gestures the card's flow says its steps for.
       if (inAllScreens()) return;
+      // Shown again while it fades: it stays, its old words gone.
+      if (loadingLeave) {
+        window.clearTimeout(loadingLeave);
+        loadingLeave = null;
+        loadingEl.classList.remove('leaving');
+        loadingStageEl.textContent = '';
+        loadingWhimEl.textContent = '';
+      }
       if (!loading) {
         loading = { timer: window.setInterval(whimTick, 500), shownAt: performance.now(), stage: '', stageDue: false, whim: null, whimAt: 0, stuck: false };
         loadingEl.dataset.stuck = 'false';
+        loadingEl.dataset.mode = 'connect';
       }
+      // A reconnect under way shows the robot standing by, from its first
+      // wait to its end, through each attempt's stages
+      // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+      if (reconnecting) loadingEl.dataset.mode = 'reconnect';
       loadingEl.hidden = false;
       stageSaid(text);
     }
@@ -3851,11 +3885,30 @@
       loading.whimAt = now;
       swapWords(loadingWhimEl, loading.whim);
     }
-    function hideLoading() {
-      if (!loading) return;
+    /// The view gone: with `fade`, the first picture's, over LOADING_FADE_MS
+    /// by its opacity, its words kept while it fades; any other end at once,
+    /// a fade under way included ( + D + ).
+    function hideLoading(fade = false) {
+      if (!loading) {
+        if (loadingLeave && !fade) {
+          window.clearTimeout(loadingLeave);
+          loadingLeave = null;
+          loadingGone();
+        }
+        return;
+      }
       window.clearInterval(loading.timer);
       loading = null;
+      if (fade) {
+        loadingEl.classList.add('leaving');
+        loadingLeave = window.setTimeout(() => { loadingLeave = null; loadingGone(); }, LOADING_FADE_MS);
+        return;
+      }
+      loadingGone();
+    }
+    function loadingGone() {
       loadingEl.hidden = true;
+      loadingEl.classList.remove('leaving');
       loadingEl.dataset.stuck = 'false';
       loadingStageEl.textContent = '';
       loadingWhimEl.textContent = '';
@@ -8894,7 +8947,7 @@
     // to be a million iterations of it on this thread (WASM-04). The image
     // is a view of the wasm heap and must be used before this returns.
     function onBitmap(x, y, image) {
-      hideLoading();
+      hideLoading(true);
       shownPicture = true;
       monitorPicture();
       if (desk) { allScreensBitmap(x, y, image); return; }
@@ -10960,7 +11013,7 @@
           // reads what the decoders are doing now rather than what they
           // managed at login.
           decoded(surfaceId, took) {
-            hideLoading();
+            hideLoading(true);
             shownPicture = true;
             silentWatch.decoded(surfaceId);
             // Monitor's Key to picture: a picture answers the keys waiting.
@@ -11428,7 +11481,8 @@
       // The bar says what is happening, and Disconnect is how to stop it.
       bar.hold('reconnect', true);
       sayOnBar(reconnectLine(plan, closeCodeIn(text)));
-      showLoading(reconnectLine(plan, closeCodeIn(text)));
+      // The view's words on two lines, what happened over what happens next.
+      showLoading(reconnectLines(plan, closeCodeIn(text)).join('\n'));
       if (text) step('warn', 'page', text);
       step('info', 'page', reconnectLine(plan, closeCodeIn(text)).toLowerCase());
     }

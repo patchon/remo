@@ -5140,6 +5140,14 @@ test("reconnectLine says what was lost and when the next attempt is, on the bar"
   eq(input.reconnectLine({ delayMs: 30000, attempt: 8, of: 8 }, null), 'Connection lost. Reconnecting in 30 s, attempt 8 of 8');
 });
 
+test("reconnectLines: the loading view's two lines, what happened over what happens next, each a phrase", () => {
+  // docs/design/2026-11-11-remo-flying-while-connecting.md, While a
+  // reconnect is under way: the bar keeps reconnectLine's one line.
+  eq(input.reconnectLines({ delayMs: 2000, attempt: 2, of: 8 }, 1006), ['Connection lost (code 1006)', 'Reconnecting in 2 s, attempt 2 of 8']);
+  eq(input.reconnectLines({ delayMs: 0, attempt: 3, of: 8 }, null), ['Connection lost', 'Reconnecting now, attempt 3 of 8']);
+  eq(input.reconnectLine({ delayMs: 2000, attempt: 2, of: 8 }, 1006), input.reconnectLines({ delayMs: 2000, attempt: 2, of: 8 }, 1006).join('. '), 'the bar\'s line is the two joined');
+});
+
 // ── Details: every step, and what went wrong ──────────────────────────────
 // docs/design/2026-10-19-connect-details.md. The texts below are the layers'
 // own spellings, each held to its crate's source by a guard there.
@@ -25920,17 +25928,30 @@ pageRun("Use all screens: a decoder given up before go-live is made anew as its 
 
 pageRun("the loading view says the stage over the black canvas from go-live until the first picture, keeps the last frame through a handover redirect, and shows again while a reconnect waits, with the whimsy under it", async (text) => {
   // docs/design/2026-10-30-connect-progress.md.
-  eq(/<div id="loading" hidden>\s*<span class="spinner" aria-hidden="true"><\/span>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
-     'the spinner, the stage as a polite live region, the whimsy hidden from a screen reader');
+  // remo flies in place of the spinner
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq(/<div id="loading" hidden>\s*<img id="loadingRobot" src="robot-flying\.webp" width="379" height="291" alt="" aria-hidden="true" \/>\s*<img id="loadingReconnect" src="robot-reconnecting\.webp" width="354" height="309" alt="" aria-hidden="true" \/>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
+     'remo flying, decoration; the stage as a polite live region, the whimsy hidden from a screen reader');
+  const flying = styleRules(text).find(([sel]) => sel === '#loadingRobot');
+  eq([Boolean(flying) && /animation:\s*remoFly/.test(flying[1]), /@keyframes remoFly/.test(text),
+      styleRules(text).some(([sel, d]) => sel === '#loading[data-stuck="true"] #loadingRobot' && /animation:\s*none/.test(d))], [true, true, true],
+     'he floats, and holds still while no picture can come');
+  // While a reconnect is under way the cloud robot stands in his place, still.
+  const rule = (sel) => (styleRules(text).find(([s]) => s === sel) || ['', ''])[1];
+  eq([/display:\s*none/.test(rule('#loading:not([data-mode="reconnect"]) #loadingReconnect')), /display:\s*none/.test(rule('#loading[data-mode="reconnect"] #loadingRobot')),
+      /animation/.test(rule('#loadingReconnect')), /height:\s*90px/.test(rule('#loadingReconnect')), /white-space:\s*pre-line/.test(rule('#loadingStage > span'))],
+     [true, true, false, true, true], 'one robot at a time, the reconnect\'s still and 90 px tall, the line break kept');
+  eq(/font-size:\s*var\(--t-stage\)/.test(rule('#loadingStage')) && /--t-stage:\s*12px/.test(text), true, 'the stage line at 12 px (the maintainer\'s size)');
   eq(/#loading \{[^}]*pointer-events: none/.test(text), true, 'it takes no input');
   // How the words move (the maintainer's choice from the prototype): the
   // stage line slides up, the whimsy crossfades, nothing under reduced motion.
   eq([/#loadingStage > span\.in \{ transform: translateY\(100%\); opacity: 0; \}/.test(text), /#loadingStage > span\.out \{ transform: translateY\(-100%\); opacity: 0; \}/.test(text),
       /#loadingWhim > span \{[^}]*transition: opacity var\(--quick\)/.test(text), /#loadingStage > span \{[^}]*transition: transform var\(--slide\) var\(--ease\)/.test(text)],
      [true, true, true, true], 'the stage line slides, the whimsy fades, on the motion tokens');
-  const reduced = text.slice(text.indexOf('@media (prefers-reduced-motion: reduce) {\n      .menu'), text.indexOf('}\n', text.indexOf('#loading .spinner { border-color')));
-  eq([/#loadingStage > span, #loadingWhim > span \{ transition: none; \}/.test(reduced), /#loadingStage > span\.out, #loadingWhim > span\.out \{ display: none; \}/.test(reduced)], [true, true],
-     'under reduced motion the words change in place');
+  const reduced = text.slice(text.indexOf('@media (prefers-reduced-motion: reduce) {\n      .menu'), text.indexOf('}\n', text.indexOf('\n      #loadingRobot { animation: none; }') + 1) + 2);
+  eq([/#loadingStage > span, #loadingWhim > span \{ transition: none; \}/.test(reduced), /#loadingStage > span\.out, #loadingWhim > span\.out \{ display: none; \}/.test(reduced),
+      /#loadingRobot \{ animation: none; \}/.test(reduced), /#loading\.leaving \{ transition: none; \}/.test(reduced)], [true, true, true, true],
+     'under reduced motion the words change in place, remo stands still and the view goes at once');
   const run = await runPage(text, { videoWorker: true });
   const { el } = run;
   const w = run.workers[0];
@@ -25972,7 +25993,11 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
   eq(newest('loadingWhim') !== second, true, 'and goes on changing');
   const start = w.posted.map((p) => p.message).find((m) => m.type === 'start');
   w.answer({ type: 'decodeTime', surfaceId: 1, ms: 3, generation: start.generation });
-  eq([el('loading').hidden, spans('loadingStage').length, spans('loadingWhim').length], [true, 0, 0], 'the first picture: gone');
+  // The first picture fades the view out over 300 ms, its words kept while
+  // it fades (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq([el('loading').hidden, el('loading').classList.contains('leaving'), spans('loadingStage').length > 0], [false, true, true], 'the first picture: fading out');
+  await waitOut(run, 400);
+  eq([el('loading').hidden, el('loading').classList.contains('leaving'), spans('loadingStage').length, spans('loadingWhim').length], [true, false, 0, 0], 'then gone');
   await waitOut(run, 5000);
   eq(spans('loadingWhim').length, 0, 'and quiet');
   // A handover redirect after a picture (grd's greeter handing over to the
@@ -25988,34 +26013,34 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
   live.o.onStatus('closed', LOST_1006);
   await flush();
   eq([el('loading').hidden, newest('loadingStage').startsWith('Connection lost')], [false, true], "a lost connection: the reconnect's words while it waits");
+  // Two lines, and the cloud robot standing by in remo's place
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq([newest('loadingStage'), el('loading').dataset.mode], ['Connection lost (code 1006)\nReconnecting in 1 s, attempt 1 of 8', 'reconnect'], 'two lines, the reconnect\'s robot');
+  live.o.onStatus('stage', 'authenticating');
+  await flush();
+  eq(el('loading').dataset.mode, 'reconnect', 'kept through an attempt\'s stages');
   el('disconnectBtn').dispatch('click');
   await flush();
-  eq(el('loading').hidden, true, 'Disconnect: gone');
+  eq([el('loading').hidden, el('loading').classList.contains('leaving')], [true, false], 'Disconnect: gone at once');
 });
 
-pageRun("the loading view's words and spinner read on the black stage in every theme, light and dark (WCAG 2.2 1.4.3, 1.4.11)", async (text) => {
-  // R1-23 (docs/audit/2026-11-06-release-review/): the view has no ground
-  // of its own and the stage is black whatever Light or dark says, so in a
-  // light scheme the theme's text was dark on black (Moss 1.31:1, Graphite
-  // 1.11:1, its spinner the same colour) and the view looked empty.
+pageRun("the loading view has the theme's ground, and its words read on it in every theme, light and dark (WCAG 2.2 1.4.3)", async (text) => {
+  // docs/design/2026-11-11-remo-flying-while-connecting.md: the theme's own
+  // ground, light or dark as chosen, so nothing changes behind the card when
+  // Connect goes live; the stage around a picture that does not fill the
+  // window stays black. R1-23's dark-scheme colours were for words with no
+  // ground of their own over that black.
   const rules = (selector) => styleRules(text).filter(([sel]) => sel === selector).map(([, d]) => d);
-  eq(rules('#canvasWrapper').some((d) => /\bbackground:\s*#000;/.test(d)), true, 'the stage is black in every theme');
-  eq(['#loading', '#loadingStage', '#loadingWhim'].flatMap(rules).some((d) => /\bbackground/.test(d)), false, 'the view draws no ground of its own');
+  eq(rules('#canvasWrapper').some((d) => /\bbackground:\s*#000;/.test(d)), true, 'the stage stays black');
   const ink = (rule, prop) => (rule.match(new RegExp(`(?:^|[;\\s])${prop}:\\s*var\\((--[\\w-]+)\\)`)) || [])[1];
-  const spinners = rules('#loading .spinner');
-  eq(spinners.length, 2, 'the spinner, and its standing ring under reduced motion');
-  // [what, token, least]: the stage line and the whimsy are text, the
-  // spinner's arc a graphical object.
-  const drawn = [['the stage line', ink(rules('#loading').join(';'), 'color'), 4.5], ['the whimsy', ink(rules('#loadingWhim').join(';'), 'color'), 4.5],
-    ...spinners.map((d, k) => [k ? 'the standing spinner' : 'the spinner', ink(d, 'border-top-color'), 3])];
-  eq(drawn.every(([, token]) => Boolean(token)), true, 'each colour a token: ' + JSON.stringify(drawn));
-  const blocks = themeBlocks(text);
+  const view = rules('#loading').join(';');
+  eq([ink(view, 'background'), ink(view, 'color'), ink(rules('#loadingWhim').join(';'), 'color')], ['--bg', '--text', '--muted'], "the theme's ground and words");
+  eq(/transition:\s*opacity/.test(rules('#loading').join(';')) && rules('#loading.leaving').some((d) => /opacity:\s*0/.test(d)), true, 'it fades by its opacity alone');
   const failing = [];
   for (const [name, t] of Object.entries(themeTokens(text))) {
-    const own = blocks[name.split(' ')[0]];
-    for (const [what, token, least] of drawn) {
-      const ratio = contrast(rgb(t[token] || own[token]), [0, 0, 0]);
-      if (!(ratio >= least)) failing.push(`${name}: ${what} (${token}) ${ratio.toFixed(2)}:1 on black, under ${least}:1`);
+    for (const [what, token] of [['the stage line', '--text'], ['the whimsy', '--muted']]) {
+      const ratio = contrast(rgb(t[token]), rgb(t['--bg']));
+      if (!(ratio >= 4.5)) failing.push(`${name}: ${what} (${token}) ${ratio.toFixed(2)}:1 on --bg`);
     }
   }
   eq(failing, [], 'every theme, light and dark');
@@ -26031,20 +26056,24 @@ pageRun("the loading view's stage line has two lines of room, so a phone shows a
   const rules = (selector) => styleRules(text).filter(([sel]) => sel === selector).map(([, d]) => d).join(';');
   const box = rules('#loadingStage'), words = rules('#loadingStage > span');
   eq([/(?:^|[;\s])height:\s*3em/.test(box), /line-height:\s*1\.5em/.test(words)], [true, true], 'two lines of room, whatever the words say, so nothing moves as they change');
-  eq([/white-space:\s*normal/.test(words), /display:\s*-webkit-box/.test(words), /-webkit-box-orient:\s*vertical/.test(words), /-webkit-line-clamp:\s*2/.test(words)],
-     [true, true, true, true], 'its words wrapped, two lines at most');
+  // pre-line wraps as normal does and keeps a reconnect's line break
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq([/white-space:\s*pre-line/.test(words), /display:\s*-webkit-box/.test(words), /-webkit-box-orient:\s*vertical/.test(words), /-webkit-line-clamp:\s*2/.test(words)],
+     [true, true, true, true], 'its words wrapped, its line breaks kept, two lines at most');
   // A line of one stands in the middle of the room: centred by its own
   // translate, which the slide's transform adds to (CSS Transforms 2, 3).
   eq([/(?:^|[;\s])top:\s*50%/.test(words), /(?:^|[;\s])translate:\s*0 -50%/.test(words)], [true, true], 'a line of one in the middle');
   eq(/white-space:\s*nowrap/.test(rules('#loadingWhim > span')), true, 'the whimsy, decoration, keeps to one line');
 });
 
-pageRun('the loading view says why when no picture can come, its spinner and whimsy gone, and waits again when one may', async (text) => {
+pageRun('the loading view says why when no picture can come, remo still and the whimsy gone, and waits again when one may', async (text) => {
   // R3-08 (docs/audit/2026-11-06-release-review/): only a picture hides
   // the loading view, so with no decoder that takes the stream it spun
   // "Waiting for the first picture", a new whimsy word every 2.5 s, for the
   // whole session, the reason a click away behind the dot.
-  eq(/#loading\[data-stuck="true"\] \.spinner \{ visibility: hidden; \}/.test(text), true, 'no spinner while it says why');
+  // remo holds still while it says why, keeping his room
+  // (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  eq(/#loading\[data-stuck="true"\] #loadingRobot \{ animation: none; \}/.test(text), true, 'remo still while it says why');
   const parts = [{ x: 0, y: 0, width: 1280, height: 800 }];
   const newest = (r, id) => { const c = r.el(id).children; return c.length ? c[c.length - 1].textContent : ''; };
   const stuck = (r) => r.el('loading').dataset.stuck === 'true';
@@ -26081,6 +26110,8 @@ pageRun('the loading view says why when no picture can come, its spinner and whi
   await flush();
   eq([newest(run, 'loadingStage'), stuck(run)], ['This browser refused to decode the picture', true], 'refused again: said again');
   w.answer({ type: 'decodeTime', surfaceId: 1, ms: 3, generation: gen });
+  // It fades out over --slide (docs/design/2026-11-11-remo-flying-while-connecting.md).
+  await waitOut(run, 400);
   eq([run.el('loading').hidden, stuck(run)], [true, false], 'a picture after all: gone');
   // No VideoDecoder at all: said from go-live, and through every resize.
   const none = await runPage(text, { noVideoDecoder: true });
