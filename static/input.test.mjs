@@ -6004,6 +6004,13 @@ test('centredBox: the Disconnect question in the middle of what shows, in whole 
   eq(input.centredBox(view(1280, 800, '300', null), 132, 62), { left: 574, top: 369 }, 'an unreadable shift is none');
 });
 
+test("connTipLines: the signal's tooltip, the state and the signal a line each, who first only while the bar does not show the name", () => {
+  // docs/design/2026-11-12-bar-name-and-marks.md.
+  eq(input.connTipLines('alice@desk-01', 'Connected', 'Local (4 ms)', true), ['Connected', 'Signal: Local (4 ms)'], 'the name on the bar');
+  eq(input.connTipLines('alice@desk-01', 'Connected', 'Local (4 ms)', false), ['alice@desk-01', 'Connected', 'Signal: Local (4 ms)'], 'the name hidden');
+  eq(input.connTipLines('', 'Reconnecting, attempt 2 of 8', 'Not answering', false), ['Reconnecting, attempt 2 of 8', 'Signal: Not answering'], 'no name yet');
+});
+
 test("barTipLines: a standing control's name, then its explanation unless that says the name already", () => {
   eq(input.barTipLines('Audio off', 'No audio on this connection. Turn on Play remote audio in its settings and reconnect.'),
      ['Audio off', 'No audio on this connection. Turn on Play remote audio in its settings and reconnect.']);
@@ -10978,7 +10985,7 @@ function bringWiring(raw, code) {
   const bring = functionBody(code, 'bringFilesIfOpen');
   if (calls.length !== 1 || (innermostFunction(code, calls[0].index) || {}).name !== 'bringFilesIfOpen'
     || !/\bremoteClipShown\(\s*\)/.test(functionBody(raw, 'bringFilesIfOpen'))
-    || !/\bclipboardBoxEl\.classList\.contains\(\s*(['"])open\1\s*\)[^]*\bsessionTopic === (['"])clipboard\2/.test(functionBody(raw, 'remoteClipShown'))
+    || !/\bclipboardBoxEl\.classList\.contains\(\s*(['"])open\1\s*\)[^]*\btopicShown\(\s*(['"])clipboard\2\s*\)/.test(functionBody(raw, 'remoteClipShown'))
     || !/\bbringOnOpen\([^;]*\bMAX_DOWNLOAD_HELD_BYTES\b/.test(bring) || /(?<![\w$.])downloadPlan\(/.test(code)) {
     missing.push("the copy is brought by bringOnOpen alone, under MAX_DOWNLOAD_HELD_BYTES, while what is on the remote clipboard shows, "
       + "in the button's box or the window's Clipboard (bringOnOpen(offer, remoteClipShown(), { cap: MAX_DOWNLOAD_HELD_BYTES }), in bringFilesIfOpen)");
@@ -11460,7 +11467,7 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
       + '  if (kept) kept.handed = true;\n}\n'
       + "barFilesRow.addEventListener('dragstart', (e) => filesRowDragged(e, 0));\n"
       + "registerMenu(clipboardMarkerEl, document.getElementById('clipboardMenu'), () => {\n  focusChecked();\n  bringFilesIfOpen();\n});\n"
-      + "function remoteClipShown() {\n  return clipboardBoxEl.classList.contains('open')\n    || (sessionWinEl.classList.contains('open') && sessionTopic === 'clipboard');\n}\n"
+      + "function remoteClipShown() {\n  return clipboardBoxEl.classList.contains('open')\n    || (winMode() === 'bar' && topicShown('clipboard'));\n}\n"
       + "function bringFilesIfOpen() {\n  const offer = fileOffer;\n  const open = remoteClipShown();\n"
       + '  const step = bringOnOpen(offer, open, { rangeBytes: MAX_FILE_RANGE_BYTES, cap: MAX_DOWNLOAD_HELD_BYTES, streams: savesStream() });\n'
       + "  Object.assign(offer, bringRows(offer.files, filePrefs()), { state: 'bringing' });\n}\n"
@@ -11611,7 +11618,7 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
     // a desktopFor(choice) the handler still makes, is not it.
     [7, 'function scaleFor(choice) { if (choice === ALL_SCREENS) return 100; return 200; }\n'
       + 'sizeSel.addEventListener("change", () => { const want = desktopFor(choice); if (want.monitors) return; });'],
-    [7, 'barDensity.addEventListener("change", () => { if (choice === ALL_SCREENS) return; });\n'
+    [7, 'density.addEventListener("change", () => { if (choice === ALL_SCREENS) return; });\n'
       + 'sizeSel.addEventListener("change", () => { const want = desktopFor(choice); if (want.monitors) return; });'],
     [8, 'function onResize(width, height, parts) { desktopParts = []; }'],
     // Item 6: the prefs without the platform, or saved anywhere but the
@@ -11789,7 +11796,7 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
       ["barFilesRow.addEventListener('dragstart', (e) => filesRowDragged(e, 0));\n", ''],
       ['function filesRowDragged(e, index) {', 'function later(e) {\n  filesRowDragged(e, 0);\n}\nfunction filesRowDragged2(e, index) {'],
       ["  const open = remoteClipShown();\n", '  const open = true;\n'],
-      ["    || (sessionWinEl.classList.contains('open') && sessionTopic === 'clipboard');", ';'],
+      ["    || (winMode() === 'bar' && topicShown('clipboard'));", ';'],
       ['bringOnOpen(offer, open, { rangeBytes: MAX_FILE_RANGE_BYTES, cap: MAX_DOWNLOAD_HELD_BYTES, streams: savesStream() })', 'bringOnOpen(offer, open, { rangeBytes: MAX_FILE_RANGE_BYTES, streams: savesStream() })'],
       ['  const step = bringOnOpen(', '  const plan = downloadPlan(offer.files);\n  const step = bringOnOpen('],
       ['function fileEvent(event) {', 'function later() {\n  bringOnOpen(fileOffer, true);\n}\nfunction fileEvent(event) {'],
@@ -14035,6 +14042,15 @@ class FakeElement extends FakeTarget {
     return c;
   }
   append(...cs) { for (const c of cs) this.appendChild(c); }
+  /// `c` before `ref` among this element's children, at the end without one
+  /// (DOM, Node.insertBefore).
+  insertBefore(c, ref) {
+    if (c.parent) c.remove();
+    const at = ref ? this.children.indexOf(ref) : -1;
+    if (at < 0) this.children.push(c); else this.children.splice(at, 0, c);
+    c.parent = this;
+    return c;
+  }
   remove() {
     if (!this.parent) return;
     this.parent.children = this.parent.children.filter((x) => x !== this);
@@ -15021,12 +15037,13 @@ async function runPage(text, how = {}) {
   tab.natives.open = tab.open;
   // What the markup starts with.
   for (const id of ['session', 'barHint', 'barEdges', 'barRest', 'barLine', 'barTip', 'barTab', 'fullBtn', 'canvasWrapper', 'cancelBtn',
-    'targetPort', 'dropHint', 'dropHintLine', 'winSide', 'winHead', 'winFoot', 'paneSaved', 'paneDisplay', 'paneSound', 'paneClipboard', 'paneKeyboard',
-    'paneSignin', 'paneAppearance', 'paneLogs', 'paneAbout', 'version', 'aboutDirtyRow', 'detailsCopy', 'detailsLines', 'detailsScroll', 'msgBox', 'savedFind', 'savedAll',
+    'targetPort', 'dropHint', 'dropHintLine', 'win', 'sessPop', 'paneAway', 'paneDetails', 'paneStatistics', 'paneMonitor', 'paneSaved', 'paneDisplay', 'paneSound', 'paneClipboard', 'paneKeyboard',
+    'paneConnection', 'paneAppearance', 'paneLogs', 'paneAbout', 'version', 'aboutDirtyRow', 'detailsCopy', 'detailsLines', 'detailsScroll', 'msgBox', 'savedFind', 'savedAll',
     'loading', 'savedGroup']) {
     doc.getElementById(id).hidden = true;
   }
   doc.getElementById('islandWrap').dataset.expanded = 'false';
+  doc.getElementById('win').dataset.mode = 'card';
   // The Disconnect button's words, in their own span beside its icon.
   doc.getElementById('disconnectText').textContent = 'Disconnect';
   // The explanations the bar's controls start with in the markup.
@@ -15048,7 +15065,7 @@ async function runPage(text, how = {}) {
     ['detailsTools', ['detailsCopy', 'detailsOrder', 'detailsWrap', 'detailsSend']], ['detailsBox', ['detailsScroll', 'detailsHint']],
     ['detailsScroll', ['detailsLines']],
     // Statistics' two buttons in their span, which drawStatistics moves.
-    ['sessPaneStatistics', ['statsTools', 'statsBody']], ['statsTools', ['statsSend', 'statsStream']],
+    ['paneStatistics', ['statsTools', 'statsBody']], ['statsTools', ['statsSend', 'statsStream']],
     // About's body in its pane, which homeAbout moves.
     ['paneAbout', ['aboutBody']]]) {
     for (const kid of kids) doc.getElementById(parent).appendChild(doc.getElementById(kid));
@@ -16886,7 +16903,9 @@ pageRun("Desktop size's ? opens a bubble saying what full resolution costs and w
   eq(/<h4 class="ghead">Desktop size <button type="button" class="help" id="desktopSizeHelpBtn" aria-expanded="false" aria-controls="desktopSizeHelp" aria-label="About Desktop size">/.test(head),
      true, 'the ? on the heading names its bubble');
   // A name taken from the heading would read its ? into it.
-  eq(/<div class="choices" id="displayChoices" role="radiogroup" aria-label="Desktop size">/.test(text), true, 'the choices named by their own label');
+  eq([/<div class="choices" id="displayChoices" role="radiogroup" aria-label="Desktop size" data-when="card">/.test(text),
+      /<div class="choices" id="sizeChoices" role="radiogroup" data-when="session" aria-label="Desktop size">/.test(text)],
+     [true, true], 'the choices named by their own label, before connecting and in a session');
 });
 
 pageRun("Sharing's ? opens a bubble saying how copies cross, which paste a terminal takes and where remote files go", async (text) => {
@@ -16943,15 +16962,15 @@ pageRun("Modifier keys' ? opens a bubble saying what Swap Alt and Meta swaps, in
   ({ el, doc } = run);
   const press = (target) => target.dispatch('click', { detail: 1 });
   el('settingsBtn').dispatch('click');
-  el('sessNavKeyboard').dispatch('click');
-  help = el('sessSwapKeysHelpBtn');
-  state = () => [el('sessSwapKeysHelp').hidden, help.getAttribute('aria-expanded')];
-  eq([state(), el('sessSwapKeysHelp').children.map((para) => [para.tagName, para.textContent])], [[true, 'false'], words], 'the session window: the same words');
+  el('navKeyboard').dispatch('click');
+  help = el('swapKeysHelpBtn');
+  state = () => [el('swapKeysHelp').hidden, help.getAttribute('aria-expanded')];
+  eq([state(), el('swapKeysHelp').children.map((para) => [para.tagName, para.textContent])], [[true, 'false'], words], 'the session window: the same words');
   help.dispatch('click');
   eq(state(), [false, 'true'], 'the ? opens it');
-  press(el('sessSwapKeysHelp'));
+  press(el('swapKeysHelp'));
   eq(state(), [false, 'true'], 'a click on the bubble keeps it');
-  el('sessPaneKeyboard').dispatch('pointerdown', mouse({ button: 0, buttons: 1, clientX: 870, clientY: 300 }));
+  el('paneKeyboard').dispatch('pointerdown', mouse({ button: 0, buttons: 1, clientX: 870, clientY: 300 }));
   eq(state(), [false, 'true'], "a press with no click, as on the pane's scrollbar, keeps it");
   help.dispatch('click');
   eq(state(), [true, 'false'], 'the ? again closes it');
@@ -16964,15 +16983,15 @@ pageRun("Modifier keys' ? opens a bubble saying what Swap Alt and Meta swaps, in
   doc.dispatch('keydown', { key: 'Escape' });
   eq(el('sessionWin').classList.contains('open'), false, 'then the window');
   el('settingsBtn').dispatch('click');
-  el('sessNavKeyboard').dispatch('click');
+  el('navKeyboard').dispatch('click');
   help.dispatch('click');
-  el('sessNavDisplay').dispatch('click');
+  el('navDisplay').dispatch('click');
   eq(state(), [true, 'false'], 'it closes with its topic');
-  el('sessNavKeyboard').dispatch('click');
+  el('navKeyboard').dispatch('click');
   help.dispatch('click');
   el('settingsBtn').dispatch('click');
   eq([el('sessionWin').classList.contains('open'), state()], [false, [true, 'false']], 'and with the window');
-  for (const [pane, id] of [['<section id="paneKeyboard"', 'swapKeysHelp'], ['<section id="sessPaneKeyboard"', 'sessSwapKeysHelp']]) {
+  for (const [pane, id] of [['<section id="paneKeyboard"', 'swapKeysHelp'], ['<section id="paneKeyboard"', 'swapKeysHelp']]) {
     const markup = text.slice(text.indexOf(pane), text.indexOf('</section>', text.indexOf(pane)));
     eq(new RegExp(`<h4 class="ghead">Modifier keys <button type="button" class="help" id="${id}Btn" aria-expanded="false" aria-controls="${id}" aria-label="About Swap Alt and Meta"><span aria-hidden="true">\\?</span></button> <span class="scope">Every connection</span></h4>\\s*(?:<!--[^]*?-->\\s*)*<div class="helpPop" id="${id}" hidden></div>`).test(markup),
        true, pane + ': the ? on Modifier keys names its bubble, which follows it, written by the page');
@@ -16995,14 +17014,14 @@ pageRun("Typing's ? opens a bubble on the four modes in the card's window and th
   run = await barLive(text);
   ({ el } = run);
   el('settingsBtn').dispatch('click');
-  el('sessNavKeyboard').dispatch('click');
-  help = el('sessTypingHelpBtn');
-  eq([el('sessTypingHelp').hidden, el('sessTypingHelp').children.map((para) => [para.tagName, para.textContent])], [true, words], 'the session window: the same words');
+  el('navKeyboard').dispatch('click');
+  help = el('typingHelpBtn');
+  eq([el('typingHelp').hidden, el('typingHelp').children.map((para) => [para.tagName, para.textContent])], [true, words], 'the session window: the same words');
   help.dispatch('click');
-  eq(el('sessTypingHelp').hidden, false, 'the ? opens it');
+  eq(el('typingHelp').hidden, false, 'the ? opens it');
   el('sessionWin').dispatch('click', { detail: 1 });
-  eq([el('sessTypingHelp').hidden, el('sessionWin').classList.contains('open')], [true, true], 'a click elsewhere in the window closes it');
-  for (const [pane, id, choices, select] of [['<section id="paneKeyboard"', 'typingHelp', 'typingChoices', 'typing'], ['<section id="sessPaneKeyboard"', 'sessTypingHelp', 'sessTypingChoices', 'sessTyping']]) {
+  eq([el('typingHelp').hidden, el('sessionWin').classList.contains('open')], [true, true], 'a click elsewhere in the window closes it');
+  for (const [pane, id, choices, select] of [['<section id="paneKeyboard"', 'typingHelp', 'typingChoices', 'typing'], ['<section id="paneKeyboard"', 'typingHelp', 'typingChoices', 'typing']]) {
     const markup = text.slice(text.indexOf(pane), text.indexOf('</section>', text.indexOf(pane)));
     eq(new RegExp(`<h4 class="ghead">Typing <button type="button" class="help" id="${id}Btn" aria-expanded="false" aria-controls="${id}" aria-label="About how keys are sent"><span aria-hidden="true">\\?</span></button> <span class="scope" data-conn="(card|session)">This connection</span></h4>\\s*<div class="helpPop" id="${id}" hidden></div>\\s*<div class="boxed choices" id="${choices}" role="radiogroup" aria-label="Typing"></div>\\s*<select id="${select}" class="sel" hidden></select>`).test(markup),
        true, pane + ': the ? on Typing names its bubble, then the list of choices drawn from its hidden select');
@@ -17075,6 +17094,19 @@ pageRun("the settings window moves by its title row, wholly inside what shows, a
   eq([/user-select:\s*none/.test(handles), /cursor:\s*grab\s*(;|$)/.test(handles)], [true, true], 'an open hand, nothing selected');
   eq(/cursor:\s*grabbing/.test(cssRule(text, '#islandWrap.dragging :is(#winHead, #winMark)')), true, 'a closed hand while dragged');
   eq(/<div class="wordmark small" id="winMark">/.test(text), true, "the sidebar's wordmark, named");
+  // remo peeking over an accent-tinted curve, no name: the maintainer's
+  // mockup of 2026-11-12 (docs/design/2026-11-12-bar-name-and-marks.md).
+  const mark = text.slice(text.indexOf('<div class="wordmark small" id="winMark">'), text.indexOf('</div>', text.indexOf('id="winMark"')));
+  eq([/<img src="robot-peeking\.webp" width="330" height="288" alt="" aria-hidden="true" \/>/.test(mark), mark.includes('<span>'), text.includes('robot-head')],
+     [true, false, false], 'the peeking robot, decoration, no name, the head gone');
+  const curve = cssRule(text, '#winMark::before');
+  eq([/border-bottom-right-radius:\s*100% 100%/.test(curve), /color-mix\(in srgb, var\(--accent\)/.test(curve)], [true, true], 'a quarter ellipse in the accent');
+  // One heading for the one window, in a session too
+  // (docs/design/2026-11-12-one-window.md), hidden where its sidebar is a row.
+  eq((text.match(/class="wordmark small"/g) || []).length, 1, 'one heading, the one window\'s');
+  eq([/@media \(max-width: 760px\) \{[^]*?#winSide :is\(\.wordmark, \.sidehead\) \{ display: none; \}/.test(text),
+      /#session:not\(\[data-stand="true"\]\) #winSide :is\(\.wordmark, \.sidehead\) \{ display: none; \}/.test(text)],
+     [true, true], 'hidden in both row layouts');
 });
 
 pageRun("Sound is a topic of its own, after Display, its settings the connection's", async (text) => {
@@ -17083,7 +17115,7 @@ pageRun("Sound is a topic of its own, after Display, its settings the connection
   const run = await runPage(text, { connections: [savedEntry({})], lastUsed: 1 });
   const { el } = run;
   const side = text.slice(text.indexOf('<nav id="winSide"'), text.indexOf('</nav>', text.indexOf('<nav id="winSide"')));
-  const order = ['navSaved', 'navDisplay', 'navSound', 'navClipboard', 'navKeyboard', 'navSignin', 'navAppearance', 'navLogs'];
+  const order = ['navSaved', 'navDisplay', 'navSound', 'navClipboard', 'navKeyboard', 'navConnection', 'navAppearance', 'navLogs'];
   eq(order.map((id) => side.indexOf(`id="${id}"`)).every((x, i, all) => x >= 0 && (i === 0 || x > all[i - 1])), true, 'its place in the sidebar');
   el('optionsBtn').dispatch('click');
   el('navSound').dispatch('click');
@@ -18287,9 +18319,9 @@ pageRun("Use all screens, run: a standing line already on the bar is not said ag
   companionHidden(run, true);
   eq(el('sessionStatus').textContent, input.barWords(COMPANION_HIDDEN));
   const said = () => {
-    el('connBtn').dispatch('click');
+    showInfo(el);
     const lines = el('connActivity').children.filter((li) => li.children[1] && li.children[1].textContent === input.barWords(COMPANION_HIDDEN)).length;
-    el('connBtn').dispatch('click');
+    showInfo(el);
     return lines;
   };
   eq(said(), 1, 'said once');
@@ -18305,7 +18337,7 @@ pageRun("Use all screens, run: a standing line already on the bar is not said ag
   run.clock.now += input.RESIZE_DEBOUNCE_MS;
   run.tab.runTimers();
   await flush();
-  eq([el('sessionStatus').textContent, el('dot').classList.contains('ring'), said()], [input.barWords(COMPANION_HIDDEN), false, 1],
+  eq([el('sessionStatus').textContent, (el('settingsBtn').dataset.news === 'true'), said()], [input.barWords(COMPANION_HIDDEN), false, 1],
      'still on the bar, said once, the dot not rung again');
 });
 
@@ -18369,7 +18401,7 @@ pageRun('Use all screens, run: in the window mode the bar advises maximising the
   // Said on the bar as every bar line is (sayOnBar): in the panel's
   // activity and ringing the dot, where it went only to the unseen live
   // region (audit 2026-10-22).
-  eq(run.el('dot').classList.contains('ring'), true, 'a notice to act on');
+  eq((run.el('settingsBtn').dataset.news === 'true'), true, 'a notice to act on');
   // The companion's own resize says nothing of the tab's window: taken for
   // the tab's, with no placement, it would take the advice away.
   run.popup.dispatch('resize');
@@ -18691,7 +18723,10 @@ pageRun('one window, run: the cursor shown is made again when an answer shows th
   o.onResize(1280, 800, [{ x: 0, y: 0, width: 1280, height: 800 }]);
   o.onPointerUpdate(3, 20, 21, { width: 64, height: 64, data: new Uint8ClampedArray(64 * 64 * 4) });
   eq(canvas.style.cursor, 'url("data:image/png;64x64") 20 21, default', 'at 1');
-  choose(el, 'barDensity', true);
+  // The switch is the one window's, the session's while it is open in one
+  // (docs/design/2026-11-12-one-window.md).
+  el('settingsBtn').dispatch('click');
+  choose(el, 'density', true);
   choose(el, 'sizeSelect', '1280 × 800');
   eq(run.controller.sizes.at(-1), [2560, 1600, 200]);
   eq(canvas.style.cursor, 'url("data:image/png;64x64") 20 21, default', 'the request alone changes nothing');
@@ -18703,7 +18738,7 @@ pageRun('one window, run: the cursor shown is made again when an answer shows th
   eq(run.log.filter((l) => l === 'toDataURL').length, urls, 'no data URL made again');
   // Hidden by the server, it is not shown again by a ratio change.
   o.onPointerHide();
-  choose(el, 'barDensity', false);
+  choose(el, 'density', false);
   choose(el, 'sizeSelect', 'Fit to browser window');
   eq(run.controller.sizes.at(-1), [1280, 800, 100]);
   o.onResize(1280, 800, [{ x: 0, y: 0, width: 1280, height: 800 }]);
@@ -18900,10 +18935,10 @@ pageRun('Escape closes a menu and hands the focus back to its button, from insid
   const button = el('settingsBtn');
   const menu = el('sessionWin');
   // The fake DOM is flat: the menu holds what this says it does.
-  menu.contains = (x) => x === menu || x === el('barSwap');
+  menu.contains = (x) => x === menu || x === el('swapAltMeta');
   button.dispatch('click');
   eq([menu.classList.contains('open'), button.getAttribute('aria-expanded')], [true, 'true']);
-  el('barSwap').focus();
+  el('swapAltMeta').focus();
   doc.dispatch('keydown', { key: 'Escape' });
   eq([menu.classList.contains('open'), button.getAttribute('aria-expanded'), doc.activeElement === button],
      [false, 'false', true], 'the focus was in the menu');
@@ -18912,16 +18947,16 @@ pageRun('Escape closes a menu and hands the focus back to its button, from insid
   el('target').focus();
   doc.dispatch('keydown', { key: 'Escape' });
   eq([menu.classList.contains('open'), doc.activeElement === el('target')], [false, true], 'the focus was not');
-  // The session window has two buttons, Settings registered first: the
-  // focus goes back to the one that opened it (R1-33,
+  // The window is Settings' alone since 2026-11-12: the focus goes back to
+  // it from Session info's topics too (R1-33,
   // docs/audit/2026-11-06-release-review/; WAI-ARIA APG's dialog pattern).
   menu.contains = (x) => x === menu || x === el('connCopy');
-  el('connBtn').dispatch('click');
-  eq([menu.classList.contains('open'), el('connBtn').getAttribute('aria-expanded'), button.getAttribute('aria-expanded')], [true, 'true', 'false'],
-     'opened by the dot and name');
+  showInfo(el);
+  eq([menu.classList.contains('open'), el('connBtn').getAttribute('aria-expanded'), button.getAttribute('aria-expanded')], [true, null, 'true'],
+     'opened by Settings, at Details; the name opens nothing');
   el('connCopy').focus();
   doc.dispatch('keydown', { key: 'Escape' });
-  eq([menu.classList.contains('open'), doc.activeElement === el('connBtn')], [false, true], 'the focus back on the dot and name, not on Settings');
+  eq([menu.classList.contains('open'), doc.activeElement === button], [false, true], 'the focus back on Settings');
 });
 
 pageRun('the status lines are live regions and every desktop canvas has a name (BR-24)', async (text) => {
@@ -18939,7 +18974,14 @@ pageRun('the status lines are live regions and every desktop canvas has a name (
 });
 
 /// Which of the window's panes shows.
-const panesShown = (el) => ['Connect', 'Saved', 'Display', 'Sound', 'Clipboard', 'Keyboard', 'Signin', 'Appearance', 'Logs', 'About'].filter((k) => !el('pane' + k).hidden);
+/// Session info, which the bar's name opened until 2026-11-12, reached
+/// through Settings: the window opened where it is closed, then `topic`
+/// (docs/design/2026-11-12-signal-and-quiet-name.md, 1).
+function showInfo(el, topic = 'Details') {
+  if (!el('sessionWin').classList.contains('open')) el('settingsBtn').dispatch('click');
+  el('nav' + topic).dispatch('click');
+}
+const panesShown = (el) => ['Connect', 'Saved', 'Away', 'Details', 'Statistics', 'Monitor', 'Logs', 'Display', 'Sound', 'Clipboard', 'Keyboard', 'Connection', 'Appearance', 'About'].filter((k) => !el('pane' + k).hidden);
 
 pageRun("the tab's one icon link: the page's icon, the connection's circle while a session runs, the page's again after", async (text) => {
   // The maintainer's icon of 2026-11-02 is named in the head and read at
@@ -19022,17 +19064,18 @@ pageRun("the password's eye shows the password until pressed again, and every Co
 
 pageRun("Sound has a Visualizer heading with its ? while the session asked for sound, and the visualizer gives way in height", async (text) => {
   // docs/design/2026-11-10-sound-page-volume-password-notices.md, 1.
-  const pane = text.slice(text.indexOf('<section id="sessPaneSound"'), text.indexOf('</section>', text.indexOf('<section id="sessPaneSound"')));
+  const pane = text.slice(text.indexOf('<section id="paneSound"'), text.indexOf('</section>', text.indexOf('<section id="paneSound"')));
   eq([pane.includes('This session'), /<h4 class="ghead" id="soundVisHead"[^>]*>Visualizer <button type="button" class="help" id="soundHelpBtn"/.test(pane)],
      [false, true], 'no This session; the ? on Visualizer');
   const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
   const rule = (selector) => { const at = style.indexOf(selector + ' {'); return at < 0 ? '' : style.slice(at, style.indexOf('}', at)); };
-  eq([/display:\s*flex/.test(rule('#sessMain:has(> #sessPaneSound:not([hidden]))')), /min-height:\s*0/.test(rule('#sessPaneSound'))], [true, true],
-     'the pane a column held to the window, as Details is');
+  eq([/display:\s*flex/.test(rule('#win[data-mode="bar"] #winBody:has(> #paneSound:not([hidden]))')), /min-height:\s*0/.test(rule('#win[data-mode="bar"] #paneSound')),
+      /min-height:\s*0/.test(rule('#win[data-mode="bar"] #paneSound > #soundSession'))], [true, true, true],
+     'in a session the pane a column held to the window, as Details is, the session\'s group its part that gives way');
   const stage = rule('#soundVisStage');
   eq([/flex:\s*1 1 var\(--vis-h, 270px\)/.test(stage), /min-height:\s*140px/.test(stage)], [true, true], 'the picture fills the room, down to 140 px: ' + stage);
   // It grows only while it shows (docs/design/2026-11-11-about-links-and-a-fuller-visualizer.md, 1).
-  eq([/flex:\s*0 1 auto/.test(rule('#sessPaneSound > #soundVisBox')), /flex-grow:\s*1/.test(rule('#sessPaneSound > #soundVisBox:has(> #soundVisStage:not([hidden]))'))],
+  eq([/flex:\s*0 1 auto/.test(rule('#soundSession > #soundVisBox')), /flex-grow:\s*1/.test(rule('#soundSession > #soundVisBox:has(> #soundVisStage:not([hidden]))'))],
      [true, true], 'the box grows with the picture alone');
   eq(/height:\s*100%/.test(rule('#soundVis')), true, "the canvas its stage's height");
   // At rest it clears to the box's ground, Glow's eased away, and the
@@ -19048,7 +19091,7 @@ pageRun("Sound has a Visualizer heading with its ? while the session asked for s
   const run = await barLive(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 });
   const { el } = run;
   el('settingsBtn').dispatch('click');
-  el('sessNavSound').dispatch('click');
+  el('navSound').dispatch('click');
   eq(el('soundVisHead').hidden, false, 'with sound: the heading and its ?');
   const thanks = el('soundHelp').children[el('soundHelp').children.length - 1];
   const link = thanks.children.find((c) => c.tagName === 'A');
@@ -19057,7 +19100,7 @@ pageRun("Sound has a Visualizer heading with its ? while the session asked for s
      'thanks, linked, the last line');
   const quiet = await barLive(text);
   quiet.el('settingsBtn').dispatch('click');
-  quiet.el('sessNavSound').dispatch('click');
+  quiet.el('navSound').dispatch('click');
   eq(quiet.el('soundVisHead').hidden, true, 'without sound: no heading, the line says why');
 });
 
@@ -19083,7 +19126,7 @@ pageRun("Remember the volume: the card's switch, its subtitle by the switch, and
 pageRun("the clipboard button's choices carry long and short labels, the short ones shown only where the long ones do not fit", async (text) => {
   // docs/design/2026-11-10-sound-page-volume-password-notices.md, 3.
   const buttons = [...text.matchAll(/<button type="button" data-clip-show="(\w+)">([\s\S]*?)<\/button>/g)];
-  eq(buttons.length, 6, 'both windows');
+  eq(buttons.length, 3, 'the one window');
   for (const [, key, inner] of buttons) {
     eq(/^<span class="long">[^<]+<\/span><span class="short">[^<]+<\/span>$/.test(inner), true, key + ': ' + inner);
   }
@@ -19147,21 +19190,21 @@ pageRun("the page says what it is: its build's commit under the card, and the wh
   eq(none.el('aboutSourceLink').getAttribute('href'), 'https://github.com/patchon/remo', 'no commit: the repository');
 });
 
-pageRun("About is a topic of the session window's settings too: the one About, moved into whichever window shows it", async (text) => {
-  // CLAUDE.md, The window (2026-11-07): one About moved into whichever
-  // window shows it, as Logs is (homeDetails).
+pageRun("About is a topic of the one window in a session too, the one About, the window's last topic", async (text) => {
+  // CLAUDE.md, The window (2026-11-07), and one window since 2026-11-12
+  // (docs/design/2026-11-12-one-window.md).
   const sha = 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9';
   const run = await barLive(text, { version: JSON.stringify({ commit: sha, date: '2026-10-28T21:33:58+01:00', dirty: false }) });
   const { el } = run;
   eq(text.match(/id="aboutBody"/g).length, 1, 'one About in the markup');
   eq(el('aboutBody').parent.id, 'paneAbout', "at home in the card's window");
   el('settingsBtn').dispatch('click');
-  eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).slice(-1), ['About'], "the settings view's last topic, as the card window's");
-  el('sessNavAbout').dispatch('click');
-  eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent, el('aboutBody').parent.id, el('aboutCommit').textContent],
-     [['About'], 'About', '', 'sessPaneAbout', sha.slice(0, 12)], 'moved into the session window, with no line under its title');
-  el('connBtn').dispatch('click');
-  eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden).includes('About'), false, "not the session view's");
+  eq(SESSION_TOPICS.filter((topic) => !el('nav' + topic).hidden).slice(-1), ['About'], "the window's last topic, as before connecting");
+  el('navAbout').dispatch('click');
+  eq([sessionTopic(el), el('winTitle').textContent, el('winSub').textContent, el('aboutBody').parent.id, el('aboutCommit').textContent],
+     [['About'], 'About', '', 'paneAbout', sha.slice(0, 12)], 'its one pane, with no line under its title');
+  showInfo(el);
+  eq(SESSION_TOPICS.filter((topic) => !el('nav' + topic).hidden).includes('About'), true, "listed from the name's button too");
   el('disconnectBtn').dispatch('click');
   await flush();
   el('optionsBtn').dispatch('click');
@@ -19232,8 +19275,10 @@ pageRun('the settings gear opens the card in place into the window at Display, a
   // docs/design/2026-10-26-island.md, Before connecting.
   const run = await runPage(text, { connections: [savedEntry({})], lastUsed: 1 });
   const { el, doc } = run;
-  const state = () => [el('islandWrap').dataset.expanded, el('winSide').hidden, el('loginHead').hidden, el('optionsBtn').hidden, panesShown(el),
-    el('winFoot').hidden];
+  // The one window shown or not (docs/design/2026-11-12-one-window.md), in
+  // card mode with its Done.
+  const state = () => [el('islandWrap').dataset.expanded, el('win').hidden, el('loginHead').hidden, el('optionsBtn').hidden, panesShown(el),
+    el('win').hidden || el('win').dataset.mode !== 'card'];
   eq(state(), ['false', true, false, false, ['Connect'], true], 'the card: Connect alone, its wordmark above it');
   el('optionsBtn').dispatch('click');
   eq(state(), ['true', false, true, true, ['Display'], false], 'open at Display, the wordmark in the sidebar, Done at the foot');
@@ -19351,6 +19396,23 @@ pageRun('Saved lists every connection, the most recently used first, and a row c
   eq([many.el('islandWrap').dataset.expanded, many.el('target').value], ['false', 'testuser@h1'], 'Enter: the first match');
 });
 
+pageRun('Saved with nothing saved shows remo holding an empty folder and says how a connection gets there, and hides it once one is saved', async (text) => {
+  // docs/design/2026-11-12-remo-saved-error-head.md, 1.
+  const run = await runPage(text);
+  const { el } = run;
+  el('optionsBtn').dispatch('click');
+  el('navSaved').dispatch('click');
+  eq([el('savedEmpty').hidden, el('savedRows').hidden, el('savedSub').hidden], [false, true, true], 'the empty state, no list, no line on the list');
+  const empty = text.slice(text.indexOf('<div id="savedEmpty"'), text.indexOf('</div>', text.indexOf('<div id="savedEmpty"')));
+  eq([/<img src="robot-saved\.webp" width="\d+" height="\d+" alt="" aria-hidden="true" \/>/.test(empty), empty.includes('No saved connections yet'),
+      empty.includes('A connection is kept here the first time its session goes live. No password is ever kept.')], [true, true, true], 'its picture and words');
+  eq(/width:\s*65px/.test(cssRule(text, '#savedEmpty img')), true, '65 px wide (the maintainer, 2026-11-12)');
+  const saved = await runPage(text, { connections: [savedEntry({})] });
+  saved.el('optionsBtn').dispatch('click');
+  saved.el('navSaved').dispatch('click');
+  eq([saved.el('savedEmpty').hidden, saved.el('savedRows').hidden, saved.el('savedSub').hidden], [true, false, false], 'one saved: the list');
+});
+
 pageRun('Saved renames a connection in place, Esc dropping the rename, and deletes one at once, the focus on the next row', async (text) => {
   const run = await runPage(text, { connections: [savedEntry({ usedAt: 2000 }), savedEntry({ id: 2, name: 'other', host: 'other', usedAt: 1000 })], lastUsed: 1 });
   const { el, doc } = run;
@@ -19444,7 +19506,11 @@ pageRun("the bar's buttons keep one grammar: a dimmed square while open, a pictu
   const tag = (id) => (bar.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`)) || [''])[0];
   const svg = (id) => { const at = bar.indexOf(`id="${id}"`); return bar.slice(at, bar.indexOf('</button>', at)); };
   // What opens a window or a panel says so, and nothing else.
-  const OPENS = ['connBtn', 'keysBtn', 'audioMarker', 'clipboardMarker', 'settingsBtn', 'disconnectBtn', 'kbdBtn'];
+  const OPENS = ['keysBtn', 'audioMarker', 'clipboardMarker', 'settingsBtn', 'disconnectBtn', 'kbdBtn'];
+  // Who you are connected as opens nothing: a <div>, out of the Tab order,
+  // with no hover square (docs/design/2026-11-12-signal-and-quiet-name.md).
+  eq([/<div id="connBtn" class="iconbtn" role="group" aria-label="Connection"[^>]*>/.test(bar), /<button[^>]*id="connBtn"/.test(bar),
+      /cursor:\s*default/.test(cssRule(text, '#connBtn'))], [true, false, true], 'the name: no button, no hand');
   eq(OPENS.filter((id) => !/aria-expanded="false"/.test(tag(id)) || /aria-pressed/.test(tag(id))), [], 'each opener: aria-expanded, never aria-pressed');
   // What is on or off has a picture for each, the "on" one shown by its state.
   const TOGGLES = { pinBtn: '[aria-pressed="true"]', fullBtn: '[data-live="true"]' };
@@ -19456,20 +19522,20 @@ pageRun("the bar's buttons keep one grammar: a dimmed square while open, a pictu
   // The two signals' rules, and no other rule of the bar drawing a state.
   const rules = styleRules(text);
   const open = cssRule(text, '#session :is(.iconbtn, .marker, #disconnectBtn)[aria-expanded="true"]');
-  const hover = (text.match(/@media \(hover: hover\) \{\s*#session :is\(\.iconbtn, \.marker, #disconnectBtn\):hover \{([^}]*)\}/) || [])[1] || '';
+  const hover = (text.match(/@media \(hover: hover\) \{\s*#session :is\(\.iconbtn, \.marker, #disconnectBtn\):not\(#connBtn\):hover \{([^}]*)\}/) || [])[1] || '';
   const isOn = cssRule(text, '#session :is(.iconbtn, .marker, #disconnectBtn):is([aria-pressed="true"], [data-live="true"])');
   eq([/background:\s*var\(--bar-fill\)/.test(open), /color/.test(open)], [true, false], 'open: the dimmed square, the icon as it is');
   eq([/background:\s*var\(--bar-fill\)/.test(hover), /color/.test(hover)], [true, false], 'hovered, where there is hover: the same square');
   eq([/color:\s*var\(--accent\)/.test(isOn), /background/.test(isOn)], [true, false], 'on: the accent colour, no square');
   const stated = rules.map(([sel]) => sel).filter((sel) => sel.startsWith('#session') && /\[(aria-expanded|aria-pressed|data-live)="true"\]|:hover/.test(sel)
     && !/ \.(on|off)$/.test(sel));
-  eq(stated, ['#session :is(.iconbtn, .marker, #disconnectBtn)[aria-expanded="true"]', '#session :is(.iconbtn, .marker, #disconnectBtn):hover',
+  eq(stated, ['#session :is(.iconbtn, .marker, #disconnectBtn)[aria-expanded="true"]', '#session :is(.iconbtn, .marker, #disconnectBtn):not(#connBtn):hover',
     '#session :is(.iconbtn, .marker, #disconnectBtn):is([aria-pressed="true"], [data-live="true"])'], 'no button with a state of its own');
   eq(/@media \(hover: hover\) \{\s*\.iconbtn:where\(:not\(#session \*\)\):hover \{/.test(text), true, "an icon button's own hover is not the bar's");
   // In use: each opener says it is open, each toggle that it is on.
   const run = await barLive(text);
   const { el } = run;
-  for (const id of ['connBtn', 'settingsBtn', 'keysBtn']) {
+  for (const id of ['settingsBtn', 'keysBtn']) {
     el(id).dispatch('click');
     eq([el(id).getAttribute('aria-expanded'), el(id).getAttribute('aria-pressed')], ['true', null], id + ' open');
     closePopovers(run);
@@ -19506,7 +19572,7 @@ pageRun("a connection's groups in the session window are named by its colour dot
   const hue = 'tag hue-' + store.connectionColour(savedEntry({}));
   el('settingsBtn').dispatch('click');
   eq([run.sessScopes.length > 0, drawn(run.sessScopes).every(([parts, title]) => parts[0] === hue && title === 'Remembered for testhost as you change them'),
-    run.sessScopes[0].children[1].textContent, el('sessSub').textContent], [true, true, 'testhost', ''], "the session window's: the session's connection");
+    run.sessScopes[0].children[1].textContent, el('winSub').textContent], [true, true, 'testhost', ''], "the session window's: the session's connection");
   el('sessDot').children[0].dispatch('click');
   run.doc.body.children.find((c) => c.id === 'colourPop').children[1].children[5].dispatch('click');
   eq(run.sessScopes.every((chip) => chip.children[0].className === 'tag hue-5'), true, 'a pick recolours them in place');
@@ -19586,7 +19652,7 @@ pageRun("a scroll area keeps its scrollbar's room, thin and in the theme's colou
   // made it taller than the window and its scrollbar came.
   const rules = styleRules(text);
   const decls = (sel) => (rules.find(([s]) => s === sel) || [])[1] || '';
-  for (const sel of ['#islandWrap[data-expanded="true"] #winBody', '.menu']) {
+  for (const sel of ['#win #winBody', '.menu']) {
     const d = decls(sel);
     eq([/scrollbar-gutter:\s*stable/.test(d), /scrollbar-width:\s*thin/.test(d), /scrollbar-color:\s*var\(--field-line\) transparent/.test(d),
       /padding:[^;]*\bcalc\(var\(--inset\) - var\(--gutter, 0px\)\) var\(--inset\) var\(--inset\)/.test(d)],
@@ -19765,11 +19831,11 @@ pageRun("on a touch screen the session window a lying bar opens lays its topics 
   const scope = ':root[data-touch="true"] #session:not([data-stand="true"])';
   eq(/width:\s*var\(--bar-menu-width/.test(rule(scope + ' .menu:not(#disconnectMenu)')?.decls), true, "a lying bar's popovers take its width");
   const want = [
-    ['#sessionWin', [/flex-direction:\s*column/]],
-    ['#sessSide', [/width:\s*auto/, /flex-direction:\s*row/, /overflow-x:\s*auto/, /border-right:\s*0/, /border-bottom:\s*1px solid var\(--line\)/]],
-    ['#sessSide :is(.connHead, .sessConn)', [/display:\s*none/]],
-    ['#sessSide .nav', [/flex:\s*1 1 0/, /min-width:\s*calc\(var\(--s-6\) \+ var\(--s-1\)\)/]],
-    ['#sessMain', [/flex:\s*1 1 auto/, /min-height:\s*0/]],
+    ['#win', [/flex-direction:\s*column/]],
+    ['#winSide', [/width:\s*auto/, /flex-direction:\s*row/, /overflow-x:\s*auto/, /border-right:\s*0/, /border-bottom:\s*1px solid var\(--line\)/]],
+    ['#winSide :is(.wordmark, .sidehead)', [/display:\s*none/]],
+    ['#winSide .nav', [/flex:\s*1 1 0/, /min-width:\s*calc\(var\(--s-6\) \+ var\(--s-1\)\)/]],
+    ['#winMain', [/flex:\s*1 1 auto/, /min-height:\s*0/]],
   ];
   for (const [selector, decls] of want) {
     const r = rule(`${scope} ${selector}`);
@@ -19777,7 +19843,7 @@ pageRun("on a touch screen the session window a lying bar opens lays its topics 
   }
   // A standing bar's window takes the room beside the bar (its max-width
   // 100vw less 80 px) and keeps its sidebar.
-  eq(styleRules(text).filter(([sel]) => /^:root\[data-touch="true"\] (#sessionWin|#sessSide|#sessMain)/.test(sel)).map(([sel]) => sel), [], "not a standing bar's");
+  eq(styleRules(text).filter(([sel]) => /^:root\[data-touch="true"\] (#sessionWin|#win|#winSide|#winMain)\b/.test(sel)).map(([sel]) => sel), [], "not a standing bar's");
 });
 
 pageRun("a topic row is its icons, the shown topic its icon and word, wherever a window lays its topics across", async (text) => {
@@ -19785,8 +19851,8 @@ pageRun("a topic row is its icons, the shown topic its icon and word, wherever a
   // scrolled sideways and could hide the topic shown.
   const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
   const narrow = style.slice(style.indexOf('@media (max-width: 760px)'));
-  const touch = ':root[data-touch="true"] #session:not([data-stand="true"]) #sessSide';
-  const places = [[style, touch], [narrow, '#sessSide'], [narrow, '#winSide']];
+  const touch = ':root[data-touch="true"] #session:not([data-stand="true"]) #winSide';
+  const places = [[style, touch], [narrow, '#winSide']];
   for (const [where, side] of places) {
     const decls = (selector) => {
       const at = where.indexOf(selector + ' {');
@@ -19802,7 +19868,7 @@ pageRun("a topic row is its icons, the shown topic its icon and word, wherever a
   }
   // Every topic button has its word in a span after its icon, the name it keeps.
   const navs = [...text.matchAll(/<button type="button" class="nav" id="(?:sessNav|nav)\w+"[^>]*>([^]*?)<\/button>/g)].map((m) => m[1]);
-  eq([navs.length > 15, navs.filter((inner) => !/<\/svg><span>[^<]+<\/span>$/.test(inner)).length], [true, 0], 'icon then word, in every topic');
+  eq([navs.length === 12, navs.filter((inner) => !/<\/svg><span>[^<]+<\/span>$/.test(inner)).length], [true, 0], 'icon then word, in every topic');
 });
 
 pageRun("the looks slide as one row while their group is narrow, and a row with two choices stacks in a narrow box", async (text) => {
@@ -19823,8 +19889,8 @@ pageRun("the looks slide as one row while their group is narrow, and a row with 
   eq(/scrollbar-width:\s*none/.test(rule(looks, ':root[data-touch="true"] .visThumbs')), true, 'no scrollbar under a finger');
   eq(/@media \(max-width: 560px\) \{\s*\.visThumbs/.test(style), false, 'the viewport query gone');
   // The panes' boxes alone are containers: a popover sizes to its content.
-  eq(/container:\s*rows \/ inline-size/.test(rule(style, ':is(#sessMain, #winBody) .boxed')), true, "the panes' boxes containers");
-  eq(styleRules(text).filter(([sel, decls]) => /container/.test(decls) && /\.boxed/.test(sel)).map(([sel]) => sel), [':is(#sessMain, #winBody) .boxed'], 'no other box');
+  eq(/container:\s*rows \/ inline-size/.test(rule(style, '#winBody .boxed')), true, "the panes' boxes containers");
+  eq(styleRules(text).filter(([sel, decls]) => /container/.test(decls) && /\.boxed/.test(sel)).map(([sel]) => sel), ['#winBody .boxed'], 'no other box');
   const rows = style.slice(style.indexOf('@container rows (max-width: 460px)'));
   eq(style.includes('@container rows (max-width: 460px)'), true, 'its query');
   const stacked = rule(rows, '.prow:has(> .seg)');
@@ -19918,13 +19984,10 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
     // The session's clipboard settings, in the clipboard's box or the
     // session window's Clipboard (the maintainer's ask of 2026-10-29: they
     // had no chip).
-    ['Sharing', 'session'], ['Text from the remote desktop', 'session'], ['Files from the remote desktop', 'session'],
-    // The session window's (the Island's In a session): Connection, Display,
-    // Keyboard and Appearance.
-    ['Reconnect', 'session'], ['Disconnect', 'Every connection'], ['Desktop size', 'session'], ['Modifier keys', 'Every connection'], ['Mac keyboard', 'Every connection'], ['Typing', 'session'],
-    ['Theme', 'Every connection'], ['Session bar', 'Every connection'], ['Clipboard button', 'Every connection']], 'every group, in order');
+    ['Sharing', 'session'], ['Text from the remote desktop', 'session'], ['Files from the remote desktop', 'session']],
+     'every group, in order, once: one window (docs/design/2026-11-12-one-window.md)');
   eq(text.match(/<span class="scope" data-conn="(card|session)">([^<]*)<\/span>/g).every((m) => m.endsWith('>This connection</span>')), true, 'each chip\'s fallback');
-  for (const id of ['swapAltMeta', 'barSwap']) {
+  for (const id of ['swapAltMeta', 'swapAltMeta']) {
     const row = text.slice(text.indexOf(`<label class="prow" for="${id}"`), text.indexOf(`id="${id}"`));
     eq(/<span class="subtitle">For a Mac keyboard: Cmd works as Alt, Option as the Windows key<\/span>/.test(row), true, id + ': who the swap is for');
     eq(/title="Meta is Cmd on a Mac and the Windows key on a PC\."/.test(row), true, id + ': names the Meta key');
@@ -20007,6 +20070,8 @@ const THEME_PAIRS = [
   // Warning text: a row's subtitle on a box, the Caps Lock note on the
   // card, the session window's network line and notices on its menu.
   ['--warn-text', ['--field', '--card', '--menu'], 4.5],
+  // The Connection rating's green, text (docs/design/2026-11-12-signal-and-quiet-name.md, 3).
+  ['--ok-text', ['--field', '--card', '--menu'], 4.5],
   // A warning mark: the state dot, its ring, the clipboard marker's icon.
   ['--warn', ['--card', '--field'], 3],
   ['--danger', ['--bg', '--card', '--field', '--menu'], 4.5],
@@ -20146,16 +20211,16 @@ pageRun('each theme defines every colour, dark and light, and the three Light or
   eq(text.includes(':root, :root[data-theme="moss"], [data-swatch="moss"] {'), true, 'Moss on the bare root');
 });
 
-pageRun('the Theme choice and Light or dark are in Appearance in both windows, each theme a swatch of its own colours', async (text) => {
+pageRun('the Theme choice and Light or dark are in Appearance, once in the one window, each theme a swatch of its own colours', async (text) => {
   // A swatch holds spans alone, so the choice ends at its first </div>.
   const picks = [...text.matchAll(/<div class="themePick" role="radiogroup" aria-label="Theme">([\s\S]*?)<\/div>/g)];
-  eq(picks.length, 2, 'two Theme choices');
+  eq(picks.length, 1, 'one Theme choice, the one window\'s');
   for (const [, inner] of picks) {
     const swatches = [...inner.matchAll(/<button type="button" role="radio" data-theme="(\w+)" data-swatch="(\w+)" aria-checked="false">[\s\S]*?<span class="name">([^<]*)<\/span>/g)];
     eq(swatches.map((m) => [m[1], m[2], m[3]]), store.THEME_OPTIONS.map((o) => [o.value, o.value, o.label]), 'six swatches, each its own');
   }
   const schemes = [...text.matchAll(/<span class="title">Light or dark<\/span><\/span>\s*<div class="seg schemeMenu" role="group" aria-label="Light or dark">([\s\S]*?)<\/div>/g)];
-  eq(schemes.length, 2, 'two Light or dark choices');
+  eq(schemes.length, 1, 'one Light or dark choice');
   for (const [, inner] of schemes) {
     eq([...inner.matchAll(/data-scheme="(\w+)">([^<]*)</g)].map((m) => [m[1], m[2]]), [['auto', 'System'], ['light', 'Light'], ['dark', 'Dark']]);
   }
@@ -20216,7 +20281,8 @@ pageRun("a page whose module cannot start says so on the card, from its first sc
   const body = head.match(/<script>([\s\S]*?)<\/script>/)[1];
   const start = (modules = true) => {
     const el = (id) => ({ id, hidden: id === 'msgBox', textContent: '', tagName: 'P' });
-    const els = Object.fromEntries(['msgBox', 'msgTitle', 'msgHint', 'msgDetails', 'status'].map((id) => [id, el(id)]));
+    const els = Object.fromEntries(['msgBox', 'msgTitle', 'msgHint', 'msgDetails', 'status', 'msgRobot'].map((id) => [id, el(id)]));
+    els.msgRobot.hidden = true;
     const listeners = [];
     const window = { remoStarted: undefined, addEventListener: (type, fn) => listeners.push([type, fn]) };
     const document = {
@@ -20227,12 +20293,14 @@ pageRun("a page whose module cannot start says so on the card, from its first sc
     };
     new Function('localStorage', 'document', 'window', body)({ getItem: () => null }, document, window);
     const fire = (type, e = {}) => { for (const [t, fn] of listeners) if (t === type) fn({ type, ...e }); };
-    const card = () => [els.msgBox.hidden, els.msgTitle.textContent, els.msgHint.textContent, els.msgDetails.hidden, els.status.textContent];
+    // remo by the warning sign, shown with the box alone
+    // (docs/design/2026-11-12-remo-saved-error-head.md, 2).
+    const card = () => [els.msgBox.hidden, els.msgTitle.textContent, els.msgHint.textContent, els.msgDetails.hidden, els.status.textContent, els.msgRobot.hidden];
     return { window, fire, card };
   };
   const said = [false, 'This page could not start', 'It needs a recent Chrome, Edge or Firefox, or Safari 16.4 or later. Reload to try again.',
-    true, 'This page could not start'];
-  const quiet = [true, '', '', false, ''];
+    true, 'This page could not start', false];
+  const quiet = [true, '', '', false, '', true];
   // A Connect while the module loads says nothing: it does nothing, as before.
   const loading = start();
   loading.fire('submit');
@@ -20259,6 +20327,12 @@ pageRun("a page whose module cannot start says so on the card, from its first sc
   eq(old.card(), quiet, 'nothing before Connect');
   old.fire('submit');
   eq(old.card(), said, 'a Connect');
+  // The picture is the box's first child, hidden until the first script
+  // shows it; the module never names it, so no other box shows it.
+  const box = text.slice(text.indexOf('<div id="msgBox"'), text.indexOf('</div>', text.indexOf('<div id="msgBox"')));
+  eq(/^<div id="msgBox" role="alert" hidden>\s*(?:<!--[\s\S]*?-->\s*)?<img id="msgRobot" src="robot-error\.webp" width="\d+" height="\d+" alt="" aria-hidden="true" hidden \/>/.test(box), true, 'its picture, first, hidden');
+  eq(pageCode(text.slice(text.indexOf('<script type="module"'))).includes('msgRobot'), false, 'the module never shows it');
+  eq(/width:\s*72px/.test(cssRule(text, '#msgRobot')), true, '72 px wide');
   // Without the page's own style, a line says it, which the style hides
   // and the module removes once it starts.
   const line = text.match(/<p id="startFailed">([^<]*)<\/p>/);
@@ -20522,8 +20596,8 @@ pageRun("two tabs of the page: a session follows its connection's colour and nam
   row().children[1].children[0].value = 'Lab';
   row().children[1].children[0].dispatch('keydown', { key: 'Enter' });
   await flush();
-  eq([b.el('session').classList.contains('hue-11'), b.el('sessName').textContent, b.el('sessDot').children[0].children[0].className, b.doc.title],
-     [true, 'Lab', 'tag hue-11', input.sessionTabTitle('Lab')], "B's bar, session window and tab");
+  eq([b.el('session').classList.contains('hue-11'), b.el('sessDot').children[0].getAttribute('aria-label'), b.el('sessDot').children[0].children[0].className, b.doc.title],
+     [true, 'Colour for Lab', 'tag hue-11', input.sessionTabTitle('Lab')], "B's bar, Details' dot and tab");
   // With the session over, the tab is the page's again, whatever A does.
   b.el('disconnectBtn').dispatch('click');
   await flush();
@@ -20576,7 +20650,7 @@ pageRun("two tabs of the page: a connection made after the session's own was del
   b.el('target').dispatch('input');
   await oneWindowLive(text, '1280 × 800', b);
   eq(storedEntries(a).map((e) => [e.id, e.host]), [[1, 'testhost'], [3, 'lab.example']], 'an id never given');
-  chooseTyping(a.el, 'sessTypingChoices', 'whole');
+  chooseTyping(a.el, 'typingChoices', 'whole');
   eq(storedEntries(a).map((e) => [e.host, e.typing]), [['testhost', 'auto'], ['lab.example', 'auto']], "A's change goes into no other connection");
   eq(a.sessScopes.some((chip) => chip.children.some((c) => c.textContent === 'lab.example')), false, "A's chips do not name B's connection");
 });
@@ -20784,7 +20858,7 @@ pageRun("the card holds Connect alone, and the window each setting in its topic"
     Sound: ['audio'],
     Clipboard: ['clipboardHelpBtn', 'clipboardHelp', 'shareClipboard', 'clipboardAuto', 'clipboardDirection', 'clipboardControls', 'filesClearAfterSwitch', 'filesBundleSwitch', 'filesArchive'],
     Keyboard: ['swapAltMeta', 'isoKeysHelpBtn', 'isoKeysHelp', 'fixIsoKeys'],
-    Signin: ['domain', 'reconnectAuto', 'askDisconnectSwitch'],
+    Connection: ['domain', 'factDomain', 'reconnectAuto', 'askDisconnectSwitch'],
     Appearance: ['barHideSwitch', 'barMarkRow', 'barTabSizeRow'],
     Logs: ['detailsHead', 'detailsCopy', 'detailsLines', 'detailsHint'],
   };
@@ -20802,8 +20876,9 @@ pageRun("the card holds Connect alone, and the window each setting in its topic"
   // dialog's own button is on a computer (the maintainer, 2026-10-26).
   const head = text.slice(at('<div id="winHead"'), at('<div id="winBody"'));
   const foot = text.slice(at('<div id="winFoot"'), at('</div>', at('<div id="winFoot"')));
-  eq([head.includes('<button'), (foot.match(/<button\b/g) || []).length, /id="winDone"/.test(foot)], [false, 1, true],
-     'the head is the title alone, and Done alone is at the foot');
+  eq([(head.match(/<button\b[^>]*>/g) || []), (foot.match(/<button\b/g) || []).length, /id="winDone"/.test(foot), /<div id="winFoot" data-when="card">/.test(foot)],
+     [['<button type="button" id="sessPop" class="logBtn" aria-label="Pop out" title="Pop out into a window of its own" hidden>'], 1, true, true],
+     "the head is the title and, in a session's own topics, Pop out, and Done alone is at the foot, before connecting");
 });
 
 pageRun("a Saved row's Rename and Delete are its own small rounded buttons, and on a touch screen 44 px icons", async (text) => {
@@ -21126,12 +21201,12 @@ pageRun("a one-window session on a Mac, run: § and < go as the keys pressed onc
     canvas.dispatch('keydown', keyEvent(code, { key, ...init }));
     canvas.dispatch('keyup', keyEvent(code, { key, ...init }));
   };
-  eq([el('isoKeysGroup').hidden, el('sessIsoKeysGroup').hidden, el('fixIsoKeys').checked, el('barFixIsoKeys').checked], [false, false, true, true],
+  eq([el('isoKeysGroup').hidden, el('isoKeysGroup').hidden, el('fixIsoKeys').checked, el('fixIsoKeys').checked], [false, false, true, true],
      'shown in both windows on a Mac, on');
   // Wrapped to be shown or hidden whole, its heading keeps the room above
   // it that a group's heading has, which `.pane .ghead:first-child` takes
   // from a pane's first heading (seen in the session window, 2026-11-05).
-  eq([/<div id="isoKeysGroup" class="pgroup" hidden>/.test(text), /<div id="sessIsoKeysGroup" class="pgroup" hidden>/.test(text)], [true, true], 'both wrappers a .pgroup');
+  eq([/<div id="isoKeysGroup" class="pgroup" hidden>/.test(text), /<div id="isoKeysGroup" class="pgroup" hidden>/.test(text)], [true, true], 'both wrappers a .pgroup');
   eq(/margin-top:\s*var\(--s-2\)/.test((styleRules(text).find(([s]) => s === '.pane .pgroup > .ghead:first-child') || [])[1] || ''), true,
      "a wrapped group's heading keeps its room");
   const pane = (styleRules(text).find(([s]) => s === '.pane') || [])[1] || '';
@@ -21145,8 +21220,8 @@ pageRun("a one-window session on a Mac, run: § and < go as the keys pressed onc
      '< and > as the key left of Z, § as the key left of 1');
   eq(detailLines(el).filter(([, source, line]) => source === 'page' && line.includes('§')).map(([, , line]) => line),
      ['this keyboard reports § and < swapped (read from a key); they go as the keys pressed'], 'said once in Logs');
-  el('barFixIsoKeys').checked = false;
-  el('barFixIsoKeys').dispatch('change');
+  el('fixIsoKeys').checked = false;
+  el('fixIsoKeys').dispatch('change');
   eq([el('fixIsoKeys').checked, store.parsePrefs(run.storage.get(store.PREFS_KEY), true).fixIsoKeys], [false, false], 'off: mirrored, and kept for this browser');
   tap('Backquote', '<');
   eq(keysOf(wireOf(run)), [['key_down', 0, 0x29], ['key_up', 0, 0x29]], 'as the browser names it');
@@ -21204,7 +21279,7 @@ pageRun('a one-window session off a Mac, run: § and < go as named, and Correct 
   canvas.dispatch('keydown', keyEvent('Backquote', { key: '<' }));
   canvas.dispatch('keyup', keyEvent('Backquote', { key: '<' }));
   eq(keysOf(wireOf(run)), [['key_down', 0, 0x29], ['key_up', 0, 0x29]]);
-  eq([run.el('isoKeysGroup').hidden, run.el('sessIsoKeysGroup').hidden], [true, true]);
+  eq([run.el('isoKeysGroup').hidden, run.el('isoKeysGroup').hidden], [true, true]);
 });
 
 pageRun("Use all screens on a Mac, run: a view's § and < go as the keys pressed", async (text) => {
@@ -21221,7 +21296,7 @@ pageRun("Mac keyboard's ? opens a bubble on what the switch corrects, in the car
   const words = store.isoKeysHelp().map((para) => ['P', para]);
   const run = await runPage(text, { connections: [savedEntry({})], lastUsed: 1 });
   const { el } = run;
-  for (const [button, bubble] of [['isoKeysHelpBtn', 'isoKeysHelp'], ['sessIsoKeysHelpBtn', 'sessIsoKeysHelp']]) {
+  for (const [button, bubble] of [['isoKeysHelpBtn', 'isoKeysHelp'], ['isoKeysHelpBtn', 'isoKeysHelp']]) {
     eq([new RegExp(`id="${button}"[^>]*aria-controls="${bubble}"`).test(text), el(bubble).children.map((para) => [para.tagName, para.textContent])],
        [true, words], bubble + ': its ? names it, and its words are written');
   }
@@ -21789,7 +21864,7 @@ pageRun('one window, run: a popover open when a session ends is closed with it',
   // One open when the server ended a session was open in the next, and
   // with it open no notice rang the dot (audit 2026-10-22).
   const run = await oneWindowLive(text, 'Fit to browser window');
-  run.el('connBtn').dispatch('click');
+  showInfo(run.el);
   eq(run.el('sessionWin').classList.contains('open'), true, 'the session window open');
   run.o.onStatus('closed', 'the server ended the session');
   eq([run.el('login').hidden, run.el('sessionWin').classList.contains('open')], [false, false], 'the card back, the window closed');
@@ -21962,12 +22037,13 @@ pageRun('one window, run: a resize at the size the canvas has, at another ratio,
     const parts = [{ x: 0, y: 0, width: w, height: h }];
     run.o.onResize(w, h, parts);
     eq([canvas.style.width, canvas.style.height], css, `asked at ${ratio}`);
-    choose(el, 'barDensity', false);
+    el('settingsBtn').dispatch('click');
+    choose(el, 'density', false);
     choose(el, 'sizeSelect', 'Fit to browser window');
     eq(run.controller.sizes.at(-1), [w, h, 100], `${ratio}: the same size asked at 1`);
     run.o.onResize(w, h, parts);
     eq([canvas.width, canvas.style.width, canvas.style.height], [w, undefined, undefined], `${ratio}: shown at 1`);
-    choose(el, 'barDensity', true);
+    choose(el, 'density', true);
     choose(el, 'sizeSelect', choice);
     eq(run.controller.sizes.at(-1), [w, h, scale], `and at ${ratio} again`);
     run.o.onResize(w, h, parts);
@@ -22342,7 +22418,7 @@ pageRun("what the session changes is its connection's, so the card takes it on f
   }));
   const { el } = run;
   choose(el, 'barClipboardControls', 'strip');
-  choose(el, 'barDensity', false);
+  choose(el, 'density', false);
   choose(el, 'barClipboardDirection', 'to-remote');
   const [entry] = storedEntries(run);
   eq([entry.clipboardDirection, entry.clipboardControls, entry.density], ['to-remote', 'strip', false], 'stored as they changed');
@@ -22548,7 +22624,9 @@ test('audioMarkerTitle: plays or muted, click for the volume and mute, or no aud
 /// docs/audit/2026-11-06-release-review/). The places that are not there,
 /// each with its sentence.
 function markerPlaces(page, titles = markerTitles()) {
-  const topics = new Set([...page.matchAll(/\bid="sessNav(\w+)"/g)].map((m) => m[1]));
+  // The one window's topics in a session: every nav button but a card
+  // mode's alone (docs/design/2026-11-12-one-window.md).
+  const topics = new Set([...page.matchAll(/<button\b[^>]*\bid="nav(\w+)"[^>]*>/g)].filter((m) => !m[0].includes('data-when="card"')).map((m) => m[1]));
   const wrong = [];
   for (const title of titles) {
     if (/\bOptions\b/.test(title)) wrong.push('Options: ' + title);
@@ -22572,13 +22650,14 @@ function markerTitles() {
   return [...titles];
 }
 
-test("markerPlaces finds Options and a topic the session window lacks, and passes the session window's own", () => {
-  const page = '<button type="button" id="sessNavClipboard">Clipboard</button><button type="button" id="sessNavKeyboard">Keyboard</button>';
+test("markerPlaces finds Options and a topic the window lacks in a session, and passes its own", () => {
+  const page = '<button type="button" id="navClipboard">Clipboard</button><button type="button" id="navKeyboard">Keyboard</button>'
+    + '<button data-when="card" type="button" id="navSaved">Saved</button>';
   eq(markerPlaces(page, ['Change how it is shared in Settings, under Clipboard.', 'Click for the volume and mute.']), []);
   eq(markerPlaces(page, ['Turn on Play remote audio in Options and reconnect.']),
      ['Options: Turn on Play remote audio in Options and reconnect.']);
-  eq(markerPlaces(page, ['Turn it on in Settings, under Sound.']), ['Sound: Turn it on in Settings, under Sound.'],
-     "the card window's topic, which the bar's Settings does not open");
+  eq(markerPlaces(page, ['Find it in Settings, under Saved.']), ['Saved: Find it in Settings, under Saved.'],
+     "a topic before connecting alone, which the bar's window does not list");
   eq(markerTitles().length > 8, true, 'the explanations read');
 });
 
@@ -22859,10 +22938,10 @@ pageRun("a session started without sound has no speaker on the bar, and its sett
   // 2026-11-08): in a session's settings it read as acting on the session.
   eq(text.includes('id="sessAudio"'), false, 'no switch in the session window');
   el('settingsBtn').dispatch('click');
-  eq(SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden), ['Display', 'Sound', 'Clipboard', 'Keyboard', 'Connection', 'Appearance', 'About'],
-     "Sound among the session's settings, where the card's window has it");
-  el('sessNavSound').dispatch('click');
-  eq([sessionTopic(el), el('sessTitle').textContent], [['Sound'], 'Sound']);
+  eq(SESSION_TOPICS.filter((topic) => !el('nav' + topic).hidden), SESSION_TOPICS,
+     "Sound among the window's topics, as before connecting");
+  el('navSound').dispatch('click');
+  eq([sessionTopic(el), el('winTitle').textContent], [['Sound'], 'Sound']);
   eq(soundLine(), Object.values(input.sessionSoundLine(false, false, false)), 'off for this session, and where to turn it on');
   // A session that asked for sound has its speaker, agreed or still waiting.
   el('disconnectBtn').dispatch('click');
@@ -22871,7 +22950,7 @@ pageRun("a session started without sound has no speaker on the bar, and its sett
   await clipboardLive(run, true, { agreed: false });
   eq([el('audioMarker').hidden, el('audioMarker').dataset.state], [false, 'waiting'], 'asked, not yet agreed: the speaker');
   el('settingsBtn').dispatch('click');
-  el('sessNavSound').dispatch('click');
+  el('navSound').dispatch('click');
   eq(soundLine(), Object.values(input.sessionSoundLine(true, false, false)), 'waiting for the server');
   run.o.onStatus('audio', 'agreed');
   eq([el('audioMarker').hidden, soundLine()], [false, Object.values(input.sessionSoundLine(true, false, true))], 'plays: its volume is the speaker\'s');
@@ -23121,16 +23200,17 @@ pageRun('a quiet connection greys the picture after 3 s, says so on the bar, and
     return Object.assign(run, { wire });
   };
   const silent = async (run, ms) => { for (let t = 0; t < ms; t += 500) await waitOut(run, 500); };
-  const state = (run) => [run.el('canvasWrapper').dataset.quiet, run.el('dot').classList.contains('busy'),
+  // Amber on Details' dot; the bar's signal shows its own (faint red).
+  const state = (run) => [run.el('canvasWrapper').dataset.quiet, run.el('connDot').classList.contains('busy'),
     run.el('connState').textContent, run.el('sessionStatus').textContent];
   const run = await live();
   await silent(run, 2500);
   eq(state(run), [undefined, false, 'Connected', ''], '2.5 s: nothing yet');
   await silent(run, 500);
-  eq(state(run), ['true', true, 'Not answering', input.QUIET_LINE], '3 s: grey, amber, said');
-  eq(run.el('dot').classList.contains('ring'), true, 'a notice');
+  eq(state(run), ['true', true, input.QUIET_LINE, input.QUIET_LINE], '3 s: grey, amber, said');
+  eq((run.el('settingsBtn').dataset.news === 'true'), true, 'a notice');
   const connection = () => run.tab.remoStatistics().find((g) => g.title === 'Network').rows[0];
-  eq(connection(), { key: 'Connection', value: 'Not answering', warn: true }, "Statistics' rating says so");
+  eq(connection(), { key: 'Connection', value: 'Not answering', warn: true, tone: 'bad' }, "Statistics' rating says so, in its colour");
   run.wire.bytes += 35n;
   await waitOut(run, 500);
   eq(state(run), ['false', false, 'Connected', input.ANSWERING_LINE], 'heard: back, said');
@@ -23138,12 +23218,12 @@ pageRun('a quiet connection greys the picture after 3 s, says so on the bar, and
   // With Reconnect automatically off it greys all the same and ends nothing.
   const off = await live({ reconnect: false });
   await silent(off, 60000);
-  eq([off.controller.freed, ...state(off).slice(0, 3)], [0, 'true', true, 'Not answering'], 'off: grey for a minute, kept');
+  eq([off.controller.freed, ...state(off).slice(0, 3)], [0, 'true', true, input.QUIET_LINE], 'off: grey for a minute, kept');
   // The browser going offline: quiet at once, until something is heard.
   const gone = await live();
   gone.tab.dispatch('offline');
   await flush();
-  eq(state(gone), ['true', true, 'Not answering', input.QUIET_LINE], 'offline: at once');
+  eq(state(gone), ['true', true, input.QUIET_LINE, input.QUIET_LINE], 'offline: at once');
   gone.wire.requests += 1;
   await waitOut(gone, 500);
   eq(state(gone)[0], 'false', 'heard again');
@@ -23447,11 +23527,11 @@ pageRun('Disconnect ends the session at once unless the browser asks first, when
   // Beside Reconnect automatically under a heading of its own, being every
   // connection's, in both windows (the maintainer's ask of 2026-10-29).
   const pane = (from) => text.slice(text.indexOf(from), text.indexOf('</section>', text.indexOf(from)));
-  for (const [from, reconnect, ask] of [['<section id="paneSignin"', 'reconnectAuto', 'askDisconnectSwitch'], ['<section id="sessPaneConnection"', 'sessReconnect', 'sessAskDisconnect']]) {
+  for (const [from, reconnect, ask] of [['<section id="paneConnection"', 'reconnectAuto', 'askDisconnectSwitch'], ['<section id="paneConnection"', 'reconnectAuto', 'askDisconnectSwitch']]) {
     eq(new RegExp(`id="${reconnect}"[^]*?<h4 class="ghead">Disconnect <span class="scope">Every connection</span></h4>\\s*<div class="boxed">\\s*<label class="prow" for="${ask}">`).test(pane(from)),
        true, from + ': after Reconnect automatically, under Disconnect');
   }
-  eq(['askDisconnectSwitch', 'sessAskDisconnect'].filter((id) => pane('<section id="paneAppearance"').includes(id) || pane('<section id="sessPaneAppearance"').includes(id)), [],
+  eq(['askDisconnectSwitch', 'askDisconnectSwitch'].filter((id) => pane('<section id="paneAppearance"').includes(id) || pane('<section id="paneAppearance"').includes(id)), [],
      'no longer in Appearance');
 });
 
@@ -23698,9 +23778,9 @@ pageRun('a one-window session after Use all screens is an ordinary one: Full scr
   // state at all as Use all screens under way, so every session after one
   // in the page went without them until a reload.
   const shown = (run) => {
-    run.el('connBtn').dispatch('click');
+    showInfo(run.el);
     const what = [run.el('fullBtn').hidden, (run.tab.listeners.beforeunload || []).length, run.el('loading').hidden, run.el('sessPop').hidden];
-    run.el('connBtn').dispatch('click');
+    showInfo(run.el);
     return what;
   };
   const ordinary = async (run, what) => {
@@ -23742,10 +23822,10 @@ pageRun('by default the bar stays on screen: it never tucks, and the hint about 
   // The switch in the card's window writes the pref at once, and shows how
   // it hides under it, in both windows.
   const sw = el('barHideSwitch');
-  eq([sw.checked, el('sessBarHide').checked, el('barMarkRow').hidden, el('sessBarMarkRow').hidden], [false, false, true, true], 'off, with no row for how');
+  eq([sw.checked, el('barHideSwitch').checked, el('barMarkRow').hidden, el('barMarkRow').hidden], [false, false, true, true], 'off, with no row for how');
   sw.checked = true;
   sw.dispatch('change');
-  eq([storedPrefs(run).barHide, el('sessBarHide').checked, el('barMarkRow').hidden, el('sessBarMarkRow').hidden], [true, true, false, false],
+  eq([storedPrefs(run).barHide, el('barHideSwitch').checked, el('barMarkRow').hidden, el('barMarkRow').hidden], [true, true, false, false],
      'on: stored, both switches, the row in both windows');
   sw.checked = false;
   sw.dispatch('change');
@@ -23840,7 +23920,7 @@ pageRun('a notice brings a tucked bar out, news does not, and an open menu or a 
   el('sizeSelect').dispatch('change');
   eq(barState(el)[0], true, 'a resize asked for: news');
   await waitOut(run, 5000);
-  eq([el('sessionStatus').textContent, barState(el)[0], el('dot').classList.contains('ring')], ['The server kept 1280 × 800', false, true],
+  eq([el('sessionStatus').textContent, barState(el)[0], (el('settingsBtn').dataset.news === 'true')], ['The server kept 1280 × 800', false, true],
      'the server kept its size: a notice, the bar out, the dot ringed');
   await waitOut(run, 4000);
   eq(barState(el)[0], true, 'tucked four seconds later');
@@ -23858,68 +23938,189 @@ pageRun('a notice brings a tucked bar out, news does not, and an open menu or a 
 
 /// Which of the session window's topics shows, by name.
 const SESSION_TOPICS = ['Details', 'Statistics', 'Monitor', 'Logs', 'Display', 'Sound', 'Clipboard', 'Keyboard', 'Connection', 'Appearance', 'About'];
-const sessionTopic = (el) => SESSION_TOPICS.filter((t) => !el('sessPane' + t).hidden);
+const sessionTopic = (el) => SESSION_TOPICS.filter((t) => !el('pane' + t).hidden);
 
-pageRun("the session window: Settings opens the session's settings at Display and the name the session at Connection, each view its own button's", async (text) => {
+/// What keeps `html` from one window (docs/design/2026-11-12-one-window.md):
+/// a second window's parts, a second copy of a control, or any id twice.
+function oneWindowGuard(html) {
+  const found = [];
+  const body = html.slice(html.indexOf('<body'));
+  if ((body.match(/<div id="win"/g) || []).length !== 1) found.push('not one #win');
+  for (const m of body.matchAll(/\bid="(sess(?:Side|Main|Head|Title|Sub|Mark|Pane[A-Z]\w*|Nav[A-Z]\w*))"/g)) found.push('a second window\'s part: #' + m[1]);
+  for (const id of ['barDensity', 'barSwap', 'barFixIsoKeys', 'sessTyping', 'sessReconnect', 'sessAskDisconnect', 'sessBarHide']) {
+    if (body.includes(`id="${id}"`)) found.push('a second copy of a control: #' + id);
+  }
+  const seen = new Set();
+  for (const m of body.matchAll(/\sid="([^"$`{}]+)"/g)) {
+    if (seen.has(m[1])) found.push('#' + m[1] + ' twice');
+    seen.add(m[1]);
+  }
+  return found;
+}
+
+test('oneWindowGuard passes one window and finds a second window\'s parts, a copy of a control and an id twice', () => {
+  const one = '<body><div id="win"><nav id="winSide"></nav><input id="density" /></div></body>';
+  eq(oneWindowGuard(one), []);
+  eq(oneWindowGuard(one.replace('</body>', '<nav id="sessSide"></nav><input id="barDensity" /><p id="density"></p></body>')),
+     ["a second window's part: #sessSide", 'a second copy of a control: #barDensity', '#density twice']);
+  eq(oneWindowGuard('<body></body>'), ['not one #win']);
+});
+
+pageRun('the page is one window: one copy of each control and of the window\'s parts, every id once', async (text) => {
+  eq(oneWindowGuard(text), []);
+  // Each mode's topics, by data-when, and the rows read when you connect.
+  const side = text.slice(text.indexOf('<nav id="winSide"'), text.indexOf('</nav>', text.indexOf('<nav id="winSide"')));
+  eq([...side.matchAll(/id="(nav\w+)"[^>]*data-when="(\w+)"/g)].map((m) => [m[1], m[2]]),
+     [['navSaved', 'card'], ['navDetails', 'session'], ['navStatistics', 'session'], ['navMonitor', 'session']], 'Saved before connecting, Session info in one');
+  eq([/<div class="boxed" data-read="connect">\s*<div class="prow" id="decoderRow">/.test(text), /for="allScreensTab" data-read="connect"/.test(text)], [true, true],
+     'Decoder, its box, and Full screen on both screens read when you connect');
+  eq(/<div class="boxed" data-read="connect">\s*<label class="entry" for="domain">/.test(text), true, 'Domain too');
+  eq(/#win\[data-mode="bar"\] :is\(\[data-when="card"\], \[data-read="connect"\]\) \{ display: none !important; \}/.test(text.replace(/\s+/g, ' '))
+     || /#win\[data-mode="bar"\] :is\(\[data-when="card"\], \[data-read="connect"\]\)/.test(text), true, 'hidden in a session');
+  // The settings first, then Session info, Logs its last, then About (the
+  // maintainer's ask of 2026-11-12); before connecting Logs follows the
+  // settings, Session info's heading and topics hidden.
+  const order = ['settingsHead', 'navDisplay', 'navAppearance', 'sessionHead', 'navDetails', 'navStatistics', 'navMonitor', 'navLogs', 'navAbout'];
+  eq(order.map((id) => side.indexOf(`id="${id}"`)).every((at, i, all) => at > 0 && (i === 0 || at > all[i - 1])), true, 'Settings, then Session info, then About');
+  eq(/id="sessionHead" data-when="session">Session info</.test(side), true, 'named Session info');
+});
+
+pageRun('in a session the window shows the session\'s Reconnect, Typing and Use full resolution, changes them for the session and its connection, and the facts it signed in with', async (text) => {
+  // docs/design/2026-11-12-one-window.md.
+  const run = await barLive(text, { connections: [savedEntry({ reconnect: true, typing: 'auto', domain: 'CORP' })], lastUsed: 1 });
+  const { el } = run;
+  el('settingsBtn').dispatch('click');
+  eq([el('win').dataset.mode, el('win').parent === el('sessionWin')], ['bar', true], 'the window moved into the bar\'s popover');
+  el('navConnection').dispatch('click');
+  eq([el('reconnectAuto').checked, el('typing').value], [true, 'auto'], "the session's");
+  el('reconnectAuto').checked = false;
+  el('reconnectAuto').dispatch('change');
+  eq(storedEntries(run)[0].reconnect, false, 'its connection\'s, stored as it changes');
+  eq([el('factDomain').textContent, el('factDecoder').textContent, el('factAllScreensTab').textContent.endsWith(' · Set when you connect')],
+     ['CORP · Set when you connect', 'Software · Set when you connect', true], 'what it signed in with, as facts');
+  el('settingsBtn').dispatch('click');
+  eq([el('sessionWin').classList.contains('open'), el('reconnectAuto').checked], [false, false], 'closed: the card has the connection\'s, which took the change');
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  el('optionsBtn').dispatch('click');
+  eq([el('win').dataset.mode, el('win').parent === el('island'), el('win').hidden, el('reconnectAuto').checked], ['card', true, false, false],
+     'back in the card, Reconnect as stored');
+});
+
+pageRun("Statistics' Connection is in its rating's colour, and a row that shows a fact takes no hand", async (text) => {
+  // docs/design/2026-11-12-signal-and-quiet-name.md, 3 and 4.
+  eq([/color:\s*var\(--ok-text\)/.test(cssRule(text, '.stats .v.tone-good')), /color:\s*var\(--warn-text\)/.test(cssRule(text, '.stats .v.tone-fair')),
+      /color:\s*var\(--danger\)/.test(cssRule(text, '.stats .v.tone-bad'))], [true, true, true], 'green, amber, red');
+  eq([/cursor:\s*default/.test(cssRule(text, '.prow')), /cursor:\s*pointer/.test(cssRule(text, '.prow:is(label, button, :has(input, button, select))'))], [true, true],
+     'the hand only where a row holds a control');
+  const run = await barLive(text);
+  const { el } = run;
+  run.controller.round_trip_ms = () => 200;
+  run.controller.round_trip_reports = () => 1;
+  await waitOut(run, 500);
+  showInfo(el, 'Statistics');
+  const network = el('statsBody').children[1];
+  eq([network.children[0].children[1].textContent, network.children[0].children[1].className], ['Poor (200 ms)', 'v tone-bad'], 'Poor, in red');
+});
+
+pageRun("Settings opens the window at Details while a notice is unread, and the bar's signal follows the round trip and the quiet watch", async (text) => {
+  // docs/design/2026-11-12-signal-and-quiet-name.md, 1 and 2.
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text));
+  const { el } = run;
+  const wire = { bytes: 0n, requests: 4, rtt: 0, reports: 0 };
+  Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => wire.requests,
+    round_trip_ms: () => wire.rtt, round_trip_reports: () => wire.reports });
+  run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+  const signal = () => [el('dot').dataset.bars, el('dot').dataset.tone, el('dot').getAttribute('aria-label')];
+  await waitOut(run, 500);
+  eq(signal(), ['0', '', 'Connection: Not measured yet'], 'nothing reported: no bar lit, no colour');
+  wire.rtt = 45; wire.reports = 1; wire.bytes += 35n; wire.requests += 1;
+  await waitOut(run, 500);
+  eq(signal(), ['3', 'good', 'Connection: Good (45 ms)'], 'a report of 45 ms: three bars, green');
+  eq(el('connBtn').dataset.why, 'Connected. Signal: Good (45 ms)', 'the tooltip says it after the state');
+  for (let i = 0; i < 10; i++) { wire.bytes += 35n; wire.requests += i % 7 < 5 ? 1 : 0; await waitOut(run, 500); }
+  for (let t = 0; t < 3000; t += 500) await waitOut(run, 500);
+  eq([signal()[0], signal()[1], el('dot').classList.contains('busy'), (el('settingsBtn').dataset.news === 'true')], ['0', 'bad', false, true],
+     'quiet: none lit, faint red, no sweep, and a notice unread');
+  eq(el('settingsBtn').getAttribute('aria-label'), 'Settings, with news', "Settings' badge, named");
+  el('settingsBtn').dispatch('click');
+  eq(panesShown(el).filter((k) => k !== 'Connect'), ['Details'], 'Settings opens at Details, where the notice is seen');
+  eq([el('settingsBtn').dataset.news, el('settingsBtn').getAttribute('aria-label')], ['false', 'Settings'], 'seen: no badge');
+  // The signal is the bar's one mark, in the dot's place; busy sweeps it,
+  // and its bars ease one after another, up from the bottom and down from
+  // the top (docs/design/2026-11-12-signal-and-quiet-name.md).
+  eq([/<span id="dot" class="signal" role="img"/.test(text), (text.match(/class="signal"/g) || []).length], [true, 1], 'one mark');
+  eq([/animation:\s*signalSweep/.test(cssRule(text, '#dot.busy i')), /transition:\s*background-color var\(--slide\)/.test(cssRule(text, '.signal i')),
+      /transition-delay:\s*0ms/.test(cssRule(text, '.signal[data-dir="down"] i:nth-child(4)')), /::after/.test(text.slice(text.indexOf('#settingsBtn[data-news="true"]'), text.indexOf('#settingsBtn[data-news="true"]') + 40))],
+     [true, true, true, true], 'the sweep, the easing, its order, the badge');
+});
+
+pageRun("the one window in a session: Settings opens it at Display and the name at Details, each button closing what it opened", async (text) => {
   // docs/design/2026-10-26-island.md, In a session: one window in place of
   // the Keyboard, Display and Session options popovers and the panel.
   eq(['keyboardBtn', 'keyboardMenu', 'displayBtn', 'displayMenu', 'sessionOptsBtn', 'sessionOptsMenu', 'connMenu'].filter((id) => text.includes(`id="${id}"`)),
      [], 'the popovers it replaces are gone');
   const bar = text.slice(text.indexOf('<header id="session"'), text.indexOf('</header>'));
-  // The connection first, the pin after it (the maintainer's ask of 2026-10-28).
-  const order = ['barGrip', 'connBtn', 'pinBtn', 'barSep1', 'keysBtn', 'audioMarker', 'clipboardMarker', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectBtn', 'barGrip2'];
+  // The signal alone before the divider, then the pin, the speaker, Keys,
+  // the clipboard and Settings (the maintainer's ask of 2026-11-12).
+  const order = ['barGrip', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysBtn', 'clipboardMarker', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectBtn', 'barGrip2'];
   eq(order.filter((id) => bar.indexOf(`id="${id}"`) < 0), [], "every one of the bar's buttons and dividers");
-  eq(order.map((id) => bar.indexOf(`id="${id}"`)).every((at, i, all) => at > 0 && (i === 0 || at > all[i - 1])), true, "the bar's buttons, in order (the Island's picture of 2026-10-28)");
+  eq(order.map((id) => bar.indexOf(`id="${id}"`)).every((at, i, all) => at > 0 && (i === 0 || at > all[i - 1])), true, "the bar's buttons, in order");
+  // Disconnect pulled in by the room its X leaves inside its box.
+  eq([/margin-inline-start:\s*calc\(-1 \* var\(--s-1\)\)/.test(cssRule(text, '#session:not([data-stand="true"]) #disconnectBtn')),
+      /margin-block-start:\s*calc\(-1 \* var\(--s-1\)\)/.test(cssRule(text, '#session[data-stand="true"] #disconnectBtn'))], [true, true], 'Disconnect 4 px nearer');
   const run = await barLive(text, { connections: [savedEntry({ name: 'Workstation' })], lastUsed: 1 });
   const { el } = run;
   const win = el('sessionWin');
-  const open = () => [win.classList.contains('open'), el('settingsBtn').getAttribute('aria-expanded'), el('connBtn').getAttribute('aria-expanded')];
+  const open = () => [win.classList.contains('open'), el('settingsBtn').getAttribute('aria-expanded')];
   el('settingsBtn').dispatch('click');
-  eq([open(), sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent, el('sessNavDisplay').getAttribute('aria-current')],
-     [[true, 'true', 'false'], ['Display'], 'Display', '', 'true'], 'Settings: at Display, the connection\'s');
+  eq([open(), sessionTopic(el), el('winTitle').textContent, el('winSub').textContent, el('navDisplay').getAttribute('aria-current')],
+     [[true, 'true'], ['Display'], 'Display', '', 'true'], 'Settings: at Display, the connection\'s');
+  // The name opens nothing (docs/design/2026-11-12-signal-and-quiet-name.md, 1).
+  el('settingsBtn').dispatch('click');
   el('connBtn').dispatch('click');
-  eq([open(), sessionTopic(el), el('sessNavDisplay').getAttribute('aria-current')], [[true, 'false', 'true'], ['Details'], 'false'],
-     'the name: the same window, at Details');
-  el('connBtn').dispatch('click');
-  eq(open(), [false, 'false', 'false'], 'its own button again closes it');
-  // Two views, each its own button's: nothing shows from two buttons (the
-  // maintainer's ask of 2026-10-28).
-  const navShown = () => SESSION_TOPICS.filter((topic) => !el('sessNav' + topic).hidden);
-  const side = () => [el('sessConnHead').hidden, el('sessConn').hidden];
+  eq([open(), el('connBtn').getAttribute('aria-expanded')], [[false, 'false'], null], 'a click on the name: nothing');
+  // One window of every topic (docs/design/2026-11-12-one-window.md).
+  const navShown = () => SESSION_TOPICS.filter((topic) => !el('nav' + topic).hidden);
+  // The sidebar's corner is remo's head and name alone, the same on every
+  // topic: the state and the connection's dot are Details' (the
+  // maintainer's ask of 2026-11-12).
+  eq(['winConn', 'sessName'].filter((id) => text.includes(`id="${id}"`)), [], 'nothing of the session in the corner');
+  const details = text.slice(text.indexOf('<section id="paneDetails"'), text.indexOf('</section>', text.indexOf('<section id="paneDetails"')));
+  eq(['sessConnHead', 'connState', 'sessDot', 'connWho'].filter((id) => !details.includes(`id="${id}"`)), [], "the state and the connection's dot in Details");
   eq(text.includes('id="sessDisconnect"'), false, 'no Disconnect in the window: the bar has one (the maintainer, 2026-10-28)');
   el('settingsBtn').dispatch('click');
-  eq([navShown(), side(), el('sessSide').getAttribute('aria-label')], [['Display', 'Sound', 'Clipboard', 'Keyboard', 'Connection', 'Appearance', 'About'], [true, false], 'Settings'],
-     "Settings: the session's settings alone, under the connection's colour and name");
+  eq([navShown(), el('winSide').getAttribute('aria-label')], [SESSION_TOPICS, 'Settings'], 'every topic');
   for (const [topic, sub] of [['Keyboard', ''], ['Connection', ''], ['Appearance', '']]) {
-    el('sessNav' + topic).dispatch('click');
-    eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent, open()[0]], [[topic], topic, sub, true], topic);
+    el('nav' + topic).dispatch('click');
+    eq([sessionTopic(el), el('winTitle').textContent, el('winSub').textContent, open()[0]], [[topic], topic, sub, true], topic);
   }
-  eq(el('sessNavKeyboard').hidden, false, 'Keyboard off a touch screen');
-  el('connBtn').dispatch('click');
-  eq([navShown(), side(), el('sessSide').getAttribute('aria-label'), sessionTopic(el), open()],
-     [['Details', 'Statistics', 'Monitor', 'Logs'], [false, false], 'This session', ['Details'], [true, 'false', 'true']],
-     'the name: the session, under its state');
-  el('sessNavLogs').dispatch('click');
-  eq([sessionTopic(el), el('sessTitle').textContent, el('sessSub').textContent], [['Logs'], 'Logs', 'This session'], 'Logs');
+  eq(el('navKeyboard').hidden, false, 'Keyboard off a touch screen');
+  el('navDetails').dispatch('click');
+  eq([el('winSide').getAttribute('aria-label'), sessionTopic(el)], ['Session info', ['Details']], 'Session info, a click away');
+  el('navLogs').dispatch('click');
+  eq([sessionTopic(el), el('winTitle').textContent, el('winSub').textContent], [['Logs'], 'Logs', 'Session info'], 'Logs');
   el('settingsBtn').dispatch('click');
-  // Each button opens where it was left, kept as this browser's
-  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 8).
-  eq([navShown(), sessionTopic(el)], [['Display', 'Sound', 'Clipboard', 'Keyboard', 'Connection', 'Appearance', 'About'], ['Appearance']], 'Settings again: its own view, where it was left');
-  el('connBtn').dispatch('click');
-  eq(sessionTopic(el), ['Logs'], 'the name again: where it was left');
+  eq(open(), [false, 'false'], 'Settings again closes it');
+  // It opens where it was left, Session info's topics included
+  // (docs/design/2026-11-12-signal-and-quiet-name.md, 1); each view's last
+  // topic is kept as this browser's.
+  el('settingsBtn').dispatch('click');
+  eq(sessionTopic(el), ['Logs'], 'where it was left');
   const storedPrefs = JSON.parse(run.storage.get(store.PREFS_KEY));
   eq([storedPrefs.topicSettings, storedPrefs.topicSession], ['appearance', 'logs'], 'kept as this browser\'s');
   el('settingsBtn').dispatch('click');
+  el('settingsBtn').dispatch('click');
   // What the panes hold: the controls the popovers had, by their ids.
-  const pane = (topic) => text.slice(text.indexOf(`<section id="sessPane${topic}"`), text.indexOf('</section>', text.indexOf(`<section id="sessPane${topic}"`)));
-  const holds = { Details: ['connNet', 'connActivity', 'connWho', 'connSince', 'connCopy'], Statistics: ['statsBody'], Connection: ['sessReconnect', 'sessAskDisconnect'],
-    Display: ['sizeChoices', 'sizeSelect', 'barDensity'], Sound: ['sessSoundTitle', 'sessSoundWhy'],
-    Keyboard: ['barSwap', 'barFixIsoKeys', 'sessTyping'], Appearance: ['sessBarMarkRow', 'sessBarHide', 'sessBarTabSizeRow'] };
+  const pane = (topic) => text.slice(text.indexOf(`<section id="pane${topic}"`), text.indexOf('</section>', text.indexOf(`<section id="pane${topic}"`)));
+  const holds = { Details: ['connNet', 'connActivity', 'connWho', 'connSince', 'connCopy'], Statistics: ['statsBody'], Connection: ['reconnectAuto', 'askDisconnectSwitch'],
+    Display: ['sizeChoices', 'sizeSelect', 'density'], Sound: ['sessSoundTitle', 'sessSoundWhy'],
+    Keyboard: ['swapAltMeta', 'fixIsoKeys', 'typing'], Appearance: ['barMarkRow', 'barHideSwitch', 'barTabSizeRow'] };
   for (const [topic, ids] of Object.entries(holds)) eq(ids.filter((id) => !pane(topic).includes(`id="${id}"`)), [], topic + ' holds its rows');
   // Hide the session bar above the row it shows (the maintainer's asks of
   // 2026-10-28 and 2026-10-29), as in the card's window.
   const appearance = pane('Appearance');
-  eq(['sessBarHide', 'sessBarMarkRow', 'sessBarTabSizeRow'].map((id) => appearance.indexOf(`id="${id}"`))
+  eq(['barHideSwitch', 'barMarkRow', 'barTabSizeRow'].map((id) => appearance.indexOf(`id="${id}"`))
     .every((at, i, all) => at > 0 && (i === 0 || at > all[i - 1])), true, 'Appearance: Hide the session bar, then what shows where it hides');
   eq(pane('Details').indexOf('id="connActivity"') < pane('Details').indexOf('id="connWho"'), true, 'Activity first (the maintainer, 2026-10-28)');
   eq(['themePick', 'schemeMenu', 'barEdgeMenu'].filter((c) => !pane('Appearance').includes(`class="${c}"`) && !pane('Appearance').includes(` ${c}"`)), [],
@@ -23934,16 +24135,16 @@ pageRun("the session window's Details says the state, who, since when and the se
   el('sizeSelect').value = 'Fit to browser window';
   el('sizeSelect').dispatch('change');
   await waitOut(run, 5000);
-  eq(el('dot').classList.contains('ring'), true, 'a notice unseen');
+  eq((el('settingsBtn').dataset.news === 'true'), true, 'a notice unseen');
+  // Settings opens at Details while a notice is unread
+  // (docs/design/2026-11-12-signal-and-quiet-name.md, 1).
   el('settingsBtn').dispatch('click');
-  eq(el('dot').classList.contains('ring'), true, 'opened at Display: not yet seen');
-  el('connBtn').dispatch('click');
   const lines = el('connActivity').children.map((li) => [li.className, li.children[1].textContent]);
   eq([sessionTopic(el), el('connState').textContent, el('connWho').textContent, /^\d\d:\d\d, for /.test(el('connSince').textContent), el('connNet').hidden],
      [['Details'], 'Connected', el('who').textContent, true, true], 'the state, who and since when');
   eq(lines.slice(0, 2), [['notice', 'The server kept 1280 × 800'], ['news', lines[1][1]]], 'newest first, the notice marked');
   eq(lines[1][1].startsWith('Resizing to '), true, 'the resize asked for before it');
-  eq([el('dot').classList.contains('ring'), el('connBtn').getAttribute('aria-label')], [false, 'Connection: Connected'], 'shown: the notice seen');
+  eq([(el('settingsBtn').dataset.news === 'true'), el('connBtn').getAttribute('aria-label')], [false, 'Connection: Connected'], 'shown: the notice seen');
   run.doc.dispatch('click');
   eq(el('sessionWin').classList.contains('open'), false, 'a click outside closes it');
 });
@@ -23958,7 +24159,7 @@ pageRun("the session window's Details redraws on the half-second tick only what 
   el('sizeSelect').value = 'Fit to browser window';
   el('sizeSelect').dispatch('change');
   await waitOut(run, 5000);
-  el('connBtn').dispatch('click');
+  showInfo(el);
   const first = el('connActivity').children[0];
   const writes = () => ['connState', 'connWho', 'connSince'].map((id) => el(id).textWrites || 0);
   const before = writes();
@@ -23970,20 +24171,22 @@ pageRun("the session window's Details redraws on the half-second tick only what 
      'a new line: the list drawn again, newest first');
 });
 
-pageRun("the session window's Logs is the card window's: the attempt's lines and the session's as they come, the one list moved to where it shows", async (text) => {
+pageRun("Logs is one pane of the one window: the attempt's lines and the session's as they come, before connecting and in a session", async (text) => {
+  // docs/design/2026-11-12-one-window.md: one pane, moved with the window.
+  const pane = text.slice(text.indexOf('<section id="paneLogs"'), text.indexOf('</section>', text.indexOf('<section id="paneLogs"')));
+  eq([(text.match(/id="paneLogs"/g) || []).length, pane.includes('id="detailsTop"'), pane.includes('id="detailsBox"')], [1, true, true], 'one Logs, its lines in it');
   const run = await barLive(text);
   const { el } = run;
-  el('connBtn').dispatch('click');
-  el('sessNavLogs').dispatch('click');
-  const holds = (pane) => ['detailsTop', 'detailsBox'].filter((id) => el(pane).children.includes(el(id)));
-  eq([holds('sessPaneLogs'), holds('paneLogs')], [['detailsTop', 'detailsBox'], []], 'moved into the session window');
+  showInfo(el);
+  el('navLogs').dispatch('click');
+  eq([panesShown(el).filter((k) => k !== 'Connect'), el('winSub').textContent], [['Logs'], 'Session info'], 'among Session info\'s topics');
   run.stepSink('info', 'core', 'a line during the session');
   eq([detailLines(el).at(-1)[2], el('detailsCopy').hidden], ['a line during the session', false], "the session's lines as they come, with Copy");
   el('disconnectBtn').dispatch('click');
   await flush();
   el('optionsBtn').dispatch('click');
   el('navLogs').dispatch('click');
-  eq([holds('sessPaneLogs'), holds('paneLogs')], [[], ['detailsTop', 'detailsBox']], "back in the card's window");
+  eq([panesShown(el), el('winSub').textContent], [['Logs'], ''], 'before connecting, among the settings');
   eq(detailLines(el).some((l) => l[2] === 'a line during the session'), true, "the session's lines with it");
 });
 
@@ -23991,14 +24194,14 @@ pageRun("the session window keeps its header still, Details shows the visible ar
   // The maintainer's asks of 2026-10-28.
   const run = await barLive(text);
   const { el } = run;
-  el('connBtn').dispatch('click');
-  eq([el('connState').textContent, el('connState').title], ['Connected', 'Connected'], 'one word, the line its tooltip');
-  el('sessNavStatistics').dispatch('click');
+  showInfo(el);
+  eq([el('connState').textContent, el('connState').title], ['Connected', ''], 'the whole line, at the top of Details (the maintainer\'s ask of 2026-11-12)');
+  el('navStatistics').dispatch('click');
   eq(statsRow(el, 'Visible area'), input.visibleArea(run.tab), 'the visible area, a row of Statistics under Desktop');
   eq([text.includes('id="connWindow"'), text.includes('id="connVisible"'), text.includes('id="debugWindow"')], [false, false, false],
      'the window line shown nowhere but in the log (the maintainer, 2026-10-28)');
   eq(detailLines(el).some(([, source, line]) => source === 'page' && line.startsWith(input.windowLine(run.tab, null))), true, 'a line of the log at go-live');
-  el('sessNavLogs').dispatch('click');
+  el('navLogs').dispatch('click');
   run.stepSink('info', 'core', 'a line during the session');
   // Newest first by default since 2026-11-11 (the maintainer's ask).
   eq([el('detailsTools').hidden, el('detailsOrder').getAttribute('aria-pressed'), el('detailsLines').dataset.order], [false, 'true', 'newest'], 'newest first');
@@ -24012,23 +24215,23 @@ pageRun("the session window keeps its header still, Details shows the visible ar
 
 pageRun("Details fits its window: Copy details an icon at Activity's heading, the activity the part that gives way", async (text) => {
   // The maintainer's ask of 2026-10-28: everything without a scroll.
-  const pane = text.slice(text.indexOf('<section id="sessPaneDetails"'), text.indexOf('</section>', text.indexOf('<section id="sessPaneDetails"')));
+  const pane = text.slice(text.indexOf('<section id="paneDetails"'), text.indexOf('</section>', text.indexOf('<section id="paneDetails"')));
   const row = pane.slice(pane.indexOf('<div class="gheadRow">'), pane.indexOf('</div>', pane.indexOf('<div class="gheadRow">')));
   eq([row.includes('>Activity</h4>'), /<button type="button" id="connCopy" class="logBtn"[^>]*aria-label="Copy details"[^>]*>\s*<svg/.test(row)], [true, true],
      "an icon named Copy details at the end of Activity's heading");
   eq((pane.match(/id="connCopy"/g) || []).length, 1, 'and nowhere else');
-  eq(/font-size:\s*calc\(var\(--t-s\) - 1px\)/.test(cssRule(text, '#sessPaneDetails .activity')), true, "the activity's lines a pixel smaller than the rows");
-  const activity = cssRule(text, '#sessPaneDetails .activity');
+  eq(/font-size:\s*calc\(var\(--t-s\) - 1px\)/.test(cssRule(text, '#paneDetails .activity')), true, "the activity's lines a pixel smaller than the rows");
+  const activity = cssRule(text, '#paneDetails .activity');
   eq([/flex:\s*0 1 auto/.test(activity), /overflow-y:\s*auto/.test(activity)], [true, true], 'the activity gives way, scrolling inside itself');
-  eq(/min-height:\s*0/.test(cssRule(text, '#sessPaneDetails')), true, 'the pane held to the window');
+  eq(/min-height:\s*0/.test(cssRule(text, '#paneDetails')), true, 'the pane held to the window');
   // The maintainer's screenshot of 2026-10-29: the title row took half of a
   // short topic's free room, a gap over Activity, and Session's rows were
   // 28 px beside Statistics' 32, 44 on a phone.
-  eq([/flex:\s*none/.test(cssRule(text, '#sessHead')), cssRule(text, '#sessPaneDetails .stats > div')], [true, ''],
+  eq([/flex:\s*none/.test(cssRule(text, '#winHead')), cssRule(text, '#paneDetails .stats > div')], [true, ''],
      "the title row never grows, and Session's rows are any box's");
   const run = await barLive(text);
   const { el } = run;
-  el('connBtn').dispatch('click');
+  showInfo(el);
   run.tab.navigator.userActivation = { isActive: true };
   let copied = '';
   run.tab.navigator.clipboard = { writeText: (t) => { copied = t; return Promise.resolve(); } };
@@ -24075,8 +24278,8 @@ pageRun("Logs' tools are icons at its heading's end, outside the log: Copy, Newe
   eq([pop.includes('class="out"'), pop.includes('class="in"')], [true, false], "the session window's: an arrow out of the window");
   const run = await barLive(text);
   const { el } = run;
-  el('connBtn').dispatch('click');
-  el('sessNavLogs').dispatch('click');
+  showInfo(el);
+  el('navLogs').dispatch('click');
   run.stepSink('info', 'core', 'a line');
   run.tab.navigator.userActivation = { isActive: true };
   let copied = '';
@@ -24091,18 +24294,18 @@ pageRun("Logs' tools are icons at its heading's end, outside the log: Copy, Newe
 pageRun("Debug is Logs in both windows: its nav entries, panes, titles, icon and the popped-out window's title", async (text) => {
   // docs/design/2026-10-29-one-log.md, step 2 (the maintainer's ask of
   // 2026-10-29).
-  for (const id of ['navLogs', 'sessNavLogs']) {
+  for (const id of ['navLogs', 'navLogs']) {
     const button = text.match(new RegExp(`<button type="button" class="nav" id="${id}"[^>]*>[^]*?</button>`))[0];
     eq([/data-(?:pane|topic)="logs"/.test(button), /<span>Logs<\/span>/.test(button), /<rect x="5.5" y="5.5" width="7" height="10"/.test(button)],
        [true, true, false], id + ': named Logs, its key logs, lines for its icon where a bug was');
   }
-  eq(['navDebug', 'sessNavDebug', 'paneDebug', 'sessPaneDebug'].filter((id) => text.includes(`id="${id}"`)), [], 'no Debug id left');
+  eq(['navDebug', 'navDebug', 'paneDebug', 'paneDebug'].filter((id) => text.includes(`id="${id}"`)), [], 'no Debug id left');
   eq(/>Debug</.test(text), false, 'no Debug word drawn');
   const run = await barLive(text, { connections: [savedEntry({ name: 'Workstation' })], lastUsed: 1 });
   const { el } = run;
-  el('connBtn').dispatch('click');
-  el('sessNavLogs').dispatch('click');
-  eq([el('sessTitle').textContent, el('sessPaneLogs').hidden], ['Logs', false], "the session window's topic");
+  showInfo(el);
+  el('navLogs').dispatch('click');
+  eq([el('winTitle').textContent, el('paneLogs').hidden], ['Logs', false], "the session window's topic");
 });
 
 pageRun("Logs' lines scroll inside their box everywhere, a step in from its border, its pane a column its window's height", async (text) => {
@@ -24117,13 +24320,13 @@ pageRun("Logs' lines scroll inside their box everywhere, a step in from its bord
      'the box as tall as its lines, giving way to the room left, its scroller a step in from its border');
   eq([/overflow:\s*auto/.test(decls('#detailsScroll')), /min-height:\s*0/.test(decls('#detailsScroll')), /scrollbar-width:\s*thin/.test(decls('#detailsScroll')),
       /overflow/.test(decls('#detailsLines'))], [true, true, true, false], 'the scroller scrolls both ways, thin; the list itself never');
-  for (const [body, pane] of [['#islandWrap[data-expanded="true"] #winBody', '#paneLogs'], ['#sessMain', '#sessPaneLogs']]) {
+  for (const [body, pane] of [['#winBody', '#paneLogs']]) {
     eq([/display:\s*flex/.test(decls(`${body}:has(> ${pane}:not([hidden]))`)), /flex-direction:\s*column/.test(decls(`${body}:has(> ${pane}:not([hidden]))`)),
         /flex:\s*1 1 auto/.test(decls(pane)), /min-height:\s*0/.test(decls(pane))], [true, true, true, true], pane + ': a column its window\'s height');
   }
   // Every topic the same height, Logs' included: the window does not jump
   // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10).
-  eq(decls('#sessionWin:has(#sessPaneLogs:not([hidden]))'), '', 'no height of its own while Logs shows');
+  eq(decls('#sessionWin:has(#paneLogs:not([hidden]))'), '', 'no height of its own while Logs shows');
   eq([/[{;]\s*height:\s*min\(clamp\(396px, 65vh, 684px\),/.test(decls('#session:not([data-stand="true"]) #sessionWin')),
       /width:\s*clamp\(648px, 56vw, 936px\)/.test(decls('#sessionWin'))], [true, true], 'one size, from the browser\'s window');
   // It follows the newest line while scrolled to it: at the bottom, and
@@ -24164,8 +24367,8 @@ pageRun("Logs' long lines wrap until Wrap lines is off, then scroll sideways, an
      [true, true], 'the time on one line, its column as wide as the time');
   const run = await barLive(text);
   const { el } = run;
-  el('connBtn').dispatch('click');
-  el('sessNavLogs').dispatch('click');
+  showInfo(el);
+  el('navLogs').dispatch('click');
   const width = () => el('detailsLines').style['--time-ch'];
   const times = () => el('detailsLines').children.map((li) => li.children[0].textContent);
   run.stepSink('info', 'core', 'a line');
@@ -24188,7 +24391,7 @@ pageRun("Logs' long lines wrap until Wrap lines is off, then scroll sideways, an
 /// The three topics of the session view, held: once popped out they are in
 /// the window's document, which the page's getElementById does not search.
 function sessionPanes(el) {
-  return ['sessPaneDetails', 'sessPaneStatistics', 'sessPaneMonitor', 'sessPaneLogs'].map((id) => el(id));
+  return ['paneDetails', 'paneStatistics', 'paneMonitor', 'paneLogs'].map((id) => el(id));
 }
 
 pageRun("Pop out moves the session's Details, Statistics, Monitor and Logs into a window of their own, its sidebar picking the topic, the settings staying in the page", async (text) => {
@@ -24197,12 +24400,12 @@ pageRun("Pop out moves the session's Details, Statistics, Monitor and Logs into 
   const run = await barLive(text, { pip: true, connections: [savedEntry({ name: 'Workstation' })], lastUsed: 1 });
   const { el } = run;
   const [details, statistics, monitor, logs] = sessionPanes(el);
-  const [pop, statsBody, away, sessMain, lines] = ['sessPop', 'statsBody', 'sessPaneAway', 'sessMain', 'detailsLines'].map((id) => el(id));
-  el('connBtn').dispatch('click');
+  const [pop, statsBody, away, sessMain, lines] = ['sessPop', 'statsBody', 'paneAway', 'winBody', 'detailsLines'].map((id) => el(id));
+  showInfo(el);
   eq([pop.hidden, pop.getAttribute('aria-label')], [false, 'Pop out'], 'in the session view');
-  el('settingsBtn').dispatch('click');
-  eq(pop.hidden, true, 'not in the settings view');
-  el('connBtn').dispatch('click');
+  el('navDisplay').dispatch('click');
+  eq(pop.hidden, true, 'not in a settings topic');
+  showInfo(el);
   run.stepSink('info', 'core', 'a line');
   pop.dispatch('click');
   await flush();
@@ -24211,7 +24414,7 @@ pageRun("Pop out moves the session's Details, Statistics, Monitor and Logs into 
   // getElementById knows only the elements it was asked to make).
   const side = pip.doc.body.children.find((c) => c.id === 'popSide');
   const main = pip.doc.body.children.find((c) => c.id === 'popMain');
-  eq([pip.doc.title, pip.doc.body.className, Boolean(side), Boolean(main), run.pipAsked.width > 0], ['This session: Workstation', 'popSession', true, true, true],
+  eq([pip.doc.title, pip.doc.body.className, Boolean(side), Boolean(main), run.pipAsked.width > 0], ['Session info: Workstation', 'popSession', true, true, true],
      'its window, named for the connection');
   eq([details, statistics, monitor, logs].map((pane) => main.children.includes(pane)), [true, true, true, true], 'the four panes moved there');
   eq(sessionPanes(el), [null, null, null, null], 'out of the page');
@@ -24236,11 +24439,11 @@ pageRun("Pop out moves the session's Details, Statistics, Monitor and Logs into 
   eq([monitor.hidden, title.textContent], [false, 'Monitor'], 'Monitor');
   eq(pip.frames.length > 0, true, 'its frames asked of its own window');
   navs[3].dispatch('click');
-  eq([logs.hidden, logs.children.some((c) => c.id === 'detailsTop'), logs.children.some((c) => c.id === 'detailsBox')], [false, true, true], 'Logs, its lines there');
+  eq([logs.hidden, logs.id], [false, 'paneLogs'], 'Logs, its one pane there, its lines with it');
   eq(lines.children.some((li) => li.children[1].textContent === 'page' && li.children[2].textContent === 'pop out window 720x560, ratio 1'), true,
      'its size and ratio, a line of the log');
   // The page's session view says where they are, with Put back.
-  el('connBtn').dispatch('click');
+  showInfo(el);
   eq([away.hidden, el('sessPop').hidden], [false, true], 'the session view: where they are, and no second Pop out');
   el('sessPutBack').dispatch('click');
   eq([[details, statistics, monitor, logs].every((pane) => sessMain.children.includes(pane)), pip.closed, away.hidden], [true, true, true],
@@ -24272,7 +24475,7 @@ pageRun("the popped-out window's focus rings follow its own last input, from the
   // keyboard user (WCAG 2.2 2.4.7). Its document keeps the page's rule.
   const run = await barLive(text, { pip: true });
   const { el, doc } = run;
-  el('connBtn').dispatch('click');
+  showInfo(el);
   doc.dispatch('pointerdown');
   el('sessPop').dispatch('click');
   await flush();
@@ -24295,8 +24498,8 @@ pageRun('Statistics updates its numbers in place, building its rows anew only wh
   const { el } = run;
   let bytesIn = 1000n;
   run.controller.bytes_in = () => bytesIn;
-  el('connBtn').dispatch('click');
-  el('sessNavStatistics').dispatch('click');
+  showInfo(el);
+  el('navStatistics').dispatch('click');
   const body = el('statsBody');
   const network = body.children[1];
   // After Connection, the round trip's rating
@@ -24324,7 +24527,7 @@ pageRun('without Picture-in-Picture Pop out is an ordinary window, opened in its
   const run = await barLive(text, { connections: [savedEntry({ name: 'Workstation' })], lastUsed: 1 });
   const { el } = run;
   const [details, statistics, monitor, logs] = sessionPanes(el);
-  const sessMain = el('sessMain');
+  const sessMain = el('winBody');
   let opened = null;
   let answer = null;
   run.tab.open = (url, name, features) => {
@@ -24332,7 +24535,7 @@ pageRun('without Picture-in-Picture Pop out is an ordinary window, opened in its
     answer = answer === false ? null : new FakeWindow(run, 'popout');
     return answer;
   };
-  el('connBtn').dispatch('click');
+  showInfo(el);
   el('sessPop').dispatch('click');
   await flush();
   eq([opened.url, opened.name, /\bpopup\b/.test(opened.features), /noopener/.test(opened.features)], ['', 'remoSession', true, false], 'a popup, named');
@@ -24342,7 +24545,7 @@ pageRun('without Picture-in-Picture Pop out is an ordinary window, opened in its
   w.dispatch('pagehide');
   eq([details, statistics, monitor, logs].every((pane) => sessMain.children.includes(pane)), true, 'closed: back');
   answer = false;
-  el('connBtn').dispatch('click');
+  showInfo(el);
   el('sessPop').dispatch('click');
   await flush();
   eq([[details, statistics, monitor, logs].every((pane) => sessMain.children.includes(pane)), el('sessionStatus').textContent],
@@ -24351,7 +24554,7 @@ pageRun('without Picture-in-Picture Pop out is an ordinary window, opened in its
 
 pageRun('Pop out is not on a touch screen, where a new window is a tab', async (text) => {
   const run = await barLive(text, { pip: true, touch: true });
-  run.el('connBtn').dispatch('click');
+  showInfo(run.el);
   eq(run.el('sessPop').hidden, true);
 });
 
@@ -24380,10 +24583,10 @@ pageRun("Statistics is a topic of the session's own, its sections drawn while it
   let bytesIn = 1000n;
   run.controller.bytes_in = () => bytesIn;
   run.controller.bytes_out = () => 500;
-  el('connBtn').dispatch('click');
+  showInfo(el);
   eq([statsDrawn(el), 'connStats' in run.doc.byId && text.includes('id="connStats"')], [[], false], 'nothing drawn while Details shows, and Details has no box of it');
-  el('sessNavStatistics').dispatch('click');
-  eq([el('sessTitle').textContent, el('sessSub').textContent, el('sessPaneStatistics').hidden], ['Statistics', 'This session', false], 'its topic');
+  el('navStatistics').dispatch('click');
+  eq([el('winTitle').textContent, el('winSub').textContent, el('paneStatistics').hidden], ['Statistics', 'Session info', false], 'its topic');
   eq(statsDrawn(el).filter((r) => !r.includes('=')), ['Network', 'Video', 'Display', 'Input'], 'its sections');
   eq(statsDrawn(el)[1], 'Connection=Not measured yet', 'the rating first, nothing reported yet');
   eq(statsDrawn(el).slice(2, 4), ['Received=1000 B', 'Sent=500 B'], 'the totals at once');
@@ -24391,11 +24594,11 @@ pageRun("Statistics is a topic of the session's own, its sections drawn while it
   await waitOut(run, 1000);
   eq(statsDrawn(el).slice(2, 4), ['Received=3.0 KiB, 2.0 KiB a second', 'Sent=500 B, 0 B a second'], 'a second on, the rates');
   eq(run.tab.remoStatistics().map((g) => g.title), ['Network', 'Video', 'Display', 'Input'], 'the same sections for tools');
-  el('sessNavDetails').dispatch('click');
+  el('navDetails').dispatch('click');
   bytesIn = 9000n;
   await waitOut(run, 1000);
   eq(statsDrawn(el)[2], 'Received=3.0 KiB, 2.0 KiB a second', 'not drawn while another topic shows');
-  el('sessNavStatistics').dispatch('click');
+  el('navStatistics').dispatch('click');
   eq(statsDrawn(el)[2], 'Received=8.8 KiB', 'opened again, its rates start over');
   // The overlay is gone, its flag with it.
   eq(['debugPanel', 'debugBody', 'debugClose'].filter((id) => text.includes(`id="${id}"`)), [], 'no overlay');
@@ -24423,9 +24626,9 @@ pageRun("Monitor draws Received and Sent live on their own scales while it shows
   await waitOut(run, 500);
   const CHARTS = ['monIn', 'monOut', 'monRtt', 'monQueued', 'monPictures', 'monDecode', 'monKeys'];
   for (const id of CHARTS) el(id).rect = { left: 0, top: 0, width: 600, height: 120 };
-  el('connBtn').dispatch('click');
-  el('sessNavMonitor').dispatch('click');
-  eq([el('sessTitle').textContent, el('sessSub').textContent, el('sessPaneMonitor').hidden], ['Monitor', 'This session', false], 'its topic');
+  showInfo(el);
+  el('navMonitor').dispatch('click');
+  eq([el('winTitle').textContent, el('winSub').textContent, el('paneMonitor').hidden], ['Monitor', 'Session info', false], 'its topic');
   eq([el('monInNow').textContent, el('monOutNow').textContent], ['100.0 KiB a second', '1.0 KiB a second'], 'the rates now, from the minute already passed');
   eq([el('monInPeak').textContent, el('monOutPeak').textContent], ['At most 100.0 KiB a second', 'At most 1.0 KiB a second'], 'the most in the minute');
   // The maintainer's asks of 2026-11-04: the most under each chart at its
@@ -24544,12 +24747,12 @@ pageRun("Monitor draws Received and Sent live on their own scales while it shows
      'pressed again: every chart, nothing stored');
   el('monPictures').dispatch('pointerleave', { pointerType: 'mouse' });
   // Nothing drawn while another topic shows, nor with the window closed.
-  el('sessNavStatistics').dispatch('click');
+  el('navStatistics').dispatch('click');
   run.tab.runFrames();
   eq(run.tab.frames.length, 0, 'no frame asked for while it is not shown');
-  el('sessNavMonitor').dispatch('click');
+  el('navMonitor').dispatch('click');
   eq(run.tab.frames.length, 1, 'shown again, drawing again');
-  el('connBtn').dispatch('click');
+  el('settingsBtn').dispatch('click');
   run.tab.runFrames();
   eq([el('sessionWin').classList.contains('open'), run.tab.frames.length], [false, 0], 'the window closed: no frames');
   // Its colours: Received the accent, Sent each theme's own.
@@ -24570,8 +24773,8 @@ pageRun("Monitor's Round trip goes on to now: held while its last report is fres
   // measures comes back.
   for (let i = 0; i < 4; i++) { roundTrip = 40; reports += 1; requests += 2; await waitOut(run, 500); await waitOut(run, 500); }
   el('monRtt').rect = { left: 0, top: 0, width: 600, height: 120 };
-  el('connBtn').dispatch('click');
-  el('sessNavMonitor').dispatch('click');
+  showInfo(el);
+  el('navMonitor').dispatch('click');
   const frame = () => { run.doc.drawn.length = 0; run.clock.now += 34; run.tab.runFrames(); return run.doc.drawn.filter(([c]) => c === el('monRtt')).map(([, k, ...a]) => [k, ...a]); };
   let drawn = frame();
   const PLOT_RIGHT = 600 - 8;
@@ -24634,8 +24837,8 @@ pageRun("Keys types its characters, sends the keys this computer keeps, types te
   combos[0].dispatch('click');
   eq(wireOf(run), [['key_down', 0, 0x1D], ['key_down', 0, 0x38], ['key_down', 0x100, 0x53], ['key_up', 0x100, 0x53], ['key_up', 0, 0x38], ['key_up', 0, 0x1D]],
      'Ctrl+Alt+Del, let go in reverse');
-  el('barSwap').checked = true;
-  el('barSwap').dispatch('change');
+  el('swapAltMeta').checked = true;
+  el('swapAltMeta').dispatch('change');
   combos[1].dispatch('click');
   eq(wireOf(run), [['key_down', 0x100, 0x5B], ['key_up', 0x100, 0x5B]], 'the Windows key whatever Swap Alt and Meta says');
   // Type text: the person's words, sent and forgotten.
@@ -24766,9 +24969,17 @@ pageRun("Keys sends nothing and keeps the text while a reconnect waits, and says
 
 pageRun("the bar names who you are connected as on a lying bar off a touch screen, Settings is the sliders there and on the card, and a touch screen has no Keys", async (text) => {
   // The Island's picture of its bar (2026-10-28).
-  const who = cssRule(text, ':root:not([data-touch="true"]) #session:not([data-stand="true"]) #who');
+  const who = cssRule(text, ':root:not([data-touch="true"]) #session:not([data-stand="true"]) #connBtn[data-who="shown"] #who');
   eq([/position:\s*static/.test(who), /text-overflow:\s*ellipsis/.test(who), /max-width:\s*200px/.test(who)], [true, true, true], 'the name, cut past 200 px');
-  eq(/aspect-ratio:\s*auto/.test(cssRule(text, ':root:not([data-touch="true"]) #session:not([data-stand="true"]) #connBtn')), true, 'its button as wide as the name');
+  // Small, its letters on the bars' foot, while Show who you are connected
+  // as is on; off, the signal alone (docs/design/2026-11-12-bar-name-and-marks.md).
+  eq([/font-size:\s*var\(--t-who\)/.test(who), /margin-top:\s*var\(--s-1\)/.test(who), /--t-who:\s*10px/.test(text)], [true, true, true], '10 px, 4 px lower');
+  const run0 = await barLive(text, { prefs: { barWho: false } });
+  eq([run0.el('connBtn').dataset.who, run0.el('barWhoSwitch').checked], ['hidden', false], 'off: hidden, its switch off');
+  run0.el('barWhoSwitch').checked = true;
+  run0.el('barWhoSwitch').dispatch('change');
+  eq([run0.el('connBtn').dataset.who, 'barWho' in JSON.parse(run0.storage.get(store.PREFS_KEY))], ['shown', false], 'on again: shown, the default not stored');
+  eq(/aspect-ratio:\s*auto/.test(cssRule(text, ':root:not([data-touch="true"]) #session:not([data-stand="true"]) #connBtn[data-who="shown"]')), true, 'its button as wide as the name, while shown');
   const icon = (id) => (text.match(new RegExp('id="' + id + '"[^>]*>\\s*<svg[^>]*>([\\s\\S]*?)</svg>')) || [])[1];
   eq([icon('settingsBtn').includes('M3 6h8'), icon('optionsBtn') === icon('settingsBtn')], [true, true], 'one picture for Settings');
   eq(/class="barSep"/.test(text) && /\.barSep\s*\{/.test(text), true, 'dividers between its groups');
@@ -24780,7 +24991,7 @@ pageRun("the bar's pin is Keep the session bar on screen, pressed while Hide the
   // docs/design/2026-10-29-hide-the-bar.md: one pref, barHide.
   const run = await barLive(text, { defaults: true });
   const { el } = run;
-  const pinned = () => [el('pinBtn').getAttribute('aria-pressed'), el('barHideSwitch').checked, el('sessBarHide').checked];
+  const pinned = () => [el('pinBtn').getAttribute('aria-pressed'), el('barHideSwitch').checked, el('barHideSwitch').checked];
   eq(pinned(), ['true', false, false], 'pinned by default: the bar does not hide');
   el('pinBtn').dispatch('click');
   eq([...pinned(), storedPrefs(run).barHide], ['false', true, true, true], 'unpinned: Hide on, both switches');
@@ -24788,8 +24999,8 @@ pageRun("the bar's pin is Keep the session bar on screen, pressed while Hide the
   await waitOut(run, 10000);
   eq([barState(el)[0], el('barTab').hidden], [true, false], 'it tucks, leaving the tab');
   el('barTab').dispatch('click');
-  el('sessBarHide').checked = false;
-  el('sessBarHide').dispatch('change');
+  el('barHideSwitch').checked = false;
+  el('barHideSwitch').dispatch('change');
   eq([...pinned(), 'barHide' in storedPrefs(run)], ['true', false, false, false], 'the switch pins it');
   await waitOut(run, 10000);
   eq(barState(el)[0], false, 'it stays out');
@@ -24803,8 +25014,9 @@ pageRun("the session window's sidebar: its colour dot opens the picker, whose pi
   // Made by the page at go-live, so reached through its holder.
   const dot = () => el('sessDot').children[0];
   el('settingsBtn').dispatch('click');
-  eq([el('sessName').textContent, dot().getAttribute('aria-label'), dot().children[0].className],
-     ['Workstation', 'Colour for Workstation', 'tag hue-3'], 'its name and colour');
+  showInfo(el);
+  eq([dot().getAttribute('aria-label'), dot().children[0].className],
+     ['Colour for Workstation', 'tag hue-3'], "its colour, in Details' Connected as row");
   dot().dispatch('click');
   eq([Boolean(pop()), el('sessionWin').classList.contains('open')], [true, true], 'the picker over the window');
   pop().children[1].children[9].dispatch('click');
@@ -24830,7 +25042,7 @@ pageRun("a colour picker open when the session ends goes with it, as every popov
   const { el, doc } = run;
   const pop = () => doc.body.children.find((c) => c.id === 'colourPop');
   const dot = el('sessDot').children[0];
-  el('connBtn').dispatch('click');
+  showInfo(el);
   dot.dispatch('click');
   eq([Boolean(pop()), dot.getAttribute('aria-expanded')], [true, 'true'], 'open over the session window');
   run.o.onStatus('closed', 'websocket closed with code 1000');
@@ -24854,7 +25066,7 @@ pageRun("a colour picked for the session's connection recolours the tab's icon w
   const dot = () => el('sessDot').children[0];
   const drawn = () => run.log.filter((l) => l === 'toDataURL').length;
   const icon = el('tabIcon');
-  el('connBtn').dispatch('click');
+  showInfo(el);
   dot().dispatch('click');
   const before = drawn();
   pop().children[1].children[9].dispatch('click');
@@ -24881,7 +25093,7 @@ pageRun("the colour picker opened from the session window closes at a press on t
   const dot = () => el('sessDot').children[0];
   const press = (target) => target.dispatch('pointerdown', mouse({ button: 0, buttons: 1, clientX: 400, clientY: 300 }));
   const open = () => { if (!pop()) dot().dispatch('click'); eq(Boolean(pop()), true, 'open'); };
-  el('connBtn').dispatch('click');
+  showInfo(el);
   eq(el('sessionWin').classList.contains('open'), true, 'the window, from the dot and name');
   open();
   press(pop().children[1].children[2]);
@@ -24911,8 +25123,8 @@ pageRun("a Desktop size or Use full resolution chosen in the session window is t
   el('sizeSelect').dispatch('change');
   eq([storedEntries(run)[0].display, el('display').value, run.controller.sizes.length > 0], ['1920 × 1080', '1920 × 1080', true],
      'stored and on the card, and asked for');
-  el('barDensity').checked = false;
-  el('barDensity').dispatch('change');
+  el('density').checked = false;
+  el('density').dispatch('change');
   eq([storedEntries(run)[0].density, el('density').checked], [false, false], 'Use full resolution, the same');
   // What a session cannot ask for mid-session is not stored either.
   el('sizeSelect').value = 'Two monitors in this window';
@@ -24931,14 +25143,14 @@ function chooseTyping(el, id, value) {
   radio.dispatch('change');
 }
 
-pageRun("Typing is the connection's, a list of four modes with a line each in both windows' Keyboard, and each sends keys its way", async (text) => {
+pageRun("Typing is the connection's, a list of four modes with a line each in Keyboard, and each sends keys its way", async (text) => {
   // docs/design/2026-11-04-typing-modes.md; When released was Steady typing
   // on a slow network (docs/design/2026-10-28-steady-typing.md), and an
   // older build's switch, on, reads as it.
   const run = await barLive(text, { connections: [savedEntry({ steadyTyping: true })], lastUsed: 1 });
   const { el } = run;
   const rows = store.TYPING_MODES.map((m) => [m.value, m.label, m.sub, m.value === 'steady']);
-  eq([typingRows(el, 'typingChoices'), typingRows(el, 'sessTypingChoices')], [rows, rows], "the card's window and the session's, as the connection says");
+  eq(typingRows(el, 'typingChoices'), rows, 'one list, as the connection says');
   const canvas = el('rdp-canvas');
   wireOf(run);
   canvas.dispatch('keydown', keyEvent('KeyT', { timeStamp: run.clock.now }));
@@ -24958,9 +25170,11 @@ pageRun("Typing is the connection's, a list of four modes with a line each in bo
   canvas.dispatch('keydown', keyEvent('KeyH', { timeStamp: run.clock.now }));
   canvas.dispatch('blur');
   eq(wireOf(run), [['key_tap', 0, 0x23]], "the canvas's blur lets it go, as a tap");
-  // Whole key presses, chosen in the session window: stored, the card
-  // showing it, each press a tap at once and its release nothing.
-  chooseTyping(el, 'sessTypingChoices', 'whole');
+  // Whole key presses, chosen in the window in a session (one list,
+  // docs/design/2026-11-12-one-window.md): stored, each press a tap at once
+  // and its release nothing.
+  el('settingsBtn').dispatch('click');
+  chooseTyping(el, 'typingChoices', 'whole');
   eq([storedEntries(run)[0].typing, 'steadyTyping' in storedEntries(run)[0], el('typing').value, typingRows(el, 'typingChoices')[2][3]],
      ['whole', false, 'whole', true], 'stored in the connection, the card showing it');
   canvas.dispatch('focus');
@@ -24970,7 +25184,7 @@ pageRun("Typing is the connection's, a list of four modes with a line each in bo
   canvas.dispatch('keyup', keyEvent('KeyT', { timeStamp: run.clock.now }));
   eq(wireOf(run), [['key_tap', 0, 0x14]], "the browser's repeat a tap too, the release nothing");
   // As you type: keys as they come.
-  chooseTyping(el, 'sessTypingChoices', 'as-typed');
+  chooseTyping(el, 'typingChoices', 'as-typed');
   canvas.dispatch('keydown', keyEvent('KeyT', { timeStamp: run.clock.now }));
   canvas.dispatch('keyup', keyEvent('KeyT', { timeStamp: run.clock.now }));
   eq(wireOf(run), [['key_down', 0, 0x14], ['key_up', 0, 0x14]], 'as you type: as they come');
@@ -24990,7 +25204,7 @@ pageRun("Automatic sends whole key presses from a reported round trip of 0.3 s u
   // maintainer's ask of 2026-11-04 it switches back.
   const run = await barLive(text, { connections: [savedEntry({})], lastUsed: 1 });
   const { el } = run;
-  eq([storedEntries(run)[0].typing, el('typing').value, el('sessTyping').value], ['auto', 'auto', 'auto'], 'the default');
+  eq([storedEntries(run)[0].typing, el('typing').value, el('typing').value], ['auto', 'auto', 'auto'], 'the default');
   let roundTrip, reports = 0;
   const report = (ms) => { roundTrip = ms; reports += 1; };
   const wire = (c) => { c.round_trip_ms = () => roundTrip; c.round_trip_reports = () => reports; };
@@ -25037,9 +25251,10 @@ pageRun("Automatic sends whole key presses from a reported round trip of 0.3 s u
   // Another mode chosen takes over; the network followed meanwhile.
   report(990);
   await waitOut(run, 500);
-  chooseTyping(el, 'sessTypingChoices', 'as-typed');
+  el('settingsBtn').dispatch('click');
+  chooseTyping(el, 'typingChoices', 'as-typed');
   eq(type(), AS_TYPED, 'As you type, chosen');
-  chooseTyping(el, 'sessTypingChoices', 'auto');
+  chooseTyping(el, 'typingChoices', 'auto');
   eq(type(), WHOLE, 'Automatic again: the stall seen while it was not the mode stands');
   // A drop and a reconnect keep it: a drop is a shaky network too, and the
   // new login's count starts at 0.
@@ -25073,18 +25288,18 @@ pageRun("Use all screens' windows phase: the session window and the bar name the
   const run = await runPage(text, { tab: input.TAB_FULLSCREEN, connections: [alpha, beta], lastUsed: 1 });
   const { el } = run;
   await oneWindowLive(text, '1280 × 800', run);
-  eq(el('sessName').textContent, 'Alpha', 'Alpha live');
+  eq(el('sessDot').children[0].getAttribute('aria-label'), 'Colour for Alpha', 'Alpha live');
   el('disconnectBtn').dispatch('click');
   await flush();
   pickSaved(el, '2');
   await cWaiting(text, run);
   el('settingsBtn').dispatch('click');
-  el('sessNavConnection').dispatch('click');
-  eq([el('sessName').textContent, el('sessDot').children[0].children[0].className, chipName(run)], ['Beta', 'tag hue-5', 'Beta'],
-     "Beta's colour and name in the window, its chips");
+  el('navConnection').dispatch('click');
+  eq([el('sessDot').children[0].children[0].className, chipName(run)], ['tag hue-5', 'Beta'],
+     "Beta's colour in Details, its name in the chips");
   eq([el('session').classList.contains('hue-5'), el('session').classList.contains('hue-2')], [true, false], "the bar in Beta's colour");
-  el('sessReconnect').checked = false;
-  el('sessReconnect').dispatch('change');
+  el('reconnectAuto').checked = false;
+  el('reconnectAuto').dispatch('change');
   eq(storedEntries(run).map((e) => [e.name, e.reconnect]), [['Alpha', true], ['Beta', false]], 'stored in Beta, Alpha untouched');
   // A target no connection holds: named by itself, the bar in no
   // connection's colour, and a change kept for the connection its going
@@ -25097,12 +25312,12 @@ pageRun("Use all screens' windows phase: the session window and the bar name the
   typed.el('target').dispatch('input');
   await cWaiting(text, typed);
   typed.el('settingsBtn').dispatch('click');
-  typed.el('sessNavConnection').dispatch('click');
-  eq([typed.el('sessName').textContent, typed.el('sessDot').children.length, chipName(typed)], ['testuser@testhost', 0, 'testuser@testhost'],
+  typed.el('navConnection').dispatch('click');
+  eq([typed.el('sessDot').children.length, chipName(typed)], [0, 'testuser@testhost'],
      'named by its own target, with no colour of a connection');
   eq(typed.el('session').classList.contains('tinted'), false, 'the bar in none');
-  typed.el('sessReconnect').checked = false;
-  typed.el('sessReconnect').dispatch('change');
+  typed.el('reconnectAuto').checked = false;
+  typed.el('reconnectAuto').dispatch('change');
   eq(storedEntries(typed).map((e) => [e.name, e.reconnect]), [['Alpha', true]], 'Alpha untouched, nothing saved before going live');
   await companionClicked(typed);
   typed.controller = fakeController(typed.layouts);
@@ -25110,17 +25325,17 @@ pageRun("Use all screens' windows phase: the session window and the bar name the
   typed.pending.resolve(typed.controller);
   await flush();
   eq(storedEntries(typed).map((e) => [e.name, e.reconnect]), [['Alpha', true], ['testhost', false]], 'live: saved with the change');
-  eq(typed.el('sessName').textContent, 'testhost', 'and the window names it');
+  eq(typed.el('sessDot').children[0].getAttribute('aria-label'), 'Colour for testhost', 'and Details has its colour');
 });
 
 pageRun("the session window's Reconnect automatically is the session's and its connection's, and the bar's switches are the card window's settings", async (text) => {
   const run = await barLive(text, { connections: [savedEntry({ reconnect: true })], lastUsed: 1 });
   const { el } = run;
   el('settingsBtn').dispatch('click');
-  el('sessNavConnection').dispatch('click');
-  eq(el('sessReconnect').checked, true, 'as the session started');
-  el('sessReconnect').checked = false;
-  el('sessReconnect').dispatch('change');
+  el('navConnection').dispatch('click');
+  eq(el('reconnectAuto').checked, true, 'as the session started');
+  el('reconnectAuto').checked = false;
+  el('reconnectAuto').dispatch('change');
   eq([storedEntries(run)[0].reconnect, el('reconnectAuto').checked], [false, false], 'stored in the connection, the card showing it');
   // A drop now does not reconnect: the session goes by the change.
   run.o.onStatus('closed', LOST_1006);
@@ -25129,8 +25344,8 @@ pageRun("the session window's Reconnect automatically is the session's and its c
   // The bar's switches: one setting each, from either window.
   const run2 = await barLive(text, { defaults: true });
   const r = run2.el;
-  for (const [mine, card, key, on] of [['sessBarHide', 'barHideSwitch', 'barHide', true],
-    ['sessAskDisconnect', 'askDisconnectSwitch', 'askDisconnect', true]]) {
+  for (const [mine, card, key, on] of [['barHideSwitch', 'barHideSwitch', 'barHide', true],
+    ['askDisconnectSwitch', 'askDisconnectSwitch', 'askDisconnect', true]]) {
     eq(r(mine).checked, false, mine + ' off');
     r(mine).checked = true;
     r(mine).dispatch('change');
@@ -25145,7 +25360,7 @@ pageRun("on a touch screen the session window has no Keyboard topic, which the p
   const run = await barLive(text, { touch: true });
   const { el } = run;
   el('settingsBtn').dispatch('click');
-  eq([el('sessNavKeyboard').hidden, sessionTopic(el)], [true, ['Display']], 'no Keyboard');
+  eq([el('navKeyboard').hidden, sessionTopic(el)], [true, ['Display']], 'no Keyboard');
 });
 
 pageRun("taking the bar's grip closes the session window, the picker over it and every popover before the bar moves, and so does an arrow key on it", async (text) => {
@@ -25259,34 +25474,34 @@ pageRun("the tab is a handle: a click on its arrow brings the bar out, one besid
 
 pageRun("Tab size shows only while the tab is what shows where the bar hides, and Small draws the small tab at once", async (text) => {
   // docs/design/2026-10-29-hide-the-bar.md, "The tab's two sizes" (the
-  // maintainer's ask of 2026-10-29): Normal by default, in both windows.
+  // maintainer's ask of 2026-10-29): Normal by default.
   const run = await barLive(text);
   const { el } = run;
   const tab = el('barTab');
-  const rows = () => ['barTabSizeRow', 'sessBarTabSizeRow'].map((id) => el(id).hidden);
+  const rows = () => ['barTabSizeRow', 'barTabSizeRow'].map((id) => el(id).hidden);
   const chosen = () => run.barTabSizeItems.filter((i) => i.getAttribute('aria-pressed') === 'true' && i.classList.contains('is-current')).map((i) => i.dataset.tabSize);
-  eq(run.barTabSizeItems.map((i) => i.dataset.tabSize), ['normal', 'small', 'normal', 'small'], 'Normal and Small, in both windows');
-  eq([rows(), chosen()], [[false, false], ['normal', 'normal']], 'Normal by default, shown while the tab shows where it hides');
+  eq(run.barTabSizeItems.map((i) => i.dataset.tabSize), ['normal', 'small'], 'Normal and Small');
+  eq([rows(), chosen()], [[false, false], ['normal']], 'Normal by default, shown while the tab shows where it hides');
   await waitOut(run, 3000);
   eq([tab.hidden, tab.style.width, tab.style.height, tab.dataset.size, tab.style['--tab-arrow']], [false, '64px', '28px', 'normal', '24px'], 'the Normal tab');
   const centre = parseFloat(tab.style.left) + 32;
-  run.barTabSizeItems[3].dispatch('click');
+  run.barTabSizeItems[1].dispatch('click');
   eq([storedPrefs(run).barTabSize, chosen(), tab.style.width, tab.style.height, tab.dataset.size, tab.style['--tab-arrow']],
-     ['small', ['small', 'small'], '45px', '15px', 'small', '16px'], 'Small from the session window: stored, both windows, the tab redrawn at once');
+     ['small', ['small'], '45px', '15px', 'small', '16px'], 'Small: stored, the tab redrawn at once');
   eq(Math.abs(parseFloat(tab.style.left) + 22.5 - centre) <= 1, true, "still at the bar's middle");
   run.barTabSizeItems[0].dispatch('click');
-  eq(['barTabSize' in storedPrefs(run), chosen(), tab.style.width], [false, ['normal', 'normal'], '64px'], 'Normal again: the default, not stored');
+  eq(['barTabSize' in storedPrefs(run), chosen(), tab.style.width], [false, ['normal'], '64px'], 'Normal again: the default, not stored');
   // Line or None: no tab, so no size; nor while the bar does not hide.
   run.barMarkItems[1].dispatch('click');
   eq(rows(), [true, true], 'Line: no row');
-  run.barMarkItems[5].dispatch('click');
+  run.barMarkItems[2].dispatch('click');
   eq(rows(), [true, true], 'None: no row');
-  run.barMarkItems[3].dispatch('click');
+  run.barMarkItems[0].dispatch('click');
   eq(rows(), [false, false], 'Tab again: the row');
   el('pinBtn').dispatch('click');
   eq(rows(), [true, true], 'pinned, the bar not hiding: no row');
   const appearance = (from) => text.slice(text.indexOf(from), text.indexOf('</section>', text.indexOf(from)));
-  for (const [pane, ids] of [['<section id="paneAppearance"', ['barMarkRow', 'barTabSizeRow']], ['<section id="sessPaneAppearance"', ['sessBarMarkRow', 'sessBarTabSizeRow']]]) {
+  for (const [pane, ids] of [['<section id="paneAppearance"', ['barMarkRow', 'barTabSizeRow']], ['<section id="paneAppearance"', ['barMarkRow', 'barTabSizeRow']]]) {
     const at = ids.map((id) => appearance(pane).indexOf(`id="${id}"`));
     eq(at[0] > 0 && at[1] > at[0], true, pane + ': under Show where it hides');
   }
@@ -25448,14 +25663,14 @@ pageRun("Logs' Send to the server's log sends the page's layout lines while it i
 pageRun("Statistics' Send to the server's log sends the pane as lines, one a section, each a line of Logs too, and says Sent for a moment", async (text) => {
   // docs/design/2026-10-30-test-automation.md, M1: the maintainer's ask of
   // 2026-10-30, a press in place of a screenshot of the phone's numbers.
-  const pane = text.slice(text.indexOf('<section id="sessPaneStatistics"'), text.indexOf('<section id="sessPaneLogs"'));
+  const pane = text.slice(text.indexOf('<section id="paneStatistics"'), text.indexOf('<section id="paneLogs"'));
   eq(/<button type="button" id="statsSend" class="logBtn" aria-label="Send to the server's log"[^>]*>\s*<svg[^>]*>\s*<path class="arrow"/.test(pane), true,
      'an icon named as Logs\' Send is, in the Statistics pane');
   eq([pane.includes('<path class="check"'), /\.logBtn\.copied \.arrow\b[^{]*\{[^}]*display:\s*none/.test(text)], [true, true], 'its arrow gives way to the tick');
   const run = await barLive(text, { proxy: '{"debugLines":true}' });
   const { el } = run;
-  el('connBtn').dispatch('click');
-  el('sessNavStatistics').dispatch('click');
+  showInfo(el);
+  el('navStatistics').dispatch('click');
   const head = el('statsBody').children[0];
   eq([head.className, head.children.map((c) => c.id || c.textContent)], ['gheadRow', ['Network', 'statsTools']], "at the end of the first section's heading");
   eq(el('statsTools').children.map((c) => c.id), ['statsSend', 'statsStream'], 'Send, then Stream');
@@ -25485,8 +25700,8 @@ pageRun("Statistics' Stream to the server's log sends the pane once, then the mo
   // 2026-10-30, a stream of the numbers instead.
   const run = await barLive(text);
   const { el } = run;
-  el('connBtn').dispatch('click');
-  el('sessNavStatistics').dispatch('click');
+  showInfo(el);
+  el('navStatistics').dispatch('click');
   const stream = el('statsStream');
   const sent = () => run.controller.debugLines;
   eq([stream.getAttribute('aria-pressed'), stream.getAttribute('aria-label'), sent()], ['false', "Stream to the server's log", []], 'off, named, nothing sent');
@@ -26038,8 +26253,8 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
   // While a reconnect is under way the cloud robot stands in his place, still.
   const rule = (sel) => (styleRules(text).find(([s]) => s === sel) || ['', ''])[1];
   eq([/display:\s*none/.test(rule('#loading:not([data-mode="reconnect"]) #loadingReconnect')), /display:\s*none/.test(rule('#loading[data-mode="reconnect"] #loadingRobot')),
-      /animation/.test(rule('#loadingReconnect')), /height:\s*90px/.test(rule('#loadingReconnect')), /white-space:\s*pre-line/.test(rule('#loadingStage > span'))],
-     [true, true, false, true, true], 'one robot at a time, the reconnect\'s still and 90 px tall, the line break kept');
+      /animation/.test(rule('#loadingReconnect')), /height:\s*86px/.test(rule('#loadingReconnect')) && /height:\s*86px/.test(rule('#loadingRobot')), /white-space:\s*pre-line/.test(rule('#loadingStage > span'))],
+     [true, true, false, true, true], 'one robot at a time, the reconnect\'s still, both the card robot\'s 86 px, the line break kept');
   eq(/font-size:\s*var\(--t-stage\)/.test(rule('#loadingStage')) && /--t-stage:\s*12px/.test(text), true, 'the stage line at 12 px (the maintainer\'s size)');
   eq(/#loading \{[^}]*pointer-events: none/.test(text), true, 'it takes no input');
   // How the words move (the maintainer's choice from the prototype): the
@@ -26293,7 +26508,7 @@ pageRun('with a mouse Show where it hides chooses the tab, the line or nothing: 
   const { el } = run;
   const chosen = () => run.barMarkItems.filter((i) => i.getAttribute('aria-pressed') === 'true' && i.classList.contains('is-current')).map((i) => i.dataset.mark);
   const line = () => [el('barLine').hidden, el('barLine').style.left, el('barLine').style.top, el('barLine').style.width, el('barLine').style.height];
-  eq([chosen(), el('barMarkRow').hidden, el('sessBarMarkRow').hidden], [['tab', 'tab'], false, false], 'Tab by default, in both windows');
+  eq([chosen(), el('barMarkRow').hidden], [['tab'], false], 'Tab by default');
   eq([el('barTab').hidden, line()[0]], [true, true], 'nothing while the bar is out');
   eq(el('barHint').textContent, input.barHintText(false, 'tab'), 'the hint names the tab');
   await waitOut(run, 3000);
@@ -26309,16 +26524,16 @@ pageRun('with a mouse Show where it hides chooses the tab, the line or nothing: 
   run.barMarkItems[1].dispatch('click');
   el('rdp-canvas').dispatch('blur');
   await waitOut(run, 6000);
-  eq([chosen(), storedPrefs(run).barMark, el('barTab').hidden, line()], [['line', 'line'], 'line', true, [false, '550px', '0px', '700px', '2px']],
+  eq([chosen(), storedPrefs(run).barMark, el('barTab').hidden, line()], [['line'], 'line', true, [false, '550px', '0px', '700px', '2px']],
      'Line: stored, along its stretch of the top edge, no tab');
   eq([/pointer-events:\s*none/.test(cssRule(text, '#barLine')), el('barHint').textContent], [true, input.barHintText(false, 'line')],
      "it takes no click, which is the remote desktop's, and the hint says rest the pointer");
   // None, from the session window: nothing drawn, nothing to click.
-  run.barMarkItems[5].dispatch('click');
-  eq([chosen(), storedPrefs(run).barMark, el('barTab').hidden, el('barLine').hidden], [['none', 'none'], 'none', true, true], 'None: nothing at all');
+  run.barMarkItems[2].dispatch('click');
+  eq([chosen(), storedPrefs(run).barMark, el('barTab').hidden, el('barLine').hidden], [['none'], 'none', true, true], 'None: nothing at all');
   run.barMarkItems[0].dispatch('click');
-  eq([chosen(), 'barMark' in storedPrefs(run), el('barTab').hidden], [['tab', 'tab'], false, false], 'Tab again: the default, not stored');
-  el('connBtn').dispatch('click');
+  eq([chosen(), 'barMark' in storedPrefs(run), el('barTab').hidden], [['tab'], false, false], 'Tab again: the default, not stored');
+  showInfo(el);
   eq([el('barTab').hidden, line()[0]], [true, true], 'the bar out for its panel: no tab');
   run.doc.dispatch('click');
   el('disconnectBtn').dispatch('click');
@@ -26332,10 +26547,10 @@ pageRun('on a touch screen Show where it hides chooses the tab, the line or noth
   // between them; then None, which draws nothing.
   const run = await barLive(text, { touch: true, prefs: { barMark: 'line' } });
   const { el } = run;
-  eq(['barMarkRow', 'sessBarMarkRow'].map((id) => el(id).hidden), [false, false], 'a choice in each window');
+  eq(el('barMarkRow').hidden, false, 'a choice in the window');
   const chosen = () => run.barMarkItems.filter((i) => i.getAttribute('aria-pressed') === 'true' && i.classList.contains('is-current')).map((i) => i.dataset.mark);
-  eq(run.barMarkItems.map((i) => i.dataset.mark), ['tab', 'line', 'none', 'tab', 'line', 'none'], 'Tab, Line and None, in both windows');
-  eq(chosen(), ['line', 'line'], 'Line is the chosen one');
+  eq(run.barMarkItems.map((i) => i.dataset.mark), ['tab', 'line', 'none'], 'Tab, Line and None');
+  eq(chosen(), ['line'], 'Line is the chosen one');
   el('rdp-canvas').dispatch('blur');
   await waitOut(run, 3000);
   eq([barState(el)[0], el('barTab').hidden, el('barLine').hidden, el('barLine').dataset.edge, el('barLine').dataset.mark], [true, true, false, 'top', 'line'],
@@ -26344,10 +26559,10 @@ pageRun('on a touch screen Show where it hides chooses the tab, the line or noth
   el('barLine').dispatch('click');
   eq([barState(el)[0], el('barLine').hidden], [false, true], 'a tap on it brings the bar out');
   eq(el('barHint').textContent, input.barHintText(true, 'line'), 'the hint names the line');
-  // Tab, in the session window's Appearance.
-  run.barMarkItems[3].dispatch('click');
-  eq([chosen(), 'barMark' in storedPrefs(run), el('barHint').textContent], [['tab', 'tab'], false, input.barHintText(true, 'tab')],
-     'Tab: chosen in both windows, and not stored, as the default is not');
+  // Tab again.
+  run.barMarkItems[0].dispatch('click');
+  eq([chosen(), 'barMark' in storedPrefs(run), el('barHint').textContent], [['tab'], false, input.barHintText(true, 'tab')],
+     'Tab: chosen, and not stored, as the default is not');
   el('rdp-canvas').dispatch('blur');
   await waitOut(run, 6000);
   eq([barState(el)[0], el('barTab').hidden, el('barLine').hidden], [true, false, true], 'tucked: the tab alone');
@@ -26355,8 +26570,8 @@ pageRun('on a touch screen Show where it hides chooses the tab, the line or noth
   eq([storedPrefs(run).barMark, el('barTab').hidden, el('barLine').hidden], ['line', true, false], 'Line from the card window: stored, and in the tab\'s place at once');
   // None: nothing drawn, the stretch still tappable, for a phone has no
   // pointer to rest on the edge.
-  run.barMarkItems[5].dispatch('click');
-  eq([chosen(), storedPrefs(run).barMark], [['none', 'none'], 'none'], 'None: chosen and stored');
+  run.barMarkItems[2].dispatch('click');
+  eq([chosen(), storedPrefs(run).barMark], [['none'], 'none'], 'None: chosen and stored');
   eq([el('barTab').hidden, el('barLine').hidden, el('barLine').dataset.mark], [true, false, 'none'], 'no tab, and the line there undrawn');
   eq(/background:\s*transparent/.test(cssRule(text, '#barLine[data-mark="none"]')), true, 'drawn in no colour');
   el('barLine').dispatch('click');
@@ -26374,10 +26589,10 @@ pageRun('Show where it hides shows only while Hide the session bar is on, in bot
   for (const touch of [false, true]) {
     const run = await barLive(text, { touch });
     const { el } = run;
-    const rows = () => ['barMarkRow', 'sessBarMarkRow'].map((id) => el(id).hidden);
+    const rows = () => ['barMarkRow', 'barMarkRow'].map((id) => el(id).hidden);
     eq(rows(), [false, false], (touch ? 'touch' : 'mouse') + ': the choice while the bar hides');
-    el('sessBarHide').checked = false;
-    el('sessBarHide').dispatch('change');
+    el('barHideSwitch').checked = false;
+    el('barHideSwitch').dispatch('change');
     eq(rows(), [true, true], 'not hiding: no row in either window');
     el('pinBtn').dispatch('click');
     eq([storedPrefs(run).barHide, rows()], [true, [false, false]], 'unpinned: hiding, the row back');
@@ -26385,7 +26600,7 @@ pageRun('Show where it hides shows only while Hide the session bar is on, in bot
     eq(['barHide' in storedPrefs(run), rows()], [false, [true, true]], 'pinned: gone again');
   }
   const kept = await barLive(text, { defaults: true });
-  eq(['barMarkRow', 'sessBarMarkRow'].map((id) => kept.el(id).hidden), [true, true], 'nothing stored: the bar stays, no row');
+  eq(['barMarkRow', 'barMarkRow'].map((id) => kept.el(id).hidden), [true, true], 'nothing stored: the bar stays, no row');
   eq(['barKeepSwitch', 'sessBarKeep', 'barLineSwitch', 'sessBarLine', 'barLineRow', 'sessBarLineRow'].filter((id) => text.includes(`id="${id}"`)), [],
      'the switches it replaced are gone');
 });
@@ -26422,7 +26637,7 @@ pageRun('on a touch screen the desktop is asked at 100% and fitted whole into th
   run.tab.dispatch('resize');
   await waitOut(run, 1000);
   eq([canvas.style.width, canvas.style.height, run.controller.sizes.length], ['600px', '375px', asked], 'fitted again, nothing asked');
-  eq([el('barDensity').disabled, el('density').disabled], [true, true], 'Use full resolution does not apply');
+  eq([el('density').disabled, el('density').disabled], [true, true], 'Use full resolution does not apply');
   eq(el('densityHint').textContent, 'Not on a touch screen, where the desktop is shown whole', 'its row says why');
 });
 
@@ -26512,7 +26727,7 @@ pageRun('on a touch screen the bar is a row of icons with Full screen, and tucke
   eq([el('session').dataset.icons, el('session').dataset.stand], [undefined, 'false'], 'lying on the top edge, the same icons as any bar');
   eq(el('barHint').textContent, input.barHintText(true), 'the hint says tap');
   el('settingsBtn').dispatch('click');
-  eq(el('sessNavKeyboard').hidden, true, 'no Keyboard topic in Settings (the phone has its own keyboard button)');
+  eq(el('navKeyboard').hidden, true, 'no Keyboard topic in Settings (the phone has its own keyboard button)');
   el('settingsBtn').dispatch('click');
   eq(doc.documentElement.style.overscrollBehavior, 'none', 'no pull-to-refresh while the session shows');
   const full = el('fullBtn');
@@ -26730,7 +26945,7 @@ pageRun('off a touch screen a finger is still a mouse', async (text) => {
 pageRun('off a touch screen nothing of the touch screen shows, but Full screen and the tab, which every bar has', async (text) => {
   const run = await barLive(text);
   const { el } = run;
-  eq([el('session').dataset.icons, el('fullBtn').hidden, el('sessNavKeyboard').hidden, el('barHint').textContent],
+  eq([el('session').dataset.icons, el('fullBtn').hidden, el('navKeyboard').hidden, el('barHint').textContent],
      [undefined, false, false, input.barHintText(false)]);
   await waitOut(run, 3000);
   eq(el('barTab').hidden, false, 'the tab, as on every screen (docs/design/2026-10-29-hide-the-bar.md)');
@@ -26884,7 +27099,7 @@ pageRun("a popover is placed for what its opening puts in it, its first opening 
   const height = el('session').ownerDocument.defaultView.innerHeight;
   eq(el('session').dataset.stand, 'true', 'a standing bar, whose popovers open level with their button');
   const box = el('clipboardMenu');
-  Object.defineProperty(box, 'offsetHeight', { get: () => (el('clipSettings').parent === el('sessPaneClipboard') ? 72 : 503) });
+  Object.defineProperty(box, 'offsetHeight', { get: () => (el('clipSettings').parent === el('clipSession') ? 72 : 503) });
   el('clipboardMarker').rect = { left: 8, top: 700, width: 44, height: 44 };
   const opened = (button, menu) => {
     el(button).dispatch('click');
@@ -26937,7 +27152,7 @@ pageRun('on a side edge the bar stands: its words are its controls’ names, sho
   el('settingsBtn').dispatch('blur');
   eq(tip()[0], true);
   el('connBtn').dispatch('pointerenter');
-  eq(tip()[1], [el('who').textContent, 'Connected'], 'the dot: who you are connected as, and the state');
+  eq(tip()[1], [el('who').textContent, 'Connected', 'Signal: Not measured yet'], 'the signal: who, on a column, then the state and the signal, a line each');
   el('connBtn').dispatch('pointerleave');
   // Desktop size: a list of choices in the session window's Display, a
   // pick leaving it open as the other rows do (docs/design/2026-10-22-bar-tidy.md,
@@ -26968,8 +27183,8 @@ pageRun('on a side edge the bar stands: its words are its controls’ names, sho
   for (const id of ['barGrip', 'connBtn', 'audioMarker', 'clipboardMarker', 'settingsBtn', 'fullBtn', 'disconnectBtn']) {
     eq(el(id).title, '', id + ': no title');
   }
-  eq([/<button type="button" id="connBtn" class="iconbtn"/.test(text), /#session :is\(#who, \.barText\)\s*\{/.test(text), text.includes('data-icons')],
-     [true, true, false], 'the dot a round button, the words unseen on every edge, no icons mode');
+  eq([/<div id="connBtn" class="iconbtn"/.test(text), /#session :is\(#who, \.barText\)\s*\{/.test(text), text.includes('data-icons')],
+     [true, true, false], 'the dot an icon-sized place that opens nothing, the words unseen on every edge, no icons mode');
 });
 
 pageRun('dragged towards a side, the bar stands up before it is let go, and lies down again away from it', async (text) => {
@@ -27455,7 +27670,7 @@ pageRun("Reconnect automatically is the connection's, in the window's Sign-in, s
   eq(run.el('reconnectAuto').checked, true, 'on by default');
   choose(run.el, 'reconnectAuto', false);
   eq([storedEntries(run)[0].reconnect, 'reconnect' in (storedPrefs(run) || {})], [false, false], "the connection's, not the prefs'");
-  const pane = text.slice(text.indexOf('<section id="paneSignin"'), text.indexOf('</section>', text.indexOf('<section id="paneSignin"')));
+  const pane = text.slice(text.indexOf('<section id="paneConnection"'), text.indexOf('</section>', text.indexOf('<section id="paneConnection"')));
   eq(pane.includes('<input type="checkbox" id="reconnectAuto" role="switch" />'), true, 'in Sign-in');
 });
 
@@ -27920,14 +28135,18 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
   eq([rebuilt.length, rebuilt[rebuilt.length - 1].value, rebuilt.some((r) => before.includes(r))], [before.length + 1, 'extra', false], 'built anew for the new option');
 });
 
-pageRun("Desktop size is the first group of the session window's Display, its checked choice the size running, and the bar has no size button", async (text) => {
+pageRun("Desktop size is the first group of Display, in a session its checked choice the size running, and the bar has no size button", async (text) => {
   const run = await barLive(text);
   const { el } = run;
   const running = () => el('sizeSelect').options.find((o) => o.value === el('sizeSelect').value).textContent;
   eq(text.includes('id="sizeBtn"'), false, 'gone from the bar');
-  const pane = text.slice(text.indexOf('id="sessPaneDisplay"'), text.indexOf('</section>', text.indexOf('id="sessPaneDisplay"')));
-  const sizeAt = pane.search(/<h4 class="ghead">Desktop size <span class="scope" data-conn="session">This connection<\/span><\/h4>\s*<div class="boxed">\s*<div class="choices" id="sizeChoices"/);
-  eq(sizeAt > 0 && sizeAt < pane.indexOf('Use full resolution'), true, 'the first group of Display, Use full resolution in its box, as the card window has it');
+  const pane = text.slice(text.indexOf('id="paneDisplay"'), text.indexOf('</section>', text.indexOf('id="paneDisplay"')));
+  // One group, its list the stored choice before connecting and the size
+  // running in a session (docs/design/2026-11-12-one-window.md).
+  const sizeAt = pane.indexOf('<h4 class="ghead">Desktop size');
+  eq([sizeAt > 0 && sizeAt < pane.indexOf('id="displayChoices"'), pane.indexOf('id="displayChoices"') < pane.indexOf('id="sizeChoices"'),
+      pane.indexOf('id="sizeChoices"') < pane.indexOf('id="densityRow"')], [true, true, true],
+     'the first group of Display, both lists, then Use full resolution in its box');
   const checked = el('sizeChoices').children.find((r) => r.children[0].checked);
   eq(checked.children[1].textContent, running(), 'the size it runs at');
 });
@@ -28268,7 +28487,7 @@ pageRun('files, run: a remote copy of files is news on the bar, and opening the 
   remoteFilesCopied(run, [{ path: ['a.txt'], size: 44, directory: false, modified: null }]);
   // News: no ring and no warning colour; the marker's dot until the
   // popover opens.
-  eq([el('sessionStatus').textContent, el('dot').classList.contains('ring'), el('clipboardMarker').dataset.files],
+  eq([el('sessionStatus').textContent, (el('settingsBtn').dataset.news === 'true'), el('clipboardMarker').dataset.files],
      ['Files copied on the remote desktop are ready in the clipboard button', false, 'waiting'], 'said as news');
   // No line says they cannot be pasted here (docs/design/2026-10-24-file-transfer-settings.md, 1).
   eq([el('barRemoteClipWhat').textContent, textHolders(run, 'cannot be pasted'), 'barRemoteClipNote' in run.doc.byId],
@@ -28406,7 +28625,7 @@ pageRun("files, run: the clipboard marker's dot says files copied on the remote 
   // A newer copy of files waits again, with nothing said of the one it
   // replaced, whose bringing it stops.
   copied();
-  el('connBtn').dispatch('click');
+  showInfo(el);
   const said = el('connActivity').children.map((li) => li.children[1].textContent);
   closePopovers(run);
   eq([badge(), said.slice(0, 2)], [WAITS, [input.FILES_COPIED_NOTICE, input.FILES_COPIED_NOTICE]], 'a newer copy of files');
@@ -28489,7 +28708,7 @@ pageRun('files, run: names stay in the box, never in the bar, its activity, Deta
     { path: ['zq-folder', 'zq-name.txt'], size: 3, directory: false, modified: null }]);
   openClipboard(run);
   answerRanges(run);
-  el('connBtn').dispatch('click');
+  showInfo(el);
   eq([textHolders(run, 'zq-'), el('barFilesName').textContent], [['barFilesName'], 'zq-folder.zip'], 'in the row alone, the panel open');
   run.tab.navigator.userActivation.isActive = true;
   el('connCopy').dispatch('click');
@@ -28502,7 +28721,7 @@ pageRun('files, run: names stay in the box, never in the bar, its activity, Deta
   remoteFilesCopied(run, [{ path: ['zq-big.iso'], size: 300 * 1024 * 1024, directory: false, modified: null }]);
   openClipboard(run);
   eq([textHolders(run, 'zq-'), el('barFilesLine').textContent], [['barFilesLine'], 'zq-big.iso is too large (300.0 MiB is bigger than the 256.0 MiB limit)']);
-  el('connBtn').dispatch('click');
+  showInfo(el);
   run.written.length = 0;
   run.tab.navigator.userActivation.isActive = true;
   el('connCopy').dispatch('click');
@@ -28560,13 +28779,13 @@ pageRun("the clipboard button shows for files by default, its box what is on the
   eq(text.includes('id="barClipSettingsBtn"'), false, 'and no Clipboard settings button');
   closePopovers(run);
   el('settingsBtn').dispatch('click');
-  el('sessNavClipboard').dispatch('click');
-  eq([holds('sessPaneClipboard'), el('sessSub').textContent], [['barRemoteClipBox', 'clipSettings'], ''], "the settings in the session window's Clipboard");
+  el('navClipboard').dispatch('click');
+  eq([holds('clipSession'), el('winSub').textContent], [['barRemoteClipBox', 'clipSettings'], ''], "the settings in the window's Clipboard, in a session");
   // The choice, in both windows' Appearance, this browser's.
   const chosen = () => run.clipShowItems.filter((i) => i.getAttribute('aria-pressed') === 'true').map((i) => i.dataset.clipShow);
-  eq([run.clipShowItems.map((i) => i.dataset.clipShow), chosen()], [['files', 'copies', 'always', 'files', 'copies', 'always'], ['files', 'files']], 'For files by default');
-  run.clipShowItems[5].dispatch('click');
-  eq([storedPrefs(run).barClipboard, chosen()], ['always', ['always', 'always']], 'Always: stored, both windows');
+  eq([run.clipShowItems.map((i) => i.dataset.clipShow), chosen()], [['files', 'copies', 'always'], ['files']], 'For files by default');
+  run.clipShowItems[2].dispatch('click');
+  eq([storedPrefs(run).barClipboard, chosen()], ['always', ['always']], 'Always: stored');
   closePopovers(run);
   const settings = text.slice(text.indexOf('<div id="clipSettings"'), text.indexOf('<!-- end clipSettings -->'));
   eq([/<h4 class="ghead">Sharing <span class="scope" data-conn="session">This connection<\/span><\/h4>\s*<div class="boxed" id="barClipboardBox">/.test(settings), settings.includes('id="barClipboardTextHead"'), settings.includes('id="barFilesSettingsHead"')],
@@ -28646,8 +28865,8 @@ pageRun("Clipboard button's ? opens a bubble saying what the box shows and what 
   eq([el('clipShowHelp').hidden, el('clipShowHelp').children.map((para) => [para.tagName, para.textContent])], [true, words], "the card's window: its words");
   el('clipShowHelpBtn').dispatch('click');
   eq([el('clipShowHelp').hidden, el('clipShowHelpBtn').getAttribute('aria-expanded')], [false, 'true'], 'the ? opens it');
-  eq(el('sessClipShowHelp').children.map((para) => [para.tagName, para.textContent]), words, "the session window's: the same words");
-  for (const [pane, id] of [['<section id="paneAppearance"', 'clipShowHelp'], ['<section id="sessPaneAppearance"', 'sessClipShowHelp']]) {
+  eq(el('clipShowHelp').children.map((para) => [para.tagName, para.textContent]), words, "the session window's: the same words");
+  for (const [pane, id] of [['<section id="paneAppearance"', 'clipShowHelp'], ['<section id="paneAppearance"', 'clipShowHelp']]) {
     const markup = text.slice(text.indexOf(pane), text.indexOf('</section>', text.indexOf(pane)));
     eq(new RegExp(`<h4 class="ghead">Clipboard button <button type="button" class="help" id="${id}Btn" aria-expanded="false" aria-controls="${id}" aria-label="About the clipboard button"><span aria-hidden="true">\\?</span></button> <span class="scope">Every connection</span></h4>\\s*<div class="helpPop" id="${id}" hidden></div>\\s*<div class="boxed">\\s*<div class="prow" id="(?:sessBar|bar)ClipShowRow">`).test(markup),
        true, pane + ': its own heading with a ?, over the row');
@@ -30544,7 +30763,7 @@ pageRun('clipboard, run: a remote image is said copied here once it is, waiting 
   const image = { kind: 'image', format: 'png', bytes: 4, width: 48, height: 32, png: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) };
   // Each line of the session's activity, newest first ("Nothing yet" for none).
   const activity = (run) => {
-    run.el('connBtn').dispatch('click');
+    showInfo(run.el);
     const lines = run.el('connActivity').children.map((li) => (li.children[1] ? li.children[1].textContent : li.textContent));
     closePopovers(run);
     return lines;
@@ -30555,11 +30774,11 @@ pageRun('clipboard, run: a remote image is said copied here once it is, waiting 
   run.tab.navigator.userActivation.isActive = false;
   run.o.onClipboard(image);
   await flush();
-  eq([run.written.length, run.el('sessionStatus').textContent, run.el('dot').classList.contains('ring')], [0, input.barWords(WAITS), false], 'held');
+  eq([run.written.length, run.el('sessionStatus').textContent, (run.el('settingsBtn').dataset.news === 'true')], [0, input.barWords(WAITS), false], 'held');
   run.tab.navigator.userActivation.isActive = true;
   keyOn(run, 'keydown', 'KeyD');
   await flush();
-  eq([run.written.length, run.el('sessionStatus').textContent, run.el('dot').classList.contains('ring')], [1, input.barWords(COPIED), false], 'written at the key');
+  eq([run.written.length, run.el('sessionStatus').textContent, (run.el('settingsBtn').dataset.news === 'true')], [1, input.barWords(COPIED), false], 'written at the key');
   eq(activity(run).slice(0, 2), [input.barWords(COPIED), input.barWords(WAITS)], 'the activity, newest first');
   // No session window with the focus: dropped, and nothing claims a copy.
   const away = await sharingLive(text);
@@ -32204,10 +32423,10 @@ const SETTINGS_GUARD = "every setting the settings sweep's inventory marks mid-s
 /// The bar's control for each setting changed mid-session, by its stored
 /// key: the hidden select of a list of choices, or the switch.
 const SESSION_CONTROLS = {
-  display: 'sizeSelect', density: 'barDensity', volume: 'barVolume',
+  display: 'sizeSelect', density: 'density', volume: 'barVolume',
   clipboardDirection: 'barClipboardDirection', clipboardControls: 'barClipboardControls',
   filesClearAfter: 'barFilesClearAfterSwitch', filesBundle: 'barFilesBundleSwitch', filesArchive: 'barFilesArchive',
-  typing: 'sessTyping',
+  typing: 'typing',
 };
 
 /// What keeps `html`'s session bar from the inventory of `doc`, the design's
@@ -32223,7 +32442,11 @@ function settingsOnTheBar(doc, html, controls = SESSION_CONTROLS) {
     .filter((cells) => cells.length === 5 && /\*\*mid-session\*\*/.test(cells[2]));
   if (!rows.length) return ['the inventory marks no setting mid-session'];
   const from = html.indexOf('<header id="session"');
-  const bar = from < 0 ? '' : html.slice(from, html.indexOf('</header>', from));
+  // The bar, and the one window it opens (docs/design/2026-11-12-one-window.md),
+  // whose markup stands in the card it grows out of before connecting.
+  const winFrom = html.indexOf('<div id="win"');
+  const bar = (from < 0 ? '' : html.slice(from, html.indexOf('</header>', from)))
+    + (winFrom < 0 ? '' : html.slice(winFrom, html.indexOf('<div id="below"', winFrom)));
   const keys = new Set();
   for (const [setting, stored, , , status] of rows) {
     const named = [...stored.matchAll(/`(\w+)`/g)].map((m) => m[1]);
@@ -32246,15 +32469,15 @@ test('settingsOnTheBar holds each mid-session row of the inventory to a control 
   const doc = (rows) => '| Setting | Stored as | Kind | In-session home | Status |\n|---|---|---|---|---|\n' + rows.join('\n') + '\n';
   const row = (name, key, kind, status = 'exposed') => `| ${name} | \`${key}\` | ${kind} | bar popover | ${status} |`;
   const bar = (ids) => '<header id="session" hidden>' + ids.map((id) => `<input id="${id}" />`).join('') + '</header>';
-  const controls = { filesBundle: 'barFilesBundleSwitch', density: 'barDensity' };
+  const controls = { filesBundle: 'barFilesBundleSwitch', density: 'density' };
   eq(settingsOnTheBar(doc([row('Bundle', 'filesBundle', '**mid-session** (read per copy)'), row('Density', 'density', '**mid-session**'),
                            row('Audio', 'audio', 'fixed at login', 'correct')]),
-                      bar(['barFilesBundleSwitch', 'barDensity']), controls), [], 'every mid-session row on the bar');
+                      bar(['barFilesBundleSwitch', 'density']), controls), [], 'every mid-session row on the bar');
   eq(settingsOnTheBar(doc([row('Bundle', 'filesBundle', '**mid-session**', '**gap**'), row('Density', 'density', '**mid-session**')]),
-                      bar(['barDensity']) + '<dialog><input id="barFilesBundleSwitch" /></dialog>', controls),
+                      bar(['density']) + '<dialog><input id="barFilesBundleSwitch" /></dialog>', controls),
      ["filesBundle's control #barFilesBundleSwitch is not inside the session bar", 'Bundle is not marked exposed in the inventory'],
      'a control in a window alone, and a gap the inventory names');
-  eq(settingsOnTheBar(doc([row('Theme', 'theme', '**mid-session**'), row('Density', 'density', '**mid-session**')]), bar(['barDensity']), controls),
+  eq(settingsOnTheBar(doc([row('Theme', 'theme', '**mid-session**'), row('Density', 'density', '**mid-session**')]), bar(['density']), controls),
      ['theme (Theme) has no control on the bar', 'filesBundle has a control listed but the inventory does not mark it mid-session'],
      'a new mid-session row with no control, and a control the inventory left');
   eq(settingsOnTheBar(doc([row('Audio', 'audio', 'fixed at login')]), bar([]), controls), ['the inventory marks no setting mid-session'],
