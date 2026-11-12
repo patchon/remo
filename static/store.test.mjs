@@ -94,7 +94,7 @@ const FILE_PREFS = Object.freeze({ filesClearAfter: true, filesBundle: true, fil
 test('defaultPrefs follows the system and swaps nothing', () => {
   // Use all screens' tab is the platform's: a window on macOS, fullscreen
   // elsewhere, and elsewhere is what a left-out platform means.
-  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
+  const bar = { barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
   eq(defaultPrefs(), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null, ...bar });
   eq(defaultPrefs(true), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'window', lastUsed: null, ...bar });
   eq(defaultPrefs(false), defaultPrefs());
@@ -151,7 +151,7 @@ test('prefs survive a round trip', () => {
   // On macOS 'fullscreen' is the value that is stored, so this proves one
   // stored value is kept.
   const prefs = { v: PREFS_VERSION, theme: 'plum', lightDark: 'dark', swapAltMeta: true, allScreensTab: 'fullscreen', lastUsed: 3,
-    barEdge: 'bottom', barAlong: 0.25, barTabAt: 0, barTabSize: 'small', barHints: 2, barMark: 'line', barHide: true, barClipboard: 'copies', askDisconnect: true, debugNewest: false, debugWrap: false, decoder: 'prefer-software', monitorTipAll: false, fixIsoKeys: false,
+    barEdge: 'bottom', barAlong: 0.25, barTabAt: 0, barTabSize: 'small', barHints: 2, barMark: 'line', barHide: true, barWho: true, barClipboard: 'copies', askDisconnect: true, debugNewest: false, debugWrap: false, decoder: 'prefer-software', monitorTipAll: false, fixIsoKeys: false,
     soundVisual: 'mountains', soundPresets: { glow: 'neon', bars: 'led' }, topicSettings: 'sound', topicSession: 'monitor' };
   eq(parsePrefs(serialisePrefs(prefs, true), true), prefs);
 });
@@ -216,7 +216,7 @@ test('parsePrefs repairs a field of the wrong type and keeps the rest', () => {
   });
   // 'yes' is no switch's value: off, as the defaults have it (BR-41).
   eq(parsePrefs(stored), { v: PREFS_VERSION, theme: 'moss', lightDark: 'auto', swapAltMeta: false, allScreensTab: 'fullscreen', lastUsed: null,
-    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' });
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' });
 });
 
 test('serialisePrefs writes the known keys and nothing else', () => {
@@ -264,6 +264,13 @@ test('hiding the session bar is off unless switched on, and stored only then', (
   eq('barHide' in JSON.parse(serialisePrefs({ ...defaultPrefs(), barHide: false })), false, 'off: not written');
   eq(JSON.parse(serialisePrefs({ ...defaultPrefs(), barHide: true })).barHide, true, 'on: written');
   eq('barKeep' in JSON.parse(serialisePrefs({ ...defaultPrefs(), barKeep: true })), false, 'nor the old key');
+});
+
+test('who you are connected as shows on the bar unless switched off, and is stored only then', () => {
+  // docs/design/2026-11-12-bar-name-and-marks.md.
+  eq([store.defaultPrefs().barWho, parsePrefs(JSON.stringify({ v: PREFS_VERSION })).barWho, parsePrefs(JSON.stringify({ v: PREFS_VERSION, barWho: false })).barWho,
+      parsePrefs(JSON.stringify({ v: PREFS_VERSION, barWho: 'no' })).barWho], [true, true, false, true]);
+  eq(['barWho' in JSON.parse(serialisePrefs(store.defaultPrefs())), JSON.parse(serialisePrefs({ ...store.defaultPrefs(), barWho: false })).barWho], [false, false]);
 });
 
 test("Logs' newest first is on unless switched off, and stored only then", () => {
@@ -376,7 +383,7 @@ test("serialisePrefs leaves allScreensTab out while it is the platform's default
     eq(JSON.parse(serialisePrefs({ ...base, allScreensTab: other }, mac)).allScreensTab, other, name);
     for (const tab of [dflt, other]) {
       const prefs = { v: PREFS_VERSION, theme: 'graphite', lightDark: 'light', swapAltMeta: true, allScreensTab: tab, lastUsed: 3,
-        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
+        barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' };
       eq(parsePrefs(serialisePrefs(prefs, mac), mac), prefs, `${name}, ${tab}`);
     }
   }
@@ -394,7 +401,7 @@ test("prefs stored before the field keep the rest and read the platform's defaul
   const before = JSON.stringify({ v: 1, theme: 'dark', swapAltMeta: true, lastUsed: 4 });
   for (const { mac, name, dflt } of PLATFORMS) {
     eq(parsePrefs(before, mac), { v: 1, theme: 'moss', lightDark: 'dark', swapAltMeta: true, allScreensTab: dflt, lastUsed: 4,
-      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' }, name);
+      barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barClipboard: 'files', askDisconnect: false, debugNewest: true, debugWrap: true, decoder: 'prefer-software', monitorTipAll: true, fixIsoKeys: true, soundVisual: 'glow', soundPresets: {}, topicSettings: 'display', topicSession: 'details' }, name);
   }
 });
 
@@ -1832,6 +1839,11 @@ test('whimsyPick never repeats the word shown before, ends in an ellipsis, and t
   eq(store.whimsyPick(store.WHIMSY[0] + '…', 0), store.WHIMSY[1] + '…', 'the one before is skipped');
 });
 
+test('connectFact: a setting read when you connect, in a session, its value and when it is set', () => {
+  // docs/design/2026-11-12-one-window.md, B.
+  eq([store.connectFact('Software'), store.connectFact('None')], ['Software · Set when you connect', 'None · Set when you connect']);
+});
+
 test('Statistics is in the sections the design names, in their order', () => {
   eq(statisticsGroups(liveState()).map((g) => g.title), BASE);
 });
@@ -1845,8 +1857,8 @@ test('Network reads both totals, their rates once measured, the queue and the re
 test("connectionRating says the round trip last reported in words, its age once old, and warns from Poor", () => {
   // docs/design/2026-11-11-quiet-connection-and-rating.md, 2.
   const r = store.connectionRating;
-  eq(r(undefined, undefined, false), { text: 'Not measured yet', warn: false });
-  eq(r(NaN, 0, false), { text: 'Not measured yet', warn: false });
+  eq(r(undefined, undefined, false), { text: 'Not measured yet', warn: false, tone: null });
+  eq(r(NaN, 0, false), { text: 'Not measured yet', warn: false, tone: null });
   eq([r(3, 0), r(14.4, 0), r(14.6, 0), r(29, 0), r(30, 0), r(79, 0), r(80, 0), r(149, 0), r(150, 0), r(299, 0), r(300, 0), r(2000, 0)].map((x) => x.text),
      ['Local (3 ms)', 'Local (14 ms)', 'Excellent (15 ms)', 'Excellent (29 ms)', 'Good (30 ms)', 'Good (79 ms)', 'Fair (80 ms)',
       'Fair (149 ms)', 'Poor (150 ms)', 'Poor (299 ms)', 'Bad (300 ms)', 'Bad (2000 ms)']);
@@ -1856,12 +1868,61 @@ test("connectionRating says the round trip last reported in words, its age once 
   eq(r(45, 12000).text, 'Good (45 ms, 12 s ago)');
   eq(r(45, 125000).text, 'Good (45 ms, 2 min ago)');
   eq(r(45, 2 * 3600000 + 60000).text, 'Good (45 ms, 2 h ago)');
-  eq(r(45, 0, true), { text: 'Not answering', warn: true }, 'quiet, whatever was last reported');
-  eq(r(undefined, undefined, true), { text: 'Not answering', warn: true });
+  eq(r(45, 0, true), { text: 'Not answering', warn: true, tone: 'bad' }, 'quiet, whatever was last reported');
+  eq(r(undefined, undefined, true), { text: 'Not answering', warn: true, tone: 'bad' });
+  // Its colour (docs/design/2026-11-12-signal-and-quiet-name.md, 3).
+  eq([r(3, 0), r(20, 0), r(45, 0), r(100, 0), r(200, 0), r(400, 0)].map((x) => x.tone), ['good', 'good', 'good', 'fair', 'bad', 'bad']);
   const rows = statisticsGroups(liveState({ roundTrip: { ms: 45, ageMs: 0 } })).find((g) => g.title === 'Network').rows;
-  eq(rows[0], { key: 'Connection', value: 'Good (45 ms)', warn: false }, 'the first row of Network');
+  eq(rows[0], { key: 'Connection', value: 'Good (45 ms)', warn: false, tone: 'good' }, 'the first row of Network');
   eq(statisticsGroups(liveState({ roundTrip: { ms: 45, ageMs: 0 }, quiet: true })).find((g) => g.title === 'Network').rows[0],
-     { key: 'Connection', value: 'Not answering', warn: true });
+     { key: 'Connection', value: 'Not answering', warn: true, tone: 'bad' });
+});
+
+test('signalStep smooths the round trip as RFC 6298 does and changes level with hysteresis: down at once, up after 5 s', () => {
+  // docs/design/2026-11-12-signal-and-quiet-name.md, Smoothed.
+  eq([store.SIGNAL_GAIN, store.SIGNAL_MARGIN, store.SIGNAL_RISE_MS], [1 / 8, 0.15, 5000]);
+  const step = store.signalStep;
+  eq(step(null, 0, null), null, 'nothing reported: nothing');
+  let st = step(null, 0, 70);
+  eq([st.srtt, st.level, st.at], [70, 2, 0], 'the first report taken as it is: Good');
+  st = step(st, 500, 400);
+  eq([Math.round(st.srtt * 100) / 100, st.level], [111.25, 3], 'a spike moves it an eighth: 111 ms, 15 % past Good\'s 80 ms bound, so Fair at once');
+  // A link wandering about the 80 ms bound does not flap.
+  st = step(null, 0, 78);
+  const levels = [];
+  for (let i = 1; i <= 40; i++) { st = step(st, i * 500, i % 2 ? 84 : 76); levels.push(st.level); }
+  eq([...new Set(levels)], [2], '76 and 84 ms by turns: Good throughout');
+  // Down: past the bound by 15 %, at once.
+  st = { srtt: 91, at: 0, level: 2, betterSince: null };
+  eq(step(st, 500, null).level, 2, 'at 91 ms, under 92 (80 + 15 %): still Good');
+  eq(step({ ...st, srtt: 92 }, 500, null).level, 3, 'at 92: Fair');
+  // Up: 15 % inside the better level, for 5 s.
+  st = { srtt: 60, at: 0, level: 3, betterSince: null };
+  st = step(st, 500, null);
+  eq([st.level, st.betterSince], [3, 500], 'at 60 ms, inside Good by 15 %: noted, still Fair');
+  st = step(st, 5000, null);
+  eq(st.level, 3, '4.5 s on: still Fair');
+  st = step(st, 5500, null);
+  eq([st.level, st.betterSince], [2, null], '5 s on: Good');
+  st = { srtt: 75, at: 0, level: 3, betterSince: 0 };
+  eq(step(st, 9000, null).betterSince, null, 'back near the bound before 5 s: the wait starts over');
+  eq([step(st, 9000, null).level], [3]);
+});
+
+test('connectionRating takes the level signalStep holds, its words agreeing with the bar', () => {
+  eq(store.connectionRating(91.4, 0, false, 2), { text: 'Good (91 ms)', warn: false, tone: 'good' }, 'Good held over 80 ms by the hysteresis');
+  eq(store.connectionSignal(91.4, 0, false, 2), { bars: 3, tone: 'good', label: 'Good (91 ms)' });
+  eq(store.connectionRating(91.4, 0, true, 2).text, 'Not answering', 'quiet first, whatever the level');
+});
+
+test("connectionSignal: the bar's bars and their colour, from the same rating as Statistics' row", () => {
+  // docs/design/2026-11-12-signal-and-quiet-name.md, 2.
+  const sig = store.connectionSignal;
+  eq([3, 20, 45, 100, 200, 400].map((ms) => [sig(ms, 0).bars, sig(ms, 0).tone]),
+     [[4, 'good'], [4, 'good'], [3, 'good'], [2, 'fair'], [1, 'bad'], [1, 'bad']]);
+  eq(sig(45, 0, true), { bars: 0, tone: 'bad', label: 'Not answering' }, 'quiet');
+  eq(sig(undefined, undefined), { bars: 0, tone: null, label: 'Not measured yet' }, 'nothing reported yet: no colour');
+  eq(sig(45, 12000).label, 'Good (45 ms, 12 s ago)', "its words the rating's, the age included");
 });
 
 test('a queue the page is behind on is the one row of Network that warns', () => {

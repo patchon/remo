@@ -81,7 +81,7 @@ export function defaultPrefs(mac) {
   return {
     v: PREFS_VERSION, theme: THEMES[0], lightDark: 'auto', swapAltMeta: false,
     allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
-    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barClipboard: 'files', askDisconnect: false,
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barClipboard: 'files', askDisconnect: false,
     debugNewest: true, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
     soundVisual: VISUALS[0].key, soundPresets: {}, topicSettings: SESSION_VIEWS.settings[0], topicSession: SESSION_VIEWS.session[0],
   };
@@ -94,6 +94,13 @@ export const SESSION_VIEWS = Object.freeze({
   session: Object.freeze(['details', 'statistics', 'monitor', 'logs']),
   settings: Object.freeze(['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about']),
 });
+
+/// The words a setting read when you connect shows in a session in place
+/// of its control: its value, and when it is set
+/// (docs/design/2026-11-12-one-window.md, B).
+export function connectFact(value) {
+  return `${value} · Set when you connect`;
+}
 
 /// The topic `view`'s button opens the session window at: `stored`, the one
 /// last shown, where the view offers it here (no Keyboard on a touch
@@ -181,6 +188,9 @@ export function parsePrefs(text, mac) {
     // Hide the session bar, off by default; an older build's barKeep, the
     // other way round, is not read (docs/design/2026-10-29-hide-the-bar.md).
     barHide: raw.barHide === true,
+    // Who you are connected as on the bar unless switched off
+    // (docs/design/2026-11-12-bar-name-and-marks.md).
+    barWho: raw.barWho !== false,
     // When the clipboard button shows: for files, for every copy, or always
     // (docs/design/2026-10-29-clipboard-button.md); an older build's true,
     // the settings on the bar, is always.
@@ -266,6 +276,7 @@ export function serialisePrefs(prefs, mac) {
   if (hints !== 0) out.barHints = hints;
   if (BAR_MARKS.includes(p.barMark)) out.barMark = p.barMark;
   if (p.barHide === true) out.barHide = true;
+  if (p.barWho === false) out.barWho = false;
   if (p.barClipboard === 'copies' || p.barClipboard === 'always') out.barClipboard = p.barClipboard;
   if (p.askDisconnect === true) out.askDisconnect = true;
   if (p.debugNewest === false) out.debugNewest = false;
@@ -2001,8 +2012,8 @@ export function statisticsGroups(state, rates) {
         // (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
         (() => {
           const rt = s.roundTrip && typeof s.roundTrip === 'object' ? s.roundTrip : {};
-          const c = connectionRating(rt.ms, rt.ageMs, s.quiet === true);
-          return row('Connection', c.text, c.warn);
+          const c = connectionRating(rt.ms, rt.ageMs, s.quiet === true, rt.level);
+          return row('Connection', c.text, c.warn, c.tone);
         })(),
         row('Received', total(s.bytesIn, r && r.in)),
         row('Sent', total(s.bytesOut, r && r.out)),
@@ -2737,23 +2748,73 @@ const RATING_OLD_MS = 10000;
 /// reported (`rttMs`, `ageMs` since it came) in words, and whether it warns
 /// (Poor, Bad, Not answering); Not answering while the connection is
 /// `quiet` (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
-export function connectionRating(rttMs, ageMs, quiet = false) {
-  if (quiet) return { text: 'Not answering', warn: true };
-  if (typeof rttMs !== 'number' || !Number.isFinite(rttMs) || rttMs < 0) return { text: 'Not measured yet', warn: false };
-  // Rated as written, so the word and the number never disagree.
+export function connectionRating(rttMs, ageMs, quiet = false, level) {
+  if (quiet) return { text: 'Not answering', warn: true, tone: 'bad' };
+  if (typeof rttMs !== 'number' || !Number.isFinite(rttMs) || rttMs < 0) return { text: 'Not measured yet', warn: false, tone: null };
+  // Rated as written, so the word and the number never disagree, unless
+  // signalStep's hysteresis holds a level (`level`, its index in
+  // LEVEL_WORDS), which the bar and Statistics then both say.
   const ms = Math.round(rttMs);
   const found = RATINGS.find(([under]) => ms < under);
-  const word = found ? found[1] : 'Bad';
+  const word = Number.isInteger(level) && LEVEL_WORDS[level] ? LEVEL_WORDS[level] : found ? found[1] : 'Bad';
   let ago = '';
   if (typeof ageMs === 'number' && ageMs >= RATING_OLD_MS) {
     const sec = Math.floor(ageMs / 1000);
     ago = sec < 60 ? `, ${sec} s ago` : sec < 3600 ? `, ${Math.floor(sec / 60)} min ago` : `, ${Math.floor(sec / 3600)} h ago`;
   }
-  return { text: `${word} (${ms} ms${ago})`, warn: ms >= RATINGS[RATINGS.length - 2][0] };
+  const warn = word === 'Poor' || word === 'Bad';
+  // Its colour: good to Good, fair Fair, bad from Poor
+  // (docs/design/2026-11-12-signal-and-quiet-name.md, 3).
+  return { text: `${word} (${ms} ms${ago})`, warn, tone: warn ? 'bad' : word === 'Fair' ? 'fair' : 'good' };
 }
 
-function row(key, value, warn) {
-  return { key, value, warn: Boolean(warn) };
+/// The bar's signal: how many of its four bars are lit and their colour,
+/// from connectionRating's word, and its words for the signal's name
+/// (docs/design/2026-11-12-signal-and-quiet-name.md, 2).
+const SIGNAL_BARS = { Local: 4, Excellent: 4, Good: 3, Fair: 2, Poor: 1, Bad: 1 };
+export function connectionSignal(rttMs, ageMs, quiet = false, level) {
+  const r = connectionRating(rttMs, ageMs, quiet, level);
+  return { bars: SIGNAL_BARS[r.text.split(' ')[0]] || 0, tone: r.tone, label: r.text };
+}
+
+/// The levels best first, and the round trip under which each is said
+/// (RATINGS', Bad past them all).
+const LEVEL_WORDS = ['Local', 'Excellent', 'Good', 'Fair', 'Poor', 'Bad'];
+const LEVEL_BOUNDS = [...RATINGS.map(([under]) => under), Infinity];
+const levelOf = (ms) => LEVEL_BOUNDS.findIndex((under) => Math.round(ms) < under);
+/// The smoothing's gain, RFC 6298 2.3's α; how far past a bound a level
+/// changes; how long a better level waits.
+export const SIGNAL_GAIN = 1 / 8;
+export const SIGNAL_MARGIN = 0.15;
+export const SIGNAL_RISE_MS = 5000;
+
+/// The signal's state after a tick at `at` (ms), `rttMs` a fresh report or
+/// null: the round trip smoothed as RFC 6298 2.3's SRTT (the first report
+/// taken as it is), its level down at once when the smoothed value is
+/// SIGNAL_MARGIN past the level's bound, and up once it has been
+/// SIGNAL_MARGIN inside a better level for SIGNAL_RISE_MS. `{ srtt, at,
+/// level, betterSince }`, `at` the last report's time; null before one
+/// (docs/design/2026-11-12-signal-and-quiet-name.md, Smoothed).
+export function signalStep(state, at, rttMs) {
+  const fresh = typeof rttMs === 'number' && Number.isFinite(rttMs) && rttMs >= 0;
+  if (!state) return fresh ? { srtt: rttMs, at, level: levelOf(rttMs), betterSince: null } : null;
+  const srtt = fresh ? state.srtt + SIGNAL_GAIN * (rttMs - state.srtt) : state.srtt;
+  let { level, betterSince } = state;
+  if (srtt >= LEVEL_BOUNDS[level] * (1 + SIGNAL_MARGIN)) {
+    level = levelOf(srtt);
+    betterSince = null;
+  } else if (level > 0 && srtt < LEVEL_BOUNDS[level - 1] * (1 - SIGNAL_MARGIN)) {
+    if (betterSince === null) betterSince = at;
+    else if (at - betterSince >= SIGNAL_RISE_MS) { level = levelOf(srtt); betterSince = null; }
+  } else {
+    betterSince = null;
+  }
+  return { srtt, at: fresh ? at : state.at, level, betterSince };
+}
+
+function row(key, value, warn, tone) {
+  // A tone, where a row has one, colours its value (connectionRating's).
+  return tone === undefined ? { key, value, warn: Boolean(warn) } : { key, value, warn: Boolean(warn), tone };
 }
 
 /// The screens group of a Use all screens session, read at the desk with

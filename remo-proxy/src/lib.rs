@@ -127,6 +127,17 @@ const FLYING_WEBP_CODINGS: Codings = codings!(FLYING_WEBP, "robot-flying.webp");
 const RECONNECTING_WEBP: &[u8] =
     include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/robot-reconnecting.webp"));
 const RECONNECTING_WEBP_CODINGS: Codings = codings!(RECONNECTING_WEBP, "robot-reconnecting.webp");
+/// remo holding an empty folder, Saved with nothing saved
+/// (docs/design/2026-11-12-remo-saved-error-head.md).
+const SAVED_WEBP: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/robot-saved.webp"));
+const SAVED_WEBP_CODINGS: Codings = codings!(SAVED_WEBP, "robot-saved.webp");
+/// remo by a warning sign, in the box of a page that cannot start (the same design).
+const ERROR_WEBP: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/robot-error.webp"));
+const ERROR_WEBP_CODINGS: Codings = codings!(ERROR_WEBP, "robot-error.webp");
+/// remo peeking over the one window's corner
+/// (docs/design/2026-11-12-bar-name-and-marks.md).
+const PEEKING_WEBP: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/robot-peeking.webp"));
+const PEEKING_WEBP_CODINGS: Codings = codings!(PEEKING_WEBP, "robot-peeking.webp");
 /// The notices of every third-party crate the proxy and the bundle compile
 /// in (RD-1 of docs/audit/2026-11-06-release-review/), which the page's
 /// About links to: written by tools/third_party_notices.py, held to
@@ -1512,6 +1523,21 @@ async fn serve_reconnecting_webp() -> impl IntoResponse {
     serve_embedded("image/webp", RECONNECTING_WEBP_CODINGS, FRAMING_CSP)
 }
 
+/// `image/webp`, as the card's robot.
+async fn serve_saved_webp() -> impl IntoResponse {
+    serve_embedded("image/webp", SAVED_WEBP_CODINGS, FRAMING_CSP)
+}
+
+/// `image/webp`, as the card's robot.
+async fn serve_error_webp() -> impl IntoResponse {
+    serve_embedded("image/webp", ERROR_WEBP_CODINGS, FRAMING_CSP)
+}
+
+/// `image/webp`, as the card's robot.
+async fn serve_peeking_webp() -> impl IntoResponse {
+    serve_embedded("image/webp", PEEKING_WEBP_CODINGS, FRAMING_CSP)
+}
+
 /// The third-party notices, plain text in UTF-8 (RFC 2046 4.1.2), as the
 /// licence texts in them are.
 async fn serve_notices_txt() -> impl IntoResponse {
@@ -1768,6 +1794,9 @@ pub fn build_router_with(
                 .route("/robot-at-laptop.webp", get(serve_robot_webp))
                 .route("/robot-flying.webp", get(serve_flying_webp))
                 .route("/robot-reconnecting.webp", get(serve_reconnecting_webp))
+                .route("/robot-saved.webp", get(serve_saved_webp))
+                .route("/robot-error.webp", get(serve_error_webp))
+                .route("/robot-peeking.webp", get(serve_peeking_webp))
                 .route("/third-party-notices.txt", get(serve_notices_txt))
                 .route("/pkg/rdp_wasm.js", get(serve_wasm_js))
                 .route("/pkg/rdp_wasm_bg.wasm", get(serve_wasm_bg))
