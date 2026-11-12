@@ -241,6 +241,57 @@ async fn the_reconnecting_robot_of_the_loading_view_is_served_as_webp_with_no_st
 }
 
 #[tokio::test]
+async fn the_robot_of_an_empty_saved_list_is_served_as_webp_with_no_store() {
+    // remo holding an empty folder, Saved with nothing saved
+    // (docs/design/2026-11-12-remo-saved-error-head.md).
+    let addr = serve(build_router(
+        None,
+        TargetPolicy::default(),
+        OriginPolicy::default(),
+        SessionLimits::default(),
+    ))
+    .await;
+    let resp = http_get(addr, "/robot-saved.webp").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("content-type"), Some("image/webp"));
+    assert_eq!(resp.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
+async fn the_robot_of_a_page_that_cannot_start_is_served_as_webp_with_no_store() {
+    // remo by a warning sign, in the box of a page that cannot start
+    // (docs/design/2026-11-12-remo-saved-error-head.md).
+    let addr = serve(build_router(
+        None,
+        TargetPolicy::default(),
+        OriginPolicy::default(),
+        SessionLimits::default(),
+    ))
+    .await;
+    let resp = http_get(addr, "/robot-error.webp").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("content-type"), Some("image/webp"));
+    assert_eq!(resp.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
+async fn the_robot_peeking_over_the_windows_corner_is_served_as_webp_with_no_store() {
+    // remo peeking over the one window's corner
+    // (docs/design/2026-11-12-remo-saved-error-head.md).
+    let addr = serve(build_router(
+        None,
+        TargetPolicy::default(),
+        OriginPolicy::default(),
+        SessionLimits::default(),
+    ))
+    .await;
+    let resp = http_get(addr, "/robot-peeking.webp").await;
+    assert_eq!(resp.status, 200);
+    assert_eq!(resp.header("content-type"), Some("image/webp"));
+    assert_eq!(resp.header("cache-control"), Some("no-store"));
+}
+
+#[tokio::test]
 async fn the_third_party_notices_are_served_as_text_with_no_store() {
     // RD-1 of docs/audit/2026-11-06-release-review/: the notices of every
     // crate the proxy and the bundle compile in, which their licences ask

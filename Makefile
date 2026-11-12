@@ -73,6 +73,9 @@ PROXY_ASSETS     := $(PROXY_ASSETS_DIR)/index.html \
                     $(PROXY_ASSETS_DIR)/robot-at-laptop.webp \
                     $(PROXY_ASSETS_DIR)/robot-flying.webp \
                     $(PROXY_ASSETS_DIR)/robot-reconnecting.webp \
+                    $(PROXY_ASSETS_DIR)/robot-saved.webp \
+                    $(PROXY_ASSETS_DIR)/robot-error.webp \
+                    $(PROXY_ASSETS_DIR)/robot-peeking.webp \
                     $(PROXY_ASSETS_DIR)/third-party-notices.txt \
                     $(PROXY_ASSETS_DIR)/pkg/rdp_wasm.js \
                     $(PROXY_ASSETS_DIR)/pkg/rdp_wasm_bg.wasm
@@ -220,6 +223,21 @@ $(PROXY_ASSETS_DIR)/robot-flying.webp: static/robot-flying.webp
 # remo standing by while a reconnect is under way (the same design),
 # made by docs/images/src/robot-reconnecting/make.py.
 $(PROXY_ASSETS_DIR)/robot-reconnecting.webp: static/robot-reconnecting.webp
+	@mkdir -p $(PROXY_ASSETS_DIR)
+	cp $< $@
+
+# remo with nothing saved, by a page that cannot start, and peeking over the
+# one window's corner (docs/design/2026-11-12-remo-saved-error-head.md),
+# each made by its make.py under docs/images/src/.
+$(PROXY_ASSETS_DIR)/robot-saved.webp: static/robot-saved.webp
+	@mkdir -p $(PROXY_ASSETS_DIR)
+	cp $< $@
+
+$(PROXY_ASSETS_DIR)/robot-error.webp: static/robot-error.webp
+	@mkdir -p $(PROXY_ASSETS_DIR)
+	cp $< $@
+
+$(PROXY_ASSETS_DIR)/robot-peeking.webp: static/robot-peeking.webp
 	@mkdir -p $(PROXY_ASSETS_DIR)
 	cp $< $@
 
