@@ -1,9 +1,10 @@
 """Make static/robot-peeking.webp, remo peeking over the one window's corner.
 
-The maintainer's picture, peeking.png (2026-11-12), is transparent already;
-it is trimmed to what it draws and scaled to three times the 110 px the
-corner draws it at (docs/design/2026-11-12-bar-name-and-marks.md). Run
-from anywhere:
+The maintainer's picture, peeking.png (the first of the five of
+2026-11-13, chosen from the sidebar's tuning panel), is transparent
+already; it is trimmed to what it draws and scaled to three times the
+105 px the corner draws it at (docs/design/2026-11-12-bar-name-and-marks.md).
+Run from anywhere:
 
     python3 -I docs/images/src/robot-peeking/make.py
 """
@@ -14,7 +15,7 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[3]
 OUT = ROOT / "static" / "robot-peeking.webp"
-WIDTH = 330
+WIDTH = 315
 
 
 def main():
