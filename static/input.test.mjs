@@ -17097,10 +17097,18 @@ pageRun("the settings window moves by its title row, wholly inside what shows, a
   // remo peeking over an accent-tinted curve, no name: the maintainer's
   // mockup of 2026-11-12 (docs/design/2026-11-12-bar-name-and-marks.md).
   const mark = text.slice(text.indexOf('<div class="wordmark small" id="winMark">'), text.indexOf('</div>', text.indexOf('id="winMark"')));
-  eq([/<img src="robot-peeking\.webp" width="330" height="288" alt="" aria-hidden="true" \/>/.test(mark), mark.includes('<span>'), text.includes('robot-head')],
+  eq([/<img src="robot-peeking\.webp" width="315" height="238" alt="" aria-hidden="true" \/>/.test(mark), mark.includes('<span>'), text.includes('robot-head')],
      [true, false, false], 'the peeking robot, decoration, no name, the head gone');
   const curve = cssRule(text, '#winMark::before');
-  eq([/border-bottom-right-radius:\s*100% 100%/.test(curve), /color-mix\(in srgb, var\(--accent\)/.test(curve)], [true, true], 'a quarter ellipse in the accent');
+  eq([/border-bottom-right-radius:\s*100% 100%/.test(curve), /background:\s*color-mix\(in srgb, var\(--accent\) 16%, transparent\)/.test(curve)],
+     [true, true], 'a quarter ellipse in the accent');
+  // remo where the maintainer set him from the tuning panel (2026-11-13),
+  // in front of the groups so both hands hold the menu, nothing clipped.
+  const peek = cssRule(text, '#winMark img');
+  eq([/left:\s*25\.5px/.test(peek), /top:\s*31\.6px/.test(peek), /width:\s*105px/.test(peek), /rotate:\s*-8\.8deg/.test(peek)],
+     [true, true, true, true], "remo's place on the curve");
+  const box = cssRule(text, '#winMark');
+  eq([/z-index:\s*1/.test(box), /overflow:\s*hidden|clip-path/.test(box)], [true, false], 'his hands in front of the groups');
   // One heading for the one window, in a session too
   // (docs/design/2026-11-12-one-window.md), hidden where its sidebar is a row.
   eq((text.match(/class="wordmark small"/g) || []).length, 1, 'one heading, the one window\'s');
@@ -23983,6 +23991,33 @@ pageRun('the page is one window: one copy of each control and of the window\'s p
   const order = ['settingsHead', 'navDisplay', 'navAppearance', 'sessionHead', 'navDetails', 'navStatistics', 'navMonitor', 'navLogs', 'navAbout'];
   eq(order.map((id) => side.indexOf(`id="${id}"`)).every((at, i, all) => at > 0 && (i === 0 || at > all[i - 1])), true, 'Settings, then Session info, then About');
   eq(/id="sessionHead" data-when="session">Session info</.test(side), true, 'named Session info');
+});
+
+pageRun("the sidebar's groups are tinted panels, Logs in Session info's in a session and before About on the card", async (text) => {
+  // docs/design/2026-11-12-bar-name-and-marks.md, the sidebar's groups.
+  const side = text.slice(text.indexOf('<nav id="winSide"'), text.indexOf('</nav>', text.indexOf('<nav id="winSide"')));
+  eq([/<div class="navGroup" id="groupSettings">\s*<h2 class="sidehead" id="settingsHead"/.test(side),
+      /<div class="navGroup" id="groupSession" data-when="session">\s*<h2 class="sidehead" id="sessionHead"/.test(side),
+      /<div class="navGroup" id="groupAbout">[^]*?id="navAbout"/.test(side),
+      side.indexOf('id="navSaved"') < side.indexOf('id="groupSettings"')], [true, true, true, true], 'three panels, Saved outside them');
+  // The maintainer's values from the tuning panel (2026-11-13).
+  const tint = (id) => (cssRule(text, id).match(/background:\s*([^;]+);/) || [])[1];
+  eq([tint('#groupSettings'), tint('#groupSession'), tint('#groupAbout')],
+     ['color-mix(in srgb, var(--accent) 10%, transparent)', 'color-mix(in srgb, #7c5cff 10%, transparent)', 'color-mix(in srgb, var(--ok) 10%, transparent)'], 'each its own tint');
+  const group = cssRule(text, '#winSide .navGroup');
+  eq([/padding:\s*var\(--s-1\)/.test(group), /border-radius:\s*var\(--r-l\)/.test(group)], [true, true], 'their padding and roundness');
+  eq(['sideTuneOpen', 'sideTuneWin', 'SIDE_TUNING', 'SIDE_PICTURE', 'data:image/webp'].filter((name) => text.includes(name)), [], 'the tuning panel gone');
+  const run = await barLive(text);
+  const { el } = run;
+  el('settingsBtn').dispatch('click');
+  eq(el('navLogs').parent === el('groupSession'), true, "Logs is Session info's in a session");
+  el('settingsBtn').dispatch('click');
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  el('groupAbout').appendChild(el('navAbout')); // the markup's place, which the fake DOM does not build
+  el('optionsBtn').dispatch('click');
+  eq([el('navLogs').parent === el('groupAbout'), el('groupAbout').children.indexOf(el('navLogs')) < el('groupAbout').children.indexOf(el('navAbout'))],
+     [true, true], 'on the card Logs stands before About');
 });
 
 pageRun('in a session the window shows the session\'s Reconnect, Typing and Use full resolution, changes them for the session and its connection, and the facts it signed in with', async (text) => {

@@ -44,6 +44,47 @@ Decided 2026-11-12, the maintainer's asks, after the signal
   stays inside the window, and is hidden with the heading where the
   sidebar is a row.
 
+## remo on the curve, and the sidebar's groups (later the same day)
+
+- **remo tilts to the curve** (the maintainer saw his hands at two
+  heights: the curve slopes and he stood upright). The curve is a quarter
+  ellipse from the corner's top left, radii 92 % of its width and its
+  height (202 × 112 px in the 220 px sidebar); his hands' feet, 30 and
+  87 px into his 110 px picture, at 16 px from the left, meet it at
+  y = 109 and 96 px, a slope of 12.6°. So he is turned 12.6° about the
+  midpoint of his hands' feet, and that point set on the chord between
+  them: both hands rest on the edge. A mask cutting him at the curve was
+  tried in the tuning panel and left off, since it also cuts his fingers
+  flat where the mockup drapes them over the edge.
+- **The sidebar's groups are tinted**, each its own (the maintainer's
+  choice of 2026-11-12, of the two shown): Settings, Session info (in a
+  session) and About (with Logs before connecting), each a rounded panel
+  (`.navGroup`: `#groupSettings`, `#groupSession`, `#groupAbout`) with
+  its colour mixed into the sidebar's ground; Saved stands on the ground.
+  Logs moves into Session info in a session and back beside About before
+  connecting (`homeWin`). Where the sidebar is a row of icons the groups
+  are not boxes (`display: contents`).
+- **A tuning panel, for one evening**, behind `?tune=1` as the
+  visualizer's: each group's colour and strength, the panels' roundness
+  and padding, the corner's tint, remo's angle, place and width, and five
+  more pictures of remo the maintainer drew on 2026-11-13. Its values were
+  kept for the page's life alone, with Copy values to send them back.
+- **Both hands in front of the menu** (the maintainer's ask of
+  2026-11-13: the left hand was hidden behind it): the corner clips
+  nothing and stands over the groups, so remo holds the menu.
+
+## The values chosen (2026-11-13)
+
+From the tuning panel, the maintainer's: the first of the five new
+pictures (`docs/images/src/robot-peeking/peeking.png` now, the picture of
+2026-11-12 in git's history), 105 px wide, 25.5 px from the corner's
+left, 31.6 px from its top, turned -8.8° about the point the old picture's
+hands' feet had (53.2 %, 93.75 % of the picture). The corner's tint is
+the accent at 16 %; Settings is the accent at 10 %, Session info
+`#7c5cff` at 10 % in every theme, About the theme's `--ok` at 10 %; the
+panels have `--r-l` (12 px) corners and `--s-1` (4 px) padding. The panel
+and the other four pictures are gone.
+
 ## Checks
 
 - `make test_js`: `connTipLines` with and without the name shown; the

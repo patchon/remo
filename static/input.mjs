@@ -1847,10 +1847,6 @@ export function logLineText(level, cells) {
   return [level, ...cells].filter((part) => typeof part === 'string' && part !== '').join(' ');
 }
 
-/// The lines a standing bar's tooltip shows for a control: its `name` (its
-/// accessible name, with the current value) and under it `why`, the longer
-/// explanation the lying bar gives as its title, unless `why` starts with
-/// the name already and so says it.
 /// The signal's tooltip card: the state and the signal a line each, who
 /// you are connected as first only while the bar does not show the name
 /// (`whoShown`; docs/design/2026-11-12-bar-name-and-marks.md).
@@ -1859,6 +1855,10 @@ export function connTipLines(who, state, signal, whoShown) {
   return whoShown || !who ? lines : [who, ...lines];
 }
 
+/// The lines a standing bar's tooltip shows for a control: its `name` (its
+/// accessible name, with the current value) and under it `why`, the longer
+/// explanation the lying bar gives as its title, unless `why` starts with
+/// the name already and so says it.
 export function barTipLines(name, why) {
   const n = typeof name === 'string' ? name.trim() : '';
   const w = typeof why === 'string' ? why.trim() : '';
