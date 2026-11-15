@@ -208,27 +208,33 @@
        over it, his hands on its edge (the maintainer's mockup of
        2026-11-12, docs/design/2026-11-12-bar-name-and-marks.md). It bleeds
        to the sidebar's edges, out of its padding. */
-    #winMark { position: relative; z-index: 1; flex: none; height: 112px; padding: 0; margin: calc(-1 * var(--s-3)) calc(-1 * var(--s-2)) var(--s-1); }
+    #winMark { position: relative; z-index: 1; flex: none; height: 113px; padding: 0; margin: calc(-1 * var(--s-3)) calc(-1 * var(--s-2)) var(--s-1); }
     /* The curve's width is its own, 92% of the sidebar with no scrollbar:
        at 92% of the corner it was 14 px narrower wherever the sidebar's
        scrollbar takes room, Windows and Linux, and not on a Mac, and remo,
        placed in pixels, stood off it (the maintainer, 2026-11-14,
        docs/design/2026-11-14-bar-order-and-a-window-that-floats.md). */
-    #winMark::before { content: ""; position: absolute; left: 0; top: 0; width: 201.5px; height: 100%; background: color-mix(in srgb, var(--accent) 16%, transparent); border-bottom-right-radius: 100% 100%; }
-    /* Where the maintainer set him from the sidebar's tuning panel
-       (2026-11-13), turned on the curve's slope. Nothing clips him and the
+    #winMark::before { content: ""; position: absolute; left: 0; top: 0; width: 206px; height: 100%; background: color-mix(in srgb, var(--accent) 9%, transparent); border-bottom-right-radius: 100% 100%; }
+    /* Where the maintainer set him from the sidebar's tuning panel, turned
+       on the curve's slope: the values of 2026-11-15, sent to try, as are
+       the corner's height, tint and width above and the panels' below
+       (docs/design/2026-11-12-bar-name-and-marks.md, The values to try);
+       those of 2026-11-13 before them. Nothing clips him and the
        corner stands over the groups (z-index), so both hands are in front
        of the menu, holding it (the same design, remo on the curve). */
-    #winMark img { position: absolute; left: 25.5px; top: 31.6px; width: 105px; height: auto; transform-origin: 53.2% 93.75%; rotate: -8.8deg; }
+    #winMark img { position: absolute; left: 27.9px; top: 30.1px; width: 107px; height: auto; transform-origin: 53.2% 93.75%; rotate: -5.6deg; }
     /* The groups' tints: every panel the theme's accent, so the three
        match the theme (the maintainer's ask of 2026-11-15, as a start to
        tune from; Session info was a violet of its own in every theme and
-       About the theme's green, from the tuning panel of 2026-11-13). Three
-       rules, each tunable apart. */
-    #winSide .navGroup { display: flex; flex-direction: column; gap: var(--s-0); margin-top: var(--s-2); padding: var(--s-1); border-radius: var(--r-l); }
-    #groupSettings { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-    #groupSession { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-    #groupAbout { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+       About the theme's green, from the tuning panel of 2026-11-13). Saved
+       is a section of its own, before connecting (the same day's ask). A
+       rule each, tunable apart; 8 %, 9 px corners and 5 px padding are the
+       values sent to try, a token and a pixel where the scale has no 9 or 5. */
+    #winSide .navGroup { display: flex; flex-direction: column; gap: var(--s-0); margin-top: var(--s-2); padding: calc(var(--s-1) + 1px); border-radius: calc(var(--r-s) + 1px); }
+    #groupSaved { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+    #groupSettings { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+    #groupSession { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+    #groupAbout { background: color-mix(in srgb, var(--accent) 8%, transparent); }
     #winSide .navGroup .sidehead { padding-top: var(--s-1); }
     /* remo peeking over the card, the name on it at its right, in the
        maintainer's sizes (docs/design/2026-11-11-robot-on-the-card.md): the
@@ -2649,7 +2655,12 @@
                maintainer's mockup of 2026-11-12,
                docs/design/2026-11-12-bar-name-and-marks.md). -->
           <div class="wordmark small" id="winMark"><img src="robot-peeking.webp" width="315" height="238" alt="" aria-hidden="true" /></div>
-          <button type="button" class="nav" id="navSaved" data-when="card" data-pane="saved" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2.5l2 4.1 4.5.6-3.3 3.1.8 4.5L9 12.6l-4 2.2.8-4.5L2.5 7.2 7 6.6z"/></svg><span>Saved</span></button>
+          <!-- Saved, a section of its own before connecting (the
+               maintainer's ask of 2026-11-15): its panel goes with it in a
+               session. -->
+          <div class="navGroup" id="groupSaved" data-when="card">
+            <button type="button" class="nav" id="navSaved" data-when="card" data-pane="saved" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 2.5l2 4.1 4.5.6-3.3 3.1.8 4.5L9 12.6l-4 2.2.8-4.5L2.5 7.2 7 6.6z"/></svg><span>Saved</span></button>
+          </div>
           <!-- Each group a tinted panel of its own (the maintainer's choice
                of 2026-11-12, docs/design/2026-11-12-bar-name-and-marks.md). -->
           <div class="navGroup" id="groupSettings">

@@ -3802,23 +3802,30 @@ const sideColour = (key, name, own) => [
   { key: key + 'Own', label: name + ' own colour', kind: 'colour', value: own },
 ];
 export const SIDE_TUNING = [
+  ...sideColour('saved', 'Saved', '#7c5cff'),
+  { key: 'savedShare', label: 'Saved strength (%)', min: 0, max: 40, step: 1, value: 8 },
   ...sideColour('settings', 'Settings', '#7c5cff'),
-  { key: 'settingsShare', label: 'Settings strength (%)', min: 0, max: 40, step: 1, value: 10 },
+  { key: 'settingsShare', label: 'Settings strength (%)', min: 0, max: 40, step: 1, value: 8 },
   ...sideColour('session', 'Session info', '#7c5cff'),
-  { key: 'sessionShare', label: 'Session info strength (%)', min: 0, max: 40, step: 1, value: 10 },
+  { key: 'sessionShare', label: 'Session info strength (%)', min: 0, max: 40, step: 1, value: 8 },
   ...sideColour('about', 'About', '#7c5cff'),
-  { key: 'aboutShare', label: 'About strength (%)', min: 0, max: 40, step: 1, value: 10 },
+  { key: 'aboutShare', label: 'About strength (%)', min: 0, max: 40, step: 1, value: 8 },
   { key: 'hoverShare', label: 'Hover strength (%)', min: 0, max: 25, step: 1, value: 8 },
-  { key: 'groupRadius', label: 'Panels\' roundness (px)', min: 0, max: 24, step: 1, value: 12 },
-  { key: 'groupPad', label: 'Panels\' padding (px)', min: 0, max: 16, step: 1, value: 4 },
+  { key: 'groupRadius', label: 'Sections\' roundness (px)', min: 0, max: 24, step: 1, value: 9 },
+  { key: 'groupPad', label: 'Sections\' padding (px)', min: 0, max: 16, step: 1, value: 5 },
+  { key: 'groupGap', label: 'Gap between sections (px)', min: 0, max: 32, step: 1, value: 8 },
+  { key: 'sideMargin', label: 'Sections\' side margin (px)', min: 0, max: 24, step: 1, value: 8 },
+  { key: 'navHeight', label: 'Buttons\' height (px)', min: 24, max: 56, step: 1, value: 34 },
+  { key: 'navPad', label: 'Buttons\' padding across (px)', min: 0, max: 24, step: 1, value: 8 },
+  { key: 'navGap', label: 'Gap between buttons (px)', min: 0, max: 16, step: 1, value: 2 },
   ...sideColour('corner', 'Corner', '#7c5cff'),
-  { key: 'cornerShare', label: 'Corner strength (%)', min: 0, max: 60, step: 1, value: 16 },
-  { key: 'cornerHeight', label: 'Corner height (px)', min: 60, max: 200, step: 1, value: 112 },
-  { key: 'curveWidth', label: 'Curve width (px)', min: 100, max: 220, step: 0.5, value: 201.5 },
-  { key: 'remoWidth', label: 'remo width (px)', min: 60, max: 180, step: 0.5, value: 105 },
-  { key: 'remoLeft', label: 'remo from the left (px)', min: -20, max: 120, step: 0.1, value: 25.5 },
-  { key: 'remoTop', label: 'remo from the top (px)', min: -20, max: 120, step: 0.1, value: 31.6 },
-  { key: 'remoAngle', label: 'remo angle (°)', min: -30, max: 30, step: 0.1, value: -8.8 },
+  { key: 'cornerShare', label: 'Corner strength (%)', min: 0, max: 60, step: 1, value: 9 },
+  { key: 'cornerHeight', label: 'Corner height (px)', min: 60, max: 200, step: 1, value: 113 },
+  { key: 'curveWidth', label: 'Curve width (px)', min: 100, max: 220, step: 0.5, value: 206 },
+  { key: 'remoWidth', label: 'remo width (px)', min: 60, max: 180, step: 0.5, value: 107 },
+  { key: 'remoLeft', label: 'remo from the left (px)', min: -20, max: 120, step: 0.1, value: 27.9 },
+  { key: 'remoTop', label: 'remo from the top (px)', min: -20, max: 120, step: 0.1, value: 30.1 },
+  { key: 'remoAngle', label: 'remo angle (°)', min: -30, max: 30, step: 0.1, value: -5.6 },
 ];
 
 /// The values of `moved` the panel can draw with, by key: a choice it
@@ -3859,13 +3866,19 @@ export function sideTuneCss(moved) {
     return [`background: color-mix(in srgb, ${picked ? now(key + 'Own') : mixed} ${now(key + 'Share')}%, transparent)`];
   };
   const one = (key, prop, unit) => (has(key) ? [`${prop}: ${m[key]}${unit}`] : []);
+  // The sections' margin at the sidebar's sides is the sidebar's own side
+  // padding, which the corner bleeds back across to the sidebar's edges.
+  const bleed = has('sideMargin') ? [`margin-left: -${m.sideMargin}px`, `margin-right: -${m.sideMargin}px`] : [];
   const rules = [
+    ['#groupSaved', tint('saved')],
     ['#groupSettings', tint('settings')],
     ['#groupSession', tint('session')],
     ['#groupAbout', tint('about')],
     ['#winSide .nav:not([aria-current="true"]):hover', has('hoverShare') ? [`background: color-mix(in srgb, var(--text) ${m.hoverShare}%, transparent)`] : []],
-    ['#winSide .navGroup', [...one('groupRadius', 'border-radius', 'px'), ...one('groupPad', 'padding', 'px')]],
-    ['#winMark', one('cornerHeight', 'height', 'px')],
+    ['#winSide .navGroup', [...one('groupRadius', 'border-radius', 'px'), ...one('groupPad', 'padding', 'px'), ...one('groupGap', 'margin-top', 'px'), ...one('navGap', 'gap', 'px')]],
+    ['#winSide', has('sideMargin') ? [`padding-left: ${m.sideMargin}px`, `padding-right: ${m.sideMargin}px`] : []],
+    ['#winSide .nav', [...one('navHeight', 'height', 'px'), ...(has('navPad') ? [`padding: 0 ${m.navPad}px`] : [])]],
+    ['#winMark', [...one('cornerHeight', 'height', 'px'), ...bleed]],
     ['#winMark::before', [...tint('corner'), ...one('curveWidth', 'width', 'px')]],
     ['#winMark img', [...one('remoWidth', 'width', 'px'), ...one('remoLeft', 'left', 'px'), ...one('remoTop', 'top', 'px'), ...one('remoAngle', 'rotate', 'deg')]],
   ];

@@ -136,6 +136,32 @@ to tune from:
   `ok`, `chart-out`, `warn`, `danger`, `text` or `own`, with a colour
   picker beside it for `own`. The hover's strength is a row too.
 
+## The values to try, Saved a section, and spacing in the panel (2026-11-15)
+
+The maintainer sent the panel's values back to try, and asked for two
+more things.
+
+- **The values are the page's style now**, so every page has them and
+  the panel opens on them: each group the accent at 8 % (10), the
+  hover 8 %, the panels' corners 9 px (`--r-l`, 12) and padding 5 px (4),
+  the corner the accent at 9 % (16) and 113 px tall (112), the curve
+  206 px wide (201.5), remo 107 px wide (105), 27.9 px from the left
+  (25.5), 30.1 px from the top (31.6), turned -5.6° (-8.8). The corners
+  and the padding are a token and a pixel (`calc(var(--r-s) + 1px)`,
+  `calc(var(--s-1) + 1px)`), which the style's scale allows. They are
+  values to try, not yet chosen: the panel stays.
+- **Saved is a section of its own** (`#groupSaved`, a `.navGroup` as the
+  others, the accent at 8 %), before connecting alone: the panel is
+  hidden in a session with its topic (`data-when="card"`). It stood on
+  the sidebar's ground until now. remo's hands rest over it, as they did
+  over Settings' panel.
+- **The panel tunes Saved and the spacing too**: Saved's colour, own
+  colour and strength; and, beside the sections' roundness and padding,
+  the gap between two sections, their margin at the sidebar's sides
+  (the sidebar's own side padding, the corner still bleeding to its
+  edges), the buttons' height, their padding across and the gap between
+  two buttons.
+
 ## Checks
 
 - `make test_js`: `connTipLines` with and without the name shown; the
