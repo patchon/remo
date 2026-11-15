@@ -1579,6 +1579,79 @@ export function normaliseBarEdge(value) {
   return BAR_EDGES.includes(value) ? value : 'top';
 }
 
+/// The session bar's controls a person can put in any order, and its two
+/// dividers, which stay where they are as a control is carried past them,
+/// in the order the page's markup has them
+/// (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The bar's
+/// order): the connection, the pin, the speaker, Keys, the clipboard,
+/// Settings, Full screen, the phone's keyboard and Disconnect. The grips
+/// stay at the ends.
+export const BAR_ORDER = ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
+/// How far a press on a bar control moves before it carries the control,
+/// for a mouse or a pen and for a finger, in CSS pixels.
+export const BAR_CARRY_SLOP_PX = 6;
+export const BAR_CARRY_TOUCH_SLOP_PX = 10;
+
+/// A stored order of the bar: every name of `BAR_ORDER` once, the known
+/// names in the order stored, a name the stored list lacks (a new build's
+/// new control) after the one before it in the default order; or `null`,
+/// the default, for anything that is no list, names nothing known, or
+/// comes out as the default order, so only a change is stored.
+export function normaliseBarOrder(value) {
+  if (!Array.isArray(value)) return null;
+  const order = [];
+  for (const name of value) if (BAR_ORDER.includes(name) && !order.includes(name)) order.push(name);
+  if (!order.length) return null;
+  BAR_ORDER.forEach((name, i) => {
+    if (order.includes(name)) return;
+    order.splice(i > 0 ? order.indexOf(BAR_ORDER[i - 1]) + 1 : 0, 0, name);
+  });
+  return order.every((name, i) => name === BAR_ORDER[i]) ? null : order;
+}
+
+/// `order` with `name` put just before `other`, or just after it with
+/// `after`: a carried control's new place among all the names, the hidden
+/// ones keeping theirs.
+export function barOrderMoved(order, name, other, after) {
+  const rest = order.filter((n) => n !== name);
+  const at = rest.indexOf(other);
+  if (at < 0 || name === other || !order.includes(name)) return order.slice();
+  rest.splice(at + (after ? 1 : 0), 0, name);
+  return rest;
+}
+
+/// A bar control carried along the bar: where it would land and how the
+/// others give way. `items` are what shows between the grips, in order,
+/// each `{ start, size }` along the bar in CSS pixels; `from` is the
+/// carried one's index, `delta` how far the pointer has carried it, and
+/// `gap` the bar's gap between two controls. The carried one is held
+/// between the first and the last of them. It takes the place of a
+/// neighbour once its leading edge is past that neighbour's middle, so a
+/// small button passes a wide one and the last place is reached at the
+/// end of its reach. Answers `{ to, delta, shifts, rest }`: the index it
+/// would land at, the delta as held, how far each item is drawn from where
+/// it lies (the carried one by `delta`, those it passed by its size and
+/// the gap, the other way), and `rest`, the delta at which it lies in its
+/// new place.
+export function barItemDrag(items, from, delta, gap = 0) {
+  const it = items[from];
+  const last = items[items.length - 1];
+  const held = Math.min(last.start + last.size - it.size - it.start, Math.max(items[0].start - it.start, Number.isFinite(delta) ? delta : 0));
+  const middle = (i) => items[i].start + items[i].size / 2;
+  let to = from;
+  if (held > 0) while (to < items.length - 1 && it.start + it.size + held >= middle(to + 1)) to += 1;
+  if (held < 0) while (to > 0 && it.start + held <= middle(to - 1)) to -= 1;
+  const pitch = it.size + gap;
+  const shifts = items.map((_, i) => {
+    if (i === from) return held;
+    if (i > from && i <= to) return -pitch;
+    if (i >= to && i < from) return pitch;
+    return 0;
+  });
+  const rest = to > from ? items[to].start + items[to].size - it.size - it.start : to < from ? items[to].start - it.start : 0;
+  return { to, delta: held, shifts, rest };
+}
+
 const share = (at, room) => (room > 0 ? Math.round(Math.min(1, Math.max(0, at / room)) * 1000) / 1000 : 0.5);
 
 /// How far from its edge the finger must take a bar on a touch screen
@@ -1847,6 +1920,42 @@ export function logLineText(level, cells) {
   return [level, ...cells].filter((part) => typeof part === 'string' && part !== '').join(' ');
 }
 
+// ── Logs on a phone (docs/design/2026-11-13-logs-on-a-phone.md) ───────────
+
+/// The letter a Logs line says its level in, between its source and its
+/// text, so a level is never its colour alone (WCAG 2.2, 1.4.1): `E`, `W`,
+/// `I` or `D`. A level the log does not know is its plainest kind, as
+/// connectLog keeps it.
+export function levelMark(level) {
+  return { error: 'E', warn: 'W', info: 'I' }[level] || 'D';
+}
+
+/// The levels of a Logs line, the most pressing first, which the level
+/// chips over the log are in the order of, and each one's words as a chip
+/// is named.
+export const LOG_LEVELS = ['error', 'warn', 'info', 'debug'];
+
+/// Whether a Logs line shows: its level among those the chips have on
+/// (`levels`, a Set or an array) and its text, as logLineText reads it,
+/// matching the filter box (logMatches). The one rule the filter box, the
+/// chips and each line arriving are held to.
+export function logLineShows(level, text, query, levels) {
+  const on = levels instanceof Set ? levels.has(level) : Array.isArray(levels) && levels.includes(level);
+  return on && logMatches(text, query);
+}
+
+/// Which edges of the log's scroller more lies past, sideways: `left`,
+/// `right`, both as `left right`, or nothing, from its `scrollLeft`,
+/// `clientWidth` and `scrollWidth`. More than a CSS pixel counts, since a
+/// fractional pixel ratio leaves a fraction of one at either end.
+export function logEdges(scrollLeft, clientWidth, scrollWidth) {
+  const [at, shown, all] = [scrollLeft, clientWidth, scrollWidth].map((n) => (Number.isFinite(n) ? n : 0));
+  const edges = [];
+  if (at > 1) edges.push('left');
+  if (all - shown - at > 1) edges.push('right');
+  return edges.join(' ');
+}
+
 /// The signal's tooltip card: the state and the signal a line each, who
 /// you are connected as first only while the bar does not show the name
 /// (`whoShown`; docs/design/2026-11-12-bar-name-and-marks.md).
@@ -2071,7 +2180,8 @@ export function browserLine(nav) {
 /// opens (`popOut`: `pip`, `window`, or anything else for none); whether it
 /// is a touch screen; whether there is a second screen (`secondScreen`,
 /// `screen.isExtended`, null where the browser does not say); and the
-/// console's level (`consoleLevel`, the wasm's reading of ?log=).
+/// console's level (`consoleLevel`, the wasm's reading of ?log=), with
+/// what turns it on while it is off, said so a person at the card can do it.
 export function pageAbilityLines({ secure, h264, popOut, touch, secondScreen, consoleLevel } = {}) {
   return [
     secure ? 'on a secure origin, so it can connect' : 'not on a secure origin, so it cannot connect',
@@ -2079,7 +2189,7 @@ export function pageAbilityLines({ secure, h264, popOut, touch, secondScreen, co
     `pop out: ${{ pip: 'Picture-in-Picture', window: 'an ordinary window' }[popOut] || 'none on a touch screen'}`,
     `touch screen: ${touch ? 'yes' : 'no'}`,
     `second screen: ${secondScreen === true ? 'yes' : secondScreen === false ? 'no' : 'not known'}`,
-    `console: ${!consoleLevel || consoleLevel === 'off' ? 'off, ?log= turns it on' : consoleLevel}`,
+    `browser console: ${!consoleLevel || consoleLevel === 'off' ? 'off, ?log=debug in the address turns it on' : consoleLevel}`,
   ];
 }
 
@@ -2599,7 +2709,7 @@ export function formatStepTime(ms) {
   return '+' + (n / 1000).toFixed(3) + ' s';
 }
 
-const STEP_LEVELS = ['error', 'warn', 'info', 'debug'];
+const STEP_LEVELS = LOG_LEVELS;
 const STEP_SOURCES = ['page', 'proxy', 'tls', 'core', 'wasm'];
 
 /// The lines of one attempt for Details, newest last, at most `limit`:
@@ -2640,6 +2750,77 @@ export function connectLog({ limit = 2000, head = Math.floor(limit / 4) } = {}) 
       const out = kept.map((l) => `${formatStepTime(l.ms)}  ${l.source.padEnd(5)}  ${l.level.padEnd(5)}  ${l.text}`);
       if (dropped) out.splice(head, 0, notKept(dropped));
       return out.join('\n');
+    },
+  };
+}
+
+/// How long a finger rests on an icon button before the page names it, the
+/// touch gestures' long press, and how long the name stays once the finger
+/// lifts (docs/design/2026-11-13-logs-on-a-phone.md).
+export const TOOL_HOLD_MS = LONG_PRESS_MS;
+export const TOOL_TIP_MS = 1500;
+
+/// What the tooltip card says of an icon button a finger holds: its
+/// `label`, with `: on` or `: off` for one with a pressed state (`pressed`,
+/// its aria-pressed), and under it its `title` where that says more than
+/// the label (barTipLines' rule).
+export function toolTipLines(label, pressed, title) {
+  const name = String(label || '');
+  if (!name) return [];
+  const state = pressed === 'true' ? ': on' : pressed === 'false' ? ': off' : '';
+  const lines = barTipLines(name, title);
+  const why = lines.length === 2 ? lines[1] : lines[0] !== name ? lines[0] : '';
+  if (!why) return [name + state];
+  // A title that begins with the name says both, unless a state is said too.
+  return lines.length === 1 && !state ? [why] : [name + state, why];
+}
+
+/// A finger's press and hold names an icon button without pressing it: a
+/// browser title never shows for a finger, and a card at every tap only
+/// flashed (the bar's, withdrawn for a finger on 2026-10-28). `down(el)` as
+/// the finger lands on `el`; after `holdMs` there `show(el)`; `end()` as it
+/// lifts, is taken by the browser or moves away, which before the time
+/// names nothing and after it leaves the name for `tipMs`, then `hide()`.
+/// `swallows(el)` is whether a click on `el` is the one that lift made,
+/// true once: the page drops it, so the hold presses nothing. A hold whose
+/// click never came swallows nothing later, since every `down` starts over.
+/// `set` and `clear` are the timers, injected and wrapped as debounce's.
+export function holdToName({ set, clear, show, hide, holdMs = TOOL_HOLD_MS, tipMs = TOOL_TIP_MS }) {
+  let waiting = null;
+  let leaving = null;
+  let held = false;
+  let named = false;
+  let swallow = null;
+  const stop = (timer) => { if (timer !== null) clear(timer); return null; };
+  return {
+    down(el) {
+      waiting = stop(waiting);
+      leaving = stop(leaving);
+      if (named) { named = false; hide(); }
+      held = false;
+      swallow = null;
+      waiting = set(() => {
+        waiting = null;
+        held = true;
+        named = true;
+        swallow = el;
+        show(el);
+      }, holdMs);
+    },
+    end() {
+      waiting = stop(waiting);
+      if (!held) return;
+      held = false;
+      leaving = set(() => {
+        leaving = null;
+        named = false;
+        hide();
+      }, tipMs);
+    },
+    swallows(el) {
+      if (swallow === null || swallow !== el) return false;
+      swallow = null;
+      return true;
     },
   };
 }

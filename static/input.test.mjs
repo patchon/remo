@@ -6897,6 +6897,93 @@ test('logLineText: the filter reads a line as it reads on screen, its parts apar
   eq([mark, input.logMatches(mark, 'debug 12 lines')], ['debug 12 lines not kept', true]);
 });
 
+// ── Logs on a phone (docs/design/2026-11-13-logs-on-a-phone.md) ───────────
+
+test('levelMark: a line says its level in a letter, never by its colour alone', () => {
+  eq(['error', 'warn', 'info', 'debug'].map((level) => input.levelMark(level)), ['E', 'W', 'I', 'D']);
+  eq([input.levelMark('trace'), input.levelMark(undefined)], ['D', 'D'], "what the log keeps as its plainest kind");
+});
+
+test("logLineShows: a line shows while its level's chip is pressed and the filter matches it", () => {
+  eq(input.LOG_LEVELS, ['error', 'warn', 'info', 'debug'], 'the most pressing first');
+  const all = new Set(input.LOG_LEVELS);
+  const line = input.logLineText('debug', ['+0.100 s', 'core', '[rdpgfx] RESET_GRAPHICS']);
+  eq([input.logLineShows('debug', line, '', all), input.logLineShows('debug', line, 'rdpgfx', all), input.logLineShows('debug', line, 'rdpsnd', all)],
+     [true, true, false], 'every level on: the filter alone');
+  eq([input.logLineShows('debug', line, '', new Set(['error', 'warn', 'info'])), input.logLineShows('debug', line, 'rdpgfx', ['info'])], [false, false],
+     'its level let go: hidden whatever the filter');
+  eq([input.logLineShows('warn', 'warn x', '', ['warn']), input.logLineShows('warn', 'warn x', '', new Set()), input.logLineShows('warn', 'warn x', '', null)],
+     [true, false, false], 'a set or a list; none shows nothing');
+});
+
+test('logEdges: the edges of the log more lies past, sideways', () => {
+  eq(input.logEdges(0, 300, 300), '', 'nothing to scroll');
+  eq(input.logEdges(0, 300, 500), 'right');
+  eq(input.logEdges(200, 300, 500), 'left', 'at its end');
+  eq(input.logEdges(100, 300, 500), 'left right');
+  // A fractional pixel ratio leaves a fraction of a pixel at either end.
+  eq([input.logEdges(0.6, 300, 300.8), input.logEdges(199.4, 300, 500)], ['', 'left']);
+  eq([input.logEdges(NaN, undefined, null), input.logEdges(0, 0, 0)], ['', ''], 'a scroller that is not laid out');
+});
+
+test("toolTipLines: an icon button's name, its state, and its title where that says more", () => {
+  eq(input.toolTipLines('Copy', null, 'Copy'), ['Copy']);
+  eq([input.toolTipLines('Newest first', 'true', 'Newest first'), input.toolTipLines('Newest first', 'false', 'Newest first')],
+     [['Newest first: on'], ['Newest first: off']], 'a pressed state said in words');
+  eq(input.toolTipLines("Send to the server's log", 'false', "Send the window's size to the server's log, for a bug report"),
+     ["Send to the server's log: off", "Send the window's size to the server's log, for a bug report"]);
+  eq(input.toolTipLines('Pop out', null, 'Pop out into a window of its own'), ['Pop out into a window of its own'], 'a title that begins with the name says both');
+  eq(input.toolTipLines('Stream', 'true', 'Stream the numbers'), ['Stream: on', 'Stream the numbers'], 'but not the state');
+  eq([input.toolTipLines('', 'true', 'x'), input.toolTipLines(null, null, null), input.toolTipLines('Copy', null, null)], [[], [], ['Copy']]);
+});
+
+test('holdToName: a finger held on an icon button names it and presses nothing, and a tap presses', () => {
+  const clock = fakeTimers();
+  const said = [];
+  const hold = input.holdToName({ ...clock.timers, show: (el) => said.push(['show', el]), hide: () => said.push(['hide']) });
+  eq([input.TOOL_HOLD_MS, input.TOOL_TIP_MS], [500, 1500]);
+  // A tap: nothing named, its click the button's.
+  hold.down('copy');
+  clock.tick(120);
+  hold.end();
+  clock.tick(5000);
+  eq([said, hold.swallows('copy')], [[], false], 'a tap names nothing and presses');
+  // A hold: named at 500 ms, for as long as it is held and 1.5 s after.
+  hold.down('order');
+  clock.tick(499);
+  eq(said, [], 'not before the time');
+  clock.tick(1);
+  eq(said, [['show', 'order']]);
+  clock.tick(4000);
+  eq(said.length, 1, 'while the finger rests');
+  hold.end();
+  eq([hold.swallows('copy'), hold.swallows('order'), hold.swallows('order')], [false, true, false],
+     "the click the lift makes is dropped, once, and only that button's");
+  clock.tick(1499);
+  eq(said.length, 1, 'the name stays a moment');
+  clock.tick(1);
+  eq(said.at(-1), ['hide']);
+  // A finger that moves away or is taken by a scroll before the time.
+  hold.down('wrap');
+  clock.tick(300);
+  hold.end();
+  clock.tick(2000);
+  eq([said.length, hold.swallows('wrap')], [2, false], 'named nothing');
+  // A hold whose click never came, the browser having taken the pointer,
+  // does not eat the next tap.
+  hold.down('wrap');
+  clock.tick(500);
+  hold.end();
+  eq(said.at(-1), ['show', 'wrap']);
+  hold.down('wrap');
+  eq(said.at(-1), ['hide'], 'a new press takes the old name away at once');
+  clock.tick(100);
+  hold.end();
+  eq(hold.swallows('wrap'), false, 'the tap presses');
+  clock.tick(5000);
+  eq(said.filter(([what]) => what === 'hide').length, 2, 'and nothing is hidden twice');
+});
+
 test("the clipboard marker says which way it shares, and when the remote's controls are kept", () => {
   // The session bar's marker beside the audio one. `keep` is named for the
   // whole session wherever it can act, since it is the one mode that hands
@@ -13951,6 +14038,10 @@ class FakeTarget {
     };
     const win = this.captureWindow();
     if (win) for (const fn of [...(win.listeners[type] || [])]) if (win.capturing.has(fn)) fn(e);
+    // Stopped in the capture phase, it never reaches its target (DOM,
+    // "dispatching events": the stop propagation flag is read before each
+    // listener's object).
+    if (e.stopped) return e;
     for (const fn of [...(this.listeners[type] || [])]) fn(e);
     if (e.bubbles) {
       for (const up of this.ancestors()) {
@@ -15061,7 +15152,7 @@ async function runPage(text, how = {}) {
   doc.getElementById('canvasWrapper').appendChild(doc.getElementById('rdp-canvas'));
   // Logs' heading and tools, and its box's lines and hint, nested as the
   // markup has them, so Pop out's move of the two takes them along.
-  for (const [parent, kids] of [['detailsTop', ['detailsHead', 'detailsTools']],
+  for (const [parent, kids] of [['detailsTop', ['detailsFilter', 'detailsTools', 'detailsLevels']],
     ['detailsTools', ['detailsCopy', 'detailsOrder', 'detailsWrap', 'detailsSend']], ['detailsBox', ['detailsScroll', 'detailsHint']],
     ['detailsScroll', ['detailsLines']],
     // Statistics' two buttons in their span, which drawStatistics moves.
@@ -15336,6 +15427,8 @@ async function runPage(text, how = {}) {
     if (how.version === undefined) return Promise.reject(new TypeError('Failed to fetch'));
     // A version that never comes, which holds back the log's first lines.
     if (how.version === 'hang') return new Promise(() => {});
+    // Answered when the run says: a function's own promise of the text.
+    if (typeof how.version === 'function') return how.version().then((body) => ({ ok: true, text: () => Promise.resolve(body) }));
     return Promise.resolve({ ok: true, text: () => Promise.resolve(how.version) });
   };
   // Document Picture-in-Picture (Chromium's, and Firefox's since 159), where the run says `pip`:
@@ -17028,6 +17121,57 @@ pageRun("Typing's ? opens a bubble on the four modes in the card's window and th
   }
 });
 
+test('normaliseBarOrder keeps a stored order of the bar whole: every name once, a missing one after its default neighbour, the default as nothing', () => {
+  // docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The bar's order.
+  const D = input.BAR_ORDER;
+  eq(D, ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], "the markup's order");
+  for (const bad of [undefined, null, 'pin', 7, {}, [], ['nothing', 3, null], D, D.slice()]) eq(input.normaliseBarOrder(bad), null, JSON.stringify(bad) + ': the default');
+  const moved = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'];
+  eq(input.normaliseBarOrder(moved), moved, 'a whole order is kept');
+  eq(input.normaliseBarOrder(['settings', 'settings', 'bogus', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'sep2', 'full', 'kbd', 'disconnect']),
+     ['settings', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'sep2', 'full', 'kbd', 'disconnect'], 'each once, the unknown dropped');
+  // An older build's list, from before a control existed: the new one goes
+  // after the one before it in the default order.
+  eq(input.normaliseBarOrder(['disconnect', 'conn', 'sep1', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full']),
+     ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'], 'the speaker after the pin, the keyboard after Full screen');
+  eq(input.normaliseBarOrder(['pin']), null, 'one name, the rest around it: the default');
+});
+
+test('barOrderMoved puts a carried control before or after another, among all the names', () => {
+  const D = input.BAR_ORDER;
+  eq(input.barOrderMoved(D, 'pin', 'keys', true), ['conn', 'sep1', 'audio', 'keys', 'pin', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'after Keys');
+  eq(input.barOrderMoved(D, 'disconnect', 'conn', false), ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'], 'before the connection');
+  eq(input.barOrderMoved(D, 'pin', 'sep2', true).indexOf('pin'), 7, 'past a divider, into the next group');
+  // A hidden control between the two keeps its place: the phone's keyboard
+  // stays after Full screen when Disconnect is put before Full screen.
+  eq(input.barOrderMoved(D, 'disconnect', 'full', false).slice(-3), ['disconnect', 'full', 'kbd']);
+  for (const [name, other] of [['pin', 'pin'], ['pin', 'nothing'], ['nothing', 'pin']]) eq(input.barOrderMoved(D, name, other, true), D, name + ' by ' + other + ': as it was');
+  eq(input.barOrderMoved(D, 'pin', 'keys', true) === D, false, 'a new list each time');
+});
+
+test('barItemDrag says where a carried bar control lands and how the others give way', () => {
+  // Three buttons and a divider on a bar whose gap is 4 px: A at 0, B at
+  // 34, the divider at 68, C at 73.
+  const items = [{ start: 0, size: 30 }, { start: 34, size: 30 }, { start: 68, size: 1 }, { start: 73, size: 30 }];
+  eq(input.barItemDrag(items, 0, 0, 4), { to: 0, delta: 0, shifts: [0, 0, 0, 0], rest: 0 }, 'not moved');
+  eq(input.barItemDrag(items, 0, 18, 4), { to: 0, delta: 18, shifts: [18, 0, 0, 0], rest: 0 }, "short of B's middle: it follows the pointer alone");
+  eq(input.barItemDrag(items, 0, 19, 4), { to: 1, delta: 19, shifts: [19, -34, 0, 0], rest: 34 }, "its leading edge at B's middle: B gives way by A's size and the gap");
+  eq(input.barItemDrag(items, 0, 40, 4), { to: 2, delta: 40, shifts: [40, -34, -34, 0], rest: 39 }, 'past the divider too, into the next group');
+  // Held between the first and the last: the last place is reached there.
+  eq(input.barItemDrag(items, 0, 500, 4), { to: 3, delta: 73, shifts: [73, -34, -34, -34], rest: 73 }, 'held at the end, in the last place');
+  eq(input.barItemDrag(items, 3, -500, 4), { to: 0, delta: -73, shifts: [34, 34, 34, -73], rest: -73 }, 'and at the start, the first');
+  eq(input.barItemDrag(items, 3, -10, 4), { to: 2, delta: -10, shifts: [0, 0, 34, -10], rest: -5 }, "leftwards, past the divider's middle: C lies where the divider began");
+  eq(input.barItemDrag(items, 1, -19, 4), { to: 0, delta: -19, shifts: [34, -19, 0, 0], rest: -34 }, "back over A once its leading edge is at A's middle");
+  // Where it rests is where the DOM's new order lays it: B, the divider, A, C.
+  const d = input.barItemDrag(items, 0, 40, 4);
+  eq([items[1].start + d.shifts[1], items[2].start + d.shifts[2], items[0].start + d.rest, items[3].start + d.shifts[3]], [0, 34, 39, 73]);
+  // A wide control, the connection's name, passed by a small one and passing it.
+  const wide = [{ start: 0, size: 200 }, { start: 204, size: 30 }];
+  eq([input.barItemDrag(wide, 1, -100, 4).to, input.barItemDrag(wide, 1, -105, 4).to, input.barItemDrag(wide, 0, 18, 4).to, input.barItemDrag(wide, 0, 19, 4).to], [1, 0, 0, 1]);
+  eq(input.barItemDrag(wide, 0, 19, 4), { to: 1, delta: 19, shifts: [19, -204], rest: 34 }, 'the small one gives way by the wide one and the gap');
+  eq(input.barItemDrag(items, 0, NaN, 4).delta, 0, 'no number: not moved');
+});
+
 test("windowOffset holds the dragged settings window wholly inside what shows, 8 px from each side", () => {
   // docs/design/2026-10-26-island.md, The window moves. Laid out at 160, 120
   // in a 1280 by 860 window, 960 by 620: 152 px of room each way across,
@@ -17092,7 +17236,7 @@ pageRun("the settings window moves by its title row, wholly inside what shows, a
   // closed hand while it carries the window.
   const handles = cssRule(text, ':is(#winHead, #winMark)');
   eq([/user-select:\s*none/.test(handles), /cursor:\s*grab\s*(;|$)/.test(handles)], [true, true], 'an open hand, nothing selected');
-  eq(/cursor:\s*grabbing/.test(cssRule(text, '#islandWrap.dragging :is(#winHead, #winMark)')), true, 'a closed hand while dragged');
+  eq(/cursor:\s*grabbing/.test(cssRule(text, ':is(#islandWrap, #sessionWin).dragging :is(#winHead, #winMark)')), true, 'a closed hand while dragged, in either mode');
   eq(/<div class="wordmark small" id="winMark">/.test(text), true, "the sidebar's wordmark, named");
   // remo peeking over an accent-tinted curve, no name: the maintainer's
   // mockup of 2026-11-12 (docs/design/2026-11-12-bar-name-and-marks.md).
@@ -17102,6 +17246,13 @@ pageRun("the settings window moves by its title row, wholly inside what shows, a
   const curve = cssRule(text, '#winMark::before');
   eq([/border-bottom-right-radius:\s*100% 100%/.test(curve), /background:\s*color-mix\(in srgb, var\(--accent\) 16%, transparent\)/.test(curve)],
      [true, true], 'a quarter ellipse in the accent');
+  // Its width its own, never a share of the corner: the sidebar's scrollbar
+  // takes 15 px of the corner on Windows and Linux and none on a Mac, and
+  // remo, placed in pixels, stood off a curve that followed it (the
+  // maintainer, 2026-11-14, docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
+  eq([/(?:^|[;\s])width:\s*201\.5px/.test(curve), /width:\s*[\d.]+%/.test(curve)], [true, false], "the curve's width does not follow the sidebar's scrollbar");
+  const side = (styleRules(text).find(([sel]) => sel === '#winSide') || [])[1] || '';
+  eq([/scrollbar-width:\s*thin/.test(side), /scrollbar-color:\s*var\(--field-line\) transparent/.test(side)], [true, true], "the sidebar's scrollbar thin and the theme's");
   // remo where the maintainer set him from the tuning panel (2026-11-13),
   // in front of the groups so both hands hold the menu, nothing clipped.
   const peek = cssRule(text, '#winMark img');
@@ -17114,7 +17265,7 @@ pageRun("the settings window moves by its title row, wholly inside what shows, a
   eq((text.match(/class="wordmark small"/g) || []).length, 1, 'one heading, the one window\'s');
   eq([/@media \(max-width: 760px\) \{[^]*?#winSide :is\(\.wordmark, \.sidehead\) \{ display: none; \}/.test(text),
       /#session:not\(\[data-stand="true"\]\) #winSide :is\(\.wordmark, \.sidehead\) \{ display: none; \}/.test(text)],
-     [true, true], 'hidden in both row layouts');
+     [true, false], "hidden in the row layout, a narrow window's alone since 2026-11-14");
 });
 
 pageRun("Sound is a topic of its own, after Display, its settings the connection's", async (text) => {
@@ -19822,36 +19973,22 @@ pageRun('a narrow window keeps Done inside it: its middle gives up height, so a 
   eq(/min-height:\s*0/.test(decls('#winBody')), true, 'and the pane within it');
 });
 
-pageRun("on a touch screen the session window a lying bar opens lays its topics as a row over the pane, whatever the window's width", async (text) => {
-  // R1-02 (docs/audit/2026-11-06-release-review/): a touch screen's
-  // popovers match a lying bar's width (barMenuBox, the maintainer's ask of
-  // 2026-11-02), the session window's included, but its 220 px sidebar was
-  // laid as a row only under the 760 px query, so a phone on its side or a
-  // tablet kept the column beside a pane about 140 px wide.
+pageRun("on a touch screen the session window is not the bar's width: it floats at the card window's size, a row by the window's width alone", async (text) => {
+  // R1-02 (docs/audit/2026-11-06-release-review/) had the session window a
+  // row at any width on a touch screen, since it took a lying bar's width
+  // there (barMenuBox). Since 2026-11-14 it floats in the middle at the
+  // card window's size (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md),
+  // so its sidebar is a row under the 760 px query alone, as the card's.
   const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
-  // A rule's declarations, and how many blocks (an @media's) enclose it.
-  const rule = (selector) => {
-    const at = style.indexOf(selector + ' {');
-    if (at < 0) return null;
-    const before = style.slice(0, at);
-    return { depth: before.split('{').length - before.split('}').length, decls: style.slice(at, style.indexOf('}', at)) };
-  };
   const scope = ':root[data-touch="true"] #session:not([data-stand="true"])';
-  eq(/width:\s*var\(--bar-menu-width/.test(rule(scope + ' .menu:not(#disconnectMenu)')?.decls), true, "a lying bar's popovers take its width");
-  const want = [
-    ['#win', [/flex-direction:\s*column/]],
-    ['#winSide', [/width:\s*auto/, /flex-direction:\s*row/, /overflow-x:\s*auto/, /border-right:\s*0/, /border-bottom:\s*1px solid var\(--line\)/]],
-    ['#winSide :is(.wordmark, .sidehead)', [/display:\s*none/]],
-    ['#winSide .nav', [/flex:\s*1 1 0/, /min-width:\s*calc\(var\(--s-6\) \+ var\(--s-1\)\)/]],
-    ['#winMain', [/flex:\s*1 1 auto/, /min-height:\s*0/]],
-  ];
-  for (const [selector, decls] of want) {
-    const r = rule(`${scope} ${selector}`);
-    eq(r && [r.depth, decls.filter((d) => !d.test(r.decls)).map(String)], [0, []], selector + ': under no width condition');
-  }
-  // A standing bar's window takes the room beside the bar (its max-width
-  // 100vw less 80 px) and keeps its sidebar.
-  eq(styleRules(text).filter(([sel]) => /^:root\[data-touch="true"\] (#sessionWin|#win|#winSide|#winMain)\b/.test(sel)).map(([sel]) => sel), [], "not a standing bar's");
+  const at = style.indexOf(scope + ' .menu:not(#disconnectMenu, #sessionWin) {');
+  eq([at > 0, /width:\s*var\(--bar-menu-width/.test(style.slice(at, style.indexOf('}', at)))], [true, true], "a lying bar's popovers take its width, the session window and the Disconnect question apart");
+  eq(/\.menu:not\(#disconnectMenu\)/.test(style), false, 'no rule of the popovers still takes the session window');
+  eq(styleRules(text).filter(([sel]) => /^:root\[data-touch="true"\] .*(#sessionWin|#win|#winSide|#winMain)\b/.test(sel) && !/\.menu:not\(/.test(sel)).map(([sel]) => sel), [],
+     'no touch screen rule lays the window out');
+  const narrow = style.slice(style.indexOf('@media (max-width: 760px)'));
+  eq([/#win \{ flex-direction: column; \}/.test(narrow), /#session #sessionWin \{ width: calc\(100vw - 2 \* var\(--s-2\)\);/.test(narrow)], [true, true],
+     'a narrow window: the topics a row, the session window the width that shows');
 });
 
 pageRun("a topic row is its icons, the shown topic its icon and word, wherever a window lays its topics across", async (text) => {
@@ -19859,8 +19996,7 @@ pageRun("a topic row is its icons, the shown topic its icon and word, wherever a
   // scrolled sideways and could hide the topic shown.
   const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
   const narrow = style.slice(style.indexOf('@media (max-width: 760px)'));
-  const touch = ':root[data-touch="true"] #session:not([data-stand="true"]) #winSide';
-  const places = [[style, touch], [narrow, '#winSide']];
+  const places = [[narrow, '#winSide']];
   for (const [where, side] of places) {
     const decls = (selector) => {
       const at = where.indexOf(selector + ' {');
@@ -20868,7 +21004,7 @@ pageRun("the card holds Connect alone, and the window each setting in its topic"
     Keyboard: ['swapAltMeta', 'isoKeysHelpBtn', 'isoKeysHelp', 'fixIsoKeys'],
     Connection: ['domain', 'factDomain', 'reconnectAuto', 'askDisconnectSwitch'],
     Appearance: ['barHideSwitch', 'barMarkRow', 'barTabSizeRow'],
-    Logs: ['detailsHead', 'detailsCopy', 'detailsLines', 'detailsHint'],
+    Logs: ['detailsFilter', 'detailsCopy', 'detailsLines', 'detailsHint'],
   };
   for (const [name, ids] of Object.entries(topics)) eq(inOrder(pane(name), ids), true, name + ': its settings, in order');
   eq(pane('Appearance').includes('class="themePick"'), true, 'Appearance: the Theme choice');
@@ -20884,9 +21020,9 @@ pageRun("the card holds Connect alone, and the window each setting in its topic"
   // dialog's own button is on a computer (the maintainer, 2026-10-26).
   const head = text.slice(at('<div id="winHead"'), at('<div id="winBody"'));
   const foot = text.slice(at('<div id="winFoot"'), at('</div>', at('<div id="winFoot"')));
-  eq([(head.match(/<button\b[^>]*>/g) || []), (foot.match(/<button\b/g) || []).length, /id="winDone"/.test(foot), /<div id="winFoot" data-when="card">/.test(foot)],
+  eq([(head.match(/<button\b[^>]*>/g) || []), (foot.match(/<button\b/g) || []).length, /id="winDone"/.test(foot), /<div id="winFoot">/.test(foot)],
      [['<button type="button" id="sessPop" class="logBtn" aria-label="Pop out" title="Pop out into a window of its own" hidden>'], 1, true, true],
-     "the head is the title and, in a session's own topics, Pop out, and Done alone is at the foot, before connecting");
+     "the head is the title and, in a session's own topics, Pop out, and Done alone is at the foot, in a session too since 2026-11-14");
 });
 
 pageRun("a Saved row's Rename and Delete are its own small rounded buttons, and on a touch screen 44 px icons", async (text) => {
@@ -20928,19 +21064,34 @@ pageRun("on a touch screen every button of the card, its window and the session 
   eq([/margin-block:\s*calc\(-1 \* var\(--s-1\)\)/.test(decls('.gheadRow .logBtn')), /margin-block:\s*calc\(-1 \* var\(--s-3\)\)/.test(decls(':root[data-touch="true"] .gheadRow .logBtn'))],
      [true, true], 'the heading rows keep their height');
   eq(/(?:^|[;\s])min-height:\s*var\(--control\)/.test(decls(':root[data-touch="true"] .alllink')), true, 'All N at least 44 px tall');
-  // Logs' heading row cannot hold its title, the filter and four 44 px
-  // icons across a phone, where the title broke over two lines and the
-  // filter shrank to a few letters: it wraps, the title at a line's start,
-  // the rest at its end, so the icons take a line of their own when they
-  // must and the filter keeps its width.
-  const row = decls(':root[data-touch="true"] #detailsTop');
-  eq([/flex-wrap:\s*wrap/.test(row), /justify-content:\s*flex-end/.test(row), /margin-right:\s*auto/.test(decls(':root[data-touch="true"] #detailsTop .ghead'))],
-     [true, true, true], "Logs' heading row wraps on a touch screen");
+  // Logs' top row cannot hold the filter and four 44 px icons across
+  // every phone, where the filter shrank to a few letters: it wraps, on
+  // every screen since the heading went (2026-11-13), the filter at a
+  // line's start, the rest at its end, so the icons take a line of their
+  // own when they must and the filter keeps its width.
+  const row = decls('#detailsTop');
+  eq([/flex-wrap:\s*wrap/.test(row), /justify-content:\s*flex-end/.test(row)], [true, true], "Logs' top row wraps");
   // Every button class of the markup takes its height from --control in
   // some rule, its own or a touch screen's, but the bar's marker and grip,
   // which only qualify an .iconbtn.
   const BAR_ONLY = ['marker', 'grip'];
-  const classes = [...new Set([...text.matchAll(/<button\b[^>]*\bclass="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/)))].filter((c) => !BAR_ONLY.includes(c));
+  // The levels' chips over the log are small at the maintainer's word
+  // (2026-11-13, docs/design/2026-11-13-logs-on-a-phone.md), and since
+  // 2026-11-14 in their own style, 15 by 16 px with 4 px corners and a 7 px
+  // bold letter (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md),
+  // on every screen: what takes the press reaches past the chip, 23 by 32
+  // px, and one chip's reach stays off the next's.
+  const SMALL = ['lvl'];
+  const chip = decls('.lvl');
+  const reach = decls('.lvl::after');
+  eq([/(?:^|[;\s])width:\s*15px/.test(chip), /(?:^|[;\s])height:\s*16px/.test(chip), /border-radius:\s*var\(--r-xs\)/.test(chip),
+      /font-size:\s*var\(--t-chip\)/.test(chip), /font-weight:\s*700/.test(chip), /--r-xs:\s*4px;/.test(text), /--t-chip:\s*7px;/.test(text)],
+     [true, true, true, true, true, true, true], "a chip in the maintainer's own style");
+  eq([/position:\s*relative/.test(chip),
+      /position:\s*absolute/.test(reach), /inset:\s*calc\(-1 \* var\(--s-2\)\) calc\(-1 \* var\(--s-1\)\)/.test(reach), /gap:\s*var\(--s-2\)/.test(decls('.lvls')),
+      rules.some(([sel]) => /data-touch[^,]*\.lvl\b/.test(sel))],
+     [true, true, true, true, false], "a chip's press reaches past it up and down and across, under half the 8 px between two chips, on every screen");
+  const classes = [...new Set([...text.matchAll(/<button\b[^>]*\bclass="([^"]+)"/g)].flatMap((m) => m[1].split(/\s+/)))].filter((c) => !BAR_ONLY.includes(c) && !SMALL.includes(c));
   eq(classes.length >= 8, true, 'the classes read: ' + classes.join(' '));
   const sized = (c) => rules.some(([sel, d]) => new RegExp(`\\.${c}$`).test(sel) && /(?:^|[;\s])(?:min-)?height:\s*(?:calc\()?var\(--control\)/.test(d));
   eq(classes.filter((c) => !sized(c)), [], 'every class a 44 px target on a touch screen');
@@ -23504,9 +23655,10 @@ pageRun('Disconnect ends the session at once unless the browser asks first, when
   // window, as a touch screen's other popovers do, it was too wide for a
   // question and two buttons. It opens at its own width, and since the
   // maintainer's ask of 2026-11-03 in the middle of what shows (below).
-  const span = ':root[data-touch="true"] #session:not([data-stand="true"]) .menu:not(#disconnectMenu)';
+  // (The session window apart too since 2026-11-14: it floats in the middle.)
+  const span = ':root[data-touch="true"] #session:not([data-stand="true"]) .menu:not(#disconnectMenu, #sessionWin)';
   eq([/position:\s*fixed/.test(cssRule(text, span)),
-      /bottom:\s*var\(--bar-above/.test(cssRule(text, ':root[data-touch="true"] #session[data-menu="up"]:not([data-stand="true"]) .menu:not(#disconnectMenu)')),
+      /bottom:\s*var\(--bar-above/.test(cssRule(text, ':root[data-touch="true"] #session[data-menu="up"]:not([data-stand="true"]) .menu:not(#disconnectMenu, #sessionWin)')),
       cssRule(text, ':root[data-touch="true"] #session:not([data-stand="true"]) .menu')],
      [true, true, ''], "a touch screen's popovers span the window, the Disconnect question apart");
   // Elsewhere closes it, as every popover; the session goes on.
@@ -23713,6 +23865,169 @@ pageRun('the Disconnect question opens in the middle of what shows, whichever ed
   eq(/z-index:\s*5;/.test(cssRule(text, '#disconnectDim')), true, 'the dim under the bar and its question');
 });
 
+/// The bar's controls laid along a lying bar (or down a standing one) in
+/// the fake DOM, 32 px each and a divider 1 px, 4 px apart, as the page
+/// would measure them; `ids` in the order they lie. Answers each one's start.
+function layBar(el, ids, stand = false) {
+  const starts = {};
+  let at = 40;
+  for (const id of ids) {
+    const size = id.startsWith('barSep') ? 1 : 32;
+    el(id).rect = stand ? { left: 8, top: at, width: 32, height: size } : { left: at, top: 8, width: size, height: 32 };
+    starts[id] = at;
+    at += size + 4;
+  }
+  return starts;
+}
+
+pageRun("a bar control carried along the bar is put where it is let go: the DOM's order, this browser's, and the lift's click dropped", async (text) => {
+  // The maintainer's ask of 2026-11-14 (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md,
+  // The bar's order).
+  const run = await barLive(text);
+  const { el } = run;
+  const lying = ['connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysBtn', 'clipboardMarker', 'settingsBtn', 'barSep2', 'fullBtn', 'disconnectBtn'];
+  const starts = layBar(el, lying);
+  const session = el('session');
+  const units = () => session.children.map((c) => c.id).filter((id) => /Btn$|Marker$|Wrap$|^barSep/.test(id));
+  const moved = (id) => el(id).style.translate || '';
+  const pin = el('pinBtn');
+  const at = (dx) => ({ pointerId: 3, isPrimary: true, button: 0, pointerType: 'mouse', clientX: starts.pinBtn + 16 + dx, clientY: 24 });
+  // A press that does not move far presses, as before.
+  pin.dispatch('pointerdown', at(0));
+  pin.dispatch('pointermove', at(5));
+  eq([session.classList.contains('carrying'), moved('pinBtn'), pin.capture], [false, '', undefined], 'under 6 px: nothing carried');
+  pin.dispatch('pointerup', at(5));
+  eq(pin.dispatch('click').stopped, undefined, "and its click is the button's");
+  const pressedWas = pin.getAttribute('aria-pressed');
+  // Carried: it follows the pointer, and the speaker gives way once the
+  // pin's leading edge is past its middle.
+  el('settingsBtn').dispatch('click');
+  eq(el('sessionWin').classList.contains('open'), true);
+  pin.dispatch('pointerdown', at(0));
+  pin.dispatch('pointermove', at(10));
+  eq([session.classList.contains('carrying'), pin.classList.contains('carried'), pin.capture, moved('pinBtn'), moved('audioMarker'), el('sessionWin').classList.contains('open')],
+     [true, true, 3, '10px 0', '', false], 'carried from 6 px, the pointer captured, what the bar had open closed');
+  pin.dispatch('pointermove', at(30));
+  eq([moved('pinBtn'), moved('audioMarker'), moved('keysBtn'), moved('connBtn')], ['30px 0', '-36px 0', '', ''], 'the speaker gives way by the pin and the gap');
+  pin.dispatch('pointermove', at(-500));
+  eq([moved('pinBtn'), moved('connBtn'), moved('barSep1'), moved('audioMarker')], [`${starts.connBtn - starts.pinBtn}px 0`, '36px 0', '36px 0', ''],
+     'held at the first place, the connection and the divider giving way');
+  pin.dispatch('pointermove', at(30));
+  const up = pin.dispatch('pointerup', at(30));
+  eq([session.classList.contains('carrying'), pin.classList.contains('carried'), lying.map(moved).join('')], [false, false, ''], 'let go: nothing drawn out of its place');
+  eq(storedPrefs(run).barOrder, ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'the order kept, every name in it');
+  eq(units(), ['connBtn', 'barSep1', 'audioMarker', 'pinBtn', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'],
+     "the DOM's order is the order shown: a control with its popover moves as its wrap");
+  eq(el('barOrderReset').disabled, false, 'Reset can be pressed');
+  // The click the release makes is dropped; the next one presses.
+  const click = pin.dispatch('click');
+  void up;
+  eq([click.stopped, click.defaultPrevented, pin.getAttribute('aria-pressed')], [true, true, pressedWas], "the lift's click presses nothing");
+  eq([pin.dispatch('click').stopped, pin.getAttribute('aria-pressed') === pressedWas], [undefined, false], 'the next click is the button\'s');
+  // A carry the browser takes back puts it where it was.
+  layBar(el, ['connBtn', 'barSep1', 'audioMarker', 'pinBtn', 'keysBtn', 'clipboardMarker', 'settingsBtn', 'barSep2', 'fullBtn', 'disconnectBtn']);
+  const keys = el('keysBtn');
+  keys.dispatch('pointerdown', { pointerId: 4, isPrimary: true, button: 0, pointerType: 'touch', clientX: 200, clientY: 24 });
+  keys.dispatch('pointermove', { pointerId: 4, isPrimary: true, clientX: 208, clientY: 24 });
+  eq(session.classList.contains('carrying'), false, 'a finger carries from 10 px');
+  keys.dispatch('pointermove', { pointerId: 4, isPrimary: true, clientX: 300, clientY: 24 });
+  eq(session.classList.contains('carrying'), true);
+  keys.dispatch('pointercancel', { pointerId: 4 });
+  eq([session.classList.contains('carrying'), moved('keysBtn'), storedPrefs(run).barOrder.indexOf('keys')], [false, '', 4], 'taken back: as it was');
+  // From the keyboard: Alt and an arrow along the bar, one place, the
+  // focus staying on it.
+  const key = (k, how = {}) => keys.dispatch('keydown', { key: k, altKey: true, ...how });
+  eq([key('ArrowRight').defaultPrevented, storedPrefs(run).barOrder.slice(4, 6), run.doc.activeElement === keys], [true, ['clipboard', 'keys'], true], 'Alt and Right: after the clipboard');
+  eq([key('ArrowDown').defaultPrevented, key('ArrowLeft', { altKey: false }).defaultPrevented, storedPrefs(run).barOrder.slice(4, 6)], [false, false, ['clipboard', 'keys']],
+     'an arrow across a lying bar, or without Alt, moves nothing');
+  // Reset puts the markup's order back and stores none.
+  el('barOrderReset').dispatch('click');
+  eq(['barOrder' in storedPrefs(run), units(), el('barOrderReset').disabled],
+     [false, ['connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'], true], 'Reset: the default, nothing stored');
+});
+
+pageRun("a stored order of the bar is drawn at the page's load, a standing bar carries along its own axis, and the style moves a control by its translate alone", async (text) => {
+  const order = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'];
+  const run = await barLive(text, { prefs: { barOrder: order, barEdge: 'left' } });
+  const { el } = run;
+  const session = el('session');
+  eq(session.children.map((c) => c.id).filter((id) => /Btn$|Marker$|Wrap$|^barSep/.test(id)),
+     ['disconnectWrap', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn'], 'as stored');
+  eq([el('barOrderReset').disabled, session.dataset.stand], [false, 'true']);
+  const starts = layBar(el, ['disconnectBtn', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker'], true);
+  const cross = el('disconnectBtn');
+  cross.dispatch('pointerdown', { pointerId: 9, isPrimary: true, button: 0, pointerType: 'mouse', clientX: 24, clientY: starts.disconnectBtn + 16 });
+  cross.dispatch('pointermove', { pointerId: 9, isPrimary: true, clientX: 24, clientY: starts.disconnectBtn + 16 + 20 });
+  eq([cross.style.translate, el('connBtn').style.translate], ['0 20px', '0 -36px'], 'down the column');
+  cross.dispatch('pointerup', { pointerId: 9, isPrimary: true, clientX: 24, clientY: starts.disconnectBtn + 16 + 20 });
+  const lift = cross.dispatch('click');
+  await flush();
+  eq([storedPrefs(run).barOrder.slice(0, 2), lift.stopped, el('session').hidden], [['conn', 'disconnect'], true, false], 'put after the connection, and the session not ended by the lift');
+  // The style: a carried control and those giving way move by translate,
+  // eased, at once under reduced motion; a finger's drag on a control is
+  // the page's, not a pan.
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>'));
+  const rules = styleRules(text);
+  const decls = (sel) => rules.filter(([s]) => s === sel).map(([, d]) => d).join(';');
+  const moving = '#session.carrying :is(.iconbtn, .marker, #disconnectBtn, .barSep), #session.landing :is(.iconbtn, .marker, #disconnectBtn, .barSep)';
+  eq([/transition:\s*translate var\(--quick\) var\(--ease\)/.test(decls(moving)), /transition:\s*none/.test(decls('#session.carrying :is(.iconbtn, .marker, #disconnectBtn).carried')),
+      /touch-action:\s*none/.test(decls('#session :is(.iconbtn, .marker, #disconnectBtn):not(.grip)'))], [true, true, true], 'eased by translate, the carried one at once, no pan');
+  const reduced = style.slice(style.lastIndexOf('@media (prefers-reduced-motion: reduce) {'));
+  eq(/#session\.carrying :is\(\.iconbtn, \.marker, #disconnectBtn, \.barSep\), #session\.landing :is\(\.iconbtn, \.marker, #disconnectBtn, \.barSep\) \{ transition: none; \}/.test(reduced), true, 'at once under reduced motion');
+  // Appearance's row, with Reset.
+  eq(/<div class="prow" id="barOrderRow">\s*<span class="rowtext"><span class="title">Order of the buttons<\/span>\s*<span class="subtitle">[^<]+<\/span><\/span>\s*<button type="button" id="barOrderReset" class="ghost">Reset<\/button>/.test(text),
+     true, 'Order of the buttons, Reset');
+});
+
+pageRun('in a session the window floats: in the middle of what shows, moved by its title row, closed by Done', async (text) => {
+  // The maintainer's ask of 2026-11-14 (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md,
+  // The session window floats): the card's window in a session too, not a
+  // popover hung from the bar.
+  for (const edge of ['top', 'left']) {
+    const run = await barLive(text, { prefs: { barEdge: edge } });
+    const { el } = run;
+    const win = el('sessionWin');
+    Object.assign(win, { offsetWidth: 720, offsetHeight: 520 });
+    Object.assign(run.tab, { innerWidth: 1280, innerHeight: 800 });
+    el('settingsBtn').dispatch('click');
+    await flush();
+    eq([win.classList.contains('open'), win.style['--centre-x'], win.style['--centre-y'], win.style['--menu-x'], win.style['--menu-top']],
+       [true, '280px', '140px', undefined, undefined], edge + ": in the window's middle, by centredBox, not by its button");
+    const moved = () => win.style.translate || '';
+    const drag = (handle, from, to, how = {}) => {
+      el(handle).dispatch('pointerdown', { pointerId: 7, button: 0, pointerType: 'mouse', clientX: from[0], clientY: from[1], ...how });
+      el(handle).dispatch('pointermove', { pointerId: 7, clientX: to[0], clientY: to[1] });
+      const carried = win.classList.contains('dragging');
+      el(handle).dispatch('pointerup', { pointerId: 7, clientX: to[0], clientY: to[1] });
+      return carried;
+    };
+    win.rect = { left: 280, top: 140, width: 720, height: 520 };
+    eq([drag('winHead', [500, 150], [560, 120]), moved(), win.classList.contains('dragging'), win.classList.contains('open')],
+       [true, '60px -30px', false, true], edge + ": by the pane's title, a closed hand while carried, the window still open");
+    win.rect = { left: 340, top: 110, width: 720, height: 520 };
+    drag('winMark', [200, 140], [900, 900]);
+    eq(moved(), '272px 132px', edge + ": by the sidebar's corner, as far as its margins");
+    win.rect = { left: 552, top: 272, width: 720, height: 520 };
+    drag('winHead', [600, 300], [100, 100], { pointerType: 'touch' });
+    eq(moved(), '272px 132px', edge + ': not by a finger');
+    eq(el('islandWrap').style.translate || '', '', edge + ": the card's wrap is not what moves");
+    // Done closes it, as the card's, and the keys are the remote desktop's.
+    el('winDone').dispatch('click');
+    eq([win.classList.contains('open'), el('settingsBtn').getAttribute('aria-expanded'), moved(), run.doc.activeElement === el('rdp-canvas')],
+       [false, 'false', '', true], edge + ': Done closes it, back in the middle, the focus on the desktop');
+    el('settingsBtn').dispatch('click');
+    await flush();
+    eq([win.classList.contains('open'), moved(), win.style['--centre-x']], [true, '', '280px'], edge + ': and it opens in the middle again');
+  }
+  const rule = cssRule(text, '#session #sessionWin');
+  eq([/position:\s*fixed;/.test(rule), /left:\s*var\(--centre-x/.test(rule), /top:\s*var\(--centre-y/.test(rule), /right:\s*auto;/.test(rule), /bottom:\s*auto;/.test(rule),
+      /width:\s*clamp\(648px, 56vw, 936px\);/.test(rule), /max-height:\s*none;/.test(rule)],
+     [true, true, true, true, true, true, true], "fixed where centredBox says, the card window's size");
+  eq(/transform:\s*none;/.test(cssRule(text, '#session #sessionWin.open')), true, 'open: its own size');
+  eq([/<div id="winFoot"><button type="button" id="winDone"/.test(text), /#winFoot[^{]*\{[^}]*display:\s*none/.test(text)], [true, false], 'Done in both modes');
+  eq(styleRules(text).filter(([sel]) => /#sessionWin\b/.test(sel.replace(/:not\([^)]*\)/g, '')) && /data-(stand|edge|menu)/.test(sel)).map(([sel]) => sel), [], "no rule places it by the bar's edge");
+});
+
 pageRun("a standing bar's popovers and session window are held to what shows, a phone's address bar and keyboard left out", async (text) => {
   // R1-24 (docs/audit/2026-11-06-release-review/): beside a column they
   // were held to 100vh, the viewport with a phone's toolbars hidden, about
@@ -23736,12 +24051,14 @@ pageRun("a standing bar's popovers and session window are held to what shows, a 
   eq(el('session').style['--menu-room'], '184px', 'a keyboard opened under it');
   // The rules beside a column take that room, as a lying bar's do.
   const rules = (selector) => styleRules(text).filter(([sel]) => sel === selector).map(([, d]) => d).join(';');
-  const win = rules('#session[data-stand="true"] #sessionWin'), menu = rules('#session[data-stand="true"] .menu');
+  const win = rules('#session #sessionWin'), menu = rules('#session[data-stand="true"] .menu');
   // One height whatever the topic, from the browser's window
-  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10).
-  eq([/(?:^|;)\s*height:\s*min\(clamp\(396px, 65vh, 684px\),[^;]*var\(--menu-room, 100vh\)\)/.test(win),
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10); since
+  // 2026-11-14 the session window floats in the middle, held to what
+  // shows (100dvh) less its margins, and takes no room from the bar's side.
+  eq([/(?:^|;)\s*height:\s*min\(clamp\(396px, 65vh, 684px\), calc\(100dvh - 2 \* var\(--s-6\)\)\)/.test(win), /menu-room/.test(win),
       /max-height:\s*min\([^;]*var\(--menu-room, 100vh\)\)/.test(menu)],
-     [true, true], "the session window one height, from the window, and every popover, within the room");
+     [true, false, true], "the session window one height, from what shows, and every popover within the room on its side");
 });
 
 pageRun("leaving a live session asks first, in the browser's own prompt, from go-live to the session's end", async (text) => {
@@ -23993,13 +24310,21 @@ pageRun('the page is one window: one copy of each control and of the window\'s p
   eq(/id="sessionHead" data-when="session">Session info</.test(side), true, 'named Session info');
 });
 
-pageRun("the sidebar's groups are tinted panels, Logs in Session info's in a session and before About on the card", async (text) => {
-  // docs/design/2026-11-12-bar-name-and-marks.md, the sidebar's groups.
+pageRun("the sidebar's groups are tinted panels, Logs in Session info's and About in its own, before connecting as in a session", async (text) => {
+  // docs/design/2026-11-12-bar-name-and-marks.md, the sidebar's groups, and
+  // the maintainer's ask of 2026-11-14: before connecting Logs and About
+  // shared a panel (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
   const side = text.slice(text.indexOf('<nav id="winSide"'), text.indexOf('</nav>', text.indexOf('<nav id="winSide"')));
   eq([/<div class="navGroup" id="groupSettings">\s*<h2 class="sidehead" id="settingsHead"/.test(side),
-      /<div class="navGroup" id="groupSession" data-when="session">\s*<h2 class="sidehead" id="sessionHead"/.test(side),
-      /<div class="navGroup" id="groupAbout">[^]*?id="navAbout"/.test(side),
-      side.indexOf('id="navSaved"') < side.indexOf('id="groupSettings"')], [true, true, true, true], 'three panels, Saved outside them');
+      /<div class="navGroup" id="groupSession">\s*<h2 class="sidehead" id="sessionHead" data-when="session"/.test(side),
+      /<div class="navGroup" id="groupAbout">\s*<button type="button" class="nav" id="navAbout"/.test(side),
+      side.indexOf('id="navSaved"') < side.indexOf('id="groupSettings"')], [true, true, true, true], 'three panels, Saved outside them, About alone in its own');
+  // Session info's panel shows before connecting, with Logs alone: its
+  // heading and its other topics are a session's, the panel is not.
+  const session = side.slice(side.indexOf('id="groupSession"'), side.indexOf('id="groupAbout"'));
+  eq([...session.matchAll(/<button type="button" class="nav" id="(\w+)"( data-when="session")?/g)].map((m) => [m[1], Boolean(m[2])]),
+     [['navDetails', true], ['navStatistics', true], ['navMonitor', true], ['navLogs', false]], "Logs is the panel's one topic before connecting");
+  eq(/NAV_ELS\.logs\)|insertBefore\(NAV_ELS\.logs/.test(text), false, 'and is never moved between panels');
   // The maintainer's values from the tuning panel (2026-11-13).
   const tint = (id) => (cssRule(text, id).match(/background:\s*([^;]+);/) || [])[1];
   eq([tint('#groupSettings'), tint('#groupSession'), tint('#groupAbout')],
@@ -24007,17 +24332,6 @@ pageRun("the sidebar's groups are tinted panels, Logs in Session info's in a ses
   const group = cssRule(text, '#winSide .navGroup');
   eq([/padding:\s*var\(--s-1\)/.test(group), /border-radius:\s*var\(--r-l\)/.test(group)], [true, true], 'their padding and roundness');
   eq(['sideTuneOpen', 'sideTuneWin', 'SIDE_TUNING', 'SIDE_PICTURE', 'data:image/webp'].filter((name) => text.includes(name)), [], 'the tuning panel gone');
-  const run = await barLive(text);
-  const { el } = run;
-  el('settingsBtn').dispatch('click');
-  eq(el('navLogs').parent === el('groupSession'), true, "Logs is Session info's in a session");
-  el('settingsBtn').dispatch('click');
-  el('disconnectBtn').dispatch('click');
-  await flush();
-  el('groupAbout').appendChild(el('navAbout')); // the markup's place, which the fake DOM does not build
-  el('optionsBtn').dispatch('click');
-  eq([el('navLogs').parent === el('groupAbout'), el('groupAbout').children.indexOf(el('navLogs')) < el('groupAbout').children.indexOf(el('navAbout'))],
-     [true, true], 'on the card Logs stands before About');
 });
 
 pageRun('in a session the window shows the session\'s Reconnect, Typing and Use full resolution, changes them for the session and its connection, and the facts it signed in with', async (text) => {
@@ -24362,8 +24676,8 @@ pageRun("Logs' lines scroll inside their box everywhere, a step in from its bord
   // Every topic the same height, Logs' included: the window does not jump
   // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10).
   eq(decls('#sessionWin:has(#paneLogs:not([hidden]))'), '', 'no height of its own while Logs shows');
-  eq([/[{;]\s*height:\s*min\(clamp\(396px, 65vh, 684px\),/.test(decls('#session:not([data-stand="true"]) #sessionWin')),
-      /width:\s*clamp\(648px, 56vw, 936px\)/.test(decls('#sessionWin'))], [true, true], 'one size, from the browser\'s window');
+  eq([/(?:^|[{;])\s*height:\s*min\(clamp\(396px, 65vh, 684px\),/.test(decls('#session #sessionWin')),
+      /width:\s*clamp\(648px, 56vw, 936px\)/.test(decls('#session #sessionWin'))], [true, true], 'one size, from the browser\'s window');
   // It follows the newest line while scrolled to it: at the bottom, and
   // with Newest first never moved, the newest coming at the top.
   const run = await runPage(text);
@@ -24475,7 +24789,7 @@ pageRun("Pop out moves the session's Details, Statistics, Monitor and Logs into 
   eq(pip.frames.length > 0, true, 'its frames asked of its own window');
   navs[3].dispatch('click');
   eq([logs.hidden, logs.id], [false, 'paneLogs'], 'Logs, its one pane there, its lines with it');
-  eq(lines.children.some((li) => li.children[1].textContent === 'page' && li.children[2].textContent === 'pop out window 720x560, ratio 1'), true,
+  eq(lines.children.some((li) => li.children[1].textContent === 'page' && li.children[3].textContent === 'pop out window 720x560, ratio 1'), true,
      'its size and ratio, a line of the log');
   // The page's session view says where they are, with Put back.
   showInfo(el);
@@ -25266,7 +25580,7 @@ pageRun("Automatic sends whole key presses from a reported round trip of 0.3 s u
   eq([el('sessionStatus').textContent, /TypingAutomatic, whole key presses while the network is unsteady/.test(statsText(run))],
      ['Whole key presses while the network is unsteady, since it stalled', true],
      'said on the bar, and in Statistics, as lasting while the network is unsteady (R1-11 in docs/audit/2026-11-06-release-review/)');
-  const logged = (words) => el('detailsLines').children.some((li) => li.children[1].textContent === 'page' && li.children[2].textContent === words);
+  const logged = (words) => el('detailsLines').children.some((li) => li.children[1].textContent === 'page' && li.children[3].textContent === words);
   eq(logged('typing: whole key presses while the network is unsteady, the remote desktop reported a round trip of 950 ms'), true, 'and in Logs');
   // The same report read again and again, the desktop still and the server
   // measuring nothing, is no calm.
@@ -27040,14 +27354,13 @@ pageRun('the markers are buttons under one grammar: filled while flowing, a clic
      ['muted', ['false', 'false'], 'Sound from the remote desktop is muted here. Click for the volume and mute.'], 'the popover mutes');
   el('barMute').dispatch('click');
   eq([el('audioMarker').dataset.state, live()[0]], ['on', 'true'], 'and back');
-  // Settings opens the session window centred under it, as every popover
-  // opens (docs/design/2026-10-22-bar-popovers.md, 3), and nothing says
-  // where typing goes any more.
+  // Settings opens the session window, in the middle of what shows since
+  // 2026-11-14 (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md),
+  // and nothing says where typing goes any more.
   eq([text.includes('id="keysMarker"'), text.includes('id="keysAway"'), typeof input.keysMarker], [false, false, 'undefined'], 'no indicator, no chip');
   el('settingsBtn').dispatch('click');
   eq(el('sessionWin').classList.contains('open'), true, 'Settings: the session window');
-  eq(/^-?\d+(\.\d+)?px$/.test(el('sessionWin').style['--menu-x']), true, 'placed across: ' + el('sessionWin').style['--menu-x']);
-  eq(/#sessionWin\s*\{[^}]*\bleft:/.test(text), false, 'centred like the others, not pinned left');
+  eq([/^-?\d+px$/.test(el('sessionWin').style['--centre-x']), el('sessionWin').style['--menu-x']], [true, undefined], 'in the middle, not under its button');
   doc.dispatch('click');
   // Full screen is filled while the document is full screen (1).
   el('fullBtn').dispatch('click');
@@ -27272,7 +27585,7 @@ pageRun('the bar has a grip at each end on every screen, the far one outside the
   eq(/<button type="button" id="barGrip2" class="iconbtn grip" aria-label="Move the session bar" data-why="Drag to another edge" tabindex="-1">/.test(text), true, 'the far grip, on every bar, outside the Tab order');
   eq(/id="barGrip2"[^>]*\bhidden\b/.test(text), false, 'not hidden by its markup');
   eq(/grip2El\.hidden\s*=/.test(text), false, 'and nothing hides or shows it by the kind of pointer');
-  eq(/<div class="menuWrap">\s*<button type="button" id="disconnectBtn"[^]*?<\/div>\s*(<!--[^]*?-->\s*)?<button type="button" id="barGrip2"/.test(text), true, 'at the far end, after Disconnect');
+  eq(/<div class="menuWrap" id="disconnectWrap">\s*<button type="button" id="disconnectBtn"[^]*?<\/div>\s*(<!--[^]*?-->\s*)?<button type="button" id="barGrip2"/.test(text), true, 'at the far end, after Disconnect');
   eq(/#barGrip\b[^{]*\{/.test(text.replace(/#barGrip2/g, '')), false, 'the style names the grips by their class, not the first by its id');
   let run = await barLive(text);
   eq(Boolean(run.el('barGrip2').hidden), false, 'a mouse has two grips too');
@@ -27431,7 +27744,7 @@ pageRun('the bar floats over the desktop and takes no room, slides off its own e
 /// The failure's box under the card (docs/design/2026-10-26-island.md):
 /// hidden, then what went wrong and what to do.
 const failState = (el) => [el('msgBox').hidden, el('msgTitle').textContent, el('msgHint').textContent];
-const detailLines = (el) => el('detailsLines').children.map((li) => [li.className, li.children[1].textContent, li.children[2].textContent]);
+const detailLines = (el) => el('detailsLines').children.map((li) => [li.className, li.children[1].textContent, li.children[3].textContent]);
 /// Connect as it is on screen: busy, disabled, its words, and whether Cancel shows.
 const connectState = (el) => [el('connectBtn').getAttribute('aria-busy'), el('connectBtn').disabled === true,
   el('connectText').textContent, el('cancelBtn').hidden];
@@ -27441,7 +27754,7 @@ pageRun("Logs' filter matches a line as it reads, the lines there and the lines 
   const run = await barLive(text);
   const { el } = run;
   run.stepSink('info', 'core', 'connected to the server');
-  const shown = () => el('detailsLines').children.filter((li) => !li.hidden).map((li) => li.children[2].textContent);
+  const shown = () => el('detailsLines').children.filter((li) => !li.hidden).map((li) => li.children[3].textContent);
   const filter = el('detailsFilter');
   filter.value = 'core connected';
   filter.dispatch('input');
@@ -27497,7 +27810,7 @@ test('pageAbilityLines says what the page can do here, a line each', () => {
     'pop out: Picture-in-Picture',
     'touch screen: no',
     'second screen: yes',
-    'console: off, ?log= turns it on',
+    'browser console: off, ?log=debug in the address turns it on',
   ]);
   eq(input.pageAbilityLines({ secure: false, h264: false, popOut: 'none', touch: true, secondScreen: null, consoleLevel: 'trace' }), [
     'not on a secure origin, so it cannot connect',
@@ -27505,7 +27818,7 @@ test('pageAbilityLines says what the page can do here, a line each', () => {
     'pop out: none on a touch screen',
     'touch screen: yes',
     'second screen: not known',
-    'console: trace',
+    'browser console: trace',
   ]);
   eq(input.pageAbilityLines({ secure: true, h264: true, popOut: 'window', touch: false, secondScreen: false, consoleLevel: 'debug' }).slice(2, 5),
      ['pop out: an ordinary window', 'touch screen: no', 'second screen: no']);
@@ -27517,24 +27830,24 @@ pageRun("the log starts at the page's load with the build, the browser and what 
   const { el } = run;
   await flush();
   const lines = detailLines(el);
-  eq([el('detailsHead').textContent, lines[0], lines[1][2].startsWith('browser ')], ['This page', ['info', 'page', 'remo c0ffee4d'], true], 'the build, then the browser');
+  eq([lines[0], lines[1][2].startsWith('browser ')], [['info', 'page', 'remo c0ffee4d'], true], 'the build, then the browser');
   eq(lines.slice(2).map(([level, source, line]) => [level, source, line.split(':')[0]]).slice(0, 6),
      [['info', 'page', 'on a secure origin, so it can connect'], ['info', 'page', 'H.264 decoding'], ['info', 'page', 'pop out'],
-      ['info', 'page', 'touch screen'], ['info', 'page', 'second screen'], ['info', 'page', 'console']], 'what it can do');
+      ['info', 'page', 'touch screen'], ['info', 'page', 'second screen'], ['info', 'page', 'browser console']], 'what it can do');
   run.stepSink('info', 'core', 'a line before any Connect');
   eq(detailLines(el).at(-1)[2], 'a line before any Connect', 'and what comes before a Connect');
   el('target').value = 'rdp@testhost';
   el('loginForm').dispatch('submit');
   await flush();
-  eq([el('detailsHead').textContent, detailLines(el).map((l) => l[2]).slice(0, 3)],
-     ['Last attempt', ['remo c0ffee4d', lines[1][2], 'connecting to rdp@testhost']], 'a Connect starts over, with the build and the browser again');
+  eq(detailLines(el).map((l) => l[2]).slice(0, 3),
+     ['remo c0ffee4d', lines[1][2], 'connecting to rdp@testhost'], 'a Connect starts over, with the build and the browser again');
 });
 
 pageRun('Connect is a spinner while an attempt is in flight, and Details lists every line of it', async (text) => {
   const run = await runPage(text);
   const { el } = run;
   await flush();
-  eq([el('msgBox').hidden, el('detailsHead').textContent, typeof run.stepSink], [true, 'This page', 'function'], "the page's own lines before any Connect, the sink set");
+  eq([el('msgBox').hidden, typeof run.stepSink], [true, 'function'], "the page's own lines before any Connect, the sink set");
   // Copy at the heading's end, over lines alone (the maintainer,
   // 2026-10-27).
   const copyShown = () => [el('detailsCopy').hidden, el('detailsHint').hidden, el('detailsLines').hidden];
@@ -27549,7 +27862,7 @@ pageRun('Connect is a spinner while an attempt is in flight, and Details lists e
   run.stepSink('debug', 'core', '[X224] the server selected HYBRID');
   eq(detailLines(el).slice(4), [['info', 'proxy', 'connected to 127.0.0.1:3389 in 2 ms'], ['debug', 'core', '[X224] the server selected HYBRID']],
      'the wasm\'s records and the proxy\'s steps, as the sink hands them');
-  eq([failState(el)[0], el('detailsHead').textContent, ...copyShown()], [true, 'Last attempt', false, true, false], "Logs' lines with Copy, no failure");
+  eq([failState(el)[0], ...copyShown()], [true, false, true, false], "Logs' lines with Copy, no failure");
   run.controller = fakeController();
   run.pending.resolve(run.controller);
   await flush();
@@ -27571,6 +27884,347 @@ pageRun('Details keeps the first lines of a flood and its last, with a line sayi
   eq(lines[500], ['debug', '', '(104 lines not kept)']);
   eq(lines[501][2], 'flood 601');
   eq(lines[2000][2], 'flood 2100', 'the newest last');
+});
+
+// ── Logs on a phone (docs/design/2026-11-13-logs-on-a-phone.md) ───────────
+
+pageRun("a Logs line says its level in a letter between its source and its text, named by the level's word", async (text) => {
+  const run = await runPage(text);
+  const { el } = run;
+  await flush();
+  for (const level of ['error', 'warn', 'info', 'debug']) run.stepSink(level, 'core', 'a line of its kind');
+  const marks = el('detailsLines').children.slice(-4).map((li) => [li.className, li.children.map((c) => c.className).join(' '),
+    li.children[2].textContent, li.children[2].getAttribute('role'), li.children[2].getAttribute('aria-label')]);
+  eq(marks, [['error', 't s l x', 'E', 'img', 'error'], ['warn', 't s l x', 'W', 'img', 'warn'], ['info', 't s l x', 'I', 'img', 'info'],
+             ['debug', 't s l x', 'D', 'img', 'debug']], 'the letter, and the word a screen reader hears');
+  // The filter reads the line as before: its level's word, never the letter.
+  const shown = () => el('detailsLines').children.filter((li) => !li.hidden).map((li) => li.className);
+  const filter = el('detailsFilter');
+  filter.value = 'core a line';
+  filter.dispatch('input');
+  eq(shown(), ['error', 'warn', 'info', 'debug'], 'the source and the text side by side, as before the letter');
+  filter.value = 'core W';
+  filter.dispatch('input');
+  eq(shown(), [], 'the letter is no part of what the filter reads');
+  eq(/#detailsLines li \{ display: grid; grid-template-columns: var\(--time-ch, 9ch\) 6ch 1ch 1fr;/.test(text), true, 'a column of its own, one character wide');
+  // A row is plain since the stripe (the maintainer's choice of 2026-11-15,
+  // docs/design/2026-11-14-bar-order-and-a-window-that-floats.md): its time
+  // and source muted, its letter and text the page's own colour.
+  const coloured = styleRules(text).filter(([sel, d]) => /#detailsLines/.test(sel) && /(?<![-\w])color:/.test(d));
+  eq([coloured.map(([sel, d]) => sel + ' ' + d.match(/(?<![-\w])color:\s*([^;]+)/)[1]), /font-weight:\s*700/.test(cssRule(text, '#detailsLines :is(.warn, .error) .l'))],
+     [['#detailsLines :is(.t, .s) var(--muted)'], true], "the time and the source muted, the letter and the text the page's own; a warning's and an error's letter bold");
+});
+
+pageRun('the mark of the lines not kept has no letter, as it has no time and no source', async (text) => {
+  const run = await runPage(text);
+  const { el } = run;
+  el('target').value = 'rdp@testhost';
+  el('loginForm').dispatch('submit');
+  await flush();
+  for (let n = 1; n <= 2100; n++) run.stepSink('warn', 'core', 'flood ' + n);
+  const mark = el('detailsLines').children[500];
+  eq(mark.children.map((c) => c.textContent), ['', '', '', '(104 lines not kept)']);
+  eq(mark.children[2].getAttribute('aria-label'), null, 'and no level named');
+});
+
+pageRun('a narrow Logs box leaves out a lone source, kept as lines come, are filtered and are dropped, and every line keeps its time', async (text) => {
+  const run = await runPage(text);
+  const { el } = run;
+  el('target').value = 'rdp@testhost';
+  el('loginForm').dispatch('submit');
+  await flush();
+  const lines = el('detailsLines');
+  /// How many sources the lines shown have, read from the list as it stands.
+  const sources = () => (new Set(lines.children.filter((li) => !li.hidden).map((li) => li.children[1].textContent).filter(Boolean)).size <= 1 ? 'one' : 'many');
+  eq([lines.dataset.sources, sources()], ['one', 'one'], "the page's own lines: one source");
+  run.clock.now += 12;
+  run.stepSink('info', 'proxy', 'connected to 127.0.0.1:3389 in 2 ms');
+  eq(lines.dataset.sources, 'many', 'a second source');
+  const filter = el('detailsFilter');
+  filter.value = 'page';
+  filter.dispatch('input');
+  eq([lines.dataset.sources, sources()], ['one', 'one'], "only the page's lines shown: one source again");
+  run.stepSink('info', 'core', 'a line the filter hides');
+  eq(lines.dataset.sources, 'one', 'a hidden line is not counted');
+  filter.value = '';
+  filter.dispatch('input');
+  eq(lines.dataset.sources, 'many');
+  // A flood: the page's and the proxy's lines go, a line at a time, until
+  // only the head's and core's are left.
+  for (let n = 1; n <= 2100; n++) run.stepSink(n % 7 ? 'debug' : 'warn', 'core', 'flood ' + n);
+  eq([lines.children.length, lines.dataset.sources, sources()], [2001, 'many', 'many'], 'kept as lines are dropped');
+  el('lvlInfo').dispatch('click');
+  eq([lines.dataset.sources, sources()], ['one', 'one'], "info let go: core's lines alone");
+  el('lvlInfo').dispatch('click');
+  // A new attempt starts over.
+  run.pending.reject('closed');
+  await flush();
+  el('loginForm').dispatch('submit');
+  await flush();
+  eq([lines.dataset.sources, sources()], ['one', 'one'], 'a new attempt');
+  // The style: in a narrow box alone, and no line's time is ever hidden.
+  const narrow = text.slice(text.indexOf('/* Logs in a narrow box'), text.indexOf('/* Logs in a narrow box') + 700);
+  eq([/@container rows \(max-width: 460px\)/.test(narrow),
+      /#detailsLines\[data-sources="one"\] li \{ grid-template-columns: var\(--time-ch, 9ch\) 1ch 1fr; \}/.test(narrow),
+      /#detailsLines\[data-sources="one"\] \.s \{ display: none; \}/.test(narrow)], [true, true, true], narrow);
+  eq([/#detailsLines[^{]*\.t[^{]*\{[^}]*(visibility|display):\s*(hidden|none)/.test(text), /data-same/.test(text)], [false, false],
+     'the time on every row (the maintainer, 2026-11-13)');
+});
+
+pageRun('the log is in the order its lines came, whichever way it is drawn', async (text) => {
+  // The build and the browser were held at the top under Newest first for
+  // an evening, which read as a sort that did not work (the maintainer,
+  // 2026-11-13).
+  let answer;
+  const version = new Promise((resolve) => { answer = resolve; });
+  const run = await runPage(text, { version: () => version });
+  const { el } = run;
+  await flush();
+  run.stepSink('debug', 'wasm', 'written before the build was read');
+  answer(JSON.stringify({ commit: 'c0ffee4d9a1b2c3d4e5f60718293a4b5c6d7e8f9', date: '2026-10-28T21:33:58+01:00', dirty: false }));
+  await flush();
+  const lines = el('detailsLines');
+  eq(lines.children.slice(0, 3).map((li) => [li.children[3].textContent.split(' ')[0], li.dataset.first, li.style.order]),
+     [['written', undefined, undefined], ['remo', undefined, undefined], ['browser', undefined, undefined]], 'as they came, none held in place');
+  eq([/flex-direction:\s*column-reverse/.test(cssRule(text, '#detailsLines[data-order="newest"]')), /data-first/.test(text), /\border:\s*\d/.test(cssRule(text, '#detailsLines li'))],
+     [true, false, false], 'Newest first reverses the whole column');
+});
+
+/// `ink` over `ground` with `tint` laid on it at `share`, as color-mix in
+/// sRGB with transparent composites it: the contrast of the two.
+function contrastOnTint(ink, tint, share, ground) {
+  return contrast(ink, ground.map((v, i) => v * (1 - share) + tint[i] * share));
+}
+
+pageRun("a level's line has a stripe in the level's colour at its row's left edge, and its chip over the log shows or hides its lines", async (text) => {
+  // The maintainer's asks of 2026-11-13, and their choice of the stripe on
+  // 2026-11-15 (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md,
+  // The rows' look).
+  const run = await runPage(text);
+  const { el } = run;
+  await flush();
+  for (const level of ['error', 'warn', 'info', 'debug']) run.stepSink(level, 'core', 'a line of its kind');
+  const shown = () => el('detailsLines').children.slice(-4).filter((li) => !li.hidden).map((li) => li.className);
+  const chips = ['lvlDebug', 'lvlInfo', 'lvlWarn', 'lvlError'].map((id) => el(id));
+  eq([el('detailsLevels').hidden, chips.map((c) => c.getAttribute('aria-pressed')).join()], [false, 'true,true,true,true'], 'every level shown at the load');
+  el('lvlDebug').dispatch('click');
+  eq([shown(), el('lvlDebug').getAttribute('aria-pressed')], [['error', 'warn', 'info'], 'false'], 'debug let go');
+  run.stepSink('debug', 'core', 'a debug line that comes meanwhile');
+  run.stepSink('warn', 'core', 'and a warning');
+  eq(el('detailsLines').children.slice(-2).map((li) => li.hidden), [true, false], 'a line that comes is hidden or shown by its chip');
+  const filter = el('detailsFilter');
+  filter.value = 'warning';
+  filter.dispatch('input');
+  eq(el('detailsLines').children.filter((li) => !li.hidden).map((li) => li.children[3].textContent), ['and a warning'], 'with the filter, both hold');
+  el('lvlWarn').dispatch('click');
+  eq(el('detailsLines').children.filter((li) => !li.hidden).length, 0);
+  el('lvlWarn').dispatch('click');
+  el('lvlDebug').dispatch('click');
+  filter.value = '';
+  filter.dispatch('input');
+  eq([el('detailsLines').children.every((li) => !li.hidden), chips.map((c) => c.getAttribute('aria-pressed')).join()], [true, 'true,true,true,true'], 'and back');
+  // The markup: named, in a group, each with a pressed state.
+  const group = text.slice(text.indexOf('<span id="detailsLevels"'), text.indexOf('</span>', text.indexOf('<span id="detailsLevels"')));
+  eq([/role="group" aria-label="Levels shown"/.test(group), (group.match(/class="lvl" data-level="\w+" aria-pressed="true" aria-label="[A-Z][a-z]+ lines"/g) || []).length,
+      [...group.matchAll(/class="lvl" data-level="(\w+)"[^>]*>([A-Z])<\/button>/g)].map((m) => m[1] + ' ' + m[2])],
+     [true, 4, ['debug D', 'info I', 'warn W', 'error E']], 'a chip each, its letter the one a line of its level says');
+  // The style: a chip let go is an outline with its letter struck through,
+  // never the colour alone; a row has its level's stripe and no ground, and
+  // its chip a thin ground of the stripe's colour.
+  const off = cssRule(text, '.lvl[aria-pressed="false"]');
+  eq([/border-style:\s*dashed/.test(off), /text-decoration:\s*line-through/.test(off), /background:\s*transparent/.test(off)], [true, true, true], off);
+  const row = styleRules(text).filter(([sel]) => sel === '#detailsLines li').map(([, d]) => d).join(';');
+  eq([/box-shadow:\s*inset 3px 0 0 var\(--row-mark\)/.test(row), /padding:\s*0 var\(--s-1\) 0 var\(--s-3\)/.test(row), /background/.test(row)], [true, true, false],
+     'a 3 px stripe at the left edge, the text a step clear of it, no ground');
+  const marks = {};
+  for (const level of input.LOG_LEVELS) {
+    const own = cssRule(text, '#detailsLines .' + level);
+    const mark = own.match(/--row-mark:\s*(#[0-9a-f]{6}|var\((--[\w-]+)\))/);
+    const chip = cssRule(text, `.lvl[data-level="${level}"]`);
+    eq([Boolean(mark), /background/.test(own), chip.includes(`background: var(--lvl-${level})`)], [true, false, true], level + ": the row's stripe, no ground of its own; the chip's ground");
+    marks[level] = { hex: mark[2] ? null : mark[1], token: mark[2] };
+  }
+  const chipsRow = cssRule(text, '.lvls');
+  eq([/flex:\s*0 0 100%/.test(chipsRow), /justify-content:\s*flex-end/.test(chipsRow)], [true, true], "the chips on a line of their own, at its end");
+  // Every theme, light and dark: the text, which the letters are in too,
+  // holds 4.5:1 on each level's ground over the box (WCAG 2.2 1.4.3).
+  const tints = Object.fromEntries([...text.matchAll(/--lvl-(\w+): color-mix\(in srgb, (#[0-9a-f]{6}|var\((--[\w-]+)\)) (\d+)%, transparent\)/g)]
+    .map((m) => [m[1], { hex: m[3] ? null : m[2], token: m[3], share: Number(m[4]) / 100 }]));
+  eq(Object.keys(tints).sort(), ['debug', 'error', 'info', 'warn'], "a chip's ground a level, green for info (the maintainer, 2026-11-13)");
+  eq(tints.info.token, '--ok');
+  // A chip's ground is its lines' stripe's colour, thinly.
+  eq(input.LOG_LEVELS.map((level) => [level, tints[level].hex, tints[level].token]), input.LOG_LEVELS.map((level) => [level, marks[level].hex, marks[level].token]), 'one colour a level');
+  const ground = cssRule(text, '.boxed').match(/\bbackground:\s*var\((--[\w-]+)\)/)[1];
+  const failing = [];
+  let least = Infinity;
+  for (const [name, t] of Object.entries(themeTokens(text))) {
+    for (const level of input.LOG_LEVELS) {
+      const tint = rgb(tints[level].hex || t[tints[level].token]);
+      for (const under of [ground, '--card']) {
+        const ratio = contrastOnTint(rgb(t['--text']), tint, tints[level].share, rgb(t[under]));
+        if (!(ratio >= 4.5)) failing.push(`${name}: --text on ${level}'s ground over ${under} ${ratio.toFixed(2)}:1`);
+        least = Math.min(least, ratio);
+      }
+    }
+  }
+  eq([failing, least >= 4.5], [[], true], 'every level, every theme; the least is ' + least.toFixed(2) + ':1');
+  // The stripe is a mark, held to 3:1 on the box and on a card as the state
+  // dot is (WCAG 2.2 1.4.11); a row's muted time and source to 4.5:1.
+  const faint = [];
+  let leastMark = Infinity;
+  for (const [name, t] of Object.entries(themeTokens(text))) {
+    for (const under of [ground, '--card']) {
+      for (const level of input.LOG_LEVELS) {
+        const ratio = contrast(rgb(marks[level].hex || t[marks[level].token]), rgb(t[under]));
+        if (!(ratio >= 3)) faint.push(`${name}: ${level}'s stripe on ${under} ${ratio.toFixed(2)}:1`);
+        leastMark = Math.min(leastMark, ratio);
+      }
+      const muted = contrast(rgb(t['--muted']), rgb(t[under]));
+      if (!(muted >= 4.5)) faint.push(`${name}: --muted on ${under} ${muted.toFixed(2)}:1`);
+    }
+  }
+  eq([faint, leastMark >= 3], [[], true], "every level's stripe, every theme; the least is " + leastMark.toFixed(2) + ':1');
+  // The letters are the text's colour: the warning's and the danger's own
+  // fall under 4.5:1 on their grounds in most themes.
+  eq(/\.lvl\[data-level="\w+"\] \{[^}]*color:/.test(text), false, "a chip's letter is the page's text colour too");
+});
+
+pageRun("the row of choices Logs had while the rows' look was chosen is gone, and the stripe is the one look", async (text) => {
+  // docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The rows'
+  // look: for a day Logs had five looks to try, by the list's data-rows; the
+  // maintainer chose the stripe on 2026-11-15 and the rest went.
+  const run = await runPage(text);
+  const { el } = run;
+  await flush();
+  run.stepSink('info', 'core', 'a line');
+  eq([el('detailsLines').dataset.rows, /detailsRows|rowsGround|rowsBadge|rowsDot|rowsStripe|rowsQuiet|ROW_LOOKS|showRowLook/.test(text), /data-rows|dataset\.rows|--row-badge/.test(text),
+      /get\('rows'\)|[?&]rows=/.test(text)], [undefined, false, false, false], 'no row of choices, no look on the list, nothing read from the address');
+});
+
+pageRun('Logs has no heading: the filter, the levels and the tools, the same before connecting and in a session', async (text) => {
+  // The maintainer's asks of 2026-11-13: This page and Last attempt said
+  // nothing a person needed, and the two windows' Logs should look the same.
+  const top = text.slice(text.indexOf('<div id="detailsTop">'), text.indexOf('<div class="boxed" id="detailsBox">'));
+  eq([/<h\d/.test(top), /detailsHead/.test(text), /This page<|Last attempt/.test(text)], [false, false, false], 'no heading, in the markup or the script');
+  const at = (id) => top.indexOf('id="' + id + '"');
+  // The chips over the filter and the tools, at the line's end, so they
+  // stand above Newest first and Wrap lines (the maintainer's ask of
+  // 2026-11-14).
+  eq([at('detailsLevels') > 0, at('detailsLevels') < at('detailsFilter'), at('detailsFilter') < at('detailsTools')], [true, true, true], 'the levels, then the filter and the tools');
+  const chips = cssRule(text, '.lvls');
+  eq([/flex:\s*0 0 100%/.test(chips), /justify-content:\s*flex-end/.test(chips)], [true, true], "the chips a line of their own, at its end");
+  const row = cssRule(text, '#detailsTop');
+  eq([/flex-wrap:\s*wrap/.test(row), /justify-content:\s*flex-end/.test(row), /#detailsFilter \{ flex: 1 1 100px; min-width: 0; \}/.test(text)], [true, true, true],
+     "the filter fills its line beside the tools; what does not fit beside it goes to a line's end");
+  eq(/data-(when|mode)[^{]*#details(Top|Filter|Levels|Tools|Box|Lines)|#win\[data-mode[^{]*#details/.test(text), false, "no rule of Logs' reads which window it is in");
+});
+
+pageRun("a finger's press and hold names an icon button in the tooltip card and presses nothing", async (text) => {
+  const run = await runPage(text, { touch: true });
+  const { el } = run;
+  await flush();
+  const order = el('detailsOrder');
+  const tip = () => [el('barTip').hidden, el('barTip').children.map((c) => c.textContent)];
+  const finger = { pointerType: 'touch', pointerId: 2, clientX: 40, clientY: 40 };
+  const hold = (ms) => { run.clock.now += ms; run.tab.runTimers(); };
+  eq(order.getAttribute('aria-pressed'), 'true', 'newest first, the default');
+  order.dispatch('pointerdown', finger);
+  hold(input.TOOL_HOLD_MS - 1);
+  eq(tip()[0], true, 'not before the time');
+  hold(1);
+  eq(tip(), [false, ['Newest first: on']], 'its name and its state');
+  order.dispatch('pointerup', finger);
+  const click = order.dispatch('click', { pointerType: 'touch' });
+  eq([order.getAttribute('aria-pressed'), click.defaultPrevented, click.stopped], ['true', true, true], 'the click the lift made is dropped');
+  hold(input.TOOL_TIP_MS);
+  eq(tip()[0], true, 'the name goes a moment after');
+  // A tap presses, and names nothing.
+  order.dispatch('pointerdown', finger);
+  hold(80);
+  order.dispatch('pointerup', finger);
+  order.dispatch('click', { pointerType: 'touch' });
+  hold(2000);
+  eq([order.getAttribute('aria-pressed'), tip()[0]], ['false', true], 'a tap presses');
+  // A finger that moves away before the time names nothing.
+  order.dispatch('pointerdown', finger);
+  hold(300);
+  order.dispatch('pointermove', { ...finger, clientX: 40, clientY: 60 });
+  hold(1000);
+  eq(tip()[0], true, 'moved 20 px: a scroll, not a hold');
+  // A mouse keeps the browser's title.
+  order.dispatch('pointerdown', { pointerType: 'mouse', pointerId: 1, clientX: 40, clientY: 40 });
+  hold(2000);
+  eq(tip()[0], true, 'a mouse names nothing by holding');
+  // A held button's own menu is the browser's to leave out.
+  order.dispatch('pointerdown', finger);
+  hold(input.TOOL_HOLD_MS);
+  eq([order.dispatch('contextmenu', finger).defaultPrevented, tip()[1]], [true, ['Newest first: off']]);
+  order.dispatch('pointercancel', finger);
+  hold(input.TOOL_TIP_MS);
+  eq(tip()[0], true);
+  // Every icon button of the panes is named so.
+  const ids = [...text.matchAll(/<button type="button" id="(\w+)" class="(?:logBtn|lvl)"/g)].map((m) => m[1]).sort();
+  const listed = /const TOOL_BUTTONS = \[([^\]]*)\]/.exec(pageCode(text));
+  eq(listed && listed[1].split(',').map((id) => id.trim().replace(/'/g, '')).filter(Boolean).sort(), ids, 'TOOL_BUTTONS is every .logBtn and level chip of the page');
+});
+
+pageRun('a log that scrolls sideways says which edges more lies past, and none while its lines wrap', async (text) => {
+  const run = await runPage(text);
+  const { el } = run;
+  await flush();
+  el('optionsBtn').dispatch('click');
+  el('navLogs').dispatch('click');
+  const scroll = el('detailsScroll');
+  const lines = el('detailsLines');
+  let wide = 900;
+  Object.defineProperty(scroll, 'scrollWidth', { configurable: true, get: () => wide });
+  Object.defineProperty(scroll, 'clientWidth', { configurable: true, get: () => 380 });
+  scroll.scrollLeft = 0;
+  scroll.dispatch('scroll');
+  eq([lines.dataset.wrap, scroll.dataset.more], ['true', undefined], 'wrapped: nothing lies past an edge');
+  el('detailsWrap').dispatch('click');
+  run.tab.runFrames();
+  eq(scroll.dataset.more, 'right', 'one line each: more to the right');
+  scroll.scrollLeft = 200;
+  scroll.dispatch('scroll');
+  run.tab.runFrames();
+  eq(scroll.dataset.more, 'left right');
+  scroll.scrollLeft = 520;
+  scroll.dispatch('scroll');
+  run.tab.runFrames();
+  eq(scroll.dataset.more, 'left', 'at its end');
+  // A longer line comes: read again at the next frame, once.
+  wide = 1400;
+  const before = run.tab.frames.length;
+  run.stepSink('info', 'core', 'a long line');
+  run.stepSink('info', 'core', 'and another');
+  eq(run.tab.frames.length - before, 1, 'one reading a frame, however many lines came');
+  run.tab.runFrames();
+  eq(scroll.dataset.more, 'left right');
+  el('detailsWrap').dispatch('click');
+  run.tab.runFrames();
+  eq(scroll.dataset.more, undefined, 'wrapped again');
+  // The style: a mask at the edges named, never over the scrollbars, and
+  // the list as wide as its longest line while nothing wraps.
+  const mask = cssRule(text, '#detailsScroll[data-more]');
+  eq([/mask-image:\s*linear-gradient\(to right, transparent, #000 var\(--fade-l, 0px\)/.test(mask), /var\(--log-vbar, 0px\)/.test(mask), /var\(--log-hbar, 0px\)/.test(mask),
+      /--fade-l:\s*var\(--s-6\)/.test(cssRule(text, '#detailsScroll[data-more~="left"]')), /--fade-r:\s*var\(--s-6\)/.test(cssRule(text, '#detailsScroll[data-more~="right"]'))],
+     [true, true, true, true, true], mask);
+  const list = cssRule(text, '#detailsLines:not([data-wrap="true"])');
+  eq([/width:\s*max-content/.test(list), /min-width:\s*100%/.test(list)], [true, true], "the inset follows the longest line's end");
+});
+
+pageRun('the Logs box fills its pane while it has lines, and Newest first shows which way they run', async (text) => {
+  const filled = cssRule(text, '#detailsBox:has(> #detailsScroll:not([hidden]))');
+  eq([/flex:\s*1 1 auto/.test(filled), /flex:\s*1 1 auto/.test(cssRule(text, '#detailsScroll')), /flex:\s*0 1 auto/.test(cssRule(text, '#detailsBox'))],
+     [true, true, true], 'the box and its scroller take the room; with no lines the box is its hint\'s row');
+  const button = text.slice(text.indexOf('id="detailsOrder"'), text.indexOf('</button>', text.indexOf('id="detailsOrder"')));
+  eq([/<path class="lines"/.test(button), /<path class="up"/.test(button), /<path class="down"/.test(button)], [true, true, true], 'the lines, and an arrow each way');
+  eq([/display:\s*none/.test(cssRule(text, '#detailsOrder[aria-pressed="true"] .down')), /display:\s*none/.test(cssRule(text, '#detailsOrder:not([aria-pressed="true"]) .up'))],
+     [true, true], 'up while the newest is at the top, down while it is at the bottom');
+  // A touch screen keeps a tapped button's hover until the next tap, so one
+  // just switched off looked switched on.
+  eq([/@media \(hover: hover\) \{ \.logBtn:hover \{/.test(text), /^\s*\.logBtn:hover \{/m.test(text)], [true, false], "an icon button's hover is drawn only where the pointer can hover");
 });
 
 pageRun('a failed attempt turns Details red with what went wrong, its raw text the last line', async (text) => {
