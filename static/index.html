@@ -229,8 +229,11 @@
        About the theme's green, from the tuning panel of 2026-11-13). Saved
        is a section of its own, before connecting (the same day's ask). A
        rule each, tunable apart; 8 %, 9 px corners and 5 px padding are the
-       values sent to try, a token and a pixel where the scale has no 9 or 5. */
-    #winSide .navGroup { display: flex; flex-direction: column; gap: var(--s-0); margin-top: var(--s-2); padding: calc(var(--s-1) + 1px); border-radius: calc(var(--r-s) + 1px); }
+       values sent to try, a token and a pixel where the scale has no 9 or 5.
+       A panel cuts what reaches past it, a topic's hover, at its corners:
+       clip, never hidden, which would make it a scroll container, free to
+       shrink under its topics in a short sidebar. */
+    #winSide .navGroup { display: flex; flex-direction: column; gap: var(--s-0); margin-top: var(--s-2); padding: calc(var(--s-1) + 1px); border-radius: calc(var(--r-s) + 1px); overflow: clip; }
     #groupSaved { background: color-mix(in srgb, var(--accent) 8%, transparent); }
     #groupSettings { background: color-mix(in srgb, var(--accent) 8%, transparent); }
     #groupSession { background: color-mix(in srgb, var(--accent) 8%, transparent); }
@@ -2120,8 +2123,21 @@
        colour mixed thinly over its panel: --menu-hover is a tinted panel's
        own colour within a few levels, and nothing showed (the maintainer,
        2026-11-15, docs/design/2026-11-12-bar-name-and-marks.md). Subtle,
-       and there on any tint, light or dark. The topic shown keeps the accent. */
-    #winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
+       and there on any tint, light or dark. The topic shown keeps the accent.
+       It reaches its section's edges, to try (the maintainer's ask of the
+       same day, the same design, A hover that reaches the section's edges:
+       on the button alone it left the panel's padding uncovered around
+       it): the ground is the button's ::before, behind its icon and word,
+       past the button by more than any padding a panel has, a section's
+       first topic's to the panel's top and its last's to the bottom, and
+       the panel cuts it. There whether hovered or not, so the pointer is
+       on the topic wherever its hover would show. */
+    #winSide .navGroup .nav { position: relative; isolation: isolate; }
+    #winSide .nav:not([aria-current="true"]):hover { background: transparent; }
+    #winSide .nav::before { content: ""; position: absolute; z-index: -1; inset: var(--reach-top, 0) calc(-1 * var(--s-5)) var(--reach-bottom, 0); }
+    #winSide .nav:first-child, #win[data-mode="card"] #navLogs { --reach-top: calc(-1 * var(--s-5)); }
+    #winSide .nav:last-child { --reach-bottom: calc(-1 * var(--s-5)); }
+    #winSide .nav:not([aria-current="true"]):hover::before { background: color-mix(in srgb, var(--text) 8%, transparent); }
     .nav .navIcon { color: var(--muted); flex-shrink: 0; }
     .nav[aria-current="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
     .nav[aria-current="true"] .navIcon { color: var(--on-accent); }
@@ -2413,6 +2429,8 @@
       #winSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--s-2); gap: 0; }
       #winSide :is(.wordmark, .sidehead) { display: none; }
       #winSide .navGroup { display: contents; }
+      /* No panel to cut a hover here: it is the button's own. */
+      #winSide .nav::before { inset: 0; border-radius: inherit; }
       /* Icons, the shown topic its word too. */
       #winSide .nav { flex: 1 1 0; justify-content: center; min-width: calc(var(--s-6) + var(--s-1)); padding: 0; gap: var(--s-1); position: relative; }
       #winSide .nav[aria-current="true"] { flex: 0 0 auto; padding: 0 var(--s-2); }

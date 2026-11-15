@@ -176,7 +176,9 @@ section of one button, read as a hover that missed the button's edge.
   a section keeps its height in a short sidebar). The hover is the
   button's `::before`, behind its icon and word, reaching past the
   button by more than any padding the panel can have; the button itself
-  does not move or grow, so nothing in it shifts.
+  does not move or grow, so nothing in it shifts. The ground is there
+  whether hovered or not, so the pointer is on the topic, and a press
+  takes it, wherever its hover shows.
 - **The topic shown keeps its own box**, the accent on the button alone:
   the ask was the hover's.
 - **Where the sidebar is a row** the sections are no boxes and nothing
