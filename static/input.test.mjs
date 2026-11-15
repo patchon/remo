@@ -7440,9 +7440,9 @@ test('visTuneText writes the visualizer, its preset and the values for the maint
 
 test("SIDE_TUNING names every value the window's corner and the sidebar's groups draw with, each default within its range", () => {
   const keys = input.SIDE_TUNING.map((t) => t.key);
-  eq(keys, ['settingsColour', 'settingsOwn', 'settingsShare', 'sessionColour', 'sessionOwn', 'sessionShare', 'aboutColour', 'aboutOwn', 'aboutShare',
-            'hoverShare', 'groupRadius', 'groupPad', 'cornerColour', 'cornerOwn', 'cornerShare', 'cornerHeight', 'curveWidth',
-            'remoWidth', 'remoLeft', 'remoTop', 'remoAngle']);
+  eq(keys, ['savedColour', 'savedOwn', 'savedShare', 'settingsColour', 'settingsOwn', 'settingsShare', 'sessionColour', 'sessionOwn', 'sessionShare',
+            'aboutColour', 'aboutOwn', 'aboutShare', 'hoverShare', 'groupRadius', 'groupPad', 'groupGap', 'sideMargin', 'navHeight', 'navPad', 'navGap',
+            'cornerColour', 'cornerOwn', 'cornerShare', 'cornerHeight', 'curveWidth', 'remoWidth', 'remoLeft', 'remoTop', 'remoAngle']);
   eq(new Set(keys).size, keys.length, 'each once');
   for (const t of input.SIDE_TUNING) {
     eq(typeof t.label === 'string' && t.label.length > 0, true, t.key + ': named');
@@ -7458,7 +7458,7 @@ test("SIDE_TUNING names every value the window's corner and the sidebar's groups
   eq(input.SIDE_COLOURS, ['accent', 'ok', 'chart-out', 'warn', 'danger', 'text', 'own'], "the theme's colours by their tokens' names, and one of its own");
   // The start the maintainer asked for on 2026-11-15: every group the theme's accent.
   const d = Object.fromEntries(input.SIDE_TUNING.map((t) => [t.key, t.value]));
-  eq([d.settingsColour, d.sessionColour, d.aboutColour, d.cornerColour], ['accent', 'accent', 'accent', 'accent']);
+  eq([d.savedColour, d.settingsColour, d.sessionColour, d.aboutColour, d.cornerColour], ['accent', 'accent', 'accent', 'accent', 'accent']);
 });
 
 test('sideTuneCss writes a rule for each value moved and nothing for one that was not', () => {
@@ -7466,15 +7466,25 @@ test('sideTuneCss writes a rule for each value moved and nothing for one that wa
   // A strength alone: the colour still the theme's token.
   eq(input.sideTuneCss({ settingsShare: 14 }), '#groupSettings { background: color-mix(in srgb, var(--accent) 14%, transparent); }');
   // Another of the theme's colours: the strength the page's own.
-  eq(input.sideTuneCss({ aboutColour: 'ok' }), '#groupAbout { background: color-mix(in srgb, var(--ok) 10%, transparent); }');
+  eq(input.sideTuneCss({ aboutColour: 'ok' }), '#groupAbout { background: color-mix(in srgb, var(--ok) 8%, transparent); }');
+  eq(input.sideTuneCss({ savedShare: 12 }), '#groupSaved { background: color-mix(in srgb, var(--accent) 12%, transparent); }', "Saved's section, as the others");
   eq(input.sideTuneCss({ sessionColour: 'chart-out', sessionShare: 22 }), '#groupSession { background: color-mix(in srgb, var(--chart-out) 22%, transparent); }');
   // A colour of its own: the picker's, used only while the choice is `own`.
-  eq(input.sideTuneCss({ sessionColour: 'own' }), '#groupSession { background: color-mix(in srgb, #7c5cff 10%, transparent); }', "its own colour's default");
-  eq(input.sideTuneCss({ sessionColour: 'own', sessionOwn: '#112233' }), '#groupSession { background: color-mix(in srgb, #112233 10%, transparent); }');
+  eq(input.sideTuneCss({ sessionColour: 'own' }), '#groupSession { background: color-mix(in srgb, #7c5cff 8%, transparent); }', "its own colour's default");
+  eq(input.sideTuneCss({ sessionColour: 'own', sessionOwn: '#112233' }), '#groupSession { background: color-mix(in srgb, #112233 8%, transparent); }');
   eq(input.sideTuneCss({ sessionOwn: '#112233' }), '', "the picker moved while the choice is the theme's changes nothing");
   eq(input.sideTuneCss({ hoverShare: 12 }), '#winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 12%, transparent); }');
   eq(input.sideTuneCss({ groupRadius: 8 }), '#winSide .navGroup { border-radius: 8px; }');
   eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6 }), '#winSide .navGroup { border-radius: 8px; padding: 6px; }');
+  // The spacing: between two sections and two buttons, and around them.
+  eq(input.sideTuneCss({ groupGap: 12, navGap: 3 }), '#winSide .navGroup { margin-top: 12px; gap: 3px; }');
+  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6, groupGap: 12, navGap: 3 }), '#winSide .navGroup { border-radius: 8px; padding: 6px; margin-top: 12px; gap: 3px; }');
+  eq(input.sideTuneCss({ navHeight: 38 }), '#winSide .nav { height: 38px; }');
+  eq(input.sideTuneCss({ navHeight: 38, navPad: 10 }), '#winSide .nav { height: 38px; padding: 0 10px; }');
+  // The sections' margin at the sidebar's sides is the sidebar's own side
+  // padding, and the corner still bleeds to its edges.
+  eq(input.sideTuneCss({ sideMargin: 12 }).split('\n'), ['#winSide { padding-left: 12px; padding-right: 12px; }', '#winMark { margin-left: -12px; margin-right: -12px; }']);
+  eq(input.sideTuneCss({ sideMargin: 12, cornerHeight: 120 }).split('\n')[1], '#winMark { height: 120px; margin-left: -12px; margin-right: -12px; }');
   eq(input.sideTuneCss({ cornerHeight: 120 }), '#winMark { height: 120px; }');
   eq(input.sideTuneCss({ cornerShare: 20, curveWidth: 190.5 }), '#winMark::before { background: color-mix(in srgb, var(--accent) 20%, transparent); width: 190.5px; }');
   eq(input.sideTuneCss({ remoAngle: -10.2 }), '#winMark img { rotate: -10.2deg; }');
@@ -7489,16 +7499,19 @@ test('sideTuneCss writes a rule for each value moved and nothing for one that wa
 test('sideTuneCss takes only a choice it offers, a colour that is one and a number within its range, so nothing else reaches the stylesheet', () => {
   eq(input.sideTuneCss({ settingsColour: 'red; } body { display: none', settingsOwn: 'red; } body { display: none', remoAngle: 'x', nope: 3, groupPad: NaN }), '',
      'what is no value is as if not moved');
-  eq(input.sideTuneCss({ settingsColour: 'own', settingsOwn: '#ABCDEF' }), '#groupSettings { background: color-mix(in srgb, #abcdef 10%, transparent); }', 'a colour in lower case');
+  eq(input.sideTuneCss({ settingsColour: 'own', settingsOwn: '#ABCDEF' }), '#groupSettings { background: color-mix(in srgb, #abcdef 8%, transparent); }', 'a colour in lower case');
   eq(input.sideTuneCss({ remoAngle: 400, groupPad: -3 }).split('\n'), ['#winSide .navGroup { padding: 0px; }', '#winMark img { rotate: 30deg; }'], 'held to its range');
 });
 
 test('sideTuneText writes every value for the maintainer to send, the moved laid over the page\'s own', () => {
   const all = JSON.parse(input.sideTuneText({}));
   eq(Object.keys(all), input.SIDE_TUNING.map((t) => t.key), 'every value, in the panel\'s order');
-  eq([all.settingsColour, all.sessionColour, all.aboutColour, all.cornerColour, all.hoverShare, all.remoAngle, all.curveWidth], ['accent', 'accent', 'accent', 'accent', 8, -8.8, 201.5]);
+  // The page's own are the values the maintainer sent to try on 2026-11-15.
+  eq([all.savedColour, all.settingsColour, all.sessionColour, all.aboutColour, all.cornerColour], ['accent', 'accent', 'accent', 'accent', 'accent']);
+  eq([all.savedShare, all.settingsShare, all.sessionShare, all.aboutShare, all.hoverShare, all.groupRadius, all.groupPad, all.cornerShare, all.cornerHeight, all.curveWidth,
+      all.remoWidth, all.remoLeft, all.remoTop, all.remoAngle], [8, 8, 8, 8, 8, 9, 5, 9, 113, 206, 107, 27.9, 30.1, -5.6]);
   const moved = JSON.parse(input.sideTuneText({ sessionColour: 'own', sessionOwn: '#445566', remoAngle: -9.5, nope: 1 }));
-  eq([moved.sessionColour, moved.sessionOwn, moved.remoAngle, moved.remoTop, 'nope' in moved], ['own', '#445566', -9.5, 31.6, false]);
+  eq([moved.sessionColour, moved.sessionOwn, moved.remoAngle, moved.remoTop, 'nope' in moved], ['own', '#445566', -9.5, 30.1, false]);
 });
 
 test('mixColour mixes two #rrggbb colours, the theme\'s two across the bands', () => {
@@ -17310,19 +17323,20 @@ pageRun("the settings window moves by its title row, wholly inside what shows, a
   eq([/<img src="robot-peeking\.webp" width="315" height="238" alt="" aria-hidden="true" \/>/.test(mark), mark.includes('<span>'), text.includes('robot-head')],
      [true, false, false], 'the peeking robot, decoration, no name, the head gone');
   const curve = cssRule(text, '#winMark::before');
-  eq([/border-bottom-right-radius:\s*100% 100%/.test(curve), /background:\s*color-mix\(in srgb, var\(--accent\) 16%, transparent\)/.test(curve)],
+  eq([/border-bottom-right-radius:\s*100% 100%/.test(curve), /background:\s*color-mix\(in srgb, var\(--accent\) 9%, transparent\)/.test(curve)],
      [true, true], 'a quarter ellipse in the accent');
   // Its width its own, never a share of the corner: the sidebar's scrollbar
   // takes 15 px of the corner on Windows and Linux and none on a Mac, and
   // remo, placed in pixels, stood off a curve that followed it (the
   // maintainer, 2026-11-14, docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
-  eq([/(?:^|[;\s])width:\s*201\.5px/.test(curve), /width:\s*[\d.]+%/.test(curve)], [true, false], "the curve's width does not follow the sidebar's scrollbar");
+  eq([/(?:^|[;\s])width:\s*206px/.test(curve), /width:\s*[\d.]+%/.test(curve)], [true, false], "the curve's width does not follow the sidebar's scrollbar");
   const side = (styleRules(text).find(([sel]) => sel === '#winSide') || [])[1] || '';
   eq([/scrollbar-width:\s*thin/.test(side), /scrollbar-color:\s*var\(--field-line\) transparent/.test(side)], [true, true], "the sidebar's scrollbar thin and the theme's");
-  // remo where the maintainer set him from the tuning panel (2026-11-13),
-  // in front of the groups so both hands hold the menu, nothing clipped.
+  // remo where the maintainer set him from the tuning panel (the values
+  // of 2026-11-15, to try; those of 2026-11-13 before them), in front of
+  // the groups so both hands hold the menu, nothing clipped.
   const peek = cssRule(text, '#winMark img');
-  eq([/left:\s*25\.5px/.test(peek), /top:\s*31\.6px/.test(peek), /width:\s*105px/.test(peek), /rotate:\s*-8\.8deg/.test(peek)],
+  eq([/left:\s*27\.9px/.test(peek), /top:\s*30\.1px/.test(peek), /width:\s*107px/.test(peek), /rotate:\s*-5\.6deg/.test(peek)],
      [true, true, true, true], "remo's place on the curve");
   const box = cssRule(text, '#winMark');
   eq([/z-index:\s*1/.test(box), /overflow:\s*hidden|clip-path/.test(box)], [true, false], 'his hands in front of the groups');
@@ -24384,7 +24398,9 @@ pageRun("the sidebar's groups are tinted panels, Logs in Session info's and Abou
   eq([/<div class="navGroup" id="groupSettings">\s*<h2 class="sidehead" id="settingsHead"/.test(side),
       /<div class="navGroup" id="groupSession">\s*<h2 class="sidehead" id="sessionHead" data-when="session"/.test(side),
       /<div class="navGroup" id="groupAbout">\s*<button type="button" class="nav" id="navAbout"/.test(side),
-      side.indexOf('id="navSaved"') < side.indexOf('id="groupSettings"')], [true, true, true, true], 'three panels, Saved outside them, About alone in its own');
+      /<div class="navGroup" id="groupSaved" data-when="card">\s*<button type="button" class="nav" id="navSaved" data-when="card"[^>]*>[^]*?<\/button>\s*<\/div>/.test(side),
+      side.indexOf('id="groupSaved"') < side.indexOf('id="groupSettings"')], [true, true, true, true, true],
+     'four panels: Saved a section of its own before connecting (the maintainer, 2026-11-15), About alone in its own');
   // Session info's panel shows before connecting, with Logs alone: its
   // heading and its other topics are a session's, the panel is not.
   const session = side.slice(side.indexOf('id="groupSession"'), side.indexOf('id="groupAbout"'));
@@ -24395,27 +24411,26 @@ pageRun("the sidebar's groups are tinted panels, Logs in Session info's and Abou
   // maintainer's ask of 2026-11-15; Session info was a violet of its own
   // and About the theme's green from the tuning panel of 2026-11-13).
   const tint = (id) => (cssRule(text, id).match(/background:\s*([^;]+);/) || [])[1];
-  eq([tint('#groupSettings'), tint('#groupSession'), tint('#groupAbout')],
-     ['color-mix(in srgb, var(--accent) 10%, transparent)', 'color-mix(in srgb, var(--accent) 10%, transparent)', 'color-mix(in srgb, var(--accent) 10%, transparent)'],
-     "each the theme's accent");
+  eq(['#groupSaved', '#groupSettings', '#groupSession', '#groupAbout'].map(tint), Array(4).fill('color-mix(in srgb, var(--accent) 8%, transparent)'), "each the theme's accent");
   // A topic under the pointer shows on its tinted panel: the text's colour
   // mixed thinly over it, where --menu-hover was the panel's own colour
   // within a few levels (the same ask). The topic shown keeps the accent.
   const hover = cssRule(text, '#winSide .nav:not([aria-current="true"]):hover');
   eq(/background:\s*color-mix\(in srgb, var\(--text\) 8%, transparent\)/.test(hover), true, 'a hover that is there, and subtle');
   // Seen in every theme: the hover's ground against its panel's, the
-  // sidebar's ground with the accent at 10 % over it, at least 1.1:1 and
+  // sidebar's ground with the accent at 8 % over it, at least 1.1:1 and
   // no more than 1.35:1.
   const mix = (over, under, share) => under.map((v, i) => v * (1 - share) + over[i] * share);
   const sideStyle = (styleRules(text).find(([sel]) => sel === '#winSide') || [])[1] || '';
   const ground = (sideStyle.match(/background:\s*var\((--[\w-]+)\)/) || [])[1];
   const seen = Object.entries(themeTokens(text)).map(([name, t]) => {
-    const panel = mix(rgb(t['--accent']), rgb(t[ground]), 0.1);
+    const panel = mix(rgb(t['--accent']), rgb(t[ground]), 0.08);
     return [name, contrast(mix(rgb(t['--text']), panel, 0.08), panel)];
   });
   eq([seen.filter(([, r]) => !(r >= 1.1 && r <= 1.35)).map(([name, r]) => name + ' ' + r.toFixed(2)), ground], [[], '--field'], 'the hover against its panel, every theme');
   const group = cssRule(text, '#winSide .navGroup');
-  eq([/padding:\s*var\(--s-1\)/.test(group), /border-radius:\s*var\(--r-l\)/.test(group)], [true, true], 'their padding and roundness');
+  eq([/padding:\s*calc\(var\(--s-1\) \+ 1px\)/.test(group), /border-radius:\s*calc\(var\(--r-s\) \+ 1px\)/.test(group)], [true, true],
+     'their padding and roundness, 5 and 9 px, a token and a pixel each');
   eq(['SIDE_PICTURE', 'data:image/webp'].filter((name) => text.includes(name)), [], 'no pictures to choose among: the four not chosen are gone');
 });
 
@@ -24424,6 +24439,7 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
   // (the maintainer's ask of 2026-11-15).
   // Each default is what the style says, so the panel opens on the page as it is.
   const d = Object.fromEntries(input.SIDE_TUNING.map((t) => [t.key, t]));
+  const sideOwn = (styleRules(text).find(([sel]) => sel === '#winSide') || [])[1] || '';
   const num = (rule, prop) => Number((cssRule(text, rule).match(new RegExp('[;{\\s]' + prop + ':\\s*(-?[\\d.]+)(?:px|deg)')) || [])[1]);
   eq([d.cornerHeight.value, d.curveWidth.value, d.remoWidth.value, d.remoLeft.value, d.remoTop.value, d.remoAngle.value],
      [num('#winMark', 'height'), num('#winMark::before', 'width'), num('#winMark img', 'width'), num('#winMark img', 'left'), num('#winMark img', 'top'), num('#winMark img', 'rotate')],
@@ -24432,15 +24448,23 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
     const m = cssRule(text, rule).match(/background:\s*color-mix\(in srgb, (?:var\((--[\w-]+)\)|(#[0-9a-f]{6})) (\d+)%, transparent\)/) || [];
     return [m[1], m[2], Number(m[3])];
   };
-  for (const [rule, colour, share] of [['#groupSettings', 'settingsColour', 'settingsShare'], ['#groupSession', 'sessionColour', 'sessionShare'],
+  for (const [rule, colour, share] of [['#groupSaved', 'savedColour', 'savedShare'], ['#groupSettings', 'settingsColour', 'settingsShare'], ['#groupSession', 'sessionColour', 'sessionShare'],
                                        ['#groupAbout', 'aboutColour', 'aboutShare'], ['#winMark::before', 'cornerColour', 'cornerShare']]) {
     eq(['--' + d[colour].value, undefined, d[share].value], tint(rule), rule + ": one of the theme's colours, and its strength");
   }
   eq(d.hoverShare.value, Number((cssRule(text, '#winSide .nav:not([aria-current="true"]):hover').match(/var\(--text\) (\d+)%/) || [])[1]), "the hover's strength");
+  // A size in the style is a token, or a token and a pixel or two: its pixels.
   const token = (name) => Number((text.match(new RegExp(name + ':\\s*(\\d+)px')) || [])[1]);
-  const group = cssRule(text, '#winSide .navGroup');
-  eq([/border-radius:\s*var\(--r-l\)/.test(group), /padding:\s*var\(--s-1\)/.test(group), d.groupRadius.value, d.groupPad.value], [true, true, token('--r-l'), token('--s-1')],
-     "the panels' roundness and padding");
+  const size = (rule, prop) => {
+    const all = styleRules(text).filter(([sel]) => sel === rule).map(([, decls]) => decls).join(';');
+    const m = all.match(new RegExp('(?:^|[;\\s])' + prop + ':\\s*(?:0 )?(?:calc\\(var\\((--[\\w-]+)\\) \\+ (\\d+)px\\)|var\\((--[\\w-]+)\\))')) || [];
+    return m[1] ? token(m[1]) + Number(m[2]) : token(m[3]);
+  };
+  eq([d.groupRadius.value, d.groupPad.value, d.groupGap.value, d.navGap.value], [size('#winSide .navGroup', 'border-radius'), size('#winSide .navGroup', 'padding'),
+     size('#winSide .navGroup', 'margin-top'), size('#winSide .navGroup', 'gap')], "the sections' roundness and padding, the gap between two and between two buttons");
+  eq([d.navHeight.value, d.navPad.value], [size('.nav', 'height'), size('.nav', 'padding')], "a button's height and its padding across");
+  eq([d.sideMargin.value, /padding:\s*var\(--s-3\) var\(--s-2\)/.test(sideOwn), /margin:\s*calc\(-1 \* var\(--s-3\)\) calc\(-1 \* var\(--s-2\)\)/.test(cssRule(text, '#winMark'))],
+     [token('--s-2'), true, true], "the sidebar's side padding, which the corner bleeds across");
   // Without the flag: no button, no window, nothing laid over the style.
   eq([/<div id="sideTuneWin" class="tuneWin" role="dialog" aria-labelledby="sideTuneTitle" hidden>/.test(text),
       /<button type="button" class="tuneBtn" id="sideTuneOpen" aria-expanded="false" aria-controls="sideTuneWin" hidden>Tune<\/button>\s*<\/nav>/.test(text)],
@@ -24459,7 +24483,7 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
   eq([el('sideTuneWin').hidden, el('sideTuneOpen').getAttribute('aria-expanded'), el('sideTuneRows').children.length], [false, 'true', input.SIDE_TUNING.length], 'a row a value');
   const rowOf = (key) => el('sideTuneRows').children[input.SIDE_TUNING.findIndex((t) => t.key === key)];
   eq([rowOf('remoAngle').children[0].textContent, rowOf('remoAngle').children[1].value, rowOf('remoAngle').children[2].textContent],
-     [d.remoAngle.label, '-8.8', '-8.8'], "a row's name, its control at the page's value and the value in figures");
+     [d.remoAngle.label, '-5.6', '-5.6'], "a row's name, its control at the page's value and the value in figures");
   // A colour is a choice among the theme's, a range over them with the
   // name beside it (the page draws no native dropdown), and a picker for its own.
   eq([rowOf('sessionColour').children[1].type, rowOf('sessionColour').children[1].max, rowOf('sessionColour').children[1].value, rowOf('sessionColour').children[2].textContent,
@@ -24476,7 +24500,7 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
   eq([sheets.length, sheets[0].text, rowOf('settingsColour').children[2].textContent],
      [1, input.sideTuneCss({ remoAngle: -10, settingsColour: 'own', settingsOwn: '#445566', groupPad: 6 }), 'own'], 'the one sheet, written again with each move');
   el('sideTuneReset').dispatch('click');
-  eq([sheets[0].text, rowOf('remoAngle').children[1].value, rowOf('remoAngle').children[2].textContent, rowOf('groupPad').children[1].value], ['', '-8.8', '-8.8', '4'],
+  eq([sheets[0].text, rowOf('remoAngle').children[1].value, rowOf('remoAngle').children[2].textContent, rowOf('groupPad').children[1].value], ['', '-5.6', '-5.6', '5'],
      "Reset puts the page's own back");
   el('sideTuneClose').dispatch('click');
   eq([el('sideTuneWin').hidden, el('sideTuneOpen').getAttribute('aria-expanded')], [true, 'false'], 'Close');
