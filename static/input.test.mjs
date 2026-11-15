@@ -7474,11 +7474,16 @@ test('sideTuneCss writes a rule for each value moved and nothing for one that wa
   eq(input.sideTuneCss({ sessionColour: 'own', sessionOwn: '#112233' }), '#groupSession { background: color-mix(in srgb, #112233 8%, transparent); }');
   eq(input.sideTuneCss({ sessionOwn: '#112233' }), '', "the picker moved while the choice is the theme's changes nothing");
   eq(input.sideTuneCss({ hoverShare: 12 }), '#winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 12%, transparent); }');
-  eq(input.sideTuneCss({ groupRadius: 8 }), '#winSide .navGroup { border-radius: 8px; }');
-  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6 }), '#winSide .navGroup { border-radius: 8px; padding: 6px; }');
+  // A topic's box keeps to its panel: its corner the panel's less the
+  // padding, never under 0, written whenever either moved.
+  eq(input.sideTuneCss({ groupRadius: 8 }).split('\n'), ['#winSide .navGroup { border-radius: 8px; }', '#winSide .navGroup .nav { border-radius: 4px; }']);
+  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6 }).split('\n'), ['#winSide .navGroup { border-radius: 8px; padding: 6px; }', '#winSide .navGroup .nav { border-radius: 2px; }']);
+  eq(input.sideTuneCss({ groupPad: 6 }).split('\n'), ['#winSide .navGroup { padding: 6px; }', '#winSide .navGroup .nav { border-radius: 6px; }']);
+  eq(input.sideTuneCss({ groupRadius: 3 }).split('\n')[1], '#winSide .navGroup .nav { border-radius: 0px; }', 'a padding wider than the corner: square');
+  eq(input.sideTuneCss({ groupRadius: 9, groupPad: 5 }).split('\n')[1], '#winSide .navGroup .nav { border-radius: 4px; }', "the maintainer's 9 and 5 of 2026-11-15");
   // The spacing: between two sections and two buttons, and around them.
   eq(input.sideTuneCss({ groupGap: 12, navGap: 3 }), '#winSide .navGroup { margin-top: 12px; gap: 3px; }');
-  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6, groupGap: 12, navGap: 3 }), '#winSide .navGroup { border-radius: 8px; padding: 6px; margin-top: 12px; gap: 3px; }');
+  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6, groupGap: 12, navGap: 3 }).split('\n')[0], '#winSide .navGroup { border-radius: 8px; padding: 6px; margin-top: 12px; gap: 3px; }');
   eq(input.sideTuneCss({ navHeight: 38 }), '#winSide .nav { height: 38px; }');
   eq(input.sideTuneCss({ navHeight: 38, navPad: 10 }), '#winSide .nav { height: 38px; padding: 0 10px; }');
   // The sections' margin at the sidebar's sides is the sidebar's own side
@@ -7500,7 +7505,7 @@ test('sideTuneCss takes only a choice it offers, a colour that is one and a numb
   eq(input.sideTuneCss({ settingsColour: 'red; } body { display: none', settingsOwn: 'red; } body { display: none', remoAngle: 'x', nope: 3, groupPad: NaN }), '',
      'what is no value is as if not moved');
   eq(input.sideTuneCss({ settingsColour: 'own', settingsOwn: '#ABCDEF' }), '#groupSettings { background: color-mix(in srgb, #abcdef 8%, transparent); }', 'a colour in lower case');
-  eq(input.sideTuneCss({ remoAngle: 400, groupPad: -3 }).split('\n'), ['#winSide .navGroup { padding: 0px; }', '#winMark img { rotate: 30deg; }'], 'held to its range');
+  eq(input.sideTuneCss({ remoAngle: 400, groupPad: -3 }).split('\n'), ['#winSide .navGroup { padding: 0px; }', '#winSide .navGroup .nav { border-radius: 12px; }', '#winMark img { rotate: 30deg; }'], 'held to its range');
 });
 
 test('sideTuneText writes every value for the maintainer to send, the moved laid over the page\'s own', () => {
@@ -7509,7 +7514,7 @@ test('sideTuneText writes every value for the maintainer to send, the moved laid
   // The page's own are the values the maintainer sent to try on 2026-11-15.
   eq([all.savedColour, all.settingsColour, all.sessionColour, all.aboutColour, all.cornerColour], ['accent', 'accent', 'accent', 'accent', 'accent']);
   eq([all.savedShare, all.settingsShare, all.sessionShare, all.aboutShare, all.hoverShare, all.groupRadius, all.groupPad, all.cornerShare, all.cornerHeight, all.curveWidth,
-      all.remoWidth, all.remoLeft, all.remoTop, all.remoAngle], [8, 8, 8, 8, 8, 9, 5, 9, 113, 206, 107, 27.9, 30.1, -5.6]);
+      all.remoWidth, all.remoLeft, all.remoTop, all.remoAngle], [8, 8, 8, 8, 8, 12, 4, 9, 113, 206, 107, 27.9, 30.1, -5.6]);
   const moved = JSON.parse(input.sideTuneText({ sessionColour: 'own', sessionOwn: '#445566', remoAngle: -9.5, nope: 1 }));
   eq([moved.sessionColour, moved.sessionOwn, moved.remoAngle, moved.remoTop, 'nope' in moved], ['own', '#445566', -9.5, 30.1, false]);
 });
@@ -24429,8 +24434,25 @@ pageRun("the sidebar's groups are tinted panels, Logs in Session info's and Abou
   });
   eq([seen.filter(([, r]) => !(r >= 1.1 && r <= 1.35)).map(([name, r]) => name + ' ' + r.toFixed(2)), ground], [[], '--field'], 'the hover against its panel, every theme');
   const group = cssRule(text, '#winSide .navGroup');
-  eq([/padding:\s*calc\(var\(--s-1\) \+ 1px\)/.test(group), /border-radius:\s*calc\(var\(--r-s\) \+ 1px\)/.test(group)], [true, true],
-     'their padding and roundness, 5 and 9 px, a token and a pixel each');
+  // A topic's box, shown or under the pointer, fits its panel (the
+  // maintainer's ask of 2026-11-15, the same design, The selection fits
+  // its panel): the panel's corner is the box's and the padding together,
+  // so the two corners share a centre and the margin round the box is as
+  // wide at a corner as along a side. The scale's own steps: 12, 8 and 4.
+  eq([/padding:\s*var\(--s-1\);/.test(group), /border-radius:\s*var\(--r-l\);/.test(group)], [true, true], 'their padding and roundness, 4 and 12 px');
+  const px = (name) => Number((text.match(new RegExp(name + ':\\s*(\\d+)px')) || [])[1]);
+  const box = (styleRules(text).find(([sel]) => sel === '.nav') || [])[1] || '';
+  eq([/border-radius:\s*var\(--r-s\);/.test(box), px('--r-l'), px('--r-s') + px('--s-1')], [true, 12, 12], "the box's corner and the padding make the panel's");
+  // The shown topic and the hovered one are that one box: neither rule
+  // gives it a corner, an inset or a size of its own.
+  for (const rule of ['.nav[aria-current="true"]', '#winSide .nav:not([aria-current="true"]):hover']) {
+    eq(/border-radius|inset|margin|padding|height|width/.test(cssRule(text, rule)), false, rule + ': a ground alone');
+  }
+  // A heading's line is 16 px, so it is 24 px tall and every topic under
+  // it stands on whole pixels: at the font's own line, 15.4 px, each box
+  // stood 0.4 px off the grid, its edges soft (measured in Chrome 158).
+  const head = cssRule(text, '#winSide .navGroup .sidehead');
+  eq([/line-height:\s*var\(--s-4\)/.test(head), /padding-top:\s*var\(--s-1\)/.test(head), px('--s-4')], [true, true, 16], "a heading's line");
   eq(['SIDE_PICTURE', 'data:image/webp'].filter((name) => text.includes(name)), [], 'no pictures to choose among: the four not chosen are gone');
 });
 
@@ -24500,7 +24522,7 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
   eq([sheets.length, sheets[0].text, rowOf('settingsColour').children[2].textContent],
      [1, input.sideTuneCss({ remoAngle: -10, settingsColour: 'own', settingsOwn: '#445566', groupPad: 6 }), 'own'], 'the one sheet, written again with each move');
   el('sideTuneReset').dispatch('click');
-  eq([sheets[0].text, rowOf('remoAngle').children[1].value, rowOf('remoAngle').children[2].textContent, rowOf('groupPad').children[1].value], ['', '-5.6', '-5.6', '5'],
+  eq([sheets[0].text, rowOf('remoAngle').children[1].value, rowOf('remoAngle').children[2].textContent, rowOf('groupPad').children[1].value], ['', '-5.6', '-5.6', '4'],
      "Reset puts the page's own back");
   el('sideTuneClose').dispatch('click');
   eq([el('sideTuneWin').hidden, el('sideTuneOpen').getAttribute('aria-expanded')], [true, 'false'], 'Close');

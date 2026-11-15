@@ -3811,8 +3811,8 @@ export const SIDE_TUNING = [
   ...sideColour('about', 'About', '#7c5cff'),
   { key: 'aboutShare', label: 'About strength (%)', min: 0, max: 40, step: 1, value: 8 },
   { key: 'hoverShare', label: 'Hover strength (%)', min: 0, max: 25, step: 1, value: 8 },
-  { key: 'groupRadius', label: 'Sections\' roundness (px)', min: 0, max: 24, step: 1, value: 9 },
-  { key: 'groupPad', label: 'Sections\' padding (px)', min: 0, max: 16, step: 1, value: 5 },
+  { key: 'groupRadius', label: 'Sections\' roundness (px)', min: 0, max: 24, step: 1, value: 12 },
+  { key: 'groupPad', label: 'Sections\' padding (px)', min: 0, max: 16, step: 1, value: 4 },
   { key: 'groupGap', label: 'Gap between sections (px)', min: 0, max: 32, step: 1, value: 8 },
   { key: 'sideMargin', label: 'Sections\' side margin (px)', min: 0, max: 24, step: 1, value: 8 },
   { key: 'navHeight', label: 'Buttons\' height (px)', min: 24, max: 56, step: 1, value: 34 },
@@ -3876,6 +3876,9 @@ export function sideTuneCss(moved) {
     ['#groupAbout', tint('about')],
     ['#winSide .nav:not([aria-current="true"]):hover', has('hoverShare') ? [`background: color-mix(in srgb, var(--text) ${m.hoverShare}%, transparent)`] : []],
     ['#winSide .navGroup', [...one('groupRadius', 'border-radius', 'px'), ...one('groupPad', 'padding', 'px'), ...one('groupGap', 'margin-top', 'px'), ...one('navGap', 'gap', 'px')]],
+    // A topic's box keeps to its panel as either moves: its corner the
+    // panel's less the padding, so the two share a centre, never under 0.
+    ['#winSide .navGroup .nav', has('groupRadius') || has('groupPad') ? [`border-radius: ${Math.max(0, now('groupRadius') - now('groupPad'))}px`] : []],
     ['#winSide', has('sideMargin') ? [`padding-left: ${m.sideMargin}px`, `padding-right: ${m.sideMargin}px`] : []],
     ['#winSide .nav', [...one('navHeight', 'height', 'px'), ...(has('navPad') ? [`padding: 0 ${m.navPad}px`] : [])]],
     ['#winMark', [...one('cornerHeight', 'height', 'px'), ...bleed]],
