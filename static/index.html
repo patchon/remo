@@ -1301,17 +1301,17 @@
     @media (max-width: 760px) {
       #soundVisBox { position: sticky; top: 0; z-index: 2; }
     }
-    /* The visualizer's temporary tuning window: floating over the page,
-       dragged by its title, a row a value. */
-    #visTuneWin { position: fixed; top: var(--s-6); right: var(--s-6); z-index: 40; width: 400px; max-width: calc(100vw - 2 * var(--s-4));
+    /* The temporary tuning windows, the visualizer's and the sidebar's:
+       floating over the page, dragged by their title, a row a value. */
+    .tuneWin { position: fixed; top: var(--s-6); right: var(--s-6); z-index: 40; width: 400px; max-width: calc(100vw - 2 * var(--s-4));
       max-height: calc(100dvh - 2 * var(--s-6)); display: flex; flex-direction: column; gap: var(--s-2); padding: var(--s-3);
       background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: 0 var(--s-2) var(--s-6) var(--shadow); }
-    #visTuneWin[hidden] { display: none; }
-    #visTuneHead { display: flex; align-items: center; gap: var(--s-2); cursor: grab; touch-action: none; user-select: none; font-size: var(--t-s); font-weight: 600; }
-    #visTuneHead.dragging { cursor: grabbing; }
-    #visTuneHead .plain { font-weight: 400; font-size: var(--t-xs); color: var(--muted); }
-    #visTuneHead .tuneBtn { margin-left: auto; }
-    #visTuneBody { overflow: auto; min-height: 0; }
+    .tuneWin[hidden] { display: none; }
+    .tuneHead { display: flex; align-items: center; gap: var(--s-2); cursor: grab; touch-action: none; user-select: none; font-size: var(--t-s); font-weight: 600; }
+    .tuneHead.dragging { cursor: grabbing; }
+    .tuneHead .plain { font-weight: 400; font-size: var(--t-xs); color: var(--muted); }
+    .tuneHead .tuneBtn { margin-left: auto; }
+    .tuneBody { overflow: auto; min-height: 0; }
     .tuneRow { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-1) var(--s-3); font-size: var(--t-xs); }
     .tuneRow .tuneName { flex: 0 0 190px; color: var(--muted); }
     .tuneRow input[type="range"] { flex: 1; min-width: 0; accent-color: var(--accent); }
@@ -1321,6 +1321,13 @@
       border-radius: var(--r-s); padding: 0 var(--s-3); min-height: var(--control); cursor: pointer; }
     .tuneBtn:hover { border-color: var(--text); }
     .tuneBtn.copied::after { content: " \2713"; }
+    /* Tune at the sidebar's foot, which opens the sidebar's tuning window:
+       temporary, shown behind ?tune=1 alone
+       (docs/design/2026-11-12-bar-name-and-marks.md, The tuning panel
+       again). It keeps to the foot of what shows while the sidebar
+       scrolls, on the sidebar's ground, so a short window does not cut it. */
+    #sideTuneOpen { position: sticky; bottom: 0; flex: none; align-self: flex-start; margin-top: var(--s-2); background: var(--field); }
+    #sideTuneOpen[hidden] { display: none; }
     #monTip { position: absolute; z-index: 1; pointer-events: none; display: flex; flex-direction: column; gap: var(--s-0);
       padding: var(--s-1) var(--s-2); border: 1px solid var(--line); border-radius: var(--r-s); background: var(--menu);
       box-shadow: 0 var(--s-1) var(--s-3) var(--shadow); font-size: var(--t-xs); white-space: nowrap; }
@@ -2387,6 +2394,7 @@
          so the last one is not clipped (the maintainer's ask of
          2026-11-02); a window too narrow even for these scrolls the row.
          On a touch screen a lying bar's window is so at any width (above). */
+      #sideTuneOpen { display: none; }
       #win { flex-direction: column; }
       #winSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--s-2); gap: 0; }
       #winSide :is(.wordmark, .sidehead) { display: none; }
@@ -2661,6 +2669,10 @@
           <div class="navGroup" id="groupAbout">
             <button type="button" class="nav" id="navAbout" data-pane="about" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="7"/><path d="M9 8.2v4.6"/><circle cx="9" cy="5.6" r=".7" fill="currentColor" stroke="none"/></svg><span>About</span></button>
           </div>
+          <!-- Tune, the maintainer's alone and temporary: opens the
+               sidebar's tuning window, behind ?tune=1
+               (docs/design/2026-11-12-bar-name-and-marks.md, The tuning panel again). -->
+          <button type="button" class="tuneBtn" id="sideTuneOpen" aria-expanded="false" aria-controls="sideTuneWin" hidden>Tune</button>
         </nav>
         <div id="winMain">
           <div id="winHead">
@@ -3644,13 +3656,27 @@
        the page and dragged by its title so the picture stays in view; its
        rows are made from VIS_TUNING. Outside the bar, whose transform would
        carry it. -->
-  <div id="visTuneWin" role="dialog" aria-labelledby="visTuneTitle" hidden>
-    <div id="visTuneHead"><span id="visTuneTitle">Tune</span><span class="plain">Temporary</span>
+  <div id="visTuneWin" class="tuneWin" role="dialog" aria-labelledby="visTuneTitle" hidden>
+    <div id="visTuneHead" class="tuneHead"><span id="visTuneTitle">Tune</span><span class="plain">Temporary</span>
       <button type="button" class="tuneBtn" id="visTuneClose" aria-label="Close">Close</button></div>
-    <div id="visTuneBody"><div class="boxed" id="soundVisTune"></div></div>
+    <div id="visTuneBody" class="tuneBody"><div class="boxed" id="soundVisTune"></div></div>
     <div class="tuneTools">
       <button type="button" class="tuneBtn" id="soundVisCopy">Copy settings</button>
       <button type="button" class="tuneBtn" id="soundVisReset">Reset to the look</button>
+    </div>
+  </div>
+  <!-- The sidebar's tuning window, temporary (the maintainer's ask of
+       2026-11-15, docs/design/2026-11-12-bar-name-and-marks.md, The tuning
+       panel again): every value the window's corner and the sidebar's
+       groups draw with, a row each made from SIDE_TUNING, floating over
+       the page and dragged by its title so the sidebar stays in view. -->
+  <div id="sideTuneWin" class="tuneWin" role="dialog" aria-labelledby="sideTuneTitle" hidden>
+    <div id="sideTuneHead" class="tuneHead"><span id="sideTuneTitle">Tune the sidebar</span><span class="plain">Temporary</span>
+      <button type="button" class="tuneBtn" id="sideTuneClose" aria-label="Close">Close</button></div>
+    <div class="tuneBody"><div class="boxed" id="sideTuneRows"></div></div>
+    <div class="tuneTools">
+      <button type="button" class="tuneBtn" id="sideTuneCopy">Copy values</button>
+      <button type="button" class="tuneBtn" id="sideTuneReset">Reset</button>
     </div>
   </div>
   <!-- Tucked, while Show where it hides is Tab: its arrow brings the bar
@@ -3771,7 +3797,7 @@
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
              sliderValueFromX, sliderGeometry, sliderKeyStep,
              spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
-             SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
+             SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
              presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
     import { clipboard_text_bytes, max_clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
 
@@ -10818,28 +10844,119 @@
       visValues = presetValues(visual, visPreset);
       for (const key of visTuneControls.keys()) visTuneShown(key);
     });
-    // Dragged by its title, held inside the window.
-    const visTuneHeadEl = document.getElementById('visTuneHead');
-    let visTuneDrag = null;
-    visTuneHeadEl.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.target.closest('button')) return;
-      const r = visTuneWinEl.getBoundingClientRect();
-      visTuneDrag = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height };
-      visTuneHeadEl.classList.add('dragging');
-      try { visTuneHeadEl.setPointerCapture(e.pointerId); } catch (_) { /* moved without capture */ }
-      e.preventDefault();
-    });
-    visTuneHeadEl.addEventListener('pointermove', (e) => {
-      if (!visTuneDrag) return;
-      const x = Math.min(Math.max(0, e.clientX - visTuneDrag.dx), Math.max(0, window.innerWidth - visTuneDrag.w));
-      const y = Math.min(Math.max(0, e.clientY - visTuneDrag.dy), Math.max(0, window.innerHeight - visTuneDrag.h));
-      visTuneWinEl.style.left = x + 'px';
-      visTuneWinEl.style.top = y + 'px';
-      visTuneWinEl.style.right = 'auto';
-    });
-    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
-      visTuneHeadEl.addEventListener(type, () => { visTuneDrag = null; visTuneHeadEl.classList.remove('dragging'); });
+    /// A tuning window dragged by its title, held inside the browser's
+    /// window: the visualizer's and the sidebar's.
+    function dragTuneWin(winEl, headEl) {
+      let drag = null;
+      headEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button')) return;
+        const r = winEl.getBoundingClientRect();
+        drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, w: r.width, h: r.height };
+        headEl.classList.add('dragging');
+        try { headEl.setPointerCapture(e.pointerId); } catch (_) { /* moved without capture */ }
+        e.preventDefault();
+      });
+      headEl.addEventListener('pointermove', (e) => {
+        if (!drag) return;
+        const x = Math.min(Math.max(0, e.clientX - drag.dx), Math.max(0, window.innerWidth - drag.w));
+        const y = Math.min(Math.max(0, e.clientY - drag.dy), Math.max(0, window.innerHeight - drag.h));
+        winEl.style.left = x + 'px';
+        winEl.style.top = y + 'px';
+        winEl.style.right = 'auto';
+      });
+      for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+        headEl.addEventListener(type, () => { drag = null; headEl.classList.remove('dragging'); });
+      }
     }
+    dragTuneWin(visTuneWinEl, document.getElementById('visTuneHead'));
+
+    /// The sidebar's tuning window, temporary and the maintainer's alone,
+    /// behind ?tune=1 (docs/design/2026-11-12-bar-name-and-marks.md, The
+    /// tuning panel again): a row a value of SIDE_TUNING, at the page's own
+    /// value until moved. What is moved (`sideTuneMoved`, for the page's
+    /// life, never stored) is laid over the page's style as rules in a
+    /// sheet of the script's own (sideTuneCss), so the style itself is
+    /// untouched; Copy values puts every value on the clipboard as text,
+    /// Reset puts the page's own back.
+    const sideTuneWinEl = document.getElementById('sideTuneWin');
+    const sideTuneRowsEl = document.getElementById('sideTuneRows');
+    const sideTuneOpenEl = document.getElementById('sideTuneOpen');
+    const sideTuneCopyEl = document.getElementById('sideTuneCopy');
+    sideTuneOpenEl.hidden = soundVisTuneOpenEl.hidden;
+    let sideTuneMoved = {};
+    let sideTuneSheet = null;
+    const sideTuneControls = new Map();
+    /// The rules for what is moved, in the one sheet, made at the first
+    /// move: a page nobody tunes has none.
+    function sideTuneApply() {
+      if (!sideTuneSheet) {
+        if (typeof window.CSSStyleSheet !== 'function') return;
+        sideTuneSheet = new window.CSSStyleSheet();
+        document.adoptedStyleSheets = [...(document.adoptedStyleSheets || []), sideTuneSheet];
+      }
+      sideTuneSheet.replaceSync(sideTuneCss(sideTuneMoved));
+    }
+    /// A row's control and figures at its value: the moved one, else the
+    /// page's own, a theme's colour read off the page as it is drawn now.
+    function sideTuneShown(spec) {
+      const c = sideTuneControls.get(spec.key);
+      let v = Object.hasOwn(sideTuneMoved, spec.key) ? sideTuneMoved[spec.key] : spec.value;
+      if (v === undefined) {
+        const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(document.documentElement) : null;
+        const own = style ? style.getPropertyValue(spec.token).trim().toLowerCase() : '';
+        v = /^#[0-9a-f]{6}$/.test(own) ? own : '#000000';
+      }
+      c.input.value = String(v);
+      if (c.output) c.output.textContent = String(v);
+    }
+    function buildSideTuneRows() {
+      sideTuneRowsEl.textContent = '';
+      sideTuneControls.clear();
+      for (const spec of SIDE_TUNING) {
+        const row = document.createElement('label');
+        row.className = 'tuneRow';
+        const label = document.createElement('span');
+        label.className = 'tuneName';
+        label.textContent = spec.label;
+        const input = document.createElement('input');
+        let output = null;
+        if (spec.kind === 'colour') input.type = 'color';
+        else Object.assign(input, { type: 'range', min: String(spec.min), max: String(spec.max), step: String(spec.step) });
+        row.append(label, input);
+        if (spec.kind !== 'colour') {
+          output = document.createElement('span');
+          output.className = 'tuneValue';
+          row.append(output);
+        }
+        input.addEventListener('input', () => {
+          sideTuneMoved[spec.key] = spec.kind === 'colour' ? input.value : Number(input.value);
+          sideTuneShown(spec);
+          sideTuneApply();
+        });
+        sideTuneControls.set(spec.key, { input, output });
+        sideTuneRowsEl.append(row);
+        sideTuneShown(spec);
+      }
+    }
+    function showSideTuneWin(open) {
+      // The rows are made at each opening, so a colour not moved shows the
+      // theme's as it is then.
+      if (open) buildSideTuneRows();
+      sideTuneWinEl.hidden = !open;
+      sideTuneOpenEl.setAttribute('aria-expanded', String(open));
+    }
+    sideTuneOpenEl.addEventListener('click', (e) => { e.stopPropagation(); showSideTuneWin(sideTuneWinEl.hidden); });
+    document.getElementById('sideTuneClose').addEventListener('click', () => showSideTuneWin(false));
+    // A click inside stays inside, as the visualizer's: the session window,
+    // which closes at a click outside it, stays open while the values move.
+    sideTuneWinEl.addEventListener('click', (e) => e.stopPropagation());
+    sideTuneCopyEl.addEventListener('click', () => copyDetails(sideTuneCopyEl, 'Copy values', sideTuneText(sideTuneMoved)));
+    document.getElementById('sideTuneReset').addEventListener('click', () => {
+      sideTuneMoved = {};
+      if (sideTuneSheet) sideTuneApply();
+      for (const spec of SIDE_TUNING) sideTuneShown(spec);
+    });
+    dragTuneWin(sideTuneWinEl, document.getElementById('sideTuneHead'));
     showVisualChoice();
 
     // ── The volume popover's small spectrum ─────────────────────────────────
