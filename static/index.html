@@ -220,13 +220,15 @@
        corner stands over the groups (z-index), so both hands are in front
        of the menu, holding it (the same design, remo on the curve). */
     #winMark img { position: absolute; left: 25.5px; top: 31.6px; width: 105px; height: auto; transform-origin: 53.2% 93.75%; rotate: -8.8deg; }
-    /* The groups' tints, the maintainer's from the tuning panel
-       (2026-11-13): Settings the accent, Session info a violet of its own
-       in every theme, About the theme's green. */
+    /* The groups' tints: every panel the theme's accent, so the three
+       match the theme (the maintainer's ask of 2026-11-15, as a start to
+       tune from; Session info was a violet of its own in every theme and
+       About the theme's green, from the tuning panel of 2026-11-13). Three
+       rules, each tunable apart. */
     #winSide .navGroup { display: flex; flex-direction: column; gap: var(--s-0); margin-top: var(--s-2); padding: var(--s-1); border-radius: var(--r-l); }
     #groupSettings { background: color-mix(in srgb, var(--accent) 10%, transparent); }
-    #groupSession { background: color-mix(in srgb, #7c5cff 10%, transparent); }
-    #groupAbout { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+    #groupSession { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+    #groupAbout { background: color-mix(in srgb, var(--accent) 10%, transparent); }
     #winSide .navGroup .sidehead { padding-top: var(--s-1); }
     /* remo peeking over the card, the name on it at its right, in the
        maintainer's sizes (docs/design/2026-11-11-robot-on-the-card.md): the
@@ -2108,6 +2110,12 @@
       cursor: pointer;
     }
     .nav:hover { background: var(--menu-hover); }
+    /* In the window's sidebar a topic under the pointer is the text's
+       colour mixed thinly over its panel: --menu-hover is a tinted panel's
+       own colour within a few levels, and nothing showed (the maintainer,
+       2026-11-15, docs/design/2026-11-12-bar-name-and-marks.md). Subtle,
+       and there on any tint, light or dark. The topic shown keeps the accent. */
+    #winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
     .nav .navIcon { color: var(--muted); flex-shrink: 0; }
     .nav[aria-current="true"] { background: var(--accent); color: var(--on-accent); font-weight: 600; }
     .nav[aria-current="true"] .navIcon { color: var(--on-accent); }
@@ -2360,9 +2368,9 @@
        in the page the day before
        (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The
        rows' look): a mark, held to 3:1 on the box and on a card in every
-       theme, for which the debug line's violet is #866aff, the sidebar's
-       #7c5cff a little lighter (that one is 2.89:1 on Adwaita dark's
-       box). The row is plain, its time and source the muted colour and
+       theme, for which the debug line's violet is #866aff: #7c5cff, which
+       it was first and the sidebar's Session info had until 2026-11-15,
+       is 2.89:1 on Adwaita dark's box. The row is plain, its time and source the muted colour and
        its letter and text the page's own; the letter and the stripe say
        the level, a warning's and an error's letter bold. A row reaches a
        step past its text, and its text stands a step clear of the stripe. */
@@ -10897,16 +10905,11 @@
       sideTuneSheet.replaceSync(sideTuneCss(sideTuneMoved));
     }
     /// A row's control and figures at its value: the moved one, else the
-    /// page's own, a theme's colour read off the page as it is drawn now.
+    /// page's own. A choice is a range over its options, its name beside it.
     function sideTuneShown(spec) {
       const c = sideTuneControls.get(spec.key);
-      let v = Object.hasOwn(sideTuneMoved, spec.key) ? sideTuneMoved[spec.key] : spec.value;
-      if (v === undefined) {
-        const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(document.documentElement) : null;
-        const own = style ? style.getPropertyValue(spec.token).trim().toLowerCase() : '';
-        v = /^#[0-9a-f]{6}$/.test(own) ? own : '#000000';
-      }
-      c.input.value = String(v);
+      const v = Object.hasOwn(sideTuneMoved, spec.key) ? sideTuneMoved[spec.key] : spec.value;
+      c.input.value = String(spec.kind === 'choice' ? Math.max(0, spec.options.indexOf(v)) : v);
       if (c.output) c.output.textContent = String(v);
     }
     function buildSideTuneRows() {
@@ -10920,7 +10923,10 @@
         label.textContent = spec.label;
         const input = document.createElement('input');
         let output = null;
+        // A choice is a range over its options: the page draws no native
+        // dropdown.
         if (spec.kind === 'colour') input.type = 'color';
+        else if (spec.kind === 'choice') Object.assign(input, { type: 'range', min: '0', max: String(spec.options.length - 1), step: '1' });
         else Object.assign(input, { type: 'range', min: String(spec.min), max: String(spec.max), step: String(spec.step) });
         row.append(label, input);
         if (spec.kind !== 'colour') {
@@ -10929,7 +10935,7 @@
           row.append(output);
         }
         input.addEventListener('input', () => {
-          sideTuneMoved[spec.key] = spec.kind === 'colour' ? input.value : Number(input.value);
+          sideTuneMoved[spec.key] = spec.kind === 'colour' ? input.value : spec.kind === 'choice' ? spec.options[Number(input.value)] : Number(input.value);
           sideTuneShown(spec);
           sideTuneApply();
         });
@@ -10939,9 +10945,7 @@
       }
     }
     function showSideTuneWin(open) {
-      // The rows are made at each opening, so a colour not moved shows the
-      // theme's as it is then.
-      if (open) buildSideTuneRows();
+      if (open && !sideTuneControls.size) buildSideTuneRows();
       sideTuneWinEl.hidden = !open;
       sideTuneOpenEl.setAttribute('aria-expanded', String(open));
     }
