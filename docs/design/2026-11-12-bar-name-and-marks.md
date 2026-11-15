@@ -112,6 +112,30 @@ committed), temporary as before, and goes once the values are chosen.
   value on the clipboard as text (`sideTuneText`), a colour not moved as
   its token; Reset puts the page's own back.
 
+## The groups match the theme, and a hover that shows (2026-11-15)
+
+The maintainer's two asks from the page with the panel open, as a start
+to tune from:
+
+- **Every group's panel is the theme's accent**, mixed into the
+  sidebar's ground at 10 % as Settings' was. Session info's violet
+  (`#7c5cff`, the same in every theme) and About's green (`--ok`) go, so
+  the three panels match the theme. They stay three rules, each tunable
+  apart.
+- **A topic under the pointer shows.** Its hover was `--menu-hover`,
+  made for a menu's ground: on a tinted panel it is the panel's own
+  colour within a few levels (Moss light: `#e0e9d2` on a panel of about
+  `#e1e7d9`), so nothing was seen. In the sidebar it is now the page's
+  text colour mixed over the panel at 8 %
+  (`#winSide .nav:not([aria-current="true"]):hover`), which darkens a
+  light panel and lightens a dark one whatever its tint: there, and
+  subtle. The topic shown keeps the accent.
+- **The panel's colour rows choose among the theme's colours**: a hex
+  from a colour picker cannot follow a theme, so each of the four
+  colours (the three groups' and the corner's) is a choice of `accent`,
+  `ok`, `chart-out`, `warn`, `danger`, `text` or `own`, with a colour
+  picker beside it for `own`. The hover's strength is a row too.
+
 ## Checks
 
 - `make test_js`: `connTipLines` with and without the name shown; the
