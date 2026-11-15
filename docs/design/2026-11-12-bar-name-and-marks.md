@@ -85,6 +85,33 @@ the accent at 16 %; Settings is the accent at 10 %, Session info
 panels have `--r-l` (12 px) corners and `--s-1` (4 px) padding. The panel
 and the other four pictures are gone.
 
+## The tuning panel again (2026-11-15)
+
+The maintainer asked for the panel back, to finetune the groups' colours
+and remo on the corner. It is written again (the first was never
+committed), temporary as before, and goes once the values are chosen.
+
+- **Behind `?tune=1`**, as the visualizer's: a Tune button at the
+  sidebar's foot (`#sideTuneOpen`, hidden without the flag and where the
+  sidebar is a row, which has no corner and no panels) opens a window
+  floating over the page (`#sideTuneWin`), dragged by its title.
+- **A row a value** (`SIDE_TUNING` in `input.mjs`): each group's colour
+  and strength, the panels' roundness and padding, the corner's colour,
+  strength and height, the curve's width, and remo's width, place and
+  angle. No pictures to choose among: the four not chosen are gone. Each
+  default is the page's own value, which a test holds to the style.
+- **The values are laid over the page's style, never written into it**:
+  a stylesheet the script makes (`CSSStyleSheet`, adopted by the
+  document) holds a rule for each value that was moved and nothing for
+  one that was not (`sideTuneCss`), so the committed style stays what the
+  tests read, a colour not moved still follows the theme, and a page
+  without the flag is untouched. Measured in headless Chrome 158 against
+  testhost's deployment: the page's Content-Security-Policy lets such a
+  sheet apply, with no violation reported.
+- **For the page's life alone**, never stored. Copy values puts every
+  value on the clipboard as text (`sideTuneText`), a colour not moved as
+  its token; Reset puts the page's own back.
+
 ## Checks
 
 - `make test_js`: `connTipLines` with and without the name shown; the
