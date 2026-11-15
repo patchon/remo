@@ -3811,7 +3811,6 @@ export const SIDE_TUNING = [
   ...sideColour('about', 'About', '#7c5cff'),
   { key: 'aboutShare', label: 'About strength (%)', min: 0, max: 40, step: 1, value: 8 },
   { key: 'hoverShare', label: 'Hover strength (%)', min: 0, max: 25, step: 1, value: 8 },
-  { key: 'hoverReach', label: 'Hover reaches', kind: 'choice', options: ['section', 'button'], value: 'section' },
   { key: 'groupRadius', label: 'Sections\' roundness (px)', min: 0, max: 24, step: 1, value: 9 },
   { key: 'groupPad', label: 'Sections\' padding (px)', min: 0, max: 16, step: 1, value: 5 },
   { key: 'groupGap', label: 'Gap between sections (px)', min: 0, max: 32, step: 1, value: 8 },
@@ -3875,10 +3874,7 @@ export function sideTuneCss(moved) {
     ['#groupSettings', tint('settings')],
     ['#groupSession', tint('session')],
     ['#groupAbout', tint('about')],
-    // The hover's ground on the button alone: the button's own box and
-    // roundness. Across the section is the page's own, so no rule.
-    ['#winSide .nav::before', now('hoverReach') === 'button' ? ['inset: 0', 'border-radius: inherit'] : []],
-    ['#winSide .nav:not([aria-current="true"]):hover::before', has('hoverShare') ? [`background: color-mix(in srgb, var(--text) ${m.hoverShare}%, transparent)`] : []],
+    ['#winSide .nav:not([aria-current="true"]):hover', has('hoverShare') ? [`background: color-mix(in srgb, var(--text) ${m.hoverShare}%, transparent)`] : []],
     ['#winSide .navGroup', [...one('groupRadius', 'border-radius', 'px'), ...one('groupPad', 'padding', 'px'), ...one('groupGap', 'margin-top', 'px'), ...one('navGap', 'gap', 'px')]],
     ['#winSide', has('sideMargin') ? [`padding-left: ${m.sideMargin}px`, `padding-right: ${m.sideMargin}px`] : []],
     ['#winSide .nav', [...one('navHeight', 'height', 'px'), ...(has('navPad') ? [`padding: 0 ${m.navPad}px`] : [])]],

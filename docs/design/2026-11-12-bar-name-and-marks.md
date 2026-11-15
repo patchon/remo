@@ -162,31 +162,6 @@ more things.
   edges), the buttons' height, their padding across and the gap between
   two buttons.
 
-## A hover that reaches the section's edges (2026-11-15, to try)
-
-The maintainer, from the page: the hover covered the button alone, and
-the panel's 5 px of padding stood uncovered around it, which on Saved, a
-section of one button, read as a hover that missed the button's edge.
-
-- **A topic's hover is drawn across its section**, from the panel's left
-  edge to its right; the section's first topic's reaches the panel's top
-  and its last's the bottom, so a section of one topic, Saved or About,
-  is covered whole. The panel cuts it at its rounded corners
-  (`overflow: clip` on `.navGroup`, which makes no scroll container, so
-  a section keeps its height in a short sidebar). The hover is the
-  button's `::before`, behind its icon and word, reaching past the
-  button by more than any padding the panel can have; the button itself
-  does not move or grow, so nothing in it shifts. The ground is there
-  whether hovered or not, so the pointer is on the topic, and a press
-  takes it, wherever its hover shows.
-- **The topic shown keeps its own box**, the accent on the button alone:
-  the ask was the hover's.
-- **Where the sidebar is a row** the sections are no boxes and nothing
-  cuts the hover, so it stays the button's own.
-- **A row of the tuning panel, Hover reaches**, the section's edges or
-  the button alone (`hoverReach`: `section`, `button`), to see the two
-  side by side. It is to try, as the values are.
-
 ## Checks
 
 - `make test_js`: `connTipLines` with and without the name shown; the

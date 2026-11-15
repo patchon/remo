@@ -7441,15 +7441,14 @@ test('visTuneText writes the visualizer, its preset and the values for the maint
 test("SIDE_TUNING names every value the window's corner and the sidebar's groups draw with, each default within its range", () => {
   const keys = input.SIDE_TUNING.map((t) => t.key);
   eq(keys, ['savedColour', 'savedOwn', 'savedShare', 'settingsColour', 'settingsOwn', 'settingsShare', 'sessionColour', 'sessionOwn', 'sessionShare',
-            'aboutColour', 'aboutOwn', 'aboutShare', 'hoverShare', 'hoverReach', 'groupRadius', 'groupPad', 'groupGap', 'sideMargin', 'navHeight', 'navPad', 'navGap',
+            'aboutColour', 'aboutOwn', 'aboutShare', 'hoverShare', 'groupRadius', 'groupPad', 'groupGap', 'sideMargin', 'navHeight', 'navPad', 'navGap',
             'cornerColour', 'cornerOwn', 'cornerShare', 'cornerHeight', 'curveWidth', 'remoWidth', 'remoLeft', 'remoTop', 'remoAngle']);
   eq(new Set(keys).size, keys.length, 'each once');
   for (const t of input.SIDE_TUNING) {
     eq(typeof t.label === 'string' && t.label.length > 0, true, t.key + ': named');
     if (t.kind === 'choice') {
-      // A colour is one of the theme's, which follows the theme, or its
-      // own; the hover reaches its section's edges or its button's alone.
-      eq([t.options, t.options.includes(t.value)], [t.key === 'hoverReach' ? ['section', 'button'] : input.SIDE_COLOURS, true], t.key);
+      // A colour is one of the theme's, which follows the theme, or its own.
+      eq([t.options, t.options.includes(t.value)], [input.SIDE_COLOURS, true], t.key);
     } else if (t.kind === 'colour') {
       eq(/^#[0-9a-f]{6}$/.test(t.value), true, t.key);
     } else {
@@ -7460,8 +7459,6 @@ test("SIDE_TUNING names every value the window's corner and the sidebar's groups
   // The start the maintainer asked for on 2026-11-15: every group the theme's accent.
   const d = Object.fromEntries(input.SIDE_TUNING.map((t) => [t.key, t.value]));
   eq([d.savedColour, d.settingsColour, d.sessionColour, d.aboutColour, d.cornerColour], ['accent', 'accent', 'accent', 'accent', 'accent']);
-  // To try, the same day: a hover across the section, not the button alone.
-  eq(d.hoverReach, 'section');
 });
 
 test('sideTuneCss writes a rule for each value moved and nothing for one that was not', () => {
@@ -7476,13 +7473,7 @@ test('sideTuneCss writes a rule for each value moved and nothing for one that wa
   eq(input.sideTuneCss({ sessionColour: 'own' }), '#groupSession { background: color-mix(in srgb, #7c5cff 8%, transparent); }', "its own colour's default");
   eq(input.sideTuneCss({ sessionColour: 'own', sessionOwn: '#112233' }), '#groupSession { background: color-mix(in srgb, #112233 8%, transparent); }');
   eq(input.sideTuneCss({ sessionOwn: '#112233' }), '', "the picker moved while the choice is the theme's changes nothing");
-  eq(input.sideTuneCss({ hoverShare: 12 }), '#winSide .nav:not([aria-current="true"]):hover::before { background: color-mix(in srgb, var(--text) 12%, transparent); }');
-  // The hover on the button alone: its ground the button's own box and
-  // roundness. The section's edges are the page's own, so that is no rule.
-  eq(input.sideTuneCss({ hoverReach: 'button' }), '#winSide .nav::before { inset: 0; border-radius: inherit; }');
-  eq(input.sideTuneCss({ hoverReach: 'section' }), '', "the page's own reach");
-  eq(input.sideTuneCss({ hoverReach: 'button', hoverShare: 12 }).split('\n'),
-     ['#winSide .nav::before { inset: 0; border-radius: inherit; }', '#winSide .nav:not([aria-current="true"]):hover::before { background: color-mix(in srgb, var(--text) 12%, transparent); }']);
+  eq(input.sideTuneCss({ hoverShare: 12 }), '#winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 12%, transparent); }');
   eq(input.sideTuneCss({ groupRadius: 8 }), '#winSide .navGroup { border-radius: 8px; }');
   eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6 }), '#winSide .navGroup { border-radius: 8px; padding: 6px; }');
   // The spacing: between two sections and two buttons, and around them.
@@ -7501,7 +7492,7 @@ test('sideTuneCss writes a rule for each value moved and nothing for one that wa
   // Several rules, a line each, in the style's own order.
   eq(input.sideTuneCss({ remoTop: 30, settingsShare: 12, cornerHeight: 110, hoverShare: 5 }).split('\n'),
      ['#groupSettings { background: color-mix(in srgb, var(--accent) 12%, transparent); }',
-      '#winSide .nav:not([aria-current="true"]):hover::before { background: color-mix(in srgb, var(--text) 5%, transparent); }',
+      '#winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 5%, transparent); }',
       '#winMark { height: 110px; }', '#winMark img { top: 30px; }']);
 });
 
@@ -24424,38 +24415,8 @@ pageRun("the sidebar's groups are tinted panels, Logs in Session info's and Abou
   // A topic under the pointer shows on its tinted panel: the text's colour
   // mixed thinly over it, where --menu-hover was the panel's own colour
   // within a few levels (the same ask). The topic shown keeps the accent.
-  const hover = cssRule(text, '#winSide .nav:not([aria-current="true"]):hover::before');
+  const hover = cssRule(text, '#winSide .nav:not([aria-current="true"]):hover');
   eq(/background:\s*color-mix\(in srgb, var\(--text\) 8%, transparent\)/.test(hover), true, 'a hover that is there, and subtle');
-  // It reaches its section's edges (the maintainer's ask of 2026-11-15, to
-  // try: on the button alone it left the panel's padding uncovered). The
-  // ground is the button's ::before, behind its icon and word, past the
-  // button by more than any padding a panel has, its first topic's to the
-  // panel's top and its last's to the bottom; the panel cuts it at its
-  // corners, with a clip that makes no scroll container, so a section
-  // keeps its height in a short sidebar. The button's own ground is none.
-  const reach = cssRule(text, '#winSide .nav::before');
-  eq([/content:\s*""/.test(reach), /position:\s*absolute/.test(reach), /z-index:\s*-1/.test(reach),
-      /inset:\s*var\(--reach-top, 0\) calc\(-1 \* var\(--s-5\)\) var\(--reach-bottom, 0\)/.test(reach)], [true, true, true, true], "the hover's ground, across the section");
-  eq([/position:\s*relative/.test(cssRule(text, '#winSide .navGroup .nav')), /isolation:\s*isolate/.test(cssRule(text, '#winSide .navGroup .nav')),
-      /background:\s*transparent/.test(cssRule(text, '#winSide .nav:not([aria-current="true"]):hover'))], [true, true, true], 'behind the button\'s own icon and word, the button no ground of its own');
-  eq([/--reach-top:\s*calc\(-1 \* var\(--s-5\)\)/.test(cssRule(text, '#winSide .nav:first-child, #win[data-mode="card"] #navLogs')),
-      /--reach-bottom:\s*calc\(-1 \* var\(--s-5\)\)/.test(cssRule(text, '#winSide .nav:last-child'))], [true, true],
-     "a section's first topic to its top, Logs too while it stands alone, and its last to its bottom");
-  const clipped = cssRule(text, '#winSide .navGroup');
-  eq([/overflow:\s*clip/.test(clipped), /overflow:\s*hidden/.test(clipped)], [true, false], 'cut by the panel, which stays no scroll container');
-  // The reach is more than any padding the tuning panel can give a section.
-  const pads = Object.fromEntries(input.SIDE_TUNING.map((t) => [t.key, t]));
-  eq(Number((text.match(/--s-5:\s*(\d+)px/) || [])[1]) >= pads.groupPad.max, true, 'past the widest padding');
-  // Every section ends with a topic and Saved and About begin with one, so
-  // the first and the last are found by their place.
-  for (const id of ['groupSaved', 'groupSettings', 'groupSession', 'groupAbout']) {
-    const body = side.slice(side.indexOf('id="' + id + '"'));
-    eq(/<\/button>\s*<\/div>/.test(body.slice(0, body.indexOf('</div>') + 6)), true, id + ' ends with a topic');
-  }
-  // Where the sidebar is a row the sections are no boxes and nothing cuts
-  // the hover: it is the button's own there.
-  const narrow = text.slice(text.indexOf('#winSide .navGroup { display: contents; }'));
-  eq(/#winSide \.nav::before \{ inset: 0; border-radius: inherit; \}/.test(narrow.slice(0, narrow.indexOf('#winMain'))), true, 'the button alone in a row of topics');
   // Seen in every theme: the hover's ground against its panel's, the
   // sidebar's ground with the accent at 8 % over it, at least 1.1:1 and
   // no more than 1.35:1.
@@ -24491,7 +24452,7 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
                                        ['#groupAbout', 'aboutColour', 'aboutShare'], ['#winMark::before', 'cornerColour', 'cornerShare']]) {
     eq(['--' + d[colour].value, undefined, d[share].value], tint(rule), rule + ": one of the theme's colours, and its strength");
   }
-  eq(d.hoverShare.value, Number((cssRule(text, '#winSide .nav:not([aria-current="true"]):hover::before').match(/var\(--text\) (\d+)%/) || [])[1]), "the hover's strength");
+  eq(d.hoverShare.value, Number((cssRule(text, '#winSide .nav:not([aria-current="true"]):hover').match(/var\(--text\) (\d+)%/) || [])[1]), "the hover's strength");
   // A size in the style is a token, or a token and a pixel or two: its pixels.
   const token = (name) => Number((text.match(new RegExp(name + ':\\s*(\\d+)px')) || [])[1]);
   const size = (rule, prop) => {
