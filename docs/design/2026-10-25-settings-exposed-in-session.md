@@ -77,6 +77,8 @@ is running.
 | Visualizer: Glow, Bars, Wave, Mountains or None (added 2026-11-10, `docs/design/2026-11-10-sound-and-pointer-numbers.md`, 8) | `soundVisual` | browser, affects the view now | session window, Sound | exposed |
 | The visualizer's preset, one a visualizer (added 2026-11-10, the same design) | `soundPresets` | browser, affects the view now | session window, Sound | exposed |
 | The session window's last topics (added 2026-11-10, the same design) | `topicSettings`, `topicSession` | browser, window behaviour | the window remembers them itself | correct: no control |
+| Show who you are connected as (added 2026-11-12, `docs/design/2026-11-12-bar-name-and-marks.md`) | `barWho` | browser, bar behaviour | session window, Appearance | exposed |
+| Order of the buttons (added 2026-11-14, `docs/design/2026-11-14-bar-order-and-a-window-that-floats.md`, The bar's order) | `barOrder` | browser, bar behaviour | drag a control along the bar, or Alt and an arrow; Reset in the session window, Appearance | exposed |
 
 ## The gaps
 
