@@ -139,6 +139,11 @@
       --t-mark: 15px;
       /* Who you are connected as on the bar (docs/design/2026-11-12-bar-name-and-marks.md). */
       --t-who: 10px;
+      /* The letter of a level's chip over the log, and the chip's corners
+         (the maintainer's own style, 2026-11-14,
+         docs/design/2026-11-14-bar-order-and-a-window-that-floats.md). */
+      --t-chip: 7px;
+      --r-xs: 4px;
       /* The loading view's stage line, what the page is doing (the
          maintainer's size of 2026-11-11). */
       --t-stage: 12px;
@@ -204,7 +209,12 @@
        2026-11-12, docs/design/2026-11-12-bar-name-and-marks.md). It bleeds
        to the sidebar's edges, out of its padding. */
     #winMark { position: relative; z-index: 1; flex: none; height: 112px; padding: 0; margin: calc(-1 * var(--s-3)) calc(-1 * var(--s-2)) var(--s-1); }
-    #winMark::before { content: ""; position: absolute; left: 0; top: 0; width: 92%; height: 100%; background: color-mix(in srgb, var(--accent) 16%, transparent); border-bottom-right-radius: 100% 100%; }
+    /* The curve's width is its own, 92% of the sidebar with no scrollbar:
+       at 92% of the corner it was 14 px narrower wherever the sidebar's
+       scrollbar takes room, Windows and Linux, and not on a Mac, and remo,
+       placed in pixels, stood off it (the maintainer, 2026-11-14,
+       docs/design/2026-11-14-bar-order-and-a-window-that-floats.md). */
+    #winMark::before { content: ""; position: absolute; left: 0; top: 0; width: 201.5px; height: 100%; background: color-mix(in srgb, var(--accent) 16%, transparent); border-bottom-right-radius: 100% 100%; }
     /* Where the maintainer set him from the sidebar's tuning panel
        (2026-11-13), turned on the curve's slope. Nothing clips him and the
        corner stands over the groups (z-index), so both hands are in front
@@ -442,9 +452,9 @@
     /* Saved: every entry a row, its dot, its name and target, and Rename and
        Delete; the chosen one tinted. */
     #savedFind, #detailsFilter { height: var(--control); padding: 0 var(--s-3); }
-    /* The Logs filter sits at the heading's end, before the tools, and gives
-       way on a narrow window. */
-    #detailsFilter { margin-left: auto; flex: 0 1 180px; min-width: 0; }
+    /* The Logs filter fills its row's start, the room a heading had until
+       the maintainer's ask of 2026-11-13, and gives way on a narrow window. */
+    #detailsFilter { flex: 1 1 100px; min-width: 0; }
     .srow { display: flex; align-items: center; gap: var(--s-2); padding-right: var(--s-2); }
     .srow:hover { background: color-mix(in srgb, var(--menu-hover) 55%, transparent); }
     .srow.on { background: var(--menu-hover); }
@@ -1382,6 +1392,17 @@
     /* The X is drawn in its box's middle half, where the other icons fill
        theirs, so Disconnect stands 4 px nearer what comes before it and the
        gap looks as the others do (docs/design/2026-11-12-bar-name-and-marks.md). */
+    /* The bar's order (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md):
+       a control carried along the bar follows the pointer by its translate,
+       the others giving way by theirs, eased; let go, each slides from where
+       it was drawn to where the DOM's new order lays it (.landing), the
+       carried one lifted meanwhile. .placing holds every transition while
+       the order changes under them. A finger's drag on a control is the
+       page's, never a pan (Pointer Events 3, 4.1.3.1). */
+    #session :is(.iconbtn, .marker, #disconnectBtn):not(.grip) { touch-action: none; }
+    #session.carrying :is(.iconbtn, .marker, #disconnectBtn, .barSep), #session.landing :is(.iconbtn, .marker, #disconnectBtn, .barSep) { transition: translate var(--quick) var(--ease); }
+    #session.carrying :is(.iconbtn, .marker, #disconnectBtn).carried { transition: none; z-index: 1; cursor: grabbing; background: var(--bar-fill); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
+    #session.placing :is(.iconbtn, .marker, #disconnectBtn, .barSep) { transition: none; }
     #session:not([data-stand="true"]) #disconnectBtn { margin-inline-start: calc(-1 * var(--s-1)); }
     #session[data-stand="true"] #disconnectBtn { margin-block-start: calc(-1 * var(--s-1)); }
     /* Not a button: no hand, no square (docs/design/2026-11-12-signal-and-quiet-name.md). */
@@ -1531,18 +1552,33 @@
     #clipSettings[hidden] { display: none; }
     .menu .ghead { margin-top: var(--s-4); }
     /* ── The session window (the Island's In a session) ──────────────────── */
-    /* One popover of the session's settings, placed as the others are, one
-       size whatever the topic, made from the browser's window (56 % of its
-       width from 648 to 936 px, 65 % of its height from 396 to 684 px)
-       within the room on its side, so it does not jump as the topic changes
-       (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10), only its
-       pane scrolling; its sidebar the connection and the topics, as the
-       card's window's is. */
-    #sessionWin { width: clamp(648px, 56vw, 936px); max-width: calc(100vw - 2 * var(--s-3)); flex-direction: row; padding: 0; overflow: hidden; }
-    #session:not([data-stand="true"]) #sessionWin {
-      height: min(clamp(396px, 65vh, 684px), calc(100vh - 3 * var(--inset)), var(--menu-room, 100vh));
+    /* The window in a session floats as the card's does (the maintainer's
+       ask of 2026-11-14, docs/design/2026-11-14-bar-order-and-a-window-that-floats.md):
+       fixed in the middle of what shows, at the offsets placeMenus takes
+       from centredBox, whichever edge the bar is on and on a touch screen
+       too, the card window's size (56 % of the browser's width from 648 to
+       936 px, 65 % of its height from 396 to 684 px), at most what shows
+       less its margins, only its pane scrolling; moved by its title row
+       (its translate, placeWindow). Above every edge's and side's rule by
+       its two ids, as the Disconnect question is. It grows into place by
+       its transform. */
+    #session #sessionWin {
+      position: fixed;
+      left: var(--centre-x, 50%);
+      top: var(--centre-y, 50%);
+      right: auto;
+      bottom: auto;
+      width: clamp(648px, 56vw, 936px);
+      max-width: calc(100vw - 2 * var(--s-2));
+      height: min(clamp(396px, 65vh, 684px), calc(100vh - 2 * var(--s-6)));
+      height: min(clamp(396px, 65vh, 684px), calc(100dvh - 2 * var(--s-6)));
+      max-height: none;
+      flex-direction: row;
+      padding: 0;
+      overflow: hidden;
+      transform: scale(0.98);
     }
-    #session[data-stand="true"] #sessionWin { height: min(clamp(396px, 65vh, 684px), calc(100vh - 2 * var(--s-2)), var(--menu-room, 100vh)); }
+    #session #sessionWin.open { transform: none; }
     /* The one window fills the popover in a session (bar mode). */
     #sessionWin > #win { flex: 1 1 auto; }
     .sessConn { display: flex; align-items: center; gap: var(--s-1); margin: var(--s-2) 0 var(--s-3); font-size: var(--t-s); font-weight: 600; min-width: 0; }
@@ -2009,7 +2045,7 @@
        with nothing in most of it (the maintainer's screenshot of 2026-10-29):
        it opens at its own width, in the middle of what shows (#disconnectMenu's
        own rule). */
-    :root[data-touch="true"] #session:not([data-stand="true"]) .menu:not(#disconnectMenu) {
+    :root[data-touch="true"] #session:not([data-stand="true"]) .menu:not(#disconnectMenu, #sessionWin) {
       position: fixed;
       left: var(--bar-menu-left, var(--s-2));
       width: var(--bar-menu-width, auto);
@@ -2018,31 +2054,12 @@
       top: var(--bar-below, 0px);
       bottom: auto;
     }
-    :root[data-touch="true"] #session[data-menu="up"]:not([data-stand="true"]) .menu:not(#disconnectMenu) { top: auto; bottom: var(--bar-above, 0px); }
-    /* So the session window there is the bar's width at any window's width
-       and lays its topics as a row over the pane, as a narrow window does
-       (the 760 px query below), the connection's lines left out: its 220 px
-       sidebar beside a pane of what was left, about 140 px on a phone on its
-       side or a tablet (R1-02 of docs/audit/2026-11-06-release-review/).
-       The topics fit across with the tabs drawn a little tighter, so the
-       last is not clipped (the maintainer's ask of 2026-11-02); a bar too
-       narrow even for these scrolls the row. A standing bar's window takes
-       the room beside the bar and keeps its sidebar. */
-    :root[data-touch="true"] #session:not([data-stand="true"]) #win { flex-direction: column; }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #winSide { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: var(--s-2); gap: 0; }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #winSide :is(.wordmark, .sidehead) { display: none; }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #winSide .navGroup { display: contents; }
-    /* Each topic its icon alone, the topic shown its icon and word, the
-       icons sharing the row, so a phone needs no sideways scroll and the
-       shown topic is in sight; a hidden word clipped from sight, never
-       display: none, so each button keeps its name; an icon down to 28 px
-       wide, a finger's 44 px tall, so the card window's eight fit a phone,
-       and a row too narrow even so slides its shown topic into view
-       (keepTopicInView; docs/design/2026-11-10-narrow-windows.md, 1). */
-    :root[data-touch="true"] #session:not([data-stand="true"]) #winSide .nav { flex: 1 1 0; justify-content: center; min-width: calc(var(--s-6) + var(--s-1)); padding: 0; gap: var(--s-1); position: relative; }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #winSide .nav[aria-current="true"] { flex: 0 0 auto; padding: 0 var(--s-2); }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #winSide .nav:not([aria-current="true"]) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
-    :root[data-touch="true"] #session:not([data-stand="true"]) #winMain { flex: 1 1 auto; min-height: 0; }
+    :root[data-touch="true"] #session[data-menu="up"]:not([data-stand="true"]) .menu:not(#disconnectMenu, #sessionWin) { top: auto; bottom: var(--bar-above, 0px); }
+    /* The session window is not among them: it floats in the middle of
+       what shows at the card window's size, its sidebar a row over the
+       pane by the window's width alone (the 760 px query below), since
+       2026-11-14 (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md);
+       until then it took the bar's width here and was a row at any. */
 
     /* ── The window the settings gear opens ────────────────────────────── */
     /* docs/design/2026-10-26-island.md: the card in place, its sidebar the
@@ -2064,6 +2081,8 @@
       background: var(--field);
       border-right: 1px solid var(--line);
       overflow: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--field-line) transparent;
     }
     .sidehead { font-size: var(--t-xs); font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; padding: var(--s-3) var(--s-2) var(--s-1); }
     .nav {
@@ -2091,8 +2110,8 @@
     /* The window's title row, which moves it (the Island's The window
        moves): an open hand over it, a closed one while it carries the
        window, and no text selected by a drag. */
-    #win[data-mode="card"] :is(#winHead, #winMark) { cursor: grab; user-select: none; }
-    #islandWrap.dragging :is(#winHead, #winMark) { cursor: grabbing; }
+    #win :is(#winHead, #winMark) { cursor: grab; user-select: none; }
+    :is(#islandWrap, #sessionWin).dragging :is(#winHead, #winMark) { cursor: grabbing; }
     /* Done at the foot, where a phone's thumb reaches it and a computer's
        dialog has its own button (the maintainer, 2026-10-26). */
     #winFoot { display: flex; justify-content: flex-end; border-top: 1px solid var(--line); padding: var(--s-3) var(--inset); }
@@ -2204,16 +2223,32 @@
        scrollbar, which Chrome on Windows grabs where it draws it, where a
        popped-out window's own it did not (the maintainer, 2026-10-29), held
        a step in from the box's border so its arrows clear the rounded
-       corners. The box is as tall as its lines and gives way to the room
-       left; sideways too, one line each until Wrap lines
-       (docs/design/2026-10-29-one-log.md). */
+       corners. With lines the box fills its pane, its lines scrolling in
+       it (docs/design/2026-11-13-logs-on-a-phone.md: it ended with its
+       lines, a few rows in a tall pane); sideways too, one line each until
+       Wrap lines (docs/design/2026-10-29-one-log.md). */
     #detailsBox { display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; }
     /* The step in is the scroller's room, while it shows: an empty log is a
        box of one row, its hint, as any box's row sits. The scroller is
        hidden by its attribute, which the rule between rows reads (a style
        of display none drew a line under the box's top edge). */
-    #detailsBox:has(> #detailsScroll:not([hidden])) { padding: var(--s-1); }
-    #detailsScroll { flex: 0 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
+    #detailsBox:has(> #detailsScroll:not([hidden])) { padding: var(--s-1); flex: 1 1 auto; }
+    #detailsScroll { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
+    /* Scrolled sideways, the log fades at each edge more lies past
+       (logEdges, the scroller's data-more), so a line cut at the box's
+       border says it goes on; never over the scrollbars, whose room the
+       page measures (--log-vbar, --log-hbar) and the two other layers keep
+       whole (docs/design/2026-11-13-logs-on-a-phone.md). */
+    #detailsScroll[data-more] {
+      mask-image: linear-gradient(to right, transparent, #000 var(--fade-l, 0px), #000 calc(100% - var(--log-vbar, 0px) - var(--fade-r, 0px)), transparent calc(100% - var(--log-vbar, 0px))),
+        linear-gradient(to left, #000 var(--log-vbar, 0px), transparent var(--log-vbar, 0px)),
+        linear-gradient(to top, #000 var(--log-hbar, 0px), transparent var(--log-hbar, 0px));
+    }
+    #detailsScroll[data-more~="left"] { --fade-l: var(--s-6); }
+    #detailsScroll[data-more~="right"] { --fade-r: var(--s-6); }
+    /* One line each: the list as wide as its longest line, so its inset
+       follows the line's end where the log is scrolled to it. */
+    #detailsLines:not([data-wrap="true"]) { width: max-content; min-width: 100%; }
     #winBody:has(> #paneLogs:not([hidden])) { display: flex; flex-direction: column; }
     #paneLogs { flex: 1 1 auto; min-height: 0; }
     #detailsLines:empty { display: none; }
@@ -2225,9 +2260,16 @@
     /* Pop out's arrow points out of the window, and into it while the
        lines are away. */
     .logBtn { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: var(--r-s); background: transparent; color: var(--muted); cursor: pointer; }
-    .logBtn:hover { background: var(--menu-hover); color: var(--text); }
+    /* Only where the pointer can hover: a touch screen keeps a tapped
+       button's hover until the next tap, so one just switched off looked
+       switched on (docs/design/2026-11-13-logs-on-a-phone.md). */
+    @media (hover: hover) { .logBtn:hover { background: var(--menu-hover); color: var(--text); } }
     .logBtn[aria-pressed="true"] { background: var(--menu-hover); color: var(--accent); }
     .logBtn .check, .logBtn.copied .sheets, .logBtn.copied .arrow { display: none; }
+    /* Newest first's arrow points the way the lines run: up while the
+       newest is at the top, down while it is at the bottom. */
+    #detailsOrder[aria-pressed="true"] .down { display: none; }
+    #detailsOrder:not([aria-pressed="true"]) .up { display: none; }
     .logBtn.copied .check { display: inline; }
     /* A heading with an icon at its end, the row the heading's height. */
     .gheadRow { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin: 0 0 var(--s-2); }
@@ -2263,30 +2305,81 @@
     /* Copy at the heading's end, by what it copies, and only over lines
        (the maintainer, 2026-10-27); the row keeps Copy's height without it,
        so the box does not move when the first line comes. */
-    #detailsTop { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); min-height: var(--control); margin-bottom: var(--s-2); }
-    #detailsTop .ghead { margin-bottom: 0; }
-    /* On a touch screen the title, the filter and four 44 px icons do not
-       fit across a phone, where the title broke over two lines and the
-       filter shrank to a few letters (R1-27): the row wraps, the title at a
-       line's start and the rest at its end, so the icons take a line of
-       their own when they must and the filter keeps its width. */
-    :root[data-touch="true"] #detailsTop { flex-wrap: wrap; justify-content: flex-end; row-gap: var(--s-2); }
-    :root[data-touch="true"] #detailsTop .ghead { margin-right: auto; }
+    /* No heading (the maintainer's asks of 2026-11-13: This page and Last
+       attempt said nothing a person needed): the levels' chips on a line
+       of their own at its end, and under them the filter and the tools on
+       one line, the filter filling it, so the chips stand over Newest
+       first and Wrap lines (the maintainer's ask of 2026-11-14), the same
+       in both windows. The row wraps, so the tools go to a line of their
+       own where a window has no room for them beside the filter (R1-27). */
+    #detailsTop { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--s-2); min-height: var(--control); margin-bottom: var(--s-2); }
+    /* The levels' chips: a letter each, as a line says its level, on the
+       ground a line of that level has; pressed, its lines show. One let go
+       is an outline with its letter struck through, never the colour alone
+       (docs/design/2026-11-13-logs-on-a-phone.md). The letter is the
+       page's own text colour: the warning's and the danger's fall under
+       4.5:1 on their own grounds in most themes. Small, in the
+       maintainer's own style (2026-11-14: 15 by 16 px, 4 px corners, a 7
+       px bold letter), on a touch screen too: what takes the press reaches
+       past the chip (::after), 4 px each way across and 8 px up and down,
+       23 by 32 px, the chips' gap keeping one's reach off the next. */
+    #paneLogs {
+      --lvl-debug: color-mix(in srgb, #866aff 14%, transparent);
+      --lvl-info: color-mix(in srgb, var(--ok) 12%, transparent);
+      --lvl-warn: color-mix(in srgb, var(--warn) 18%, transparent);
+      --lvl-error: color-mix(in srgb, var(--danger) 16%, transparent);
+    }
+    .lvls { flex: 0 0 100%; display: flex; justify-content: flex-end; gap: var(--s-2); }
+    .lvl {
+      position: relative; width: 15px; height: 16px; display: inline-flex; align-items: center; justify-content: center; padding: 0;
+      border: 1px solid var(--field-line); border-radius: var(--r-xs); background: var(--field); color: var(--text); cursor: pointer;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: var(--t-chip); font-weight: 700;
+    }
+    .lvl::after { content: ""; position: absolute; inset: calc(-1 * var(--s-2)) calc(-1 * var(--s-1)); }
+    .lvl[data-level="debug"] { background: var(--lvl-debug); }
+    .lvl[data-level="info"] { background: var(--lvl-info); }
+    .lvl[data-level="warn"] { background: var(--lvl-warn); }
+    .lvl[data-level="error"] { background: var(--lvl-error); }
+    .lvl[aria-pressed="false"] { background: transparent; border-style: dashed; color: var(--muted); text-decoration: line-through; }
     /* The time's column as wide as the attempt's widest time, which the
        script sets as lines come (--time-ch): past 100 s and 1000 s it grows
        a character, and a fixed 9ch put a session's "s" on a line of its own. */
-    #detailsLines li { display: grid; grid-template-columns: var(--time-ch, 9ch) 6ch 1fr; gap: var(--s-2); }
+    #detailsLines li { display: grid; grid-template-columns: var(--time-ch, 9ch) 6ch 1ch 1fr; gap: var(--s-2); }
     #detailsLines .t { white-space: nowrap; }
-    #detailsLines .t, #detailsLines .s { color: var(--muted); }
-    #detailsLines .debug .x { color: var(--muted); }
-    #detailsLines .warn .x { color: var(--warn-text); }
-    #detailsLines .error .x { color: var(--danger); }
+    /* The level in a letter, E, W, I or D, so it is never the colour alone
+       (docs/design/2026-11-13-logs-on-a-phone.md). */
+    /* Every line has a stripe in its level's colour at its row's left
+       edge, the maintainer's choice of 2026-11-15 from the five looks tried
+       in the page the day before
+       (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The
+       rows' look): a mark, held to 3:1 on the box and on a card in every
+       theme, for which the debug line's violet is #866aff, the sidebar's
+       #7c5cff a little lighter (that one is 2.89:1 on Adwaita dark's
+       box). The row is plain, its time and source the muted colour and
+       its letter and text the page's own; the letter and the stripe say
+       the level, a warning's and an error's letter bold. A row reaches a
+       step past its text, and its text stands a step clear of the stripe. */
+    #detailsLines :is(.warn, .error) .l { font-weight: 700; }
+    #detailsLines :is(.t, .s) { color: var(--muted); }
+    #detailsLines li { padding: 0 var(--s-1) 0 var(--s-3); margin: 0 calc(-1 * var(--s-1)); box-shadow: inset 3px 0 0 var(--row-mark); }
+    #detailsLines .debug { --row-mark: #866aff; }
+    #detailsLines .info { --row-mark: var(--ok); }
+    #detailsLines .warn { --row-mark: var(--warn); }
+    #detailsLines .error { --row-mark: var(--danger); }
+    /* Logs in a narrow box (460 px or less, a phone's) leaves out the
+       source's column while every line shown has one source; every line
+       keeps its time (docs/design/2026-11-13-logs-on-a-phone.md). */
+    @container rows (max-width: 460px) {
+      #detailsLines[data-sources="one"] li { grid-template-columns: var(--time-ch, 9ch) 1ch 1fr; }
+      #detailsLines[data-sources="one"] .s { display: none; }
+    }
     #detailsLines .x { white-space: nowrap; }
     #detailsLines[data-wrap="true"] .x { white-space: normal; overflow-wrap: anywhere; }
     /* A narrow window: the sidebar a row of its topics over the pane, until
        the phone's own sheets (the design's step 8). */
     @media (max-width: 760px) {
       #islandWrap[data-expanded="true"] { width: 100%; }
+      #session #sessionWin { width: calc(100vw - 2 * var(--s-2)); height: calc(100vh - 2 * var(--s-6)); height: calc(100dvh - 2 * var(--s-6)); }
       #islandWrap[data-expanded="true"] #island { height: calc(100vh - 2 * var(--s-6)); height: calc(100dvh - 2 * var(--s-6)); }
       /* The one window, in either mode: the head, the session's lines and
          the groups' headings left out, Disconnect being the bar's. The
@@ -2428,8 +2521,10 @@
     @media (prefers-reduced-motion: reduce) {
       .menu { transition: none; }
       #islandWrap[data-expanded="true"] #island { animation: none; }
-      /* The bar appears and goes without sliding. */
+      /* The bar appears and goes without sliding, and a carried control's
+         neighbours give way at once. */
       #session { transition: none; }
+      #session.carrying :is(.iconbtn, .marker, #disconnectBtn, .barSep), #session.landing :is(.iconbtn, .marker, #disconnectBtn, .barSep) { transition: none; }
       /* The Disconnect question's dim comes and goes at once. */
       #disconnectDim { transition: none; }
       #session.tucked { transition: none; }
@@ -2552,15 +2647,17 @@
           </div>
           <!-- In a session, what the session is doing, after the settings
                (the maintainer's ask of 2026-11-12); Logs is its last, and
-               before connecting stands after the settings alone. -->
-          <div class="navGroup" id="groupSession" data-when="session">
+               before connecting stands in the panel alone, its heading and
+               the other topics a session's (the maintainer's ask of
+               2026-11-14, docs/design/2026-11-14-bar-order-and-a-window-that-floats.md). -->
+          <div class="navGroup" id="groupSession">
             <h2 class="sidehead" id="sessionHead" data-when="session">Session info</h2>
             <button type="button" class="nav" id="navDetails" data-when="session" data-pane="details" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/><path d="M9 8.25v4M9 5.75v.01"/></svg><span>Details</span></button>
             <button type="button" class="nav" id="navStatistics" data-when="session" data-pane="statistics" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 13.5h13M5 13.5v-3M9 13.5v-6M13 13.5v-9"/></svg><span>Statistics</span></button>
             <button type="button" class="nav" id="navMonitor" data-when="session" data-pane="monitor" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 14.5h13"/><path d="M3 11.5l3.25-3.75 3 2.5L15 4"/></svg><span>Monitor</span></button>
             <button type="button" class="nav" id="navLogs" data-pane="logs" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h12M3 9h12M3 13.5h7"/></svg><span>Logs</span></button>
           </div>
-          <!-- About, with Logs before connecting (moved by homeWin). -->
+          <!-- About, a panel of its own in both modes. -->
           <div class="navGroup" id="groupAbout">
             <button type="button" class="nav" id="navAbout" data-pane="about" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="7"/><path d="M9 8.2v4.6"/><circle cx="9" cy="5.6" r=".7" fill="currentColor" stroke="none"/></svg><span>About</span></button>
           </div>
@@ -2922,6 +3019,14 @@
                   <span class="subtitle">Your user and computer beside the signal on the bar</span></span>
                 <span class="toggle"><input type="checkbox" id="barWhoSwitch" role="switch" /><span class="switch" aria-hidden="true"></span></span>
               </label>
+              <!-- docs/design/2026-11-14-bar-order-and-a-window-that-floats.md:
+                   the bar's controls are put in order by a drag on the bar;
+                   Reset puts the first order back. -->
+              <div class="prow" id="barOrderRow">
+                <span class="rowtext"><span class="title">Order of the buttons</span>
+                  <span class="subtitle">Drag a button along the bar to put it where you want it</span></span>
+                <button type="button" id="barOrderReset" class="ghost">Reset</button>
+              </div>
               <label class="prow" for="barHideSwitch">
                 <span class="rowtext"><span class="title">Hide the session bar</span>
                   <span class="subtitle">It slides off its edge when you are not using it</span></span>
@@ -3170,10 +3275,20 @@
               </div>
             </section>
             <section id="paneLogs" class="pane" aria-labelledby="winTitle" hidden>
-              <div id="detailsTop"><h4 class="ghead" id="detailsHead">Last attempt</h4>
+              <div id="detailsTop">
+                <!-- The levels shown, a chip each in its lines' ground, for
+                     the page's life (the maintainer's ask of 2026-11-13),
+                     over the filter and the tools (2026-11-14). -->
+                <span id="detailsLevels" class="lvls" role="group" aria-label="Levels shown" hidden>
+                  <button type="button" id="lvlDebug" class="lvl" data-level="debug" aria-pressed="true" aria-label="Debug lines" title="Show or hide the debug lines">D</button>
+                  <button type="button" id="lvlInfo" class="lvl" data-level="info" aria-pressed="true" aria-label="Info lines" title="Show or hide the info lines">I</button>
+                  <button type="button" id="lvlWarn" class="lvl" data-level="warn" aria-pressed="true" aria-label="Warning lines" title="Show or hide the warnings">W</button>
+                  <button type="button" id="lvlError" class="lvl" data-level="error" aria-pressed="true" aria-label="Error lines" title="Show or hide the errors">E</button>
+                </span>
                 <!-- The log's tools, icons at its heading's end, outside the
                      log (the maintainer's asks of 2026-10-28): Copy; the
-                     lines newest first, this browser's (debugNewest); long
+                     lines newest first, this browser's (debugNewest), its arrow
+                     pointing the way they run; long
                      lines wrapped unless switched off, one line each then,
                      this browser's too (debugWrap); and in a window of their own that stays
                      over the others, where the browser has one, its arrow
@@ -3181,10 +3296,11 @@
                 <input type="search" id="detailsFilter" placeholder="Filter" aria-label="Filter the log" autocomplete="off" spellcheck="false" hidden />
                 <span id="detailsTools" class="detailsBtns" hidden>
                   <button type="button" id="detailsCopy" class="logBtn" aria-label="Copy" title="Copy" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="sheets"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5"/></g><path class="check" d="M3 8.5l3 3 7-7"/></svg></button>
-                  <button type="button" id="detailsOrder" class="logBtn" aria-pressed="false" aria-label="Newest first" title="Newest first" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13V3M2.5 5.5L5 3l2.5 2.5M11 3v10M8.5 10.5L11 13l2.5-2.5"/></svg></button>
+                  <button type="button" id="detailsOrder" class="logBtn" aria-pressed="false" aria-label="Newest first" title="Newest first" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="lines" d="M8.5 4h5M8.5 8h5M8.5 12h5"/><path class="up" d="M4.5 13V3M2 5.5L4.5 3 7 5.5"/><path class="down" d="M4.5 3v10M2 10.5L4.5 13 7 10.5"/></svg></button>
                   <button type="button" id="detailsWrap" class="logBtn" aria-pressed="false" aria-label="Wrap lines" title="Wrap long lines" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h9a2 2 0 0 1 0 4H8M9.5 10.5L8 12l1.5 1.5M2.5 12h3"/></svg></button>
                   <button type="button" id="detailsSend" class="logBtn" aria-pressed="false" aria-label="Send to the server's log" title="Send the window's size and where the bar lands to the server's log, for a bug report" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 9.5V12A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5V9.5"/></svg></button>
-                </span></div>
+                </span>
+</div>
               <!-- The lines scroll in a scroller of their own, a step inside
                    the box, wherever they show (docs/design/2026-10-29-one-log.md). -->
               <div class="boxed" id="detailsBox">
@@ -3195,7 +3311,7 @@
               </div>
             </section>
           </div>
-          <div id="winFoot" data-when="card"><button type="button" id="winDone" class="primary">Done</button></div>
+          <div id="winFoot"><button type="button" id="winDone" class="primary">Done</button></div>
         </div>
         </div>
       </div>
@@ -3322,7 +3438,7 @@
       <button type="button" id="keysKbdSettings" class="ghost">Keyboard settings</button>
     </div>
     </div>
-    <div class="menuWrap">
+    <div class="menuWrap" id="clipboardWrap">
     <button type="button" id="clipboardMarker" class="marker" aria-describedby="clipboardMarkerWhy" aria-expanded="false"><svg class="barIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
         <rect x="2.5" y="2.5" width="11" height="12" rx="1.5"></rect><path d="M6 1.5h4v2H6z"></path><path class="both" d="M5.5 7.25h5l-1.5-1.5M10.5 10.25h-5l1.5 1.5"></path><path class="out" d="M5.5 8.75h5l-2-2M10.5 8.75l-2 2"></path><path class="in" d="M10.5 8.75h-5l2-2M5.5 8.75l2 2"></path><path class="slash" d="M2 15L14 2"></path>
       </svg><span class="barText" id="clipboardMarkerLabel"></span></button>
@@ -3490,7 +3606,7 @@
     </button>
       </div>
     </div>
-    <div class="menuWrap">
+    <div class="menuWrap" id="disconnectWrap">
       <button type="button" id="disconnectBtn" aria-expanded="false"><svg class="barIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true">
           <path d="M4 4l8 8M12 4l-8 8"></path>
         </svg><span class="barText" id="disconnectText">Disconnect</span></button>
@@ -3626,7 +3742,8 @@
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, viewTransform,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
-             normaliseBarEdge, BAR_HINT_SESSIONS, activityAdd, connState, connSince, activityTime,
+             normaliseBarEdge, BAR_ORDER, BAR_CARRY_SLOP_PX, BAR_CARRY_TOUCH_SLOP_PX, normaliseBarOrder, barOrderMoved, barItemDrag,
+             BAR_HINT_SESSIONS, activityAdd, connState, connSince, activityTime,
              endNote, rejoinDropped,
             dropSends, dropHintText, dropClicks, dragOverStage, dropEntries, remoteClip, clipboardSummary,
             dropPaste, dropPasteKeys, PASTE_FILES_UNSENDABLE, remoteAhead } from './input.mjs';
@@ -3651,7 +3768,7 @@
              clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, LINK_SILENT_LINE, QUIET_LINE, ANSWERING_LINE,
              clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
-             closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logMatches, logLineText, volumeShown,
+             closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
              sliderValueFromX, sliderGeometry, sliderKeyStep,
              spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
@@ -5087,7 +5204,7 @@
       const lines = el.id === 'connBtn'
         ? connTipLines(whoEl.textContent, connStateLine, signalSaid, whoOnBar())
         : barTipLines(el.getAttribute('aria-label') || el.textContent, el.dataset.why);
-      if (barDrag || !bar.shown() || open || !lines.length) { hideBarTip(); return; }
+      if (barDrag || barCarry || !bar.shown() || open || !lines.length) { hideBarTip(); return; }
       barTipEl.textContent = '';
       lines.forEach((line, i) => {
         const span = document.createElement('span');
@@ -5360,7 +5477,10 @@
         const item = document.getElementById(id);
         return !item.hidden && !(id === 'keysBtn' && document.getElementById('keysWrap').hidden);
       };
-      return barShowsLine(BAR_NAMES.filter(([id]) => shown(id)).map(([, name]) => name), onTouchScreen);
+      // In the order a person gave the bar, once they gave it one.
+      const at = ([id]) => prefs.barOrder.indexOf(Object.keys(BAR_ITEM_IDS).find((name) => BAR_ITEM_IDS[name] === id));
+      const names = prefs.barOrder ? BAR_NAMES.slice().sort((a, b) => at(a) - at(b)) : BAR_NAMES;
+      return barShowsLine(names.filter(([id]) => shown(id)).map(([, name]) => name), onTouchScreen);
     }
     function showBarEdgeChoice() {
       for (const item of document.querySelectorAll('.barEdgeMenu button')) {
@@ -5482,6 +5602,189 @@
       else placeBar();
       bar.hold('drag', false);
     }
+
+    // ── The bar's order (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md,
+    // The bar's order) ───────────────────────────────────────────────────
+    // A press on a control that moves BAR_CARRY_SLOP_PX carries it along
+    // the bar, the others giving way (barItemDrag); let go, the DOM's order
+    // becomes the order shown, so Tab follows what is seen, and this
+    // browser keeps it (barOrder). The dividers stay where they are, so a
+    // control can be put in any group; the grips stay at the ends.
+    const BAR_ITEM_IDS = { conn: 'connBtn', sep1: 'barSep1', pin: 'pinBtn', audio: 'audioMarker', keys: 'keysBtn', clipboard: 'clipboardMarker',
+      settings: 'settingsBtn', sep2: 'barSep2', full: 'fullBtn', kbd: 'kbdBtn', disconnect: 'disconnectBtn' };
+    /// What moves among the bar's children for a control: the wrap that
+    /// holds it with its popover, where it has one.
+    const BAR_UNIT_IDS = { keys: 'keysWrap', clipboard: 'clipboardWrap', disconnect: 'disconnectWrap' };
+    const barItemEl = (name) => document.getElementById(BAR_ITEM_IDS[name]);
+    const barUnitEl = (name) => document.getElementById(BAR_UNIT_IDS[name] || BAR_ITEM_IDS[name]);
+    const barOrderNow = () => prefs.barOrder || BAR_ORDER;
+    const barOrderResetEl = document.getElementById('barOrderReset');
+    /// How long the controls slide into place once one is let go: --quick
+    /// and a frame.
+    const BAR_LAND_MS = 160;
+    /// The bar's children in the order kept, before the far grip.
+    function drawBarOrder() {
+      for (const name of barOrderNow()) sessionEl.insertBefore(barUnitEl(name), grip2El);
+      barOrderResetEl.disabled = !prefs.barOrder;
+    }
+    /// The press that may become a carry, the carry under way, and the
+    /// control whose lift's click is to be dropped.
+    let barPress = null;
+    let barCarry = null;
+    let barCarried = null;
+    let barLandTimer = 0;
+    /// What shows of the bar's order, each with its box along the bar.
+    function barItemsShown() {
+      const out = [];
+      for (const name of barOrderNow()) {
+        const el = barItemEl(name);
+        const r = el.getBoundingClientRect();
+        if (!(r.width > 0 && r.height > 0)) continue;
+        out.push({ name, el, start: barStanding ? r.top : r.left, size: barStanding ? r.height : r.width });
+      }
+      return out;
+    }
+    /// The bar's gap between two controls: its style's, and where that
+    /// reads as no length, what lies between the carried one and its
+    /// neighbour.
+    function barGap(items, from) {
+      const style = typeof window.getComputedStyle === 'function' ? window.getComputedStyle(sessionEl) : {};
+      const own = parseFloat(barStanding ? style.rowGap : style.columnGap);
+      if (Number.isFinite(own)) return own;
+      const [a, b] = from < items.length - 1 ? [items[from], items[from + 1]] : [items[from - 1], items[from]];
+      return Math.max(0, b.start - a.start - a.size);
+    }
+    /// `el` drawn `by` pixels along the bar from where it lies.
+    function barShift(el, by) {
+      el.style.translate = by ? (barStanding ? `0 ${by}px` : `${by}px 0`) : '';
+    }
+    /// `name` put before or after `other` in the order kept, drawn and stored.
+    function moveBarItem(name, other, after) {
+      changePrefs({ barOrder: normaliseBarOrder(barOrderMoved(barOrderNow(), name, other, after)) });
+      drawBarOrder();
+    }
+    function beginBarCarry(e) {
+      const items = barItemsShown();
+      const from = items.findIndex((it) => it.name === barPress.name);
+      if (from < 0 || items.length < 2) { barPress = null; return; }
+      try { barPress.el.setPointerCapture(e.pointerId); } catch (_) { /* any of 9.2's throws */ }
+      // What the bar opened closes before a control moves, as for the grip.
+      closeColours();
+      closeMenus();
+      hideBarTip();
+      barCarry = { ...barPress, items, from, gap: barGap(items, from), drag: null };
+      barPress = null;
+      sessionEl.classList.remove('landing');
+      sessionEl.classList.add('carrying');
+      barCarry.el.classList.add('carried');
+      bar.hold('carry', true);
+      moveBarCarry(e);
+    }
+    function moveBarCarry(e) {
+      const c = barCarry;
+      c.drag = barItemDrag(c.items, c.from, (barStanding ? e.clientY : e.clientX) - c.at, c.gap);
+      c.items.forEach((it, i) => barShift(it.el, c.drag.shifts[i]));
+    }
+    /// The carry's end. Let go (`drop`), the control is put where it would
+    /// land; taken back by the browser, where it was. Each control then
+    /// slides from where it was drawn to where the DOM lays it: measured
+    /// before and after the order changes, drawn back by the difference
+    /// with no transition, and let go to its place with one.
+    function endBarCarry(drop) {
+      const c = barCarry;
+      if (!c) return;
+      barCarry = null;
+      const to = drop && c.drag ? c.drag.to : c.from;
+      const before = c.items.map((it) => it.el.getBoundingClientRect());
+      sessionEl.classList.remove('carrying');
+      sessionEl.classList.add('placing');
+      c.el.classList.remove('carried');
+      for (const it of c.items) barShift(it.el, 0);
+      if (to !== c.from) moveBarItem(c.name, c.items[to].name, to > c.from);
+      c.items.forEach((it, i) => {
+        const r = it.el.getBoundingClientRect();
+        barShift(it.el, Math.round((barStanding ? before[i].top - r.top : before[i].left - r.left) * 100) / 100);
+      });
+      // Laid out drawn back first, so the slide is a transition.
+      void sessionEl.offsetWidth;
+      sessionEl.classList.remove('placing');
+      sessionEl.classList.add('landing');
+      for (const it of c.items) barShift(it.el, 0);
+      window.clearTimeout(barLandTimer);
+      barLandTimer = window.setTimeout(() => sessionEl.classList.remove('landing'), BAR_LAND_MS);
+      bar.hold('carry', false);
+      // The click the release makes is not a press of the control.
+      if (drop) barCarried = c.el;
+      if (to !== c.from) {
+        placeBar();
+        layoutLine(barShows());
+      }
+    }
+    for (const name of BAR_ORDER) {
+      if (name.startsWith('sep')) continue;
+      const el = barItemEl(name);
+      el.addEventListener('pointerdown', (e) => {
+        barCarried = null;
+        if (!e.isPrimary || e.button !== 0 || barDrag || barCarry || sessionEl.hidden) return;
+        barPress = { name, el, id: e.pointerId, x: e.clientX, y: e.clientY, at: barStanding ? e.clientY : e.clientX,
+          slop: e.pointerType === 'touch' ? BAR_CARRY_TOUCH_SLOP_PX : BAR_CARRY_SLOP_PX };
+      });
+      el.addEventListener('pointermove', (e) => {
+        if (barCarry) {
+          if (e.pointerId === barCarry.id) moveBarCarry(e);
+          return;
+        }
+        if (!barPress || barPress.el !== el || e.pointerId !== barPress.id) return;
+        if (Math.hypot(e.clientX - barPress.x, e.clientY - barPress.y) >= barPress.slop) beginBarCarry(e);
+      });
+      el.addEventListener('pointerup', (e) => {
+        if (barCarry && e.pointerId === barCarry.id) {
+          moveBarCarry(e);
+          endBarCarry(true);
+        }
+        barPress = null;
+      });
+      for (const type of ['pointercancel', 'lostpointercapture']) {
+        el.addEventListener(type, () => {
+          barPress = null;
+          endBarCarry(false);
+        });
+      }
+      // The way that is not a drag: Alt and an arrow along the bar moves
+      // the focused control one place, the focus staying on it.
+      el.addEventListener('keydown', (e) => {
+        if (!e.altKey || e.ctrlKey || e.metaKey) return;
+        const keys = barStanding ? ['ArrowUp', 'ArrowDown'] : ['ArrowLeft', 'ArrowRight'];
+        if (!keys.includes(e.key)) return;
+        e.preventDefault();
+        const items = barItemsShown();
+        const from = items.findIndex((it) => it.name === name);
+        const to = from + (e.key === keys[0] ? -1 : 1);
+        if (from < 0 || to < 0 || to >= items.length) return;
+        closeColours();
+        closeMenus();
+        moveBarItem(name, items[to].name, to > from);
+        el.focus();
+        placeBar();
+        layoutLine(barShows());
+      });
+    }
+    // The click a carried control's release makes is dropped before the
+    // control hears it; any other click forgets the carry.
+    window.addEventListener('click', (e) => {
+      const el = barCarried;
+      barCarried = null;
+      if (el && el.contains(e.target)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
+    // Appearance's Reset: the markup's order again, nothing stored.
+    barOrderResetEl.addEventListener('click', () => {
+      changePrefs({ barOrder: null });
+      drawBarOrder();
+      if (!sessionEl.hidden) placeBar();
+    });
 
     // A tucked bar comes back when the pointer rests on its stretch of its
     // edge for BAR_REST_MS (edgeRest), filling a line there meanwhile, while
@@ -5857,7 +6160,6 @@
     // are the window's Logs (Debug until 2026-10-29), and a failure or an
     // end is a box of its own under the card (#msgBox, sayOnCard), its
     // Details opening Logs.
-    const detailsHeadEl = document.getElementById('detailsHead');
     const detailsHintEl = document.getElementById('detailsHint');
     const msgBoxEl = document.getElementById('msgBox');
     const msgTitleEl = document.getElementById('msgTitle');
@@ -5866,6 +6168,7 @@
     const detailsLinesEl = document.getElementById('detailsLines');
     /// What the lines scroll in, a step inside their box, wherever they show.
     const detailsScrollEl = document.getElementById('detailsScroll');
+    const paneLogsEl = document.getElementById('paneLogs');
     const detailsCopyEl = document.getElementById('detailsCopy');
     const steps = connectLog();
     /// Whether lines are kept: from the first Connect on, a session's
@@ -5877,9 +6180,53 @@
     /// column is as wide (--time-ch), so a time never wraps.
     let stepsTimeCh = 0;
 
-    /// One line kept and drawn: its time since Connect, its source and its
-    /// text, each with textContent, since a line can carry what a server or
-    /// a person typed.
+    /// How many shown lines each source has: a narrow box leaves out the
+    /// source's column while there is one, kept as lines come, are filtered
+    /// and are dropped (docs/design/2026-11-13-logs-on-a-phone.md).
+    const logSourceCounts = new Map();
+    function logCount(source, by) {
+      if (!source) return;
+      const n = (logSourceCounts.get(source) || 0) + by;
+      if (n > 0) logSourceCounts.set(source, n); else logSourceCounts.delete(source);
+    }
+    function showLogSources() {
+      detailsLinesEl.dataset.sources = logSourceCounts.size <= 1 ? 'one' : 'many';
+    }
+    /// Counted again from the lines as they stand: after the filter or a
+    /// level's chip changed what shows, or the list was emptied.
+    function countLogSources() {
+      logSourceCounts.clear();
+      for (const li of detailsLinesEl.children) if (!li.hidden) logCount(li.children[1].textContent, 1);
+      showLogSources();
+    }
+    /// The levels whose lines show, each a chip over the log, for the
+    /// page's life: every one at each load, so no line is hidden unseen.
+    const logLevelsOn = new Set(LOG_LEVELS);
+    /// Which edges of the log more lies past, read at the next frame, once
+    /// however many lines came: only one line each scrolls sideways, and
+    /// only a pane that shows has a size to read.
+    let logEdgesAsked = false;
+    function askLogEdges() {
+      if (detailsLinesEl.dataset.wrap === 'true') { delete detailsScrollEl.dataset.more; return; }
+      if (logEdgesAsked || paneLogsEl.hidden) return;
+      logEdgesAsked = true;
+      window.requestAnimationFrame(() => {
+        logEdgesAsked = false;
+        const more = detailsLinesEl.dataset.wrap === 'true' ? ''
+          : logEdges(detailsScrollEl.scrollLeft, detailsScrollEl.clientWidth, detailsScrollEl.scrollWidth);
+        if (!more) { delete detailsScrollEl.dataset.more; return; }
+        detailsScrollEl.dataset.more = more;
+        // The scrollbars' room, which the fade leaves whole.
+        for (const [name, bar] of [['--log-vbar', detailsScrollEl.offsetWidth - detailsScrollEl.clientWidth],
+          ['--log-hbar', detailsScrollEl.offsetHeight - detailsScrollEl.clientHeight]]) {
+          detailsScrollEl.style.setProperty(name, (Number.isFinite(bar) && bar > 0 ? bar : 0) + 'px');
+        }
+      });
+    }
+
+    /// One line kept and drawn: its time since Connect, its source, its
+    /// level's letter and its text, each with textContent, since a line can
+    /// carry what a server or a person typed.
     function step(level, source, text) {
       if (!stepsOn) return;
       steps.add(level, source, text, performance.now());
@@ -5895,34 +6242,40 @@
         stepsTimeCh = time.length;
         detailsLinesEl.style.setProperty('--time-ch', stepsTimeCh + 'ch');
       }
-      for (const [cls, words] of [['t', time], ['s', line.source], ['x', line.text]]) {
+      for (const [cls, words] of [['t', time], ['s', line.source], ['l', levelMark(line.level)], ['x', line.text]]) {
         const span = document.createElement('span');
         span.className = cls;
         span.textContent = words;
+        // The letter read as its level's word.
+        if (cls === 'l') { span.setAttribute('role', 'img'); span.setAttribute('aria-label', line.level); }
         li.appendChild(span);
       }
+      // A line arriving while the filter box is set or its level's chip is
+      // let go shows only if both take it.
+      li.hidden = !logShows(li);
       detailsLinesEl.appendChild(li);
-      // A line arriving while the filter box is set shows only if it matches.
-      if (detailsFilterEl.value.trim() && !logMatches(logText(li), detailsFilterEl.value)) {
-        li.hidden = true;
-      }
+      if (!li.hidden) { logCount(line.source, 1); showLogSources(); }
       // The log keeps its first lines and drops the oldest after them
       // (BUG-006): the first line dropped becomes the mark of how many went,
       // and each later one goes from just after it.
       const at = steps.headLines();
       while (stepsDropped < steps.dropped()) {
+        const gone = detailsLinesEl.children[stepsDropped === 0 ? at : at + 1];
+        if (!gone.hidden) logCount(gone.children[1].textContent, -1);
         if (stepsDropped === 0) {
-          const mark = detailsLinesEl.children[at];
-          mark.className = 'debug';
-          mark.children[0].textContent = '';
-          mark.children[1].textContent = '';
+          gone.className = 'debug';
+          for (const cell of [0, 1, 2]) gone.children[cell].textContent = '';
+          gone.children[2].removeAttribute('role');
+          gone.children[2].removeAttribute('aria-label');
         } else {
-          detailsLinesEl.children[at + 1].remove();
+          gone.remove();
         }
         stepsDropped += 1;
+        showLogSources();
       }
-      if (stepsDropped) detailsLinesEl.children[at].children[2].textContent = steps.notKept(stepsDropped);
+      if (stepsDropped) detailsLinesEl.children[at].children[3].textContent = steps.notKept(stepsDropped);
       if (atEnd) detailsScrollEl.scrollTop = detailsScrollEl.scrollHeight;
+      askLogEdges();
       showDetailsCopy();
     }
 
@@ -5984,16 +6337,35 @@
     /// blank box shows every line). New lines are filtered as they arrive, in
     /// step(); the box's value persists across attempts, since it is visible.
     function applyLogFilter() {
-      const q = detailsFilterEl.value;
-      for (const li of detailsLinesEl.children) {
-        li.hidden = !logMatches(logText(li), q);
-      }
+      for (const li of detailsLinesEl.children) li.hidden = !logShows(li);
+      countLogSources();
+      askLogEdges();
     }
-    /// A drawn line as the filter reads it: its level and its spans apart.
+    /// Whether a drawn line shows: its level's chip pressed and the filter
+    /// box matching it (logLineShows).
+    function logShows(li) {
+      return logLineShows(li.className, logText(li), detailsFilterEl.value, logLevelsOn);
+    }
+    /// A drawn line as the filter reads it: its level's word, then its time,
+    /// source and text apart, never the level's letter.
     function logText(li) {
-      return logLineText(li.className, Array.from(li.children, (span) => span.textContent));
+      return logLineText(li.className, [0, 1, 3].map((cell) => li.children[cell].textContent));
     }
     detailsFilterEl.addEventListener('input', applyLogFilter);
+    // A level's chip: its lines shown while it is pressed.
+    const detailsLevelsEl = document.getElementById('detailsLevels');
+    const LEVEL_CHIPS = { lvlDebug: 'debug', lvlInfo: 'info', lvlWarn: 'warn', lvlError: 'error' };
+    for (const [id, level] of Object.entries(LEVEL_CHIPS)) {
+      const chip = document.getElementById(id);
+      chip.addEventListener('click', () => {
+        if (logLevelsOn.has(level)) logLevelsOn.delete(level); else logLevelsOn.add(level);
+        chip.setAttribute('aria-pressed', String(logLevelsOn.has(level)));
+        applyLogFilter();
+      });
+    }
+    detailsScrollEl.addEventListener('scroll', askLogEdges);
+    // A pane shown, a window resized: the scroller's size changed.
+    if (typeof ResizeObserver === 'function') new ResizeObserver(() => askLogEdges()).observe(detailsScrollEl);
     /// Copy over lines alone, and the hint over none.
     function showDetailsCopy() {
       const any = detailsLinesEl.children.length > 0;
@@ -6001,6 +6373,7 @@
       detailsOrderEl.hidden = !any;
       detailsWrapEl.hidden = !any;
       detailsFilterEl.hidden = !any;
+      detailsLevelsEl.hidden = !any;
       showDetailsSend();
       detailsToolsEl.hidden = !any;
       detailsHintEl.hidden = any;
@@ -6026,9 +6399,9 @@
       attemptStarted = true;
       steps.start(performance.now());
       detailsLinesEl.textContent = '';
+      countLogSources();
       stepsDropped = 0;
       stepsTimeCh = 0;
-      detailsHeadEl.textContent = 'Last attempt';
       sayOnCard('');
       stepsOn = true;
       stepIdentity();
@@ -6132,11 +6505,84 @@
     function showDetailsWrap() {
       detailsWrapEl.setAttribute('aria-pressed', String(prefs.debugWrap !== false));
       if (prefs.debugWrap !== false) detailsLinesEl.dataset.wrap = 'true'; else delete detailsLinesEl.dataset.wrap;
+      askLogEdges();
     }
     detailsWrapEl.addEventListener('click', () => {
       changePrefs({ debugWrap: prefs.debugWrap === false });
       showDetailsWrap();
     });
+    // A finger's press and hold names an icon button of the panes in the
+    // tooltip card without pressing it (holdToName,
+    // docs/design/2026-11-13-logs-on-a-phone.md): a browser title never
+    // shows for a finger. Every .logBtn and level chip, by its id, held, since
+    // Pop out moves some into another document, where nothing is named.
+    const TOOL_BUTTONS = ['sessPop', 'connCopy', 'statsSend', 'statsStream', 'monTipAll', 'lvlDebug', 'lvlInfo', 'lvlWarn', 'lvlError', 'detailsCopy', 'detailsOrder', 'detailsWrap', 'detailsSend'];
+    /// How far a finger may move and still be holding, the gestures' slop.
+    const TOOL_SLOP_PX = 10;
+    /// The card over the button, where the finger does not cover it, or
+    /// under it where the window ends; across as a popover's button's.
+    function showToolTip(el) {
+      const lines = el.ownerDocument === document
+        ? toolTipLines(el.getAttribute('aria-label'), el.getAttribute('aria-pressed'), el.getAttribute('title')) : [];
+      if (!lines.length) return;
+      barTipEl.textContent = '';
+      lines.forEach((line, i) => {
+        const span = document.createElement('span');
+        span.className = i ? 'why' : 'name';
+        span.textContent = line;
+        barTipEl.appendChild(span);
+      });
+      barTipEl.hidden = false;
+      const view = barView();
+      const box = el.getBoundingClientRect();
+      const height = barTipEl.offsetHeight || 0;
+      const above = box.top - 8 - height;
+      barTipEl.style.right = 'auto';
+      barTipEl.style.left = box.left + menuAcross(box.left, box.width, barTipEl.offsetWidth || 0, view.width, 8) + 'px';
+      barTipEl.style.top = (above < 8 ? box.bottom + 8 : above) + 'px';
+    }
+    const toolHold = holdToName({
+      // Wrapped, not passed (debounce's rule).
+      set: (fn, ms) => window.setTimeout(fn, ms),
+      clear: (t) => window.clearTimeout(t),
+      show: showToolTip,
+      hide: hideBarTip,
+    });
+    const toolButtonEls = TOOL_BUTTONS.map((id) => document.getElementById(id));
+    /// The button a finger is on, and where it landed.
+    let toolFinger = null;
+    for (const button of toolButtonEls) {
+      button.addEventListener('pointerdown', (e) => {
+        if (e.pointerType !== 'touch') return;
+        toolFinger = { button, x: e.clientX, y: e.clientY };
+        toolHold.down(button);
+      });
+      button.addEventListener('pointermove', (e) => {
+        if (!toolFinger || toolFinger.button !== button || e.pointerType !== 'touch') return;
+        if (Math.hypot(e.clientX - toolFinger.x, e.clientY - toolFinger.y) > TOOL_SLOP_PX) toolHold.end();
+      });
+      for (const type of ['pointerup', 'pointercancel']) {
+        button.addEventListener(type, (e) => {
+          if (e.pointerType !== 'touch') return;
+          toolFinger = null;
+          toolHold.end();
+        });
+      }
+      // The browser's own menu for a long press, which would take the
+      // pointer: there is nothing in it for a button.
+      button.addEventListener('contextmenu', (e) => {
+        if (toolFinger && toolFinger.button === button) e.preventDefault();
+      });
+    }
+    // The click a held finger's lift makes is dropped before the button
+    // hears it, so the hold presses nothing.
+    window.addEventListener('click', (e) => {
+      const button = toolButtonEls.find((b) => b.contains(e.target));
+      if (button && toolHold.swallows(button)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
     // Monitor's crosshair (the maintainer's asks of 2026-11-05), this
     // browser's: across every chart with every value in the tooltip, or on
     // the chart under the pointer alone; the next frame draws it so.
@@ -6245,13 +6691,12 @@
     showVersion(null);
     // The log from the page's load (docs/design/2026-10-29-one-log.md, "From
     // the page's load", the maintainer's ask of 2026-10-29): kept from now,
-    // under This page, so nothing written before a Connect is lost, and
+    // so nothing written before a Connect is lost, and
     // opened with the build, the browser and what the page can do here once
     // the build's version has been read or not, unless a Connect has started
     // its own log by then.
     stepsOn = true;
     steps.start(performance.now());
-    detailsHeadEl.textContent = 'This page';
     function stepPageLoad() {
       if (attemptStarted) return;
       stepIdentity();
@@ -6381,6 +6826,9 @@
       if (!sessionEl.hidden) placeBar();
     }
     prefSwitches('barWho', ['barWhoSwitch'], showWho);
+    // The order of the bar's controls, this browser's: the markup's order
+    // is the default, so the DOM is touched only for another (drawBarOrder).
+    if (prefs.barOrder) drawBarOrder(); else barOrderResetEl.disabled = true;
     showWho();
 
     /// What the running session goes by of the settings a person can change
@@ -6489,8 +6937,8 @@
     // Every popover of the bar, the session window included. One list, so
     // opening any closes the others and one Escape closes them all.
     const popovers = [];
-    function registerMenu(button, menu, onOpen, onClose) {
-      popovers.push({ button, menu, onClose });
+    function registerMenu(button, menu, onOpen, onClose, centred = false) {
+      popovers.push({ button, menu, onClose, centred });
       button.addEventListener('click', (e) => {
         e.stopPropagation();
         // Open unless this button opened it: a menu two buttons open (the
@@ -6611,11 +7059,8 @@
       if (mode === 'bar') {
         sessionWinEl.appendChild(winEl);
         winEl.hidden = false;
-        // Logs is Session info's in a session, beside About before connecting.
-        document.getElementById('groupSession').appendChild(NAV_ELS.logs);
       } else {
         islandEl.appendChild(winEl);
-        document.getElementById('groupAbout').insertBefore(NAV_ELS.logs, NAV_ELS.about);
       }
     }
     /// The drawn dots of the chips of a connection's settings, by entry id,
@@ -6727,6 +7172,8 @@
     function openBarWindow(key) {
       if (winOpen) closeWindow(false);
       homeWin('bar');
+      // In the middle each time it opens, as the card's.
+      centreWindow();
       holdCardControls();
       showTopic(key);
     }
@@ -6782,7 +7229,8 @@
       if (barTopic && !(barTopic === 'keyboard' && onTouchScreen)) return barTopic;
       return sessionTopicFor('settings', prefs.topicSettings, onTouchScreen);
     }
-    registerMenu(settingsBtnEl, sessionWinEl, () => openBarWindow(barOpensAt()), () => { closeHelp(); releaseCardControls(); });
+    // In the middle of what shows, not hung from its button (centred).
+    registerMenu(settingsBtnEl, sessionWinEl, () => openBarWindow(barOpensAt()), () => { closeHelp(); releaseCardControls(); centreWindow(); }, true);
     for (const k of Object.keys(TOPICS)) {
       NAV_ELS[k].addEventListener('click', () => showTopic(k));
     }
@@ -7160,9 +7608,7 @@
       closeColours();
       closeHelp();
       // Back in the middle, where the card is and the window opens again.
-      winDrag = null;
-      islandWrapEl.classList.remove('dragging');
-      placeWindow({ x: 0, y: 0 });
+      centreWindow();
       if (focus) optionsBtn.focus();
     }
 
@@ -7172,26 +7618,39 @@
     // offset from where the page lays it out, kept wholly inside what shows
     // (windowOffset). Not a finger's: on a touch screen it nearly fills the
     // screen.
+    // In a session the bar's window moves the same way (the maintainer's
+    // ask of 2026-11-14, docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
+    /// What carries the window's offset: the card's wrap, or in a session
+    /// the bar's popover the window is in.
+    const winFloat = () => (winMode() === 'bar' ? sessionWinEl : islandWrapEl);
+    /// Whether the window shows, in either mode.
+    const winShown = () => (winMode() === 'bar' ? sessionWinEl.classList.contains('open') : winOpen);
     function placeWindow(offset) {
       winOffset = offset;
-      islandWrapEl.style.translate = offset.x || offset.y ? `${offset.x}px ${offset.y}px` : '';
+      winFloat().style.translate = offset.x || offset.y ? `${offset.x}px ${offset.y}px` : '';
+    }
+    /// Back in the middle, nothing carried: at each opening and closing.
+    function centreWindow() {
+      winDrag = null;
+      winFloat().classList.remove('dragging');
+      placeWindow({ x: 0, y: 0 });
     }
     /// Where the page lays the window out: its box less the offset.
     function windowHome() {
-      const r = islandWrapEl.getBoundingClientRect();
+      const r = winFloat().getBoundingClientRect();
       return { left: r.left - winOffset.x, top: r.top - winOffset.y, width: r.width, height: r.height };
     }
     const windowView = () => ({ width: window.innerWidth, height: window.innerHeight });
     for (const handle of [winHeadEl, document.getElementById('winMark')]) {
       handle.addEventListener('pointerdown', (e) => {
-        if (!winOpen || e.button !== 0 || e.pointerType === 'touch') return;
+        if (!winShown() || e.button !== 0 || e.pointerType === 'touch') return;
         // A control in the title row keeps its press.
         if (e.target !== handle && typeof e.target.closest === 'function' && e.target.closest('button, a, input, select, textarea')) return;
         e.preventDefault();
         handle.setPointerCapture(e.pointerId);
         closeColours();
         winDrag = { id: e.pointerId, x: e.clientX - winOffset.x, y: e.clientY - winOffset.y, home: windowHome() };
-        islandWrapEl.classList.add('dragging');
+        winFloat().classList.add('dragging');
       });
       handle.addEventListener('pointermove', (e) => {
         if (!winDrag || e.pointerId !== winDrag.id) return;
@@ -7201,19 +7660,25 @@
         handle.addEventListener(type, (e) => {
           if (!winDrag || e.pointerId !== winDrag.id) return;
           winDrag = null;
-          islandWrapEl.classList.remove('dragging');
+          winFloat().classList.remove('dragging');
         });
       }
     }
     // A smaller browser window moves it back inside.
     window.addEventListener('resize', () => {
-      if (winOpen && (winOffset.x || winOffset.y)) placeWindow(windowOffset(winOffset, windowHome(), windowView()));
+      if (winShown() && (winOffset.x || winOffset.y)) placeWindow(windowOffset(winOffset, windowHome(), windowView()));
     });
     // Swap Alt and Meta and Steady typing are a physical keyboard's, as in
     // the session window (the Island's On a phone).
     navEl('keyboard').hidden = onTouchScreen;
     optionsBtn.addEventListener('click', () => openWindow('display'));
-    document.getElementById('winDone').addEventListener('click', () => closeWindow());
+    // Done closes the window in either mode; in a session the keys go back
+    // to the remote desktop.
+    document.getElementById('winDone').addEventListener('click', () => {
+      if (winMode() !== 'bar') { closeWindow(); return; }
+      closeMenus();
+      canvas.focus();
+    });
     msgDetailsEl.addEventListener('click', () => openWindow('logs'));
     // Esc closes the colours or a ? bubble if one is open, and otherwise the
     // window, as Done does.

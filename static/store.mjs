@@ -13,7 +13,7 @@ import {
   TAB_FULLSCREEN, normaliseAllScreensTab,
   CLIPBOARD_BOTH, CLIPBOARD_TO_REMOTE, CLIPBOARD_TO_LOCAL, CLIPBOARD_PAUSED, clipboardToLocal,
   CONTROLS_STRIP, CONTROLS_STRIP_BIDI, CONTROLS_KEEP, CLIPBOARD_MARKER_TITLE, CLIPBOARD_REFUSED_TITLE,
-  CLIPBOARD_PENDING_TITLE, normaliseBarEdge, BAR_HINT_SESSIONS,
+  CLIPBOARD_PENDING_TITLE, normaliseBarEdge, normaliseBarOrder, BAR_HINT_SESSIONS,
   VISUALS, VIS_PRESETS, normaliseVisual,
 } from './input.mjs';
 
@@ -81,7 +81,7 @@ export function defaultPrefs(mac) {
   return {
     v: PREFS_VERSION, theme: THEMES[0], lightDark: 'auto', swapAltMeta: false,
     allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
-    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barClipboard: 'files', askDisconnect: false,
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barOrder: null, barClipboard: 'files', askDisconnect: false,
     debugNewest: true, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
     soundVisual: VISUALS[0].key, soundPresets: {}, topicSettings: SESSION_VIEWS.settings[0], topicSession: SESSION_VIEWS.session[0],
   };
@@ -191,6 +191,9 @@ export function parsePrefs(text, mac) {
     // Who you are connected as on the bar unless switched off
     // (docs/design/2026-11-12-bar-name-and-marks.md).
     barWho: raw.barWho !== false,
+    // The order of the bar's controls, null while it is the default
+    // (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
+    barOrder: normaliseBarOrder(raw.barOrder),
     // When the clipboard button shows: for files, for every copy, or always
     // (docs/design/2026-10-29-clipboard-button.md); an older build's true,
     // the settings on the bar, is always.
@@ -277,6 +280,8 @@ export function serialisePrefs(prefs, mac) {
   if (BAR_MARKS.includes(p.barMark)) out.barMark = p.barMark;
   if (p.barHide === true) out.barHide = true;
   if (p.barWho === false) out.barWho = false;
+  const barOrder = normaliseBarOrder(p.barOrder);
+  if (barOrder) out.barOrder = barOrder;
   if (p.barClipboard === 'copies' || p.barClipboard === 'always') out.barClipboard = p.barClipboard;
   if (p.askDisconnect === true) out.askDisconnect = true;
   if (p.debugNewest === false) out.debugNewest = false;
