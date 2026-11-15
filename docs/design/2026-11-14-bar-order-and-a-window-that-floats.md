@@ -105,6 +105,10 @@ pixels the same, so the curve's edge moved about 2 px under his hands.
   picture's own cut follows.
 - The sidebar's scrollbar is thin and the theme's, as a pane's is.
 
+Since 2026-11-15 the curve is 206 px wide, the maintainer's value from
+the tuning panel (`docs/design/2026-11-12-bar-name-and-marks.md`, The
+values to try); it is still a width of its own, never a share.
+
 Not measured: the maintainer's picture did not arrive, so which way he
 was off on their Mac is not known; a Mac with a mouse attached shows
 scrollbars that take room, as Windows does.
