@@ -162,6 +162,47 @@ more things.
   edges), the buttons' height, their padding across and the gap between
   two buttons.
 
+## A hover across the section, tried and withdrawn (2026-11-15)
+
+The maintainer, from the page: the hover covered the button alone, and
+the panel's 5 px of padding stood uncovered around it, which on Saved, a
+section of one button, read as a hover that missed the button's edge. A
+hover drawn across the whole section, from the panel's edge to its edge
+and cut by its corners, was built and deployed, and withdrawn the same
+evening at their word: a square strip as wide as the panel beside the
+shown topic's rounded box read as two different things.
+
+## The selection fits its panel (2026-11-15)
+
+The maintainer's ask after it: defaults with which the selection looks
+right, shown and under the pointer, the padding and margins consistent.
+What was wrong was measured off the page: the panel's corners were 9 px
+and its padding 5, and a topic's box inside it has 8 px corners, so the
+box's corner was nearly the panel's own and the margin between them
+5 px along a side and 6.7 across a corner (the corners' centres 4 px
+apart each way), wider where it turns;
+and a heading's line was 15.4 px tall, so every topic under a heading
+stood 0.4 px off the pixel grid, its box's edges soft.
+
+- **A panel's corner is its topic's box's and its padding together.**
+  The box keeps the page's control corner, 8 px (`--r-s`), the padding
+  is 4 px (`--s-1`) and the panel's corner 12 px (`--r-l`), so the two
+  corners share a centre and the margin round the box is 4 px
+  everywhere. They are the scale's own steps, with no pixel added, and
+  the values of 2026-11-13. A box with 4 px corners in the 9 px panel
+  was the other way to the same fit; it was pictured beside this one
+  and left, since every other control of the page has 8.
+- **The shown topic and the hovered one are the same box**, the accent
+  and the text's colour at 8 % over the panel: one shape, two grounds.
+- **A heading's line is 16 px** (`--s-4`), so a heading is 24 px tall
+  and every topic's box stands on whole pixels.
+- **What stays**: 8 px from the sidebar's sides to a panel and between
+  two panels, 8 px from a box's side to its icon, which stands under
+  its heading's first letter, 2 px between two boxes.
+- **The tuning panel keeps the fit**: moving the sections' roundness or
+  padding gives a topic's box the corner that fits, the roundness less
+  the padding and never under 0 (`sideTuneCss`).
+
 ## Checks
 
 - `make test_js`: `connTipLines` with and without the name shown; the
