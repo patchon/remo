@@ -3786,22 +3786,32 @@ export function visTuneText(visual, preset, values) {
   return JSON.stringify({ visual, preset, values }, null, 2);
 }
 
+/// The colours a group or the corner can take in the sidebar's tuning
+/// panel: one of the theme's, by its token's name, which follows the theme,
+/// or `own`, the row's colour picker's.
+export const SIDE_COLOURS = ['accent', 'ok', 'chart-out', 'warn', 'danger', 'text', 'own'];
+
 /// Every value the window's corner and the sidebar's groups draw with, for
 /// the sidebar's tuning panel, temporary and the maintainer's alone, behind
 /// `?tune=1` (docs/design/2026-11-12-bar-name-and-marks.md, The tuning
 /// panel again). A row each, in this order; each default is the page's own
-/// style, which a test holds to it. A colour with a `token` is the theme's
-/// until it is moved.
+/// style, which a test holds to it. A colour is a choice of SIDE_COLOURS
+/// and, for `own`, the picker's colour in the row after it.
+const sideColour = (key, name, own) => [
+  { key: key + 'Colour', label: name + ' colour', kind: 'choice', options: SIDE_COLOURS, value: 'accent' },
+  { key: key + 'Own', label: name + ' own colour', kind: 'colour', value: own },
+];
 export const SIDE_TUNING = [
-  { key: 'settingsColour', label: 'Settings colour', kind: 'colour', token: '--accent' },
+  ...sideColour('settings', 'Settings', '#7c5cff'),
   { key: 'settingsShare', label: 'Settings strength (%)', min: 0, max: 40, step: 1, value: 10 },
-  { key: 'sessionColour', label: 'Session info colour', kind: 'colour', value: '#7c5cff' },
+  ...sideColour('session', 'Session info', '#7c5cff'),
   { key: 'sessionShare', label: 'Session info strength (%)', min: 0, max: 40, step: 1, value: 10 },
-  { key: 'aboutColour', label: 'About colour', kind: 'colour', token: '--ok' },
+  ...sideColour('about', 'About', '#7c5cff'),
   { key: 'aboutShare', label: 'About strength (%)', min: 0, max: 40, step: 1, value: 10 },
+  { key: 'hoverShare', label: 'Hover strength (%)', min: 0, max: 25, step: 1, value: 8 },
   { key: 'groupRadius', label: 'Panels\' roundness (px)', min: 0, max: 24, step: 1, value: 12 },
   { key: 'groupPad', label: 'Panels\' padding (px)', min: 0, max: 16, step: 1, value: 4 },
-  { key: 'cornerColour', label: 'Corner colour', kind: 'colour', token: '--accent' },
+  ...sideColour('corner', 'Corner', '#7c5cff'),
   { key: 'cornerShare', label: 'Corner strength (%)', min: 0, max: 60, step: 1, value: 16 },
   { key: 'cornerHeight', label: 'Corner height (px)', min: 60, max: 200, step: 1, value: 112 },
   { key: 'curveWidth', label: 'Curve width (px)', min: 100, max: 220, step: 0.5, value: 201.5 },
@@ -3811,16 +3821,18 @@ export const SIDE_TUNING = [
   { key: 'remoAngle', label: 'remo angle (°)', min: -30, max: 30, step: 0.1, value: -8.8 },
 ];
 
-/// The values of `moved` the panel can draw with, by key: a colour that is
-/// `#rrggbb`, in lower case, and a number held to its row's range. Anything
-/// else is as if it was not moved, so nothing but those reaches a
-/// stylesheet.
+/// The values of `moved` the panel can draw with, by key: a choice it
+/// offers, a colour that is `#rrggbb`, in lower case, and a number held to
+/// its row's range. Anything else is as if it was not moved, so nothing but
+/// those reaches a stylesheet.
 function sideTuneValues(moved) {
   const out = {};
   for (const spec of SIDE_TUNING) {
     if (!moved || !Object.hasOwn(moved, spec.key)) continue;
     const v = moved[spec.key];
-    if (spec.kind === 'colour') {
+    if (spec.kind === 'choice') {
+      if (spec.options.includes(v)) out[spec.key] = v;
+    } else if (spec.kind === 'colour') {
       if (typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v)) out[spec.key] = v.toLowerCase();
     } else if (typeof v === 'number' && Number.isFinite(v)) {
       out[spec.key] = Math.min(spec.max, Math.max(spec.min, v));
@@ -3831,39 +3843,40 @@ function sideTuneValues(moved) {
 
 /// The rules the tuning panel lays over the page's style for `moved`, the
 /// values moved by key: a declaration for each and nothing for one that was
-/// not, so a colour not moved still follows the theme and '' is the page as
-/// it is. A rule a line, in the style's own order.
+/// not, so '' is the page as it is. A rule a line, in the style's own
+/// order.
 export function sideTuneCss(moved) {
   const m = sideTuneValues(moved);
-  const spec = Object.fromEntries(SIDE_TUNING.map((t) => [t.key, t]));
+  const own = Object.fromEntries(SIDE_TUNING.map((t) => [t.key, t.value]));
   const has = (key) => Object.hasOwn(m, key);
-  // A tint is one declaration of two values: the one not moved is the
-  // page's own, the theme's token for a colour that has one.
-  const tint = (colour, share) => {
-    if (!has(colour) && !has(share)) return [];
-    const c = has(colour) ? m[colour] : spec[colour].token ? `var(${spec[colour].token})` : spec[colour].value;
-    return [`background: color-mix(in srgb, ${c} ${has(share) ? m[share] : spec[share].value}%, transparent)`];
+  const now = (key) => (has(key) ? m[key] : own[key]);
+  // A tint is one declaration of a colour and a strength, written when
+  // either moved: the colour one of the theme's tokens, or the picker's
+  // while the choice is `own`, which alone makes the picker's move count.
+  const tint = (key, mixed = `var(--${now(key + 'Colour')})`) => {
+    const picked = now(key + 'Colour') === 'own';
+    if (!has(key + 'Colour') && !has(key + 'Share') && !(picked && has(key + 'Own'))) return [];
+    return [`background: color-mix(in srgb, ${picked ? now(key + 'Own') : mixed} ${now(key + 'Share')}%, transparent)`];
   };
   const one = (key, prop, unit) => (has(key) ? [`${prop}: ${m[key]}${unit}`] : []);
   const rules = [
-    ['#groupSettings', tint('settingsColour', 'settingsShare')],
-    ['#groupSession', tint('sessionColour', 'sessionShare')],
-    ['#groupAbout', tint('aboutColour', 'aboutShare')],
+    ['#groupSettings', tint('settings')],
+    ['#groupSession', tint('session')],
+    ['#groupAbout', tint('about')],
+    ['#winSide .nav:not([aria-current="true"]):hover', has('hoverShare') ? [`background: color-mix(in srgb, var(--text) ${m.hoverShare}%, transparent)`] : []],
     ['#winSide .navGroup', [...one('groupRadius', 'border-radius', 'px'), ...one('groupPad', 'padding', 'px')]],
     ['#winMark', one('cornerHeight', 'height', 'px')],
-    ['#winMark::before', [...tint('cornerColour', 'cornerShare'), ...one('curveWidth', 'width', 'px')]],
+    ['#winMark::before', [...tint('corner'), ...one('curveWidth', 'width', 'px')]],
     ['#winMark img', [...one('remoWidth', 'width', 'px'), ...one('remoLeft', 'left', 'px'), ...one('remoTop', 'top', 'px'), ...one('remoAngle', 'rotate', 'deg')]],
   ];
   return rules.filter(([, decls]) => decls.length).map(([sel, decls]) => `${sel} { ${decls.join('; ')}; }`).join('\n');
 }
 
 /// What Copy values hands over: every value of the panel as JSON, one key a
-/// line, the moved laid over the page's own, a colour not moved as its
-/// token.
+/// line, the moved laid over the page's own.
 export function sideTuneText(moved) {
   const m = sideTuneValues(moved);
-  return JSON.stringify(Object.fromEntries(SIDE_TUNING.map((t) =>
-    [t.key, Object.hasOwn(m, t.key) ? m[t.key] : t.token ? `var(${t.token})` : t.value])), null, 2);
+  return JSON.stringify(Object.fromEntries(SIDE_TUNING.map((t) => [t.key, Object.hasOwn(m, t.key) ? m[t.key] : t.value])), null, 2);
 }
 
 /// `a` and `b`, two `#rrggbb` colours, mixed `t` of the way from `a` to
