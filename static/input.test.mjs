@@ -7441,15 +7441,14 @@ test('visTuneText writes the visualizer, its preset and the values for the maint
 test("SIDE_TUNING names every value the window's corner and the sidebar's groups draw with, each default within its range", () => {
   const keys = input.SIDE_TUNING.map((t) => t.key);
   eq(keys, ['savedColour', 'savedOwn', 'savedShare', 'settingsColour', 'settingsOwn', 'settingsShare', 'sessionColour', 'sessionOwn', 'sessionShare',
-            'aboutColour', 'aboutOwn', 'aboutShare', 'hoverShare', 'hoverReach', 'groupRadius', 'groupPad', 'groupGap', 'sideMargin', 'navHeight', 'navPad', 'navGap',
+            'aboutColour', 'aboutOwn', 'aboutShare', 'hoverShare', 'groupRadius', 'groupPad', 'groupGap', 'sideMargin', 'navHeight', 'navPad', 'navGap',
             'cornerColour', 'cornerOwn', 'cornerShare', 'cornerHeight', 'curveWidth', 'remoWidth', 'remoLeft', 'remoTop', 'remoAngle']);
   eq(new Set(keys).size, keys.length, 'each once');
   for (const t of input.SIDE_TUNING) {
     eq(typeof t.label === 'string' && t.label.length > 0, true, t.key + ': named');
     if (t.kind === 'choice') {
-      // A colour is one of the theme's, which follows the theme, or its
-      // own; the hover reaches its section's edges or its button's alone.
-      eq([t.options, t.options.includes(t.value)], [t.key === 'hoverReach' ? ['section', 'button'] : input.SIDE_COLOURS, true], t.key);
+      // A colour is one of the theme's, which follows the theme, or its own.
+      eq([t.options, t.options.includes(t.value)], [input.SIDE_COLOURS, true], t.key);
     } else if (t.kind === 'colour') {
       eq(/^#[0-9a-f]{6}$/.test(t.value), true, t.key);
     } else {
@@ -7460,8 +7459,6 @@ test("SIDE_TUNING names every value the window's corner and the sidebar's groups
   // The start the maintainer asked for on 2026-11-15: every group the theme's accent.
   const d = Object.fromEntries(input.SIDE_TUNING.map((t) => [t.key, t.value]));
   eq([d.savedColour, d.settingsColour, d.sessionColour, d.aboutColour, d.cornerColour], ['accent', 'accent', 'accent', 'accent', 'accent']);
-  // To try, the same day: a hover across the section, not the button alone.
-  eq(d.hoverReach, 'section');
 });
 
 test('sideTuneCss writes a rule for each value moved and nothing for one that was not', () => {
@@ -7476,18 +7473,17 @@ test('sideTuneCss writes a rule for each value moved and nothing for one that wa
   eq(input.sideTuneCss({ sessionColour: 'own' }), '#groupSession { background: color-mix(in srgb, #7c5cff 8%, transparent); }', "its own colour's default");
   eq(input.sideTuneCss({ sessionColour: 'own', sessionOwn: '#112233' }), '#groupSession { background: color-mix(in srgb, #112233 8%, transparent); }');
   eq(input.sideTuneCss({ sessionOwn: '#112233' }), '', "the picker moved while the choice is the theme's changes nothing");
-  eq(input.sideTuneCss({ hoverShare: 12 }), '#winSide .nav:not([aria-current="true"]):hover::before { background: color-mix(in srgb, var(--text) 12%, transparent); }');
-  // The hover on the button alone: its ground the button's own box and
-  // roundness. The section's edges are the page's own, so that is no rule.
-  eq(input.sideTuneCss({ hoverReach: 'button' }), '#winSide .nav::before { inset: 0; border-radius: inherit; }');
-  eq(input.sideTuneCss({ hoverReach: 'section' }), '', "the page's own reach");
-  eq(input.sideTuneCss({ hoverReach: 'button', hoverShare: 12 }).split('\n'),
-     ['#winSide .nav::before { inset: 0; border-radius: inherit; }', '#winSide .nav:not([aria-current="true"]):hover::before { background: color-mix(in srgb, var(--text) 12%, transparent); }']);
-  eq(input.sideTuneCss({ groupRadius: 8 }), '#winSide .navGroup { border-radius: 8px; }');
-  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6 }), '#winSide .navGroup { border-radius: 8px; padding: 6px; }');
+  eq(input.sideTuneCss({ hoverShare: 12 }), '#winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 12%, transparent); }');
+  // A topic's box keeps to its panel: its corner the panel's less the
+  // padding, never under 0, written whenever either moved.
+  eq(input.sideTuneCss({ groupRadius: 8 }).split('\n'), ['#winSide .navGroup { border-radius: 8px; }', '#winSide .navGroup .nav { border-radius: 4px; }']);
+  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6 }).split('\n'), ['#winSide .navGroup { border-radius: 8px; padding: 6px; }', '#winSide .navGroup .nav { border-radius: 2px; }']);
+  eq(input.sideTuneCss({ groupPad: 6 }).split('\n'), ['#winSide .navGroup { padding: 6px; }', '#winSide .navGroup .nav { border-radius: 6px; }']);
+  eq(input.sideTuneCss({ groupRadius: 3 }).split('\n')[1], '#winSide .navGroup .nav { border-radius: 0px; }', 'a padding wider than the corner: square');
+  eq(input.sideTuneCss({ groupRadius: 9, groupPad: 5 }).split('\n')[1], '#winSide .navGroup .nav { border-radius: 4px; }', "the maintainer's 9 and 5 of 2026-11-15");
   // The spacing: between two sections and two buttons, and around them.
   eq(input.sideTuneCss({ groupGap: 12, navGap: 3 }), '#winSide .navGroup { margin-top: 12px; gap: 3px; }');
-  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6, groupGap: 12, navGap: 3 }), '#winSide .navGroup { border-radius: 8px; padding: 6px; margin-top: 12px; gap: 3px; }');
+  eq(input.sideTuneCss({ groupRadius: 8, groupPad: 6, groupGap: 12, navGap: 3 }).split('\n')[0], '#winSide .navGroup { border-radius: 8px; padding: 6px; margin-top: 12px; gap: 3px; }');
   eq(input.sideTuneCss({ navHeight: 38 }), '#winSide .nav { height: 38px; }');
   eq(input.sideTuneCss({ navHeight: 38, navPad: 10 }), '#winSide .nav { height: 38px; padding: 0 10px; }');
   // The sections' margin at the sidebar's sides is the sidebar's own side
@@ -7501,7 +7497,7 @@ test('sideTuneCss writes a rule for each value moved and nothing for one that wa
   // Several rules, a line each, in the style's own order.
   eq(input.sideTuneCss({ remoTop: 30, settingsShare: 12, cornerHeight: 110, hoverShare: 5 }).split('\n'),
      ['#groupSettings { background: color-mix(in srgb, var(--accent) 12%, transparent); }',
-      '#winSide .nav:not([aria-current="true"]):hover::before { background: color-mix(in srgb, var(--text) 5%, transparent); }',
+      '#winSide .nav:not([aria-current="true"]):hover { background: color-mix(in srgb, var(--text) 5%, transparent); }',
       '#winMark { height: 110px; }', '#winMark img { top: 30px; }']);
 });
 
@@ -7509,7 +7505,7 @@ test('sideTuneCss takes only a choice it offers, a colour that is one and a numb
   eq(input.sideTuneCss({ settingsColour: 'red; } body { display: none', settingsOwn: 'red; } body { display: none', remoAngle: 'x', nope: 3, groupPad: NaN }), '',
      'what is no value is as if not moved');
   eq(input.sideTuneCss({ settingsColour: 'own', settingsOwn: '#ABCDEF' }), '#groupSettings { background: color-mix(in srgb, #abcdef 8%, transparent); }', 'a colour in lower case');
-  eq(input.sideTuneCss({ remoAngle: 400, groupPad: -3 }).split('\n'), ['#winSide .navGroup { padding: 0px; }', '#winMark img { rotate: 30deg; }'], 'held to its range');
+  eq(input.sideTuneCss({ remoAngle: 400, groupPad: -3 }).split('\n'), ['#winSide .navGroup { padding: 0px; }', '#winSide .navGroup .nav { border-radius: 12px; }', '#winMark img { rotate: 30deg; }'], 'held to its range');
 });
 
 test('sideTuneText writes every value for the maintainer to send, the moved laid over the page\'s own', () => {
@@ -7518,7 +7514,7 @@ test('sideTuneText writes every value for the maintainer to send, the moved laid
   // The page's own are the values the maintainer sent to try on 2026-11-15.
   eq([all.savedColour, all.settingsColour, all.sessionColour, all.aboutColour, all.cornerColour], ['accent', 'accent', 'accent', 'accent', 'accent']);
   eq([all.savedShare, all.settingsShare, all.sessionShare, all.aboutShare, all.hoverShare, all.groupRadius, all.groupPad, all.cornerShare, all.cornerHeight, all.curveWidth,
-      all.remoWidth, all.remoLeft, all.remoTop, all.remoAngle], [8, 8, 8, 8, 8, 9, 5, 9, 113, 206, 107, 27.9, 30.1, -5.6]);
+      all.remoWidth, all.remoLeft, all.remoTop, all.remoAngle], [8, 8, 8, 8, 8, 12, 4, 9, 113, 206, 107, 27.9, 30.1, -5.6]);
   const moved = JSON.parse(input.sideTuneText({ sessionColour: 'own', sessionOwn: '#445566', remoAngle: -9.5, nope: 1 }));
   eq([moved.sessionColour, moved.sessionOwn, moved.remoAngle, moved.remoTop, 'nope' in moved], ['own', '#445566', -9.5, 30.1, false]);
 });
@@ -24424,38 +24420,8 @@ pageRun("the sidebar's groups are tinted panels, Logs in Session info's and Abou
   // A topic under the pointer shows on its tinted panel: the text's colour
   // mixed thinly over it, where --menu-hover was the panel's own colour
   // within a few levels (the same ask). The topic shown keeps the accent.
-  const hover = cssRule(text, '#winSide .nav:not([aria-current="true"]):hover::before');
+  const hover = cssRule(text, '#winSide .nav:not([aria-current="true"]):hover');
   eq(/background:\s*color-mix\(in srgb, var\(--text\) 8%, transparent\)/.test(hover), true, 'a hover that is there, and subtle');
-  // It reaches its section's edges (the maintainer's ask of 2026-11-15, to
-  // try: on the button alone it left the panel's padding uncovered). The
-  // ground is the button's ::before, behind its icon and word, past the
-  // button by more than any padding a panel has, its first topic's to the
-  // panel's top and its last's to the bottom; the panel cuts it at its
-  // corners, with a clip that makes no scroll container, so a section
-  // keeps its height in a short sidebar. The button's own ground is none.
-  const reach = cssRule(text, '#winSide .nav::before');
-  eq([/content:\s*""/.test(reach), /position:\s*absolute/.test(reach), /z-index:\s*-1/.test(reach),
-      /inset:\s*var\(--reach-top, 0\) calc\(-1 \* var\(--s-5\)\) var\(--reach-bottom, 0\)/.test(reach)], [true, true, true, true], "the hover's ground, across the section");
-  eq([/position:\s*relative/.test(cssRule(text, '#winSide .navGroup .nav')), /isolation:\s*isolate/.test(cssRule(text, '#winSide .navGroup .nav')),
-      /background:\s*transparent/.test(cssRule(text, '#winSide .nav:not([aria-current="true"]):hover'))], [true, true, true], 'behind the button\'s own icon and word, the button no ground of its own');
-  eq([/--reach-top:\s*calc\(-1 \* var\(--s-5\)\)/.test(cssRule(text, '#winSide .nav:first-child, #win[data-mode="card"] #navLogs')),
-      /--reach-bottom:\s*calc\(-1 \* var\(--s-5\)\)/.test(cssRule(text, '#winSide .nav:last-child'))], [true, true],
-     "a section's first topic to its top, Logs too while it stands alone, and its last to its bottom");
-  const clipped = cssRule(text, '#winSide .navGroup');
-  eq([/overflow:\s*clip/.test(clipped), /overflow:\s*hidden/.test(clipped)], [true, false], 'cut by the panel, which stays no scroll container');
-  // The reach is more than any padding the tuning panel can give a section.
-  const pads = Object.fromEntries(input.SIDE_TUNING.map((t) => [t.key, t]));
-  eq(Number((text.match(/--s-5:\s*(\d+)px/) || [])[1]) >= pads.groupPad.max, true, 'past the widest padding');
-  // Every section ends with a topic and Saved and About begin with one, so
-  // the first and the last are found by their place.
-  for (const id of ['groupSaved', 'groupSettings', 'groupSession', 'groupAbout']) {
-    const body = side.slice(side.indexOf('id="' + id + '"'));
-    eq(/<\/button>\s*<\/div>/.test(body.slice(0, body.indexOf('</div>') + 6)), true, id + ' ends with a topic');
-  }
-  // Where the sidebar is a row the sections are no boxes and nothing cuts
-  // the hover: it is the button's own there.
-  const narrow = text.slice(text.indexOf('#winSide .navGroup { display: contents; }'));
-  eq(/#winSide \.nav::before \{ inset: 0; border-radius: inherit; \}/.test(narrow.slice(0, narrow.indexOf('#winMain'))), true, 'the button alone in a row of topics');
   // Seen in every theme: the hover's ground against its panel's, the
   // sidebar's ground with the accent at 8 % over it, at least 1.1:1 and
   // no more than 1.35:1.
@@ -24468,8 +24434,25 @@ pageRun("the sidebar's groups are tinted panels, Logs in Session info's and Abou
   });
   eq([seen.filter(([, r]) => !(r >= 1.1 && r <= 1.35)).map(([name, r]) => name + ' ' + r.toFixed(2)), ground], [[], '--field'], 'the hover against its panel, every theme');
   const group = cssRule(text, '#winSide .navGroup');
-  eq([/padding:\s*calc\(var\(--s-1\) \+ 1px\)/.test(group), /border-radius:\s*calc\(var\(--r-s\) \+ 1px\)/.test(group)], [true, true],
-     'their padding and roundness, 5 and 9 px, a token and a pixel each');
+  // A topic's box, shown or under the pointer, fits its panel (the
+  // maintainer's ask of 2026-11-15, the same design, The selection fits
+  // its panel): the panel's corner is the box's and the padding together,
+  // so the two corners share a centre and the margin round the box is as
+  // wide at a corner as along a side. The scale's own steps: 12, 8 and 4.
+  eq([/padding:\s*var\(--s-1\);/.test(group), /border-radius:\s*var\(--r-l\);/.test(group)], [true, true], 'their padding and roundness, 4 and 12 px');
+  const px = (name) => Number((text.match(new RegExp(name + ':\\s*(\\d+)px')) || [])[1]);
+  const box = (styleRules(text).find(([sel]) => sel === '.nav') || [])[1] || '';
+  eq([/border-radius:\s*var\(--r-s\);/.test(box), px('--r-l'), px('--r-s') + px('--s-1')], [true, 12, 12], "the box's corner and the padding make the panel's");
+  // The shown topic and the hovered one are that one box: neither rule
+  // gives it a corner, an inset or a size of its own.
+  for (const rule of ['.nav[aria-current="true"]', '#winSide .nav:not([aria-current="true"]):hover']) {
+    eq(/border-radius|inset|margin|padding|height|width/.test(cssRule(text, rule)), false, rule + ': a ground alone');
+  }
+  // A heading's line is 16 px, so it is 24 px tall and every topic under
+  // it stands on whole pixels: at the font's own line, 15.4 px, each box
+  // stood 0.4 px off the grid, its edges soft (measured in Chrome 158).
+  const head = cssRule(text, '#winSide .navGroup .sidehead');
+  eq([/line-height:\s*var\(--s-4\)/.test(head), /padding-top:\s*var\(--s-1\)/.test(head), px('--s-4')], [true, true, 16], "a heading's line");
   eq(['SIDE_PICTURE', 'data:image/webp'].filter((name) => text.includes(name)), [], 'no pictures to choose among: the four not chosen are gone');
 });
 
@@ -24491,7 +24474,7 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
                                        ['#groupAbout', 'aboutColour', 'aboutShare'], ['#winMark::before', 'cornerColour', 'cornerShare']]) {
     eq(['--' + d[colour].value, undefined, d[share].value], tint(rule), rule + ": one of the theme's colours, and its strength");
   }
-  eq(d.hoverShare.value, Number((cssRule(text, '#winSide .nav:not([aria-current="true"]):hover::before').match(/var\(--text\) (\d+)%/) || [])[1]), "the hover's strength");
+  eq(d.hoverShare.value, Number((cssRule(text, '#winSide .nav:not([aria-current="true"]):hover').match(/var\(--text\) (\d+)%/) || [])[1]), "the hover's strength");
   // A size in the style is a token, or a token and a pixel or two: its pixels.
   const token = (name) => Number((text.match(new RegExp(name + ':\\s*(\\d+)px')) || [])[1]);
   const size = (rule, prop) => {
@@ -24539,7 +24522,7 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
   eq([sheets.length, sheets[0].text, rowOf('settingsColour').children[2].textContent],
      [1, input.sideTuneCss({ remoAngle: -10, settingsColour: 'own', settingsOwn: '#445566', groupPad: 6 }), 'own'], 'the one sheet, written again with each move');
   el('sideTuneReset').dispatch('click');
-  eq([sheets[0].text, rowOf('remoAngle').children[1].value, rowOf('remoAngle').children[2].textContent, rowOf('groupPad').children[1].value], ['', '-5.6', '-5.6', '5'],
+  eq([sheets[0].text, rowOf('remoAngle').children[1].value, rowOf('remoAngle').children[2].textContent, rowOf('groupPad').children[1].value], ['', '-5.6', '-5.6', '4'],
      "Reset puts the page's own back");
   el('sideTuneClose').dispatch('click');
   eq([el('sideTuneWin').hidden, el('sideTuneOpen').getAttribute('aria-expanded')], [true, 'false'], 'Close');
