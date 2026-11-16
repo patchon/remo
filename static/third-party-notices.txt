@@ -10,13 +10,14 @@ and from the third-party crates and the Rust standard library listed below,
 which they compile in. Each crate is listed with its version, where it is
 compiled in, the licence its package declares and the licence and notice
 files the package ships. Their texts follow the lists, each printed once,
-with every package that ships it.
+with every package that ships it. After the crates come the works that parts
+of remo's own code follow, with their licences and copyright notices.
 
 The crates are what Cargo.lock resolves: the normal dependencies of the proxy
 for x86_64 and ARM Linux and macOS, and of the bundle for WebAssembly. The
 file is written by tools/third_party_notices.py from the crates' own files,
 and from the texts it keeps in tools/rust-std-notices/ for the standard
-library.
+library and in tools/adapted-notices/ for the works remo's code follows.
 
 Crates (136)
 ------------
@@ -781,7 +782,30 @@ rustc-demangle 0.1.28
     Files: LICENSE-APACHE [5], LICENSE-MIT [18]
 
 
-Texts (120)
+Adapted code (1)
+----------------
+
+Parts of remo's own code are written after another work: no code of it is
+compiled in as a crate, and what is listed here follows it closely enough to
+carry its notices. Each is listed with the version followed, what of remo
+follows it, where that is compiled in, its licence and its texts.
+
+FreeRDP 3.33.1
+    Adapted in: remo-core's decoders of the graphics channel's bitmap codecs,
+        written in Rust from the Microsoft specifications, follow FreeRDP
+        where those leave the arithmetic or a case open: the inverse wavelet
+        transforms, the dequantisation shifts, the upgrade passes and the
+        colour conversion of the Progressive codec
+        (libfreerdp/codec/progressive.c, libfreerdp/codec/rfx_dwt.c,
+        libfreerdp/primitives/prim_colors.c) and what ClearCodec does with a
+        pixel no layer covers, a stored column of another height and the
+        sequence number after a reset (libfreerdp/codec/clear.c)
+    Compiled into: the browser's bundle
+    Licence: Apache-2.0
+    Files: LICENSE [21], copyright-notices [121]
+
+
+Texts (121)
 -----------
 
 ==============================================================================
@@ -2751,7 +2775,8 @@ DEALINGS IN THE SOFTWARE.
    limitations under the License.
 
 ==============================================================================
-[21] LICENSE-APACHE of cmov 0.5.4, ctutils 0.4.7, zeroize 1.9.1
+[21] LICENSE-APACHE of cmov 0.5.4, ctutils 0.4.7, zeroize 1.9.1; LICENSE of
+    FreeRDP 3.33.1
 ==============================================================================
 
                                  Apache License
@@ -8868,3 +8893,30 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[121] copyright-notices of FreeRDP 3.33.1
+==============================================================================
+
+The copyright notices of the FreeRDP 3.33.1 source files that parts of remo's
+graphics decoders follow, each as its file carries it. FreeRDP ships no NOTICE
+file; its LICENSE is the Apache License, Version 2.0.
+
+libfreerdp/codec/progressive.c
+    Copyright 2014 Marc-Andre Moreau <marcandre.moreau@gmail.com>
+    Copyright 2019 Armin Novak <armin.novak@thincast.com>
+    Copyright 2019 Thincast Technologies GmbH
+
+libfreerdp/codec/rfx_dwt.c
+    Copyright 2011 Vic Lee
+
+libfreerdp/primitives/prim_colors.c
+    Copyright 2011 Stephen Erisman
+    Copyright 2011 Norbert Federa <norbert.federa@thincast.com>
+    Copyright 2011 Martin Fleisz <martin.fleisz@thincast.com>
+    (c) Copyright 2012 Hewlett-Packard Development Company, L.P.
+
+libfreerdp/codec/clear.c
+    Copyright 2014 Marc-Andre Moreau <marcandre.moreau@gmail.com>
+    Copyright 2016 Armin Novak <armin.novak@thincast.com>
+    Copyright 2016 Thincast Technologies GmbH

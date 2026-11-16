@@ -80,6 +80,10 @@ pub(crate) mod test_log;
 // length is converted with `try_from` and a panic, never an `as` that wraps.
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+// What a server sent on the graphics channel, recorded by a harness for the
+// codecs' tests. Never in a build that ships: a capture is the remote screen.
+#[cfg(any(test, feature = "testing"))]
+pub mod gfx_capture;
 
 pub use client::{
     Clock, Credentials, FollowRedirect, LoginOptions, NetworkSink, PointerEvent, RdpEvent,

@@ -24,10 +24,11 @@ use crate::protocol::pdu::input::{
     PTRXFLAGS_BUTTON1, PTRXFLAGS_BUTTON2, PTRXFLAGS_DOWN,
 };
 use crate::protocol::pdu::{
-    keep_error_info, save_session_info, status_info_code, SessionInfo, ShareControlHeader,
-    ShareDataHeader, PDUTYPE2_FONTMAP, PDUTYPE2_INPUT, PDUTYPE2_SAVE_SESSION_INFO,
-    PDUTYPE2_SET_ERROR_INFO_PDU, PDUTYPE2_STATUS_INFO_PDU, PDUTYPE2_UPDATE, PDUTYPE_DATAPDU,
-    PDUTYPE_DEACTIVATEALLPDU, PDUTYPE_DEMANDACTIVEPDU, PDUTYPE_SERVER_REDIR_PKT, UPDATETYPE_BITMAP,
+    keep_error_info, logon_needs_attention, save_session_info, status_info_code, SessionInfo,
+    ShareControlHeader, ShareDataHeader, PDUTYPE2_FONTMAP, PDUTYPE2_INPUT,
+    PDUTYPE2_SAVE_SESSION_INFO, PDUTYPE2_SET_ERROR_INFO_PDU, PDUTYPE2_STATUS_INFO_PDU,
+    PDUTYPE2_UPDATE, PDUTYPE_DATAPDU, PDUTYPE_DEACTIVATEALLPDU, PDUTYPE_DEMANDACTIVEPDU,
+    PDUTYPE_SERVER_REDIR_PKT, UPDATETYPE_BITMAP,
 };
 use crate::protocol::rdpsnd::RdpsndHandler;
 use crate::protocol::redirection::ServerRedirection;
@@ -41,7 +42,9 @@ pub(crate) mod channel;
 mod event;
 mod fastpath;
 mod login;
-mod nscodec;
+// `pub(crate)`: ClearCodec's NSCodec subcodec is this decoder (MS-RDPEGFX
+// 2.2.4.1.1.3.1).
+pub(crate) mod nscodec;
 mod options;
 mod pdu;
 mod surface;
@@ -317,12 +320,22 @@ impl<T: Transport> RdpSession<T> {
                         self.stage(Stage::LoggedOn);
                     }
                     Some(SessionInfo::LogonErrors { kind, data }) => {
-                        log_per_message!(
-                            lines,
-                            Warn,
-                            "logon error",
-                            "[client] logon error notification: type 0x{kind:08x}, data 0x{data:08x}"
-                        );
+                        if logon_needs_attention(kind) {
+                            log_per_message!(
+                                lines,
+                                Warn,
+                                "logon error",
+                                "[client] logon error notification: type 0x{kind:08x}, data 0x{data:08x}"
+                            );
+                        } else {
+                            // What a Windows server says at every sign-in (SC-7).
+                            log_per_message!(
+                                lines,
+                                Debug,
+                                "logon notice",
+                                "[client] the server says the logon continues (data 0x{data:08x})"
+                            );
+                        }
                         self.stage(Stage::LogonError { kind, data });
                     }
                     None => log_per_message!(
@@ -1327,6 +1340,14 @@ impl<T: Transport> RdpSession<T> {
     #[must_use]
     pub fn rtt_requests(&self) -> u64 {
         self.autodetect.rtt_requests()
+    }
+
+    /// Hand every message of the graphics channel to `tap` before it is
+    /// decoded (`DrdynvcHandler::set_graphics_tap`). A harness's, never a
+    /// frontend's: the `testing` feature alone has it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn tap_graphics(&mut self, tap: crate::protocol::drdynvc::GraphicsTap) {
+        self.drdynvc_handler.set_graphics_tap(tap);
     }
 
     /// Whether this session has the clipboard channel: its login asked for

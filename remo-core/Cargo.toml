@@ -75,6 +75,10 @@ name = "rdpgfx"
 harness = false
 
 [[bench]]
+name = "gfx_codecs"
+harness = false
+
+[[bench]]
 name = "ntlm"
 harness = false
 

@@ -23,9 +23,16 @@ use std::collections::VecDeque;
 
 mod blit;
 mod cache;
+mod clear;
 mod codec;
 mod pdu;
+mod progressive;
+#[cfg(test)]
+mod replay;
 mod reset;
+// The Planar encoder the codec's own tests are written against.
+#[cfg(test)]
+use crate::core::rle::rle_encode;
 
 use blit::{
     blit_into_surface, clip_rect_to_surface, clip_to, extract_region, fill_surface, make_bitmap,
@@ -38,13 +45,14 @@ pub(crate) use pdu::build_caps_advertise;
 use pdu::confirmed_caps;
 use pdu::{
     build_frame_ack, parse_window_mapping, CMDID_CACHE_IMPORT_OFFER, CMDID_CACHE_TO_SURFACE,
-    CMDID_CAPS_ADVERTISE, CMDID_CAPS_CONFIRM, CMDID_CREATE_SURFACE, CMDID_DELETE_SURFACE,
-    CMDID_END_FRAME, CMDID_EVICT_CACHE_ENTRY, CMDID_MAP_SURFACE_TO_OUTPUT,
+    CMDID_CAPS_ADVERTISE, CMDID_CAPS_CONFIRM, CMDID_CREATE_SURFACE, CMDID_DELETE_ENCODING_CONTEXT,
+    CMDID_DELETE_SURFACE, CMDID_END_FRAME, CMDID_EVICT_CACHE_ENTRY, CMDID_MAP_SURFACE_TO_OUTPUT,
     CMDID_MAP_SURFACE_TO_SCALED_OUTPUT, CMDID_MAP_SURFACE_TO_SCALED_WINDOW,
     CMDID_MAP_SURFACE_TO_WINDOW, CMDID_QOE_FRAME_ACKNOWLEDGE, CMDID_RESET_GRAPHICS,
     CMDID_SOLID_FILL, CMDID_START_FRAME, CMDID_SURFACE_TO_CACHE, CMDID_SURFACE_TO_SURFACE,
     CMDID_WIRE_TO_SURFACE_1, CMDID_WIRE_TO_SURFACE_2, CODEC_AVC420, CODEC_AVC444, CODEC_AVC444V2,
-    CODEC_CAPROGRESSIVE, CODEC_UNCOMPRESSED, GFX_HEADER_SIZE, WINDOW_MAPPING_LEN,
+    CODEC_CAPROGRESSIVE, CODEC_CLEARCODEC, CODEC_PLANAR, CODEC_UNCOMPRESSED, GFX_HEADER_SIZE,
+    WINDOW_MAPPING_LEN,
 };
 pub use reset::{GraphicsReset, MonitorArea};
 
@@ -553,6 +561,113 @@ impl PaintBudget {
     }
 }
 
+/// A codec's name for a log line (MS-RDPEGFX 2.2.2.1, codecId).
+fn codec_name(codec: u16) -> &'static str {
+    match codec {
+        0x0003 => "RemoteFX",
+        CODEC_CLEARCODEC => "ClearCodec",
+        CODEC_CAPROGRESSIVE => "Progressive",
+        CODEC_PLANAR => "Planar",
+        0x000C => "Alpha",
+        _ => "unknown",
+    }
+}
+
+/// The pixels of a Planar bitmap stream (MS-RDPEGFX 2.2.4.3, whose stream is
+/// MS-RDPEGDI 2.2.2.5.1's), `width` x `height` as BGRA from the top row
+/// down, or `None` for a stream that is not decoded.
+///
+/// The stream is the one the legacy bitmap path decodes (`core::rle`), with
+/// one difference: there a bitmap's scan lines come bottom row first
+/// (MS-RDPBCGR 2.2.9.1.1.3.1.2.2), here top row first, as every bitmap of
+/// this channel does, so the rows the decoder wrote are turned over.
+/// Not decoded: a stream with no format header, and one whose planes are
+/// YCoCg (a colour loss level or chroma subsampling in the header), which
+/// `core::rle` does not decode either (CH-38).
+fn planar_pixels(stream: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    // FormatHeader: CLL in the low three bits, CS in 0x08.
+    let header = *stream.first()?;
+    if header & 0x0F != 0 {
+        return None;
+    }
+    let (mut pixels, fault) = crate::core::rle::decode_tile(stream, width, height, 32);
+    let row = width.checked_mul(4)?;
+    if fault.is_some() || row == 0 || pixels.len() != row.checked_mul(height)? {
+        return None;
+    }
+    let (mut top, mut bottom) = (0, height.saturating_sub(1));
+    while top < bottom {
+        let (upper, lower) = pixels.split_at_mut(bottom * row);
+        upper[top * row..(top + 1) * row].swap_with_slice(&mut lower[..row]);
+        top += 1;
+        bottom -= 1;
+    }
+    Some(pixels)
+}
+
+/// What a harness hears of a session's bitmap streams, each as its command
+/// is read and before anything is decoded
+/// ([`RdpgfxHandler::set_wire_tap`]): enough to hand the same streams, in
+/// the same order and with the same surfaces behind them, to another
+/// decoder (`tools/gfx_oracle`). For a harness alone, as a capture is.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WireEvent<'a> {
+    /// A surface was made (MS-RDPEGFX 2.2.2.9).
+    Surface {
+        /// Its surfaceId.
+        id: u16,
+        /// Its width in pixels.
+        width: u16,
+        /// Its height in pixels.
+        height: u16,
+    },
+    /// A surface was deleted (2.2.2.10).
+    DeleteSurface {
+        /// Its surfaceId.
+        id: u16,
+    },
+    /// Every surface went (2.2.2.14).
+    Reset,
+    /// A frame began (2.2.2.11).
+    Frame {
+        /// Its frameId.
+        id: u32,
+    },
+    /// A bitmap stream came: a WireToSurface1's (2.2.2.1), with its
+    /// rectangle, or a WireToSurface2's (2.2.2.2), with its codec context
+    /// and an empty rectangle, which its stream carries itself.
+    Stream {
+        /// The surface it is for.
+        surface: u16,
+        /// Its codecId.
+        codec: u16,
+        /// A WireToSurface2's codecContextId; 0 for a WireToSurface1.
+        context: u32,
+        /// destRect's left edge.
+        left: u16,
+        /// destRect's top edge.
+        top: u16,
+        /// destRect's width.
+        width: u16,
+        /// destRect's height.
+        height: u16,
+        /// The bitmap stream, as sent.
+        stream: &'a [u8],
+    },
+    /// A codec context was deleted (2.2.2.3).
+    DeleteContext {
+        /// The surface it belonged to.
+        surface: u16,
+        /// Its codecContextId.
+        context: u32,
+    },
+}
+
+/// A harness's ear for [`WireEvent`]s.
+#[cfg(any(test, feature = "testing"))]
+pub type WireTap = Box<dyn FnMut(WireEvent<'_>)>;
+
 /// The RDPEGFX state machine: surfaces, the bitmap cache, the ZGFX history
 /// and the H.264 events held for their placement.
 ///
@@ -595,6 +710,20 @@ pub struct RdpgfxHandler {
     /// The codecs this channel has said it does not decode, at most one
     /// entry for each u16 (CH-14).
     unsupported_said: std::collections::HashSet<u16>,
+    /// The codecs core decodes of which a stream it could not decode has
+    /// been said: once a channel each (`say_refused`).
+    refused_said: std::collections::HashSet<u16>,
+    /// The channel's ClearCodec decoder, with the storages MS-RDPEGFX
+    /// 3.3.1.9 to 3.3.1.13 give a session; made at the first ClearCodec
+    /// stream, since a server that sends none (gnome-remote-desktop, xrdp)
+    /// should not pay for 49,152 empty slots.
+    clear: Option<Box<clear::ClearCodec>>,
+    /// Each surface's Progressive decoder: its tiles' coefficients, which
+    /// MS-RDPEGFX 3.3.1.3 has kept until the surface is deleted. A tile is
+    /// three components of 4,096 16-bit values, on the surface's grid alone,
+    /// so a decoder holds at most six bytes for each pixel of a surface
+    /// that is itself within the surfaces' budget.
+    progressive: HashMap<u16, progressive::Progressive>,
     cache: BitmapCache,
     zgfx: ZgfxContext,
     /// The lines this message has written of each kind: each PDU's warning
@@ -639,6 +768,9 @@ pub struct RdpgfxHandler {
     /// form one) has been said: once a channel, since a server that sends
     /// one sends them throughout.
     empty_picture_said: bool,
+    /// A harness's ear on the bitmap streams (`set_wire_tap`).
+    #[cfg(any(test, feature = "testing"))]
+    wire_tap: Option<WireTap>,
 }
 
 /// Everything one RDPGFX payload can produce, in this order: bitmaps, raw
@@ -669,6 +801,9 @@ impl RdpgfxHandler {
             copy_budget_said: false,
             never_reported_said: false,
             unsupported_said: std::collections::HashSet::new(),
+            refused_said: std::collections::HashSet::new(),
+            clear: None,
+            progressive: HashMap::new(),
             cache: BitmapCache::new(),
             zgfx: ZgfxContext::new(),
             lines: PerMessage::default(),
@@ -685,6 +820,23 @@ impl RdpgfxHandler {
             held: HeldEvents::default(),
             unhonoured: UnhonouredSaid::default(),
             empty_picture_said: false,
+            #[cfg(any(test, feature = "testing"))]
+            wire_tap: None,
+        }
+    }
+
+    /// Hand each bitmap stream, and what happens to the surfaces and codec
+    /// contexts behind it, to `tap` as its command is read. For a harness
+    /// alone (the `testing` feature): a stream is the remote screen.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_wire_tap(&mut self, tap: WireTap) {
+        self.wire_tap = Some(tap);
+    }
+
+    #[cfg(any(test, feature = "testing"))]
+    fn tap(&mut self, event: WireEvent<'_>) {
+        if let Some(tap) = self.wire_tap.as_mut() {
+            tap(event);
         }
     }
 
@@ -1003,6 +1155,10 @@ impl RdpgfxHandler {
                 self.frame_nals = 0;
                 self.frame_reported = 0;
                 self.frame_open = true;
+                #[cfg(any(test, feature = "testing"))]
+                self.tap(WireEvent::Frame {
+                    id: self.current_frame,
+                });
                 log::trace!("[rdpgfx] START_FRAME {}", self.current_frame);
             }
             CMDID_END_FRAME => {
@@ -1019,8 +1175,9 @@ impl RdpgfxHandler {
                 self.on_wire_to_surface_1(data, bitmaps, h264_nals);
             }
             CMDID_WIRE_TO_SURFACE_2 => {
-                self.on_wire_to_surface_2(data);
+                self.on_wire_to_surface_2(data, bitmaps);
             }
+            CMDID_DELETE_ENCODING_CONTEXT => self.on_delete_encoding_context(data),
             CMDID_SOLID_FILL => {
                 self.on_solid_fill(data, bitmaps);
             }
@@ -1167,6 +1324,10 @@ impl RdpgfxHandler {
             self.held.let_go(&self.surfaces, |s| s == id, h264_nals);
             self.place_unmapped_of(|s| s == id, h264_nals);
         }
+        #[cfg(any(test, feature = "testing"))]
+        self.tap(WireEvent::Surface { id, width, height });
+        // A surface made again begins with no tile of the one it replaces.
+        self.progressive.remove(&id);
         self.surfaces.insert(
             id,
             Surface {
@@ -1189,6 +1350,8 @@ impl RdpgfxHandler {
             return;
         }
         let id = u16::from_le_bytes([data[0], data[1]]);
+        #[cfg(any(test, feature = "testing"))]
+        self.tap(WireEvent::DeleteSurface { id });
         log_per_message!(
             self.lines,
             Debug,
@@ -1200,6 +1363,7 @@ impl RdpgfxHandler {
         // they go now, while a copy that has placed it still says where.
         self.held.let_go(&self.surfaces, |s| s == id, h264_nals);
         self.place_unmapped_of(|s| s == id, h264_nals);
+        self.progressive.remove(&id);
         if let Some(gone) = self.surfaces.remove(&id) {
             self.surface_bytes = self.surface_bytes.saturating_sub(gone.bytes());
         }
@@ -1389,6 +1553,11 @@ impl RdpgfxHandler {
         }
         let w = u32::from_le_bytes([data[0], data[1], data[2], data[3]]);
         let h = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+        #[cfg(any(test, feature = "testing"))]
+        self.tap(WireEvent::Reset);
+        if let Some(clear) = self.clear.as_mut() {
+            clear.graphics_reset();
+        }
         log_per_message!(
             self.lines,
             Debug,
@@ -1433,6 +1602,7 @@ impl RdpgfxHandler {
         self.held.let_go(&self.surfaces, |_| true, h264_nals);
         self.place_unmapped_of(|_| true, h264_nals);
         self.surfaces.clear();
+        self.progressive.clear();
         self.surface_bytes = 0;
         // frames_decoded is kept: totalFramesDecoded counts the frames
         // decoded "since the connection was initiated" (2.2.2.13), and a
@@ -1462,6 +1632,17 @@ impl RdpgfxHandler {
             return;
         }
         let bmp_data = &data[17..17 + bmp_len];
+        #[cfg(any(test, feature = "testing"))]
+        self.tap(WireEvent::Stream {
+            surface: surf_id,
+            codec: codec_id,
+            context: 0,
+            left: dest_left,
+            top: dest_top,
+            width: dest_right.saturating_sub(dest_left),
+            height: dest_bottom.saturating_sub(dest_top),
+            stream: bmp_data,
+        });
 
         // MS-RDPEGFX 2.2.2.1 destRect is exclusive on the right and bottom,
         // and its corners are u16, so the extent is a pixel count that cannot
@@ -1535,30 +1716,59 @@ impl RdpgfxHandler {
                     return;
                 }
                 let pixels = bmp_data[..expected].to_vec();
-                self.blit_to_surface(
-                    surf_id,
-                    i32::from(dest_left),
-                    i32::from(dest_top),
-                    w,
-                    h,
-                    &pixels,
-                );
-                if mapped {
-                    log::trace!(
-                        "[rdpgfx] emit WTS1 uncompressed surf={} rect=({},{} {}x{}) abs=({},{})",
-                        surf_id,
-                        dest_left,
-                        dest_top,
+                self.paint_decoded(surf_id, dest_left, dest_top, w, h, pixels, bitmaps);
+            }
+            CODEC_CLEARCODEC => {
+                // The layers paint over what the surface holds, so the
+                // rectangle is taken from it first; a pixel no layer covers
+                // goes back as it was.
+                let canvas = self.surfaces.get(&surf_id).and_then(|s| {
+                    extract_region(
+                        &s.data,
+                        usize::from(s.width),
+                        usize::from(dest_left),
+                        usize::from(dest_top),
                         w,
                         h,
-                        abs_x,
-                        abs_y
-                    );
-                    if let Some(bitmap) =
-                        self.painted_part(surf_id, dest_left, dest_top, w, h, pixels)
-                    {
-                        bitmaps.push(bitmap);
+                    )
+                });
+                let Some(mut canvas) = canvas else {
+                    return;
+                };
+                let codec = self
+                    .clear
+                    .get_or_insert_with(|| Box::new(clear::ClearCodec::new()));
+                match codec.decode(bmp_data, w, h, &mut canvas) {
+                    Ok(()) => {
+                        if self.pictures_cover(surf_id) {
+                            self.unhonoured.say(Unhonoured::Uncompressed, surf_id);
+                        }
+                        if w > 0 && h > 0 {
+                            self.paint_decoded(surf_id, dest_left, dest_top, w, h, canvas, bitmaps);
+                        }
                     }
+                    Err(why) => log_per_message!(
+                        self.lines,
+                        Warn,
+                        "ClearCodec stream refused",
+                        "[rdpgfx] a ClearCodec stream of {} bytes for {w}x{h} on surface {surf_id} \
+                         is refused, its area stays as it was: {why}",
+                        bmp_data.len()
+                    ),
+                }
+            }
+            CODEC_PLANAR => {
+                if w == 0 || h == 0 {
+                    return;
+                }
+                match planar_pixels(bmp_data, w, h) {
+                    Some(pixels) => {
+                        if self.pictures_cover(surf_id) {
+                            self.unhonoured.say(Unhonoured::Uncompressed, surf_id);
+                        }
+                        self.paint_decoded(surf_id, dest_left, dest_top, w, h, pixels, bitmaps);
+                    }
+                    None => self.say_refused(codec_id, bmp_data.len(), w, h),
                 }
             }
             CODEC_AVC420 => match parse_avc420(bmp_data) {
@@ -1613,6 +1823,54 @@ impl RdpgfxHandler {
         }
     }
 
+    /// What a bitmap codec decoded for a WireToSurface's rectangle: into the
+    /// surface, and on to the frontend as the part of it that shows, as an
+    /// uncompressed rectangle goes. `pixels` is `w` x `h` BGRA, top row first.
+    #[allow(clippy::too_many_arguments)] // a rectangle, its surface and its pixels
+    fn paint_decoded(
+        &mut self,
+        surf_id: u16,
+        dest_left: u16,
+        dest_top: u16,
+        w: usize,
+        h: usize,
+        pixels: Vec<u8>,
+        bitmaps: &mut Vec<Bitmap>,
+    ) {
+        self.blit_to_surface(
+            surf_id,
+            i32::from(dest_left),
+            i32::from(dest_top),
+            w,
+            h,
+            &pixels,
+        );
+        if !self.surfaces.get(&surf_id).is_some_and(|s| s.mapped) {
+            return;
+        }
+        log::trace!("[rdpgfx] emit WTS1 surf={surf_id} rect=({dest_left},{dest_top} {w}x{h})");
+        if let Some(bitmap) = self.painted_part(surf_id, dest_left, dest_top, w, h, pixels) {
+            bitmaps.push(bitmap);
+        }
+    }
+
+    /// Say, once a channel for each codec, that a bitmap stream of a codec
+    /// core decodes was not one it could decode: its area stays as it was.
+    /// Sizes alone, never the stream's bytes.
+    fn say_refused(&mut self, codec: u16, len: usize, w: usize, h: usize) {
+        if !self.refused_said.insert(codec) {
+            return;
+        }
+        let name = codec_name(codec);
+        log_per_message!(
+            self.lines,
+            Warn,
+            "bitmap stream not decoded",
+            "[rdpgfx] a {name} stream of {len} bytes for {w}x{h} is not one this client \
+             decodes, its area stays as it was (said once a channel)"
+        );
+    }
+
     /// Say, once a channel for each, that a codec is not decoded: none of
     /// these needs a capability flag (MS-RDPEGFX 2.2.3), so a server may
     /// send one whatever was advertised, and its area then stays stale
@@ -1621,15 +1879,7 @@ impl RdpgfxHandler {
         if !self.unsupported_said.insert(codec) {
             return;
         }
-        // MS-RDPEGFX 2.2.2.1 codecId.
-        let name = match codec {
-            0x0003 => "RemoteFX",
-            0x0008 => "ClearCodec",
-            CODEC_CAPROGRESSIVE => "Progressive",
-            0x000A => "Planar",
-            0x000C => "Alpha",
-            _ => "unknown",
-        };
+        let name = codec_name(codec);
         log_per_message!(
             self.lines,
             Warn,
@@ -1639,26 +1889,35 @@ impl RdpgfxHandler {
         );
     }
 
-    /// RDPGFX_WIRE_TO_SURFACE_PDU_2 (MS-RDPEGFX 2.2.2.2): its codecId MUST
-    /// be RDPGFX_CODECID_CAPROGRESSIVE (0x0009), which this client does not
-    /// decode, so nothing it carries is drawn. Any other codec is a server
-    /// error and is not handed on either (CH-26).
-    fn on_wire_to_surface_2(&mut self, data: &[u8]) {
+    /// RDPGFX_WIRE_TO_SURFACE_PDU_2 (MS-RDPEGFX 2.2.2.2): a Progressive
+    /// bitmap stream for a surface, which names inside itself the
+    /// rectangles and the tiles it paints. Its codecId MUST be
+    /// RDPGFX_CODECID_CAPROGRESSIVE (0x0009); any other codec is a server
+    /// error and is not handed on (CH-26).
+    fn on_wire_to_surface_2(&mut self, data: &[u8], bitmaps: &mut Vec<Bitmap>) {
         // surfaceId(2)+codecId(2)+codecContextId(4)+pixelFormat(1)+bitmapDataLength(4)
         if data.len() < 13 {
             return;
         }
         let surf_id = u16::from_le_bytes([data[0], data[1]]);
         let codec_id = u16::from_le_bytes([data[2], data[3]]);
-        if codec_id == CODEC_CAPROGRESSIVE {
-            log_per_message!(
-                self.lines,
-                Debug,
-                "WTS2",
-                "[rdpgfx] WTS2: progressive codec not supported, surf={surf_id}"
-            );
-            self.say_unsupported(codec_id);
-        } else {
+        let context = u32::from_le_bytes([data[4], data[5], data[6], data[7]]);
+        let len = u32::from_le_bytes([data[9], data[10], data[11], data[12]]) as usize;
+        let Some(stream) = data[13..].get(..len) else {
+            return;
+        };
+        #[cfg(any(test, feature = "testing"))]
+        self.tap(WireEvent::Stream {
+            surface: surf_id,
+            codec: codec_id,
+            context,
+            left: 0,
+            top: 0,
+            width: 0,
+            height: 0,
+            stream,
+        });
+        if codec_id != CODEC_CAPROGRESSIVE {
             log_per_message!(
                 self.lines,
                 Debug,
@@ -1666,7 +1925,63 @@ impl RdpgfxHandler {
                 "[rdpgfx] WTS2 with codec 0x{codec_id:04X} ignored: MS-RDPEGFX 2.2.2.2 \
                  allows only CAPROGRESSIVE, surf={surf_id}"
             );
+            return;
         }
+        let Some((width, height)) = self
+            .surfaces
+            .get(&surf_id)
+            .map(|s| (usize::from(s.width), usize::from(s.height)))
+        else {
+            log_per_message!(
+                self.lines,
+                Debug,
+                "WTS2 for no surface",
+                "[rdpgfx] WTS2: surface {surf_id} not found"
+            );
+            return;
+        };
+        log::trace!(
+            "[rdpgfx] WTS2: surf={surf_id} context={context} progressive stream of {len} bytes"
+        );
+        // A tile's coefficients are its surface's, kept for as long as the
+        // surface is (3.3.1.3), whatever codec context a stream names.
+        let decoder = self.progressive.entry(surf_id).or_default();
+        match decoder.decode(stream, width, height) {
+            Ok(painted) => {
+                if self.pictures_cover(surf_id) {
+                    self.unhonoured.say(Unhonoured::Uncompressed, surf_id);
+                }
+                for p in painted {
+                    // A rectangle inside a surface, whose sides are u16.
+                    let (Ok(x), Ok(y)) = (u16::try_from(p.x), u16::try_from(p.y)) else {
+                        continue;
+                    };
+                    self.paint_decoded(surf_id, x, y, p.width, p.height, p.pixels, bitmaps);
+                }
+            }
+            Err(why) => log_per_message!(
+                self.lines,
+                Warn,
+                "Progressive stream refused",
+                "[rdpgfx] a Progressive stream of {len} bytes on surface {surf_id} is refused, \
+                 its area stays as it was: {why}"
+            ),
+        }
+    }
+
+    /// RDPGFX_DELETE_ENCODING_CONTEXT_PDU (MS-RDPEGFX 2.2.2.3): the server
+    /// is done with a codec context. Nothing core keeps is the context's:
+    /// a tile's coefficients outlive it (3.3.1.3).
+    fn on_delete_encoding_context(&mut self, data: &[u8]) {
+        // surfaceId(2)+codecContextId(4)
+        if data.len() < 6 {
+            return;
+        }
+        let surface = u16::from_le_bytes([data[0], data[1]]);
+        let context = u32::from_le_bytes([data[2], data[3], data[4], data[5]]);
+        #[cfg(any(test, feature = "testing"))]
+        self.tap(WireEvent::DeleteContext { surface, context });
+        log::trace!("[rdpgfx] DELETE_ENCODING_CONTEXT surf={surface} context={context}");
     }
 
     /// RDPGFX_SOLIDFILL_PDU (MS-RDPEGFX 2.2.2.4): paint `fillPixel` over each
@@ -4286,6 +4601,234 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn wts1_planar_paints_its_rectangle_with_the_pixels_sent() {
+        let (w, h) = (5usize, 3usize);
+        for no_alpha in [false, true] {
+            let mut bgra = super::rle_encode::synthetic_pixels(w * h * 4, 7);
+            if no_alpha {
+                // A stream with no alpha plane is opaque.
+                bgra.as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .for_each(|p| p[3] = 0xFF);
+            }
+            let mut gfx = RdpgfxHandler::new();
+            let mut stream = create_surface(1, 8, 8);
+            stream.extend(map_surface(1, 100, 50));
+            stream.extend(wts1(
+                1,
+                CODEC_PLANAR,
+                (2, 3, 7, 6),
+                &super::rle_encode::encode_planar(&bgra, w, h, no_alpha),
+            ));
+            let (bitmaps, nals, _) = gfx.dispatch_pdus(&stream);
+            assert!(nals.is_empty());
+            assert_eq!(bitmaps.len(), 1, "no_alpha {no_alpha}");
+            assert_eq!(rect_of(&bitmaps[0]), (102, 53, 106, 55, 5, 3));
+            // The encoder is the legacy path's, which reads its input bottom row
+            // first; this channel's stream is top row first, so what it wrote
+            // as its first scan line is the rectangle's top row.
+            let top_first: Vec<u8> = bgra.chunks_exact(w * 4).rev().flatten().copied().collect();
+            assert_eq!(bitmaps[0].data, top_first);
+            let s = surface(&gfx, 1);
+            assert_eq!(px(s, 2, 3), top_first[..4]);
+            assert_eq!(px(s, 6, 5), top_first[top_first.len() - 4..]);
+            assert_eq!(px(s, 1, 3), [0; 4]);
+        }
+    }
+
+    /// A WireToSurface2 of a Progressive stream: one region over `rect`
+    /// with one simple tile at the grid's (0, 0) and no coefficients, which
+    /// decodes to mid grey.
+    fn wts2_progressive_grey(surface: u16, rect: (u16, u16, u16, u16)) -> Vec<u8> {
+        let block = |kind: u16, body: &[u8]| {
+            let mut b = kind.to_le_bytes().to_vec();
+            b.extend_from_slice(&(body.len() as u32 + 6).to_le_bytes());
+            b.extend_from_slice(body);
+            b
+        };
+        // quantIdx x 3, xIdx, yIdx, flags, the three lengths and tailLen.
+        let tile = block(0xCCC5, &[0; 16]);
+        let mut region = vec![0x40, 1, 0, 1, 0, 0, 1, 0];
+        region.extend_from_slice(&(tile.len() as u32).to_le_bytes());
+        region.extend(le16(&[rect.0, rect.1, rect.2, rect.3]));
+        region.extend_from_slice(&[0x66; 5]);
+        region.extend(tile);
+        let stream = block(0xCCC4, &region);
+        let mut b = le16(&[surface, CODEC_CAPROGRESSIVE]);
+        b.extend_from_slice(&7u32.to_le_bytes()); // codecContextId
+        b.push(0x20);
+        b.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+        b.extend_from_slice(&stream);
+        pdu(CMDID_WIRE_TO_SURFACE_2, &b)
+    }
+
+    #[test]
+    fn wts2_progressive_paints_its_regions_rectangle_and_keeps_its_tiles_with_the_surface() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 100, 80);
+        stream.extend(map_surface(1, 10, 20));
+        stream.extend(wts2_progressive_grey(1, (4, 6, 30, 100)));
+        let (bitmaps, nals, _) = gfx.dispatch_pdus(&stream);
+        assert!(nals.is_empty());
+        assert_eq!(bitmaps.len(), 1);
+        // The tile's 64 rows, from the rectangle's row 6 on.
+        assert_eq!(rect_of(&bitmaps[0]), (14, 26, 43, 83, 30, 58));
+        assert!(bitmaps[0]
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [128, 128, 128, 0xFF]));
+        let s = surface(&gfx, 1);
+        assert_eq!(px(s, 4, 6), [128, 128, 128, 0xFF]);
+        assert_eq!(px(s, 3, 6), [0; 4]);
+        assert_eq!(px(s, 4, 64), [0; 4], "below the tile");
+        // The tile's coefficients go when the surface does, and with a
+        // reset of the graphics.
+        assert_eq!(gfx.progressive.len(), 1);
+        gfx.dispatch_pdus(&pdu(CMDID_DELETE_ENCODING_CONTEXT, &[1, 0, 7, 0, 0, 0]));
+        assert_eq!(
+            gfx.progressive.len(),
+            1,
+            "a codec context's end leaves them (3.3.1.3)"
+        );
+        gfx.dispatch_pdus(&pdu(CMDID_DELETE_SURFACE, &le16(&[1])));
+        assert!(gfx.progressive.is_empty());
+    }
+
+    #[test]
+    fn wts2_progressive_that_is_refused_paints_nothing_and_says_why() {
+        crate::test_log::install();
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 32, 32);
+        stream.extend(map_surface(1, 0, 0));
+        let mut cut = le16(&[1, CODEC_CAPROGRESSIVE]);
+        cut.extend_from_slice(&[0, 0, 0, 0, 0x20, 4, 0, 0, 0, 0xC4, 0xCC, 9, 9]);
+        stream.extend(pdu(CMDID_WIRE_TO_SURFACE_2, &cut));
+        // A stream for a surface there is none of is not decoded at all.
+        stream.extend(wts2_progressive_grey(9, (0, 0, 8, 8)));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert!(bitmaps.is_empty());
+        let refused: Vec<_> = crate::test_log::records()
+            .into_iter()
+            .filter(|(level, line)| *level == log::Level::Warn && line.contains("Progressive"))
+            .map(|(_, line)| line)
+            .collect();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        assert!(
+            refused[0].contains("of 4 bytes on surface 1 is refused"),
+            "{}",
+            refused[0]
+        );
+        assert!(refused[0].contains("a block cut short"), "{}", refused[0]);
+    }
+
+    /// A ClearCodec stream of one residual run: `run` pixels of `bgr`.
+    fn clear_run(seq: u8, bgr: [u8; 3], run: u8) -> Vec<u8> {
+        let mut s = vec![0, seq];
+        for len in [4u32, 0, 0] {
+            s.extend_from_slice(&len.to_le_bytes());
+        }
+        s.extend_from_slice(&[bgr[0], bgr[1], bgr[2], run]);
+        s
+    }
+
+    #[test]
+    fn wts1_clearcodec_paints_over_what_the_surface_holds_and_keeps_the_rest() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 8, 8);
+        stream.extend(map_surface(1, 100, 50));
+        stream.extend(wts1_uncompressed(1, (0, 0, 8, 8), 0x33));
+        // Three of a 2 x 2 rectangle's four pixels: the fourth is the
+        // surface's own, which no layer covers.
+        stream.extend(wts1(
+            1,
+            CODEC_CLEARCODEC,
+            (2, 3, 4, 5),
+            &clear_run(0, [1, 2, 3], 3),
+        ));
+        let (bitmaps, nals, _) = gfx.dispatch_pdus(&stream);
+        assert!(nals.is_empty());
+        assert_eq!(bitmaps.len(), 2);
+        assert_eq!(rect_of(&bitmaps[1]), (102, 53, 103, 54, 2, 2));
+        let painted = [1, 2, 3, 0xFF];
+        assert_eq!(
+            bitmaps[1].data,
+            [painted, painted, painted, [0x33; 4]].concat()
+        );
+        let s = surface(&gfx, 1);
+        assert_eq!(px(s, 2, 3), painted);
+        assert_eq!(px(s, 3, 4), [0x33; 4]);
+        assert_eq!(px(s, 4, 3), [0x33; 4]);
+    }
+
+    #[test]
+    fn wts1_clearcodec_that_is_refused_paints_nothing_and_the_next_stream_is_taken() {
+        crate::test_log::install();
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 8, 8);
+        stream.extend(map_surface(1, 0, 0));
+        // A run of five in a rectangle of four pixels, then a stream cut
+        // short, then a good one: the count goes on through all three.
+        stream.extend(wts1(
+            1,
+            CODEC_CLEARCODEC,
+            (0, 0, 2, 2),
+            &clear_run(0, [9, 9, 9], 5),
+        ));
+        stream.extend(wts1(1, CODEC_CLEARCODEC, (0, 0, 2, 2), &[0, 1, 4, 0]));
+        stream.extend(wts1(
+            1,
+            CODEC_CLEARCODEC,
+            (4, 4, 6, 6),
+            &clear_run(2, [7, 8, 9], 4),
+        ));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(bitmaps.len(), 1);
+        assert_eq!(rect_of(&bitmaps[0]), (4, 4, 5, 5, 2, 2));
+        assert_eq!(px(surface(&gfx, 1), 0, 0), [0; 4]);
+        let refused: Vec<_> = crate::test_log::records()
+            .into_iter()
+            .filter(|(level, line)| *level == log::Level::Warn && line.contains("ClearCodec"))
+            .map(|(_, line)| line)
+            .collect();
+        assert_eq!(refused.len(), 2, "{refused:?}");
+        assert!(
+            refused[0].contains("for 2x2 on surface 1 is refused"),
+            "{}",
+            refused[0]
+        );
+        assert!(
+            refused[0].contains("past the rectangle's 4 pixels"),
+            "{}",
+            refused[0]
+        );
+    }
+
+    #[test]
+    fn wts1_planar_that_cannot_be_decoded_paints_nothing_and_says_so_once() {
+        crate::test_log::install();
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 8, 8);
+        stream.extend(map_surface(1, 0, 0));
+        // An empty stream has no format header; YCoCg planes (a colour loss
+        // level, MS-RDPEGDI 2.2.2.5.1) are not decoded.
+        stream.extend(wts1(1, CODEC_PLANAR, (0, 0, 4, 4), &[]));
+        stream.extend(wts1(1, CODEC_PLANAR, (0, 0, 4, 4), &[0x01, 0, 0, 0]));
+        stream.extend(wts1(1, CODEC_PLANAR, (4, 4, 8, 8), &[0x09, 0, 0, 0]));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert!(bitmaps.is_empty());
+        assert!(surface(&gfx, 1).data.iter().all(|&b| b == 0));
+        let lines = crate::test_log::records();
+        let warnings: Vec<_> = lines
+            .iter()
+            .filter(|(level, line)| *level == log::Level::Warn && line.contains("Planar"))
+            .collect();
+        assert_eq!(warnings.len(), 1, "{lines:?}");
+    }
+
+    #[test]
     fn wts1_uncompressed_on_an_unmapped_surface_only_updates_the_surface() {
         let mut gfx = RdpgfxHandler::new();
         let mut stream = create_surface(1, 8, 8);
@@ -4388,7 +4931,9 @@ pub(crate) mod tests {
         let mut setup = create_surface(1, 8, 8);
         setup.extend(map_surface(1, 0, 0));
         gfx.dispatch_pdus(&setup);
-        for codec in [0x0003u16, 0x0008, 0x0009, 0x000A, 0x0010] {
+        // Planar (0x000A) and ClearCodec (0x0008) left this list on 2026-11-16:
+        // they are decoded.
+        for codec in [0x0003u16, 0x0009, 0x000C, 0x0010] {
             let mut b = le16(&[1, codec]);
             b.push(0x20);
             b.extend(le16(&[0, 0, 2, 2]));
@@ -4406,9 +4951,9 @@ pub(crate) mod tests {
             .filter(|(level, _)| *level == log::Level::Warn)
             .map(|(_, text)| text)
             .collect();
-        assert_eq!(warned.len(), 5, "{warned:?}");
-        assert!(warned[1].contains("0x0008 (ClearCodec)"), "{}", warned[1]);
-        assert!(warned[3].contains("0x000A (Planar)"), "{}", warned[3]);
+        assert_eq!(warned.len(), 4, "{warned:?}");
+        assert!(warned[1].contains("0x0009 (Progressive)"), "{}", warned[1]);
+        assert!(warned[2].contains("0x000C (Alpha)"), "{}", warned[2]);
     }
 
     #[test]

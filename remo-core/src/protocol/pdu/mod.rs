@@ -104,6 +104,19 @@ pub(crate) enum SessionInfo {
 const LOGON_EX_AUTORECONNECTCOOKIE: u32 = 0x0000_0001;
 const LOGON_EX_LOGONERRORS: u32 = 0x0000_0002;
 
+/// LOGON_MSG_SESSION_CONTINUE (MS-RDPBCGR 2.2.10.1.1.4.1.1,
+/// `ErrorNotificationType`): the logon goes on, which a Windows server says
+/// at every sign-in (with LOGON_WARNING or LOGON_FAILED_OTHER as its data;
+/// seen from Windows 10, Server 2019 and Server 2025 on 2026-11-16).
+const LOGON_MSG_SESSION_CONTINUE: u32 = 0xFFFF_FFFE;
+
+/// Whether a Logon Errors Info of this `ErrorNotificationType` says the
+/// logon failed or needs the person: every type but
+/// [`LOGON_MSG_SESSION_CONTINUE`], which is a notice.
+pub(crate) fn logon_needs_attention(kind: u32) -> bool {
+    kind != LOGON_MSG_SESSION_CONTINUE
+}
+
 /// Reads a Save Session Info PDU's data (2.2.10.1.1) from `pos`, where its
 /// Share Data Header ended: `None` for an `infoType` the spec does not
 /// name or a structure cut short. A Logon Info Extended's fields come in
@@ -775,6 +788,29 @@ mod server_word_tests {
             None,
             "one byte past the end"
         );
+    }
+
+    /// SC-7 of docs/audit/2026-11-16-server-compatibility.md: what every
+    /// Windows sign-in sends is no error.
+    #[test]
+    fn a_session_that_continues_is_a_notice_and_every_other_logon_message_needs_attention() {
+        assert!(!crate::protocol::pdu::logon_needs_attention(0xFFFF_FFFE));
+        // LOGON_MSG_DISCONNECT_REFUSED to LOGON_MSG_SESSION_TERMINATE,
+        // ERROR_CODE_ACCESS_DENIED, and an NTSTATUS.
+        for kind in [
+            0xFFFF_FFF9,
+            0xFFFF_FFFA,
+            0xFFFF_FFFB,
+            0xFFFF_FFFC,
+            0xFFFF_FFFD,
+        ] {
+            assert!(
+                crate::protocol::pdu::logon_needs_attention(kind),
+                "{kind:#010x}"
+            );
+        }
+        assert!(crate::protocol::pdu::logon_needs_attention(0xFFFF_FFFF));
+        assert!(crate::protocol::pdu::logon_needs_attention(0xC000_006D));
     }
 
     #[test]

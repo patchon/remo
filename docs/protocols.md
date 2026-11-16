@@ -54,14 +54,17 @@ is the web client's, but for the WebSocket between the two.
 | [Interleaved RLE](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/b6a3f5c2-0804-4c10-9d25-a321720fd23e) | [Bitmap updates](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/cf8fed19-573e-4bc3-bd87-66d45d2a8af0) | 15, 16 and 24 bits per pixel |
 | [Planar](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/9b422f69-8e05-4c6d-b6fb-fa02ef75a8f2) | [Bitmap updates](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/cf8fed19-573e-4bc3-bd87-66d45d2a8af0) | 32 bits per pixel |
 | [NSCodec](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/) | [Surface commands](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/397d6c54-a897-498d-933b-300fed41ec8c) | Supported |
-| [ClearCodec](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/f6c8a114-eaba-489f-9626-f41ad27a19b1) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Not decoded yet |
-| [Planar](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/fb919fce-cc97-4d2b-8cf5-a737a00ef1a6) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Not decoded yet |
+| [ClearCodec](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/f6c8a114-eaba-489f-9626-f41ad27a19b1) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Decoded: the residual, bands and subcodec layers (raw, NSCodec, RLEX) and the glyph cache |
+| [Planar](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/fb919fce-cc97-4d2b-8cf5-a737a00ef1a6) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | RGB planes, with or without run-length coding and an alpha plane; YCoCg planes not decoded yet |
 | [Alpha](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/4c14f2a6-a025-476f-aa33-30f1718bd015) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Not decoded yet |
-| [Progressive](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/0796cf31-578c-4f47-b4d3-4f005eef63d3) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Not decoded yet |
+| [Progressive](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/0796cf31-578c-4f47-b4d3-4f005eef63d3) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Decoded: simple tiles and progressive passes, the ordinary and the Reduce-Extrapolate transform, difference tiles |
 | [RemoteFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdprfx/) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Not decoded yet |
 
 AVC444's auxiliary chroma view is not combined yet. A part of the screen a
-server sends in a codec not decoded yet stays as it was.
+server sends in a codec not decoded yet stays as it was. ClearCodec, Planar
+and Progressive are held, stream for stream, to what FreeRDP decodes the
+same bytes to, on recordings of Windows 10 and 11, Windows Server 2019 and
+2025, gnome-remote-desktop 46 and 51 and xrdp 0.10 (`make gfx_replay`).
 
 ## Sound
 

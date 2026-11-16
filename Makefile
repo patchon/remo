@@ -1,4 +1,4 @@
-.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
+.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
 
 # cargo installs into $CARGO_HOME/bin; wasm-pack usually lives there too but
 # that directory is often not on PATH, which is the one manual step this
@@ -361,6 +361,31 @@ serve_tls: $(WASM_OUT) $(PROXY_OUT) $(CERT_CRT)
 # (remo-live's LiveConfig), the certificate policy included; not part of check.
 live_login:
 	RUST_LOG=$${RUST_LOG:-info} cargo test -p remo-live --test live_login -- --ignored --nocapture
+
+# FreeRDP's decoders as a second opinion on core's (docs/design/2026-11-16-a-picture-from-every-server.md):
+# for every recording make live_capture left in GFX_CAPTURES, write beside it what each of its
+# ClearCodec, Planar and Progressive streams decodes to in FreeRDP (tools/gfx_oracle, in podman).
+GFX_CAPTURES ?= $(HOME)/.cache/remo/gfx-captures
+gfx_oracle:
+	podman build -q -t localhost/remo-gfx-oracle tools/gfx_oracle >/dev/null
+	cargo build -q -p remo-live --example gfx_oracle_input
+	@set -e; for f in $(GFX_CAPTURES)/*.gfx; do \
+		./target/debug/examples/gfx_oracle_input "$$f" | podman run --rm -i localhost/remo-gfx-oracle > "$$f.expected.part"; \
+		mv "$$f.expected.part" "$$f.expected"; \
+		echo "$$(basename "$$f"): $$(wc -l < "$$f.expected") streams"; \
+	done
+
+# Core's decoders over the same recordings, hash for hash against what gfx_oracle wrote
+# (remo-core/src/protocol/rdpgfx/replay.rs). Not part of check: a recording is the remote
+# screen, and none is in the tree.
+gfx_replay:
+	REMO_GFX_CAPTURES=$(GFX_CAPTURES) cargo test -p remo-core --lib recordings_decode_as_freerdp_decodes_them -- --ignored --nocapture
+
+# Record what a real server sends on the graphics channel (remo-live/tests/live_capture.rs):
+# live_login's variables, and LIVE_CAPTURE_OUT, a file outside this tree, since it holds what
+# was on the remote screen. Not part of check.
+live_capture:
+	RUST_LOG=$${RUST_LOG:-info} cargo test -p remo-live --test live_capture -- --ignored --nocapture
 
 # Clipboard sharing against a real server, the automated desk check of
 # docs/design/2026-09-28-clipboard.md. It takes live_login's variables and

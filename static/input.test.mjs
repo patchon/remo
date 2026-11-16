@@ -5210,6 +5210,14 @@ test('explainFailure says what is wrong and what to do, for each end a layer wri
     [close(1011, 'internal error', 'server side failed'), 'The connection to the server broke', true],
     [close(1008, 'policy violation', 'unexpected message'), 'The proxy refused what this page sent', true],
     [LOST_1006, 'The connection was cut', true],
+    // SC-9: a server that ends the connection inside the TLS handshake, as one
+    // with no cipher suite in common does, in the wasm's words (tls_io.rs).
+    ['IO error: TLS handshake failed: the connection ended before it was done: websocket closed with code 1011 (internal error): server side failed',
+      'The remote desktop ended the connection while agreeing on encryption', true],
+    // SC-8 of docs/audit/2026-11-16-server-compatibility.md: a Windows server
+    // without the May 2018 updates, in core's words.
+    ['Protocol error: CredSSP: the server speaks version 4; versions below 5 lack the CVE-2018-0886 binding hash, so the login is refused',
+      'The remote desktop is missing a security update from 2018', true],
     ['timed out after 30s waiting for the proxy to open the connection', "The proxy didn't answer", true],
     // The browser's socket to the proxy failed or closed before it opened,
     // and says nothing of why (the maintainer, 2026-10-27: its raw text was
