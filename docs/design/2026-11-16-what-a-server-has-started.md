@@ -64,8 +64,10 @@ The spike (2026-11-16, headless Chrome at a device pixel ratio of 2, a
 ### The rule
 
 A desktop or a monitor asked for with a scale is asked for with its physical
-size too: `DisplayScale::physical_mm`, `pixels × 25.4 × 100 / (96 × the
-desktop scale factor)`, to the nearest millimetre. 100 % is 96 pixels to the
+size too: `DisplayScale::physical_size`, `pixels × 25.4 × 100 / (96 × the
+desktop scale factor)` millimetres a side, rounded down, so the DPI a
+server divides out of it is never under the scale's own (xrdp's division
+of 1600 pixels by 211 mm is 192, and by 212 would be 191). 100 % is 96 pixels to the
 inch, the reference both ends share: CSS's inch is 96 CSS pixels (CSS Values
 and Units 4, 6.2), and the desktop scale factor is the browser's device
 pixel ratio in percent. So the size sent is the size the window has by CSS's

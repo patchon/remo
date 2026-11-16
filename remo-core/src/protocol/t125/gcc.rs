@@ -231,9 +231,14 @@ fn build_monitor_ex_data(layout: &MonitorLayout) -> Option<Vec<u8>> {
     for m in &layout.monitors {
         // TS_MONITOR_ATTRIBUTES (2.2.1.3.10.1). Physical sizes under 10 mm
         // and a scale pair of 0 are each ignored, which is how a monitor with
-        // nothing to say declines.
-        write_u32_le(&mut buf, 0); // physicalWidth
-        write_u32_le(&mut buf, 0); // physicalHeight
+        // nothing to say declines. A monitor with a scale says its physical
+        // size with it (`DisplayScale::physical_size`, SC-12).
+        let (physical_width, physical_height) = m
+            .scale
+            .and_then(|s| s.physical_size(m.width, m.height))
+            .unwrap_or((0, 0));
+        write_u32_le(&mut buf, physical_width);
+        write_u32_le(&mut buf, physical_height);
         write_u32_le(&mut buf, 0); // orientation: ORIENTATION_LANDSCAPE
         let (desktop, device) = m.scale.map_or((0, 0), |s| (s.desktop(), s.device()));
         write_u32_le(&mut buf, desktop);
@@ -564,10 +569,18 @@ fn build_core_data(cd: &ClientData) -> Vec<u8> {
     // read it the same.
     //
     // Both physical sizes are "ignored if less than 10 mm", which is how a
-    // client that does not know its monitor's size declines to guess.
+    // desktop asked for with no scale declines to say one. With a scale it
+    // says the size its pixels have at that scale
+    // (`DisplayScale::physical_size`): xrdp draws its sign-in window for
+    // the DPI it divides out of these two and reads no scale there (SC-12
+    // of docs/audit/2026-11-16-server-compatibility.md).
     let (desktop, device) = cd.scale.map_or((100, 100), |s| (s.desktop(), s.device()));
-    write_u32_le(&mut buf, 0); // desktopPhysicalWidth
-    write_u32_le(&mut buf, 0); // desktopPhysicalHeight
+    let (physical_width, physical_height) = cd
+        .scale
+        .and_then(|s| s.physical_size(u32::from(cd.width), u32::from(cd.height)))
+        .unwrap_or((0, 0));
+    write_u32_le(&mut buf, physical_width); // desktopPhysicalWidth
+    write_u32_le(&mut buf, physical_height); // desktopPhysicalHeight
     write_u16_le(&mut buf, 0); // desktopOrientation: ORIENTATION_LANDSCAPE
     write_u32_le(&mut buf, desktop); // desktopScaleFactor
     write_u32_le(&mut buf, device); // deviceScaleFactor
@@ -979,8 +992,9 @@ mod tests {
                 0,  // flags
                 20, // monitorAttributeSize
                 2,  // monitorCount, the same as Client Monitor Data's
-                0,
-                0,
+                // 3024 x 1964 at 200 %, 96 to the inch at 100 % (SC-12).
+                400,
+                259,
                 0,
                 scale.desktop(),
                 scale.device(),
@@ -1886,17 +1900,25 @@ mod tests {
         assert_eq!(
             scaled.len(),
             core.len(),
-            "a scale changes the pair, not the length"
+            "a scale changes the tail's values, not the length"
         );
         assert_eq!(
-            &scaled[..222],
-            &core[..222],
-            "and nothing before the pair moved"
+            &scaled[..212],
+            &core[..212],
+            "and nothing before the tail moved"
+        );
+        assert_eq!(
+            &scaled[220..222],
+            &core[220..222],
+            "nor the orientation between the physical size and the pair"
         );
     }
 
+    /// SC-12 (docs/audit/2026-11-16-server-compatibility.md): a desktop
+    /// asked for with a scale is asked for with its physical size, which
+    /// xrdp draws its sign-in window by.
     #[test]
-    fn the_scale_tail_carries_the_pair_and_declines_the_rest() {
+    fn the_scale_tail_carries_the_pair_and_the_size_it_means() {
         let cd = ClientData {
             scale: DisplayScale::new(150, 140),
             ..Default::default()
@@ -1905,8 +1927,9 @@ mod tests {
         let tail = &core[core.len() - 18..];
         let u32_at =
             |i: usize| u32::from_le_bytes([tail[i], tail[i + 1], tail[i + 2], tail[i + 3]]);
-        assert_eq!(u32_at(0), 0, "desktopPhysicalWidth: under 10mm, ignored");
-        assert_eq!(u32_at(4), 0, "desktopPhysicalHeight: ignored");
+        // 1280 x 720 at 150 %: 853.3 x 480 CSS pixels, 96 to the inch.
+        assert_eq!(u32_at(0), 225, "desktopPhysicalWidth, in mm");
+        assert_eq!(u32_at(4), 127, "desktopPhysicalHeight, in mm");
         assert_eq!(
             u16::from_le_bytes([tail[8], tail[9]]),
             0,
@@ -1914,5 +1937,21 @@ mod tests {
         );
         assert_eq!(u32_at(10), 150, "desktopScaleFactor");
         assert_eq!(u32_at(14), 140, "deviceScaleFactor");
+    }
+
+    /// The two physical sizes are read together or not at all (2.2.1.3.2),
+    /// so a desktop with a side under 10 mm sends neither.
+    #[test]
+    fn a_physical_size_a_server_would_ignore_goes_as_two_zeros() {
+        let cd = ClientData {
+            width: 1280,
+            height: 30,
+            scale: DisplayScale::new(200, 100),
+            ..Default::default()
+        };
+        let core = block(&build_user_data(&cd), 0xC001);
+        let tail = &core[core.len() - 18..];
+        assert_eq!(&tail[..8], &[0; 8], "3 mm tall: both declined");
+        assert_eq!(&tail[10..14], &200u32.to_le_bytes(), "the scale still goes");
     }
 }

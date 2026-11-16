@@ -3132,8 +3132,10 @@ const CORE_TAIL_AT_100: [u8; 18] = [
 
 /// The same at 200%.
 const CORE_TAIL_AT_200: [u8; 18] = [
-    0x00, 0x00, 0x00, 0x00, // desktopPhysicalWidth: under 10 mm, ignored
-    0x00, 0x00, 0x00, 0x00, // desktopPhysicalHeight: ignored
+    // 1600 x 900 at 200 %, 96 to the inch at 100 %: a scale brings its
+    // physical size (SC-12 of docs/audit/2026-11-16-server-compatibility.md).
+    0xD3, 0x00, 0x00, 0x00, // desktopPhysicalWidth: 211 mm
+    0x77, 0x00, 0x00, 0x00, // desktopPhysicalHeight: 119 mm
     0x00, 0x00, // desktopOrientation: ORIENTATION_LANDSCAPE
     0xC8, 0x00, 0x00, 0x00, // desktopScaleFactor: 200
     0x64, 0x00, 0x00, 0x00, // deviceScaleFactor: 100
