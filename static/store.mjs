@@ -790,6 +790,34 @@ export function followsWindow(choice, layout) {
   return choice === FIT_TO_WINDOW && sizeLocked(layout) === '';
 }
 
+/// What the Desktop size list says under a choice whose request is under
+/// way, and under one whose wait ended with no resize.
+export const SIZE_ASKING = 'Asking the remote desktop for this size';
+export const SIZE_KEPT = 'The remote desktop kept its size';
+
+/// The line the session's Desktop size list shows under one of its
+/// choices, as `{ choice, text, kind }`, or `null` for none
+/// (docs/design/2026-11-16-what-a-server-has-started.md, 2): under the
+/// choice of the request waiting for its resize (`asked`), that it is being
+/// asked for (`asking`); else under the choice of the request whose wait
+/// ended with none (`kept`), that the remote desktop kept its size.
+///
+/// Why the list says it: MS-RDPEDISP has no acknowledgement, so a server
+/// that drops a request says nothing, as xrdp does at its own sign-in
+/// window (SC-13 of docs/audit/2026-11-16-server-compatibility.md), and the
+/// control goes back to the size running at once, so a pick showed nothing
+/// where it was made. Nothing here says why a size was kept, which the
+/// page does not know.
+export function sizeNotes(asked, kept) {
+  const choiceOf = (request) => (request && typeof request === 'object' && typeof request.choice === 'string'
+    ? request.choice : null);
+  const asking = choiceOf(asked);
+  if (asking !== null) return { choice: asking, text: SIZE_ASKING, kind: 'asking' };
+  const keptChoice = choiceOf(kept);
+  if (keptChoice !== null) return { choice: keptChoice, text: SIZE_KEPT, kind: 'kept' };
+  return null;
+}
+
 /// What a resize the server reported settles for the session bar, as
 /// `{ choice, ratio, status }`, each `null` for "leave it as it is": the
 /// choice the Size control names, the pixel ratio the canvas is shown at,

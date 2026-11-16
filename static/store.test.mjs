@@ -2249,6 +2249,27 @@ test('Clipboard reads the channel, the modes, the offers, the texts, the bytes a
     .slice(2, 4), ['Direction=only to the remote desktop', 'Control characters=strip-bidi']);
 });
 
+test('sizeNotes: the row asked for says it is asked for, then that the remote desktop kept its size (SC-13)', () => {
+  // MS-RDPEDISP has no acknowledgement and xrdp drops a request at its
+  // sign-in window, so the Desktop size list answers a pick itself
+  // (docs/design/2026-11-16-what-a-server-has-started.md, 2).
+  const asked = { choice: '1920 × 1080', width: 3840, height: 2160, scale: 200, ratio: 2 };
+  const kept = { choice: 'Fit to browser window', width: 3600, height: 2018, scale: 200, ratio: 2 };
+  eq(store.sizeNotes(asked, null), { choice: '1920 × 1080', text: 'Asking the remote desktop for this size', kind: 'asking' });
+  eq(store.sizeNotes(null, kept), { choice: 'Fit to browser window', text: 'The remote desktop kept its size', kind: 'kept' });
+  eq(store.sizeNotes(asked, kept), { choice: '1920 × 1080', text: store.SIZE_ASKING, kind: 'asking' }, 'a request under way is the news');
+  eq(store.sizeNotes(null, null), null);
+  eq(store.sizeNotes(undefined, undefined), null);
+  for (const odd of [{}, { choice: 7 }, 'Fit to browser window', 3, []]) {
+    eq(store.sizeNotes(odd, odd), null, JSON.stringify(odd));
+  }
+  // The page's words (docs/design/2026-10-19-wording.md): one phrase, a
+  // capital, no full stop, the remote desktop by its one name.
+  for (const line of [store.SIZE_ASKING, store.SIZE_KEPT]) {
+    eq([/^[A-Z]/.test(line), /[.…]$/.test(line), line.includes('remote desktop'), line.includes('server')], [true, false, true, false], line);
+  }
+});
+
 test("Clipboard's channel row says what the session has, never what it asked for", () => {
   const channel = (value) => rowsOf(statisticsGroups(liveState({ clipboard: clipboardState({ channel: value }) })), 'Clipboard')[0];
   eq(channel(true), 'Channel=open');

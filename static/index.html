@@ -2459,6 +2459,9 @@
     .choices input[type="radio"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex-shrink: 0; cursor: inherit; }
     .choices .prow:has(input:disabled) { cursor: default; }
     .choices .prow:has(input:disabled) .title { color: var(--muted); }
+    /* A choice's line that says the remote desktop did otherwise (Desktop
+       size's kept size, SC-13): the warning words' colour, held to 4.5:1. */
+    .choices .subtitle[data-kind="kept"] { color: var(--warn-text); }
     /* ── Motion ───────────────────────────────────────────────────────────── */
     /* The window grows out of the card, a step smaller and faded to in place
        (docs/design/2026-10-26-island.md), over --open: the page's dialogs
@@ -3809,7 +3812,7 @@
              parseTarget, targetPortGiven,
              decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
-             followsWindow, settleResize, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
+             followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
@@ -8088,6 +8091,11 @@
     /// size is still its answer, at the ratio it was asked at: taken as a
     /// resize nobody asked for, it kept the ratio of the desktop before it.
     let sizeGivenUp = null;
+    /// The request whose wait ended with no resize, for the line under its
+    /// choice in the list (sizeNotes), until the next request, the next
+    /// resize, a redirect or the session's end. Not sizeGivenUp, which
+    /// Connect also sets to the size it logs in at.
+    let sizeKept = null;
     /// No request waits any more, and its wait says nothing: a session's
     /// end, and a new session's start. The wait's 'The server kept ...'
     /// fired after its session had gone, in the reconnect's place (audit
@@ -8096,6 +8104,8 @@
       clearTimeout(sizeTimer);
       sizeAsked = null;
       sizeGivenUp = null;
+      sizeKept = null;
+      showSizeChoice();
     }
     /// The layout the session asks for, or null for the one desktop its
     /// width and height describe: the monitors connect() was given, exactly
@@ -8140,6 +8150,19 @@
         const offer = layoutChoiceInSession(option.value, sizeChoice);
         option.hidden = offer.hidden;
         option.disabled = offer.disabled;
+      }
+      // What became of a pick, under its own row: asked for, or kept by
+      // the remote desktop (sizeNotes; SC-13). choiceList draws an
+      // option's `data-sub` as its row's line.
+      const note = sizeNotes(sizeAsked, sizeKept);
+      for (const option of sizeSel.options) {
+        if (note && option.value === note.choice) {
+          option.dataset.sub = note.text;
+          option.dataset.subKind = note.kind;
+        } else {
+          delete option.dataset.sub;
+          delete option.dataset.subKind;
+        }
       }
       showSizeChoices();
     }
@@ -8207,6 +8230,7 @@
           sizeAsked = null;
         }
         sizeGivenUp = null;
+        sizeKept = null;
         sizeChoice = choice;
         showSizeChoice();
         showCanvasBox();
@@ -8216,6 +8240,9 @@
       // The wasm holds only the latest request, so one given up before
       // this is not sent now.
       sizeGivenUp = null;
+      sizeKept = null;
+      // Its row says it is asked for, where the pick was made (SC-13).
+      showSizeChoice();
       sayOnBar(resizingLine(sizeAsked));
       clearTimeout(sizeTimer);
       sizeTimer = setTimeout(() => {
@@ -8230,7 +8257,10 @@
         pageLog('warn', 'no resize from the server for ' + sizeAsked.width + 'x' + sizeAsked.height);
         sayOnBar('The server kept ' + sizeChoice, 'notice');
         sizeGivenUp = sizeAsked;
+        // And its row says the remote desktop kept its size.
+        sizeKept = sizeAsked;
         sizeAsked = null;
+        showSizeChoice();
         showCanvasBox();
       }, RESIZE_WAIT_MS);
       try {
@@ -8331,6 +8361,8 @@
       if (settled.status !== null && !keep) sayOnBar(settled.status, settled.status ? 'notice' : 'news');
       sizeAsked = null;
       if (late) sizeGivenUp = null;
+      // Any resize is a new desktop: a line about the one before is stale.
+      sizeKept = null;
       showSizeChoice();
     }
 
@@ -8497,6 +8529,10 @@
           const line = (option.dataset && option.dataset.sub) || '';
           if (r.sub.textContent !== line) r.sub.textContent = line;
           r.sub.hidden = !line;
+          // What kind of line it is, where its list colours one (Desktop
+          // size's `kept`, in the warning words' colour).
+          const kind = (option.dataset && option.dataset.subKind) || '';
+          if (kind) r.sub.dataset.kind = kind; else delete r.sub.dataset.kind;
           r.radio.checked = option.value === select.value;
           // A disabled select, such as the session menu's Direction while it
           // waits for a login's report, is every choice disabled.

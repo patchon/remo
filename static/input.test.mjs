@@ -24369,6 +24369,53 @@ pageRun('a reconnect neither counts as a session for the hint nor shows it again
   eq([el('barHint').hidden, storedPrefs(run).barHints], [true, 1], 'not shown again, not counted again');
 });
 
+pageRun('Desktop size answers a pick in its own list: the row asked for says so, and then that the remote desktop kept its size (SC-13)', async (text) => {
+  // xrdp reads a resize at its sign-in window and drops it, and
+  // MS-RDPEDISP acknowledges nothing, so nothing is greyed: the list says
+  // what became of the pick (docs/design/2026-11-16-what-a-server-has-started.md, 2).
+  const run = await barLive(text);
+  const { el } = run;
+  const rows = () => el('sizeChoices').children.filter((r) => !r.hidden).map((r) => {
+    const sub = r.children[1].children[1];
+    return [r.children[0].value, r.children[0].checked, sub.hidden ? '' : sub.textContent, sub.dataset.kind || ''];
+  });
+  const noted = () => rows().filter((r) => r[2] !== '');
+  const checked = () => rows().filter((r) => r[1]).map((r) => r[0]);
+  eq([noted(), checked()], [[], ['1280 × 800']], 'nothing asked: no line, the size running checked');
+  el('sizeSelect').value = '1920 × 1080';
+  el('sizeSelect').dispatch('change');
+  eq([noted(), checked()], [[['1920 × 1080', false, store.SIZE_ASKING, 'asking']], ['1280 × 800']],
+     'at once: the row asked for says so, the control still naming the size running');
+  await waitOut(run, 4999);
+  eq(noted(), [['1920 × 1080', false, store.SIZE_ASKING, 'asking']], 'for as long as the page waits');
+  await waitOut(run, 1);
+  eq([noted(), checked(), el('sessionStatus').textContent],
+     [[['1920 × 1080', false, store.SIZE_KEPT, 'kept']], ['1280 × 800'], 'The server kept 1280 × 800'],
+     'no resize came: that row says the remote desktop kept its size, with the bar\'s notice');
+  // A newer pick takes the line with it.
+  el('sizeSelect').value = '1440 × 900';
+  el('sizeSelect').dispatch('change');
+  eq(noted(), [['1440 × 900', false, store.SIZE_ASKING, 'asking']], 'the newer request alone');
+  // Its resize settles it: the control moves and no line is left.
+  run.o.onResize(1440, 900, [{ x: 0, y: 0, width: 1440, height: 900 }]);
+  eq([noted(), checked()], [[], ['1440 × 900']], 'answered: the size running, nothing under it');
+  // A size kept, then any resize: the line is about a desktop that is gone.
+  el('sizeSelect').value = '1920 × 1080';
+  el('sizeSelect').dispatch('change');
+  await waitOut(run, 5000);
+  eq(noted().map((r) => r[3]), ['kept']);
+  run.o.onResize(1280, 800, [{ x: 0, y: 0, width: 1280, height: 800 }]);
+  eq(noted(), [], 'a resize the server made on its own clears it');
+  // And the session's end leaves none for the next.
+  el('sizeSelect').value = '1920 × 1080';
+  el('sizeSelect').dispatch('change');
+  eq(noted().map((r) => r[3]), ['asking']);
+  el('disconnectBtn').dispatch('click');
+  eq(noted(), [], 'gone with the session');
+  // The line is the warning words' colour only once the size was kept.
+  eq(/color:\s*var\(--warn-text\)/.test(cssRule(text, '.choices .subtitle[data-kind="kept"]')), true);
+});
+
 pageRun('a notice brings a tucked bar out, news does not, and an open menu or a waiting reconnect holds it', async (text) => {
   const run = await barLive(text);
   const { el } = run;
@@ -29067,7 +29114,10 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
      'asked once, and the list put back to the size running');
   eq([radios().every((r, i) => r === before[i]), el('sizeChoices').children.includes(next.parent), run.doc.activeElement === next], [true, true, true],
      'the same radios, the one that had the focus still in the list and focused');
-  eq(el('sizeChoices').children.map((r) => r.children[1].textContent), el('sizeSelect').options.map((o) => o.textContent), 'their words the options\'');
+  // Each row's title, the option's words; the row asked for has its line
+  // under it since SC-13 (docs/design/2026-11-16-what-a-server-has-started.md, 2).
+  eq(el('sizeChoices').children.map((r) => r.children[1].children[0].textContent), el('sizeSelect').options.map((o) => o.textContent), 'their words the options\'');
+  eq(next.parent.children[1].children[1].textContent, store.SIZE_ASKING, 'and the row asked for says so');
   // An option that changes its words or its state is set in place too.
   const option = el('sizeSelect').options.find((o) => o.value === next.value);
   option.textContent = 'Something else';
@@ -29076,7 +29126,7 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
   // Each pick redraws the list, as the handler puts it back.
   const pick = () => { next.checked = true; next.dispatch('change'); };
   pick();
-  eq([radios().every((r, i) => r === before[i]), next.disabled, next.parent.title, next.parent.children[1].textContent], [true, true, 'Not now', 'Something else'], 'set in place');
+  eq([radios().every((r, i) => r === before[i]), next.disabled, next.parent.title, next.parent.children[1].children[0].textContent], [true, true, 'Not now', 'Something else'], 'set in place');
   option.disabled = false;
   option.title = '';
   pick();
