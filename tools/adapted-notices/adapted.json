@@ -1,0 +1,18 @@
+{
+  "works": [
+    {
+      "name": "FreeRDP",
+      "version": "3.33.1",
+      "adapted": "remo-core's decoders of the graphics channel's bitmap codecs, written in Rust from the Microsoft specifications, follow FreeRDP where those leave the arithmetic or a case open: the inverse wavelet transforms, the dequantisation shifts, the upgrade passes and the colour conversion of the Progressive codec (libfreerdp/codec/progressive.c, libfreerdp/codec/rfx_dwt.c, libfreerdp/primitives/prim_colors.c) and what ClearCodec does with a pixel no layer covers, a stored column of another height and the sequence number after a reset (libfreerdp/codec/clear.c)",
+      "into": [
+        "the browser's bundle"
+      ],
+      "licence": "Apache-2.0",
+      "dir": "freerdp-3.33.1",
+      "files": [
+        "LICENSE",
+        "copyright-notices"
+      ]
+    }
+  ]
+}

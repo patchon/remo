@@ -45,6 +45,15 @@ toolchain need not ship its library's sources (testhost's has none) and the
 file must come out the same wherever it is made. At a new Rust release,
 compare its library/Cargo.lock and copy the texts again.
 
+Some of remo's own code follows another work closely enough to carry that
+work's notices: a decoder written here from a specification, whose
+arithmetic is another implementation's where the specification leaves it
+open. Such a work is no crate and no lock names it, so its part of the file
+is fixed too: ADAPTED_NOTICES/adapted.json lists each work, the version it
+was followed at, what of remo follows it and its licence, and the directory
+keeps its licence text and the copyright notices of the files followed,
+copied from its source.
+
 cargo is run with --locked, so the lock is never written. Where a crate's
 source is not on this machine cargo fetches it; where it cannot (no network,
 or CARGO_NET_OFFLINE), the tool says so and names `cargo fetch --locked`,
@@ -86,6 +95,7 @@ PARTS = (
 WIDTH = 78
 
 STD_NOTICES = os.path.join(ROOT, 'tools', 'rust-std-notices')
+ADAPTED_NOTICES = os.path.join(ROOT, 'tools', 'adapted-notices')
 
 
 class Refusal(Exception):
@@ -287,7 +297,35 @@ def standard_library(directory=STD_NOTICES):
     >>> [name for name, _ in texts[('Rust standard library', rust)]]
     ['COPYRIGHT', 'LICENSE-APACHE', 'LICENSE-MIT']
     """
-    path = os.path.join(directory, 'std.json')
+    listed, crates, packages, texts = fixed_list(directory, 'std.json', 'crates')
+    return listed['rust'], crates, packages, texts
+
+
+def adapted(directory=ADAPTED_NOTICES):
+    """(works, packages, texts) of the works parts of remo's own code follow,
+    from `directory`'s adapted.json and texts, shaped as standard_library()'s
+    crates are, each with what of remo follows it as `adapted`.
+
+    >>> works, packages, texts = adapted()
+    >>> [(name, sorted(into)) for (name, _), into in works.items()]
+    [('FreeRDP', ["the browser's bundle"])]
+    >>> key = next(iter(works))
+    >>> packages[key]['license'], 'progressive.c' in packages[key]['adapted']
+    ('Apache-2.0', True)
+    >>> [name for name, _ in texts[key]]
+    ['LICENSE', 'copyright-notices']
+    >>> 'Copyright 2011 Vic Lee' in texts[key][1][1]
+    True
+    """
+    _, works, packages, texts = fixed_list(directory, 'adapted.json', 'works')
+    return works, packages, texts
+
+
+def fixed_list(directory, file, listed_as):
+    """(the JSON, crates, packages, texts) of a list this tool keeps rather
+    than reads from cargo: `directory`'s `file`, whose `listed_as` entries each
+    name a `dir` of texts beside it."""
+    path = os.path.join(directory, file)
     try:
         with open(path, encoding='utf-8') as f:
             listed = json.load(f)
@@ -295,14 +333,15 @@ def standard_library(directory=STD_NOTICES):
         raise Refusal(f'{os.path.relpath(path, ROOT)} cannot be read: {e}') from None
     words = [words for _, _, words in PARTS]
     crates, packages, texts = {}, {}, {}
-    for entry in listed['crates']:
+    for entry in listed[listed_as]:
         key = (entry['name'], entry['version'])
         where = f'{key[0]} {key[1]}'
         unknown = [part for part in entry['into'] if part not in words]
         if unknown:
-            raise Refusal(f'std.json compiles {where} into {unknown}, which is none of {words}')
+            raise Refusal(f'{file} compiles {where} into {unknown}, which is none of {words}')
         crates[key] = set(entry['into'])
-        packages[key] = {'license': entry['licence'], 'includes': entry.get('includes')}
+        packages[key] = {'license': entry['licence'], 'includes': entry.get('includes'),
+                         'adapted': entry.get('adapted')}
         root = os.path.join(directory, entry['dir'])
         try:
             names = entry.get('files') or licence_file_names(os.listdir(root))
@@ -316,7 +355,7 @@ def standard_library(directory=STD_NOTICES):
             except OSError as e:
                 raise Refusal(f'{name} of {where} cannot be read: {e}') from None
             texts[key].append((name, normalised(raw, f'{name} of {where}')))
-    return listed['rust'], crates, packages, texts
+    return listed, crates, packages, texts
 
 
 HEADER = """\
@@ -332,13 +371,14 @@ and from the third-party crates and the Rust standard library listed below,
 which they compile in. Each crate is listed with its version, where it is
 compiled in, the licence its package declares and the licence and notice
 files the package ships. Their texts follow the lists, each printed once,
-with every package that ships it.
+with every package that ships it. After the crates come the works that parts
+of remo's own code follow, with their licences and copyright notices.
 
 The crates are what Cargo.lock resolves: the normal dependencies of the proxy
 for x86_64 and ARM Linux and macOS, and of the bundle for WebAssembly. The
 file is written by tools/third_party_notices.py from the crates' own files,
 and from the texts it keeps in tools/rust-std-notices/ for the standard
-library.
+library and in tools/adapted-notices/ for the works remo's code follows.
 """
 
 
@@ -356,11 +396,53 @@ def std_heading(rust):
                    f"listed as Rust {rust} has them, from its sources and the crates' packages.", 0, 0)
 
 
-def notices(crates, packages, texts, std=None):
-    """The file: HEADER, the crates, the standard library and the texts.
-    `crates` maps each (name, version) to its PARTS words, `packages` to its
-    cargo metadata and `texts` to its [(file name, text)]; `std` is
-    standard_library()'s answer, or None for no such list.
+ADAPTED_HEADING = wrapped(
+    "Parts of remo's own code are written after another work: no code of it is compiled "
+    'in as a crate, and what is listed here follows it closely enough to carry its '
+    'notices. Each is listed with the version followed, what of remo follows it, where '
+    'that is compiled in, its licence and its texts.', 0, 0)
+
+
+def notices(crates, packages, texts, std=None, works=None):
+    """The file: HEADER, the crates, the standard library, the works remo's
+    code follows and the texts. `crates` maps each (name, version) to its
+    PARTS words, `packages` to its cargo metadata and `texts` to its [(file
+    name, text)]; `std` is standard_library()'s answer and `works` adapted()'s,
+    or None for no such list.
+
+    >>> one = ({('W', '2.0'): {'the proxy'}},
+    ...        {('W', '2.0'): {'license': 'MIT', 'adapted': 'the decoder follows w.c'}},
+    ...        {('W', '2.0'): [('LICENSE', 'Copyright W\\n')]})
+    >>> print(notices({}, {}, {}, None, one)[len(HEADER):])
+    <BLANKLINE>
+    Crates (0)
+    ----------
+    <BLANKLINE>
+    <BLANKLINE>
+    Adapted code (1)
+    ----------------
+    <BLANKLINE>
+    Parts of remo's own code are written after another work: no code of it is
+    compiled in as a crate, and what is listed here follows it closely enough to
+    carry its notices. Each is listed with the version followed, what of remo
+    follows it, where that is compiled in, its licence and its texts.
+    <BLANKLINE>
+    W 2.0
+        Adapted in: the decoder follows w.c
+        Compiled into: the proxy
+        Licence: MIT
+        Files: LICENSE [1]
+    <BLANKLINE>
+    <BLANKLINE>
+    Texts (1)
+    ---------
+    <BLANKLINE>
+    ==============================================================================
+    [1] LICENSE of W 2.0
+    ==============================================================================
+    <BLANKLINE>
+    Copyright W
+    <BLANKLINE>
 
     >>> crates = {('b', '0.10.0'): {'the proxy'}, ('b', '0.9.0'): {"the browser's bundle"},
     ...           ('a', '1.0.0'): {'the proxy', "the browser's bundle"}}
@@ -430,9 +512,11 @@ def notices(crates, packages, texts, std=None):
     """
     order = sorted(crates, key=lambda key: (key[0], version_key(key[1])))
     rust, std_crates, std_packages, std_texts = std or (None, {}, {}, {})
+    work_crates, work_packages, work_texts = works or ({}, {}, {})
     numbers = {}
     shipped_as = {}
-    for key, files in [(key, texts[key]) for key in order] + list(std_texts.items()):
+    for key, files in ([(key, texts[key]) for key in order] + list(std_texts.items())
+                       + list(work_texts.items())):
         for name, text in files:
             numbers.setdefault(text, len(numbers) + 1)
             shipped_as.setdefault(text, []).append((name, f'{key[0]}\u00a0{key[1]}'))
@@ -442,6 +526,8 @@ def notices(crates, packages, texts, std=None):
         lines = [f'{key[0]} {key[1]}']
         if packages[key].get('includes'):
             lines.append(wrapped(f"Includes: {packages[key]['includes']}", 4, 8))
+        if packages[key].get('adapted'):
+            lines.append(wrapped(f"Adapted in: {packages[key]['adapted']}", 4, 8))
         lines.append(wrapped(f'Compiled into: {compiled_into(crates[key])}', 4, 8))
         lines.append(wrapped(f"Licence: {packages[key].get('license') or 'none declared'}", 4, 8))
         lines.append(wrapped(f'Files: {files}' if files else
@@ -457,6 +543,11 @@ def notices(crates, packages, texts, std=None):
         out += ['', title, '-' * len(title), '', std_heading(rust), '']
         for key in std_crates:
             out += listed(key, std_crates, std_packages, std_texts)
+    if works:
+        title = f'Adapted code ({len(work_crates)})'
+        out += ['', title, '-' * len(title), '', ADAPTED_HEADING, '']
+        for key in work_crates:
+            out += listed(key, work_crates, work_packages, work_texts)
     title = f'Texts ({len(numbers)})'
     out += ['', title, '-' * len(title), '']
     for text, number in sorted(numbers.items(), key=lambda item: item[1]):
@@ -477,7 +568,7 @@ def made():
     if without:
         print('third_party_notices: no licence or notice file in the package of '
               + ', '.join(without) + '; the file says so', file=sys.stderr)
-    return notices(crates, packages, texts, standard_library())
+    return notices(crates, packages, texts, standard_library(), adapted())
 
 
 def main(argv):

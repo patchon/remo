@@ -1,0 +1,22 @@
+The copyright notices of the FreeRDP 3.33.1 source files that parts of remo's
+graphics decoders follow, each as its file carries it. FreeRDP ships no NOTICE
+file; its LICENSE is the Apache License, Version 2.0.
+
+libfreerdp/codec/progressive.c
+    Copyright 2014 Marc-Andre Moreau <marcandre.moreau@gmail.com>
+    Copyright 2019 Armin Novak <armin.novak@thincast.com>
+    Copyright 2019 Thincast Technologies GmbH
+
+libfreerdp/codec/rfx_dwt.c
+    Copyright 2011 Vic Lee
+
+libfreerdp/primitives/prim_colors.c
+    Copyright 2011 Stephen Erisman
+    Copyright 2011 Norbert Federa <norbert.federa@thincast.com>
+    Copyright 2011 Martin Fleisz <martin.fleisz@thincast.com>
+    (c) Copyright 2012 Hewlett-Packard Development Company, L.P.
+
+libfreerdp/codec/clear.c
+    Copyright 2014 Marc-Andre Moreau <marcandre.moreau@gmail.com>
+    Copyright 2016 Armin Novak <armin.novak@thincast.com>
+    Copyright 2016 Thincast Technologies GmbH
