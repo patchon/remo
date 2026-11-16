@@ -115,9 +115,10 @@ Core already holds every offer back until Monitor Ready
 (`ClipboardOffer::NotReady`), and the page had no word of it until a paste
 failed.
 
-- Core says each Monitor Ready as `ClipboardEvent::Started`, the first and
-  every later one, before whatever else that message makes
-  (`OfferDropped`). The wasm hands it on as `{ kind: 'started' }`.
+- Core says a login's first Monitor Ready as `ClipboardEvent::Started`,
+  before whatever else that message makes. A later one is a restart, said
+  as before by what it drops (`OfferDropped`), and is no second start. The
+  wasm hands it on as `{ kind: 'started' }`.
 - The page keeps `started` with the session's clipboard: false from a
   login's channel report and from a redirect, true from `started`.
 - With the channel and not started, the clipboard button is the audio

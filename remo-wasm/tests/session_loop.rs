@@ -3631,6 +3631,12 @@ fn open() -> ClipboardReport {
     ClipboardReport::Channel { open: true }
 }
 
+/// And that the server's clipboard has started, its first Monitor Ready
+/// (SC-10 of docs/audit/2026-11-16-server-compatibility.md).
+fn started() -> ClipboardReport {
+    ClipboardReport::Started
+}
+
 /// A login that asked for the clipboard tells the page whether it got the
 /// channel, `{ kind: 'channel', open }`, after every login, the first and a
 /// redirected one, before any other clipboard report of that login: asking
@@ -3689,6 +3695,8 @@ fn every_login_that_asked_for_the_clipboard_reports_whether_it_got_the_channel_f
             Call::Status("connected".into(), String::new()),
             Call::Clipboard(open()),
             Call::Clipboard(offered(ClipboardOffer::NotReady, "early")),
+            // The server's clipboard starts, and an offer goes.
+            Call::Clipboard(started()),
             Call::Clipboard(offered(ClipboardOffer::Sent, "first")),
             Call::Status("redirecting".into(), TARGET.into()),
             Call::Status("connected".into(), String::new()),
@@ -3788,6 +3796,7 @@ fn a_remote_copy_reaches_on_clipboard() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             listed_text(),
             remote_text("hello world"),
             listed_text(),
@@ -3832,6 +3841,7 @@ fn a_remote_list_and_the_answer_to_an_offer_reach_on_clipboard() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             ClipboardReport::RemoteList {
                 text: true,
                 image: false,
@@ -3865,6 +3875,7 @@ fn a_server_clipboard_that_starts_over_tells_the_page_its_offer_is_gone() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             offered(ClipboardOffer::Sent, "mine"),
             ClipboardReport::OfferDropped,
         ]
@@ -3900,7 +3911,7 @@ fn keep_delivers_the_servers_control_characters_whole_and_strip_removes_them() {
         );
         assert_eq!(
             s.page.clipboard(),
-            [open(), listed_text(), remote_text(delivered)],
+            [open(), started(), listed_text(), remote_text(delivered)],
             "{controls}"
         );
     }
@@ -3982,7 +3993,11 @@ fn an_offer_queued_before_a_key_goes_out_before_it() {
     );
     assert_eq!(
         s.page.clipboard(),
-        [open(), offered(ClipboardOffer::Sent, "pasted åäö")]
+        [
+            open(),
+            started(),
+            offered(ClipboardOffer::Sent, "pasted åäö")
+        ]
     );
 
     let before = s.server.sent().len();
@@ -4085,7 +4100,10 @@ fn a_clear_queued_before_a_key_goes_out_before_it_and_serves_the_empty_text() {
         list_at < key_at,
         "the list at {list_at}, the key at {key_at}"
     );
-    assert_eq!(s.page.clipboard(), [open(), cleared(ClipboardOffer::Sent)]);
+    assert_eq!(
+        s.page.clipboard(),
+        [open(), started(), cleared(ClipboardOffer::Sent)]
+    );
 
     let before = s.server.sent().len();
     s.server
@@ -4105,6 +4123,7 @@ fn a_clear_queued_before_a_key_goes_out_before_it_and_serves_the_empty_text() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             cleared(ClipboardOffer::Sent),
             ClipboardReport::OfferAnswered { ok: true },
         ]
@@ -4149,7 +4168,7 @@ fn a_clear_the_session_cannot_send_is_reported_as_what_became_of_it() {
     assert_eq!(cliprdr_sent(&s.server.sent()[before..]), []);
     assert_eq!(
         s.page.clipboard(),
-        [open(), cleared(ClipboardOffer::NotShared)]
+        [open(), started(), cleared(ClipboardOffer::NotShared)]
     );
 
     let (_server, transport) = leg(&[]);
@@ -4201,8 +4220,10 @@ fn nothing_is_offered_after_a_redirect() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             offered(ClipboardOffer::Sent, "offered once"),
-            open()
+            open(),
+            started()
         ],
         "the offer reported once, for the first session"
     );
@@ -4235,8 +4256,10 @@ fn a_direction_set_mid_session_holds_and_is_what_a_redirected_login_carries() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             offered(ClipboardOffer::NotShared, "first"),
             open(),
+            started(),
             offered(ClipboardOffer::NotShared, "second"),
         ]
     );
@@ -4329,11 +4352,13 @@ fn a_mode_set_mid_session_applies_to_the_next_text_and_a_redirected_login() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             listed_text(),
             remote_text(stripped),
             listed_text(),
             remote_text(CONTROLS),
             open(),
+            started(),
             listed_text(),
             remote_text(CONTROLS)
         ]
@@ -4851,6 +4876,7 @@ fn no_log_record_carries_the_clipboards_text_either_way() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             offered(ClipboardOffer::Sent, marker),
             ClipboardReport::OfferAnswered { ok: true },
             listed_text(),
@@ -4996,6 +5022,7 @@ fn a_remote_image_reaches_on_clipboard_as_a_png_or_as_pixels() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             ClipboardReport::RemoteList {
                 text: true,
                 image: true,
@@ -5075,6 +5102,7 @@ fn an_image_offer_queued_before_a_key_goes_out_before_it_and_is_served() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             ClipboardReport::Offer {
                 outcome: ClipboardOffer::Sent,
                 bytes: picture.len().max(124 + 8),
@@ -5128,6 +5156,7 @@ fn an_image_offer_of_the_wrong_length_is_reported_empty_and_sends_nothing() {
         s.page.clipboard(),
         [
             open(),
+            started(),
             ClipboardReport::Offer {
                 outcome: ClipboardOffer::Empty,
                 bytes: 0,
@@ -5177,9 +5206,9 @@ fn no_log_record_carries_an_images_bytes_either_way() {
     dib.extend_from_slice(&pixels);
     remote_image_copy(&mut s, &format_list(&[8]), 8, &dib);
     let reports = s.page.clipboard();
-    // The channel, the offer and grd's answer to it, and each copy's list
-    // and image.
-    assert_eq!(reports.len(), 7, "{reports:?}");
+    // The channel and the clipboard's start, the offer and grd's answer to
+    // it, and each copy's list and image.
+    assert_eq!(reports.len(), 8, "{reports:?}");
 
     let records = captured_log::records();
     let channel = format!("channel={CLIPRDR_CHANNEL} user data");

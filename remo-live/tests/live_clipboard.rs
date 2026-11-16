@@ -440,9 +440,10 @@ async fn login(
 
 /// Whether a check reads `event`, and so whether it is queued where a check
 /// takes what a copy brought. What a server list holds, the answer to an
-/// offer and an offer a restarted server clipboard dropped (Monitor Ready
+/// offer, an offer a restarted server clipboard dropped (Monitor Ready
 /// again, MS-RDPECLIP 2.2.2.2; Q2-10 of
-/// docs/audit/2026-11-06-release-review/) say nothing a check reads (the
+/// docs/audit/2026-11-06-release-review/) and the clipboard's start (the
+/// first Monitor Ready) say nothing a check reads (the
 /// page's summary, its drop and its send are theirs,
 /// docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md), and a
 /// list's kinds come before what its fetch brings, so queued they would
@@ -453,6 +454,7 @@ fn a_check_reads(event: &ClipboardEvent) -> bool {
         ClipboardEvent::RemoteList { .. }
             | ClipboardEvent::OfferAnswered { .. }
             | ClipboardEvent::OfferDropped
+            | ClipboardEvent::Started
     )
 }
 
@@ -1561,6 +1563,7 @@ fn only_what_a_copy_brought_is_queued_for_the_checks() {
         ClipboardEvent::OfferAnswered { ok: true },
         ClipboardEvent::OfferAnswered { ok: false },
         ClipboardEvent::OfferDropped,
+        ClipboardEvent::Started,
     ] {
         assert!(!a_check_reads(&skipped), "{skipped:?} queued");
     }

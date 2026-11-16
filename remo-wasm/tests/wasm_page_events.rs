@@ -479,6 +479,25 @@ proptest! {
     }
 }
 
+/// The server's clipboard starting, its first Monitor Ready (MS-RDPECLIP
+/// 2.2.2.2), reaches `onClipboard` as `{ kind: 'started' }`, its kind alone:
+/// until it comes the page shows a clipboard that is not there yet, as at
+/// xrdp's sign-in window (SC-10 of
+/// docs/audit/2026-11-16-server-compatibility.md).
+#[test]
+fn the_clipboards_start_crosses_as_its_kind_alone() {
+    match outgoing(Ok(RdpEvent::Clipboard(ClipboardEvent::Started))) {
+        Outgoing::Clipboard(report) => {
+            assert_eq!(report, ClipboardReport::Started);
+            assert_eq!(
+                clipboard_fields(&report),
+                [("kind", JsScalar::Text("started"))]
+            );
+        }
+        _ => panic!("the clipboard's start routed elsewhere"),
+    }
+}
+
 /// A second Monitor Ready (MS-RDPECLIP 2.2.2.2), as a restarted rdpclip.exe
 /// sends it, after which core forgot the page's offer or the server's
 /// requests for its files, reaches `onClipboard` as
