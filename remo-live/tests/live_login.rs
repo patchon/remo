@@ -31,6 +31,10 @@ const MAX_REDIRECTS: usize = 3;
 #[tokio::test]
 #[ignore = "needs a real RDP server: make live_login"]
 async fn a_real_server_logs_us_in_and_serves_the_desktop() {
+    // The proxy's own logger, so `RUST_LOG=debug make live_login` traces the login as
+    // docs/test-server.md says it does: until 2026-11-16 this test installed none, and the
+    // variable did nothing.
+    remo_log::init();
     let config = LiveConfig::from_env().unwrap_or_else(|e| panic!("the RDP_* variables: {e}"));
     let run = async {
         let mut redirect = None;
