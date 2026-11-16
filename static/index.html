@@ -3816,7 +3816,7 @@
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
              clipboardAutoOption, scopeChip, commitLink, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
-             clipboardChannelReport, clipboardToRemote,
+             clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
              clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, LINK_SILENT_LINE, QUIET_LINE, ANSWERING_LINE,
              clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
@@ -12075,7 +12075,7 @@
         // The channel is each login's, and the one under way has not said:
         // grd's handover lasts seconds, and the last login's channel is no
         // claim about this one's.
-        sessionClipboard = { ...sessionClipboard, channel: undefined };
+        sessionClipboard = { ...sessionClipboard, channel: undefined, started: false };
         showSessionClipboard();
         remoteClipSeen({ kind: 'redirect' });
         remoteCopySeen({ kind: 'redirect' });
@@ -12494,7 +12494,7 @@
       }
       // The channel as the login's report will say it, none until then.
       sessionClipboard = {
-        asked: clipboardShared, channel: undefined, direction: askedDirection, controls: clipboardControls,
+        asked: clipboardShared, channel: undefined, started: false, direction: askedDirection, controls: clipboardControls,
         auto: clipboardDecision.run === 'auto', resume: resumeDirection,
       };
       clipboardEnded();
@@ -14332,9 +14332,18 @@
       // bar and Statistics say what the session has from here on.
       const channel = clipboardChannelReport(event);
       if (channel !== undefined) {
-        sessionClipboard = { ...sessionClipboard, channel };
+        // The channel is not the clipboard: the server starts its own with
+        // Monitor Ready, which the wasm says next, and at xrdp's sign-in
+        // window not for as long as it shows (SC-10). Until then the bar
+        // shows it waiting.
+        sessionClipboard = { ...sessionClipboard, channel, started: false };
         showSessionClipboard();
         if (channel && sessionClipboard.autoEndUnsaid) sayClipboardAutoEnded();
+      }
+      if (clipboardStarted(event)) {
+        sessionClipboard = { ...sessionClipboard, started: true };
+        showSessionClipboard();
+        return;
       }
       if (fileEvent(event)) return;
       c.tally.event(event);
@@ -14650,8 +14659,8 @@
     /// text.
     function clipboardNumbers() {
       if (!sessionClipboard.asked) return undefined;
-      const { channel, auto, direction, controls } = sessionClipboard;
-      return { channel, auto, direction, controls, ...clip.tally.counts(), writes: clip.writes.counts() };
+      const { channel, started, auto, direction, controls } = sessionClipboard;
+      return { channel, started, auto, direction, controls, ...clip.tally.counts(), writes: clip.writes.counts() };
     }
 
     // ── Mouse input ──────────────────────────────────────────────────────────

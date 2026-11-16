@@ -15652,11 +15652,17 @@ async function cConnecting(text, again, how) {
 }
 
 /// What the wasm reports of the login's channels before connect() settles:
-/// the clipboard's, where it was asked for, and an audio format agreed
+/// the clipboard's, where it was asked for, and with the channel that the
+/// server's clipboard started, as grd's does at once (`{ kind: 'started' }`;
+/// a run about a server that has not yet, as xrdp at its sign-in window,
+/// reports the channel itself), and an audio format agreed
 /// (`onStatus('audio', 'agreed')`, RD-14), where audio was asked for and
 /// `agreed` is not false.
 function loginsChannel(run, open = true, agreed = true) {
-  if (run.pending.options.clipboard !== 'off') run.pending.options.onClipboard({ kind: 'channel', open });
+  if (run.pending.options.clipboard !== 'off') {
+    run.pending.options.onClipboard({ kind: 'channel', open });
+    if (open) run.pending.options.onClipboard({ kind: 'started' });
+  }
   if (agreed && run.pending.options.audio) run.pending.options.onStatus('audio', 'agreed');
 }
 
@@ -22913,6 +22919,43 @@ test("markerPlaces finds Options and a topic the window lacks in a session, and 
   eq(markerTitles().length > 8, true, 'the explanations read');
 });
 
+test('a clipboard the server has not started waits, as the speaker does before a format is agreed (SC-10)', () => {
+  // xrdp names the channel at the login and starts its clipboard with the
+  // desktop session, so at its own sign-in window the page has the channel
+  // and nothing works (docs/design/2026-11-16-what-a-server-has-started.md,
+  // 3). `started` is false from the login's channel report until the
+  // wasm's { kind: 'started' }.
+  const waiting = { asked: true, channel: true, started: false, direction: 'both' };
+  eq(input.clipboardMarkerText(waiting), 'Clipboard not started');
+  eq(input.clipboardMarkerIcon(waiting), { arrows: 'both', warn: false, live: false }, 'its arrows, not marked as flowing');
+  eq(input.clipboardMarkerIcon({ ...waiting, direction: 'to-local', controls: 'keep' }), { arrows: 'in', warn: false, live: false },
+     'nothing comes here yet, so nothing is kept');
+  eq(input.clipboardStateLine(waiting), 'Not started by the remote desktop yet');
+  eq(input.clipboardStateLine({ ...waiting, controls: 'keep' }), 'Not started by the remote desktop yet');
+  eq(input.clipboardMarkerTitle(waiting), 'The remote desktop has not started its clipboard yet. Nothing is shared until it does.');
+  eq(input.CLIPBOARD_WAITING_TITLE, 'The remote desktop has not started its clipboard yet. Nothing is shared until it does.');
+  // Paused before it started is still not started: turning it on shares nothing.
+  eq(input.clipboardStateLine({ ...waiting, direction: 'paused', resume: 'both' }), 'Not started by the remote desktop yet');
+  eq(input.clipboardMarkerText({ ...waiting, direction: 'paused', resume: 'to-remote' }), 'Clipboard not started');
+  // Started, and a state that says nothing of it, are as they were.
+  for (const started of [true, undefined]) {
+    eq(input.clipboardMarkerText({ ...waiting, started }), 'Clipboard ⇄', String(started));
+    eq(input.clipboardMarkerIcon({ ...waiting, started }).live, true, String(started));
+    eq(input.clipboardStateLine({ ...waiting, started }), 'Shared both ways', String(started));
+  }
+  // Without the channel there is nothing to start.
+  eq(input.clipboardMarkerText({ asked: true, channel: false, started: false }), 'No clipboard');
+  eq(input.clipboardStateLine({ asked: true, channel: false, started: false }), 'Not offered by the server');
+  eq(input.clipboardMarkerTitle({ asked: true, started: false }), input.CLIPBOARD_PENDING_TITLE);
+  // The report itself says nothing on the bar and is no remote copy.
+  eq(input.clipboardEventText({ kind: 'started' }, 1024), null);
+  eq(input.clipboardChannelReport({ kind: 'started' }), undefined);
+  eq(input.clipboardStarted({ kind: 'started' }), true);
+  for (const other of [{ kind: 'channel', open: true }, { kind: 'offer-dropped' }, { kind: 'Started' }, null, undefined, 'started']) {
+    eq(input.clipboardStarted(other), false, JSON.stringify(other));
+  }
+});
+
 test('clipboardStateLine and clipboardMarkerTitle: the state first, then the click or what cannot change here', () => {
   const line = input.clipboardStateLine, title = input.clipboardMarkerTitle;
   const on = { asked: true, channel: true };
@@ -28856,8 +28899,24 @@ pageRun('clipboard, run: a login that got no clipboard channel shows none, in th
   choose(el, 'barClipboardDirection', 'to-local');
   eq([wireOf(run), el('clipboardDirection').value], [[], 'both'], 'its Direction changes nothing yet');
   run.o.onClipboard({ kind: 'channel', open: true });
+  // Having the channel is not having the clipboard (SC-10 of
+  // docs/audit/2026-11-16-server-compatibility.md): until the server
+  // starts its own, which xrdp does not at its sign-in window, the button
+  // waits as the speaker does, its settings ready for when it starts.
+  eq(barClipboard(el), ['Clipboard not started', input.CLIPBOARD_WAITING_TITLE, 'both', false, '',
+                        store.CLIPBOARD_DIRECTION_OPTIONS.map((o) => o.label), 'keep', false]);
+  eq([el('barClipboardState').textContent, el('clipboardMarker').dataset.live, el('clipboardMarker').dataset.arrows, el('clipboardMarker').dataset.keep,
+      el('clipboardMarker').getAttribute('aria-label')],
+     ['Not started by the remote desktop yet', 'false', 'both', 'false', 'Clipboard not started']);
+  overlay = overlayText(run);
+  eq(overlay.slice(overlay.indexOf('Clipboard')).startsWith('ClipboardChannelopen, not started by the remote desktopMode'), true, overlay);
+  eq(el('sessionStatus').textContent, '', 'its start is no line on the bar');
+  run.o.onClipboard({ kind: 'started' });
   eq(barClipboard(el), ['Clipboard ⇄', input.clipboardMarkerTitle({ asked: true, channel: true, direction: 'both', controls: 'keep' }), 'both', false, '',
                         store.CLIPBOARD_DIRECTION_OPTIONS.map((o) => o.label), 'keep', false]);
+  eq([el('barClipboardState').textContent, el('clipboardMarker').dataset.live, el('clipboardMarker').dataset.keep],
+     ['Shared both ways, control characters kept', 'true', 'true']);
+  eq(el('sessionStatus').textContent, '', 'nor is its having started');
   overlay = overlayText(run);
   eq(overlay.slice(overlay.indexOf('Clipboard')).startsWith('ClipboardChannelopenMode'), true, overlay);
   run.o.onStatus('redirecting', 'testhost');
@@ -33180,6 +33239,7 @@ pageRun('clipboard, run: automatic mode ended with no channel to share on is sai
   run.o.onStatus('redirecting', 'testhost');
   run.o.onStatus('connected', '');
   run.o.onClipboard({ kind: 'channel', open: true });
+  run.o.onClipboard({ kind: 'started' });
   const said = input.barWords(input.clipboardAutoEndedText(true, 'both'));
   eq([el('sessionStatus').textContent, el('clipboardMarkerLabel').textContent], [said, 'Clipboard ⇄'], 'said by the login that has it');
   run.o.onStatus('redirecting', 'testhost');

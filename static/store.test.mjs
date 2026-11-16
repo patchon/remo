@@ -2253,6 +2253,11 @@ test("Clipboard's channel row says what the session has, never what it asked for
   const channel = (value) => rowsOf(statisticsGroups(liveState({ clipboard: clipboardState({ channel: value }) })), 'Clipboard')[0];
   eq(channel(true), 'Channel=open');
   eq(channel(false), 'Channel=none from the server');
+  // Open and not started: the server has sent no Monitor Ready (SC-10).
+  const waiting = rowsOf(statisticsGroups(liveState({ clipboard: clipboardState({ channel: true, started: false }) })), 'Clipboard')[0];
+  eq(waiting, 'Channel=open, not started by the remote desktop');
+  eq(rowsOf(statisticsGroups(liveState({ clipboard: clipboardState({ channel: true, started: true }) })), 'Clipboard')[0], 'Channel=open');
+  eq(rowsOf(statisticsGroups(liveState({ clipboard: clipboardState({ channel: false, started: false }) })), 'Clipboard')[0], 'Channel=none from the server');
   for (const value of [undefined, null, 'true', 1, {}]) eq(channel(value), 'Channel=—', JSON.stringify(value));
 });
 

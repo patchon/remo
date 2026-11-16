@@ -994,7 +994,8 @@ data-keep), and automatic mode is Statistics' Mode alone.
 True
 >>> page_input = (static / 'input.mjs').read_text(encoding='utf-8')
 >>> marker_text = re.search(r"export function clipboardMarkerText\([^)]*\) \{(.*?)\n\}", page_input, re.S).group(1)
->>> sorted(re.findall(r"return '([^']*)';", marker_text)) == sorted(list(DIRECTION_MARKERS.values()) + [NO_CLIPBOARD_MARKER])
+>>> sorted(re.findall(r"return '([^']*)';", marker_text)) == sorted(
+...     list(DIRECTION_MARKERS.values()) + [NO_CLIPBOARD_MARKER, CLIPBOARD_NOT_STARTED_MARKER])
 True
 >>> page = (static / 'index.html').read_text(encoding='utf-8')
 >>> 'clipboardMarkerEl.dataset.keep = String(icon.warn);' in page
@@ -1400,6 +1401,9 @@ CLIPBOARD_CONTROLS = ("strip", "strip-bidi", "keep")
 DIRECTION_WORDS = {"both": "both ways", "to-remote": "only to the remote desktop", "to-local": "only from the remote desktop"}
 DIRECTION_MARKERS = {"both": "Clipboard ⇄", "to-remote": "Clipboard →", "to-local": "Clipboard ←"}
 NO_CLIPBOARD_MARKER = "No clipboard"
+# With the channel, until the server starts its clipboard (its first Monitor
+# Ready): at xrdp's own sign-in window, for as long as it shows.
+CLIPBOARD_NOT_STARTED_MARKER = "Clipboard not started"
 
 # The card's clipboard settings, set as a user would and each change event
 # fired, so the page shows and hides what it would.
@@ -1638,6 +1642,11 @@ def clipboard_state_ok(state, direction, controls, auto=False):
     True
     >>> clipboard_state_ok({'marker': 'No clipboard', 'keep': False, 'groups': {}}, 'both', 'strip')
     (False, "the bar reads 'No clipboard' where 'Clipboard ⇄' was expected; Statistics has no Clipboard section")
+
+    A server that has not started its clipboard is named as the page names it:
+
+    >>> clipboard_state_ok({'marker': CLIPBOARD_NOT_STARTED_MARKER, 'keep': False, 'groups': {'Clipboard': rows}}, 'both', 'strip')
+    (False, "the bar reads 'Clipboard not started' where 'Clipboard ⇄' was expected")
 
     Automatic mode is Statistics' alone, the marker naming no mode:
 

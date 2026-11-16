@@ -3258,8 +3258,11 @@ export function centredBox(view, width, height, margin = 8) {
 /// nothing more (docs/design/2026-10-22-one-look-bar.md, 4): auto mode is
 /// how Chrome syncs, not a state, and kept control characters are said by
 /// the marker's colour and its explanation for the whole session.
-export function clipboardMarkerText({ channel, direction, resume } = {}) {
+export function clipboardMarkerText({ channel, direction, resume, started } = {}) {
   if (channel !== true) return 'No clipboard';
+  // The channel, and no clipboard behind it yet: as `Audio not set up`
+  // (docs/design/2026-11-16-what-a-server-has-started.md, 3).
+  if (started === false) return 'Clipboard not started';
   const way = direction === CLIPBOARD_PAUSED ? resume : direction;
   if (way === CLIPBOARD_TO_REMOTE) return 'Clipboard →';
   if (way === CLIPBOARD_TO_LOCAL) return 'Clipboard ←';
@@ -3286,14 +3289,19 @@ export function clipboardButtonShown({ show, files, sending, kept, unseen, open 
 /// picture: nothing on the bar changes it, and the name says it. Paused
 /// (docs/design/2026-10-22-clipboard-paused.md, 4): outlined, the arrows
 /// of the direction it will resume, never the warning.
-export function clipboardMarkerIcon({ channel, direction, controls, resume } = {}) {
+export function clipboardMarkerIcon({ channel, direction, controls, resume, started } = {}) {
   if (channel !== true) return { arrows: 'none', warn: false, live: false };
   const paused = direction === CLIPBOARD_PAUSED;
   const way = paused ? resume : direction;
   let arrows = 'both';
   if (way === CLIPBOARD_TO_REMOTE) arrows = 'out';
   else if (way === CLIPBOARD_TO_LOCAL) arrows = 'in';
-  return { arrows, warn: !paused && controls === CONTROLS_KEEP && clipboardToLocal(direction), live: !paused };
+  // Not started by the server (`started` false, from the login's channel
+  // report until the wasm's `started`): the arrows it will have, nothing
+  // flowing and nothing coming here to keep, as the speaker waits before a
+  // format is agreed (docs/design/2026-11-16-what-a-server-has-started.md, 3).
+  const flows = !paused && started !== false;
+  return { arrows, warn: flows && controls === CONTROLS_KEEP && clipboardToLocal(direction), live: flows };
 }
 
 /// The marker's explanation for a connection that did not ask for the
@@ -3315,6 +3323,21 @@ export const CLIPBOARD_REFUSED_TITLE = 'The server offers no clipboard for this 
 /// it needs either.
 export const CLIPBOARD_PENDING_TITLE = 'Waiting for sign-in to finish.';
 
+/// The marker's title for a login that got the channel and whose server
+/// has not started its clipboard: no Monitor Ready yet (MS-RDPECLIP
+/// 2.2.2.2), which at xrdp's own sign-in window is for as long as it shows
+/// (SC-10 of docs/audit/2026-11-16-server-compatibility.md). It names
+/// whose clipboard is missing, as the line for a paste refused meanwhile
+/// does (`clipboardEventText`'s `not-ready`).
+export const CLIPBOARD_WAITING_TITLE = 'The remote desktop has not started its clipboard yet. Nothing is shared until it does.';
+
+/// Whether an `onClipboard` event is the wasm's `{ kind: 'started' }`: the
+/// server's clipboard has started, its first Monitor Ready of this login
+/// (core's `ClipboardEvent::Started`), after the login's channel report.
+export function clipboardStarted(event) {
+  return Boolean(event) && typeof event === 'object' && event.kind === 'started';
+}
+
 /// The clipboard's state in one line, for the clipboard box's Clipboard
 /// heading and the marker's explanation
 /// (docs/design/2026-10-22-one-grammar-markers.md, 3 and 4), from the
@@ -3324,10 +3347,14 @@ export const CLIPBOARD_PENDING_TITLE = 'Waiting for sign-in to finish.';
 /// characters kept` under `keep` with text coming here (auto mode is not
 /// named: docs/design/2026-10-22-one-look-bar.md, 4). Not asked: `Not on this connection`; asked and
 /// reported none: `Not offered by the server`; asked and not reported, a
-/// redirect's login: `Waiting for sign-in`.
+/// redirect's login: `Waiting for sign-in`. With the channel and `started`
+/// false, the server having sent no Monitor Ready: `Not started by the
+/// remote desktop yet`, whatever the direction.
 export function clipboardStateLine(state) {
   const s = state && typeof state === 'object' ? state : {};
   if (s.channel === true) {
+    // Before paused: turning sharing back on would share nothing yet.
+    if (s.started === false) return 'Not started by the remote desktop yet';
     if (s.direction === CLIPBOARD_PAUSED) return 'Off for now';
     let line = 'Shared both ways';
     if (s.direction === CLIPBOARD_TO_REMOTE) line = 'Shared to the remote desktop only';
@@ -3363,6 +3390,7 @@ export function clipboardMarkerTitle(state) {
 
 function clipboardMarkerState(s) {
   if (s.channel === true) {
+    if (s.started === false) return CLIPBOARD_WAITING_TITLE;
     // Its box shows what is on the remote clipboard; how it is shared is
     // the session window's (docs/design/2026-10-29-clipboard-button.md).
     if (s.direction === CLIPBOARD_PAUSED) return 'Clipboard sharing is off for this session. Turn it back on in Settings, under Clipboard.';

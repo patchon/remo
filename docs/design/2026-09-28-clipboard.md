@@ -2186,7 +2186,13 @@ before core's.
     not-ready line is `clipboard: the remote desktop has not started its clipboard yet`,
     on the bar `The remote desktop has not started its clipboard yet`. xrdp starts its
     clipboard only once a person has signed in at its own window, so a paste there meets
-    this line, and `the clipboard is not ready yet` named nobody's clipboard.
+    this line, and `the clipboard is not ready yet` named nobody's clipboard. The same day
+    the bar came to show it before a paste meets it
+    (`docs/design/2026-11-16-what-a-server-has-started.md`, 3): from a login's channel
+    report until the wasm's `{ kind: 'started' }`, the server's first Monitor Ready, the
+    button is named `Clipboard not started`, not marked as flowing, its state line `Not
+    started by the remote desktop yet` and Statistics' Channel `open, not started by the
+    remote desktop`.
   - **Each line reports one outcome, and nothing clears it**, so in Use all screens it
     gives way to the bar's standing lines (item 6, "Hidden windows"): the page writes
     every clipboard line through one helper (`sayClipboard`) that records it, as the

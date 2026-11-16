@@ -2273,7 +2273,10 @@ function codecText(codec) {
 function clipboardRows(c) {
   const w = c.writes && typeof c.writes === 'object' ? c.writes : {};
   const wi = w.images && typeof w.images === 'object' ? w.images : {};
-  const channel = c.channel === true ? 'open' : c.channel === false ? 'none from the server' : '—';
+  // Open and not started: the server has sent no Monitor Ready, as xrdp at
+  // its own sign-in window (SC-10 of docs/audit/2026-11-16-server-compatibility.md).
+  const open = c.started === false ? 'open, not started by the remote desktop' : 'open';
+  const channel = c.channel === true ? open : c.channel === false ? 'none from the server' : '—';
   return [
     row('Channel', channel),
     row('Mode', typeof c.auto === 'boolean' ? (c.auto ? 'automatic (Chrome)' : 'keys') : '—'),
