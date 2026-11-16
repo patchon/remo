@@ -366,6 +366,9 @@ pub fn outgoing(result: Result<RdpEvent, RdpError>) -> Outgoing {
         Ok(RdpEvent::Clipboard(ClipboardEvent::OfferDropped)) => {
             Outgoing::Clipboard(ClipboardReport::OfferDropped)
         }
+        Ok(RdpEvent::Clipboard(ClipboardEvent::Started)) => {
+            Outgoing::Clipboard(ClipboardReport::Started)
+        }
         // `RdpEvent` has no `Debug`, and a later variant may carry what no
         // log line may print, as the clipboard's text is, so the line says
         // only that one was dropped. A `ClipboardEvent` core adds lands here
@@ -604,6 +607,15 @@ pub enum ClipboardReport {
         /// CB_RESPONSE_OK.
         ok: bool,
     },
+    /// The server's clipboard has started, its first Monitor Ready of this
+    /// login (MS-RDPECLIP 2.2.2.2): `{ kind: 'started' }`, its kind alone
+    /// (core's `ClipboardEvent::Started`). After the login's `{ kind:
+    /// 'channel' }` and before any other clipboard event of it; until it
+    /// comes every offer is `not-ready`, which at xrdp's sign-in window is
+    /// for as long as that window shows (SC-10 of
+    /// docs/audit/2026-11-16-server-compatibility.md), so the page shows
+    /// the clipboard as waiting.
+    Started,
     /// The server's clipboard started over, Monitor Ready again (MS-RDPECLIP
     /// 2.2.2.2) as a restarted rdpclip.exe sends it, and core began the
     /// channel again (3.2.5.1.2), forgetting the page's latest offer, text,
@@ -755,6 +767,7 @@ pub fn clipboard_fields(report: &ClipboardReport) -> Vec<(&'static str, JsScalar
             ("ok", JsScalar::Bool(*ok)),
         ],
         ClipboardReport::OfferDropped => vec![("kind", JsScalar::Text("offer-dropped"))],
+        ClipboardReport::Started => vec![("kind", JsScalar::Text("started"))],
         ClipboardReport::Fetch {
             outcome,
             index,

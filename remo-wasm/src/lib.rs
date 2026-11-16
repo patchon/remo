@@ -325,7 +325,10 @@ pub fn set_step_sink(sink: JsValue) -> Result<(), JsValue> {
 /// the server announces, fetched or not, `intent` saying it followed the
 /// person's key or button, and the server's answer to the page's
 /// latest offer as `{ kind: 'offer-answered', ok }`, booleans all
-/// (docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 3). A
+/// (docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 3). The
+/// server's clipboard starting, its first Monitor Ready of a login, is
+/// `{ kind: 'started' }`, until which every offer is `not-ready` (SC-10 of
+/// docs/audit/2026-11-16-server-compatibility.md). A
 /// server clipboard that starts over, Monitor Ready again as a restarted
 /// rdpclip.exe sends it, forgets that offer and the requests for its files
 /// waiting on the page, and says so as `{ kind: 'offer-dropped' }` (Q2-10 of

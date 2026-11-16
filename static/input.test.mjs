@@ -15652,11 +15652,17 @@ async function cConnecting(text, again, how) {
 }
 
 /// What the wasm reports of the login's channels before connect() settles:
-/// the clipboard's, where it was asked for, and an audio format agreed
+/// the clipboard's, where it was asked for, and with the channel that the
+/// server's clipboard started, as grd's does at once (`{ kind: 'started' }`;
+/// a run about a server that has not yet, as xrdp at its sign-in window,
+/// reports the channel itself), and an audio format agreed
 /// (`onStatus('audio', 'agreed')`, RD-14), where audio was asked for and
 /// `agreed` is not false.
 function loginsChannel(run, open = true, agreed = true) {
-  if (run.pending.options.clipboard !== 'off') run.pending.options.onClipboard({ kind: 'channel', open });
+  if (run.pending.options.clipboard !== 'off') {
+    run.pending.options.onClipboard({ kind: 'channel', open });
+    if (open) run.pending.options.onClipboard({ kind: 'started' });
+  }
   if (agreed && run.pending.options.audio) run.pending.options.onStatus('audio', 'agreed');
 }
 
@@ -22913,6 +22919,43 @@ test("markerPlaces finds Options and a topic the window lacks in a session, and 
   eq(markerTitles().length > 8, true, 'the explanations read');
 });
 
+test('a clipboard the server has not started waits, as the speaker does before a format is agreed (SC-10)', () => {
+  // xrdp names the channel at the login and starts its clipboard with the
+  // desktop session, so at its own sign-in window the page has the channel
+  // and nothing works (docs/design/2026-11-16-what-a-server-has-started.md,
+  // 3). `started` is false from the login's channel report until the
+  // wasm's { kind: 'started' }.
+  const waiting = { asked: true, channel: true, started: false, direction: 'both' };
+  eq(input.clipboardMarkerText(waiting), 'Clipboard not started');
+  eq(input.clipboardMarkerIcon(waiting), { arrows: 'both', warn: false, live: false }, 'its arrows, not marked as flowing');
+  eq(input.clipboardMarkerIcon({ ...waiting, direction: 'to-local', controls: 'keep' }), { arrows: 'in', warn: false, live: false },
+     'nothing comes here yet, so nothing is kept');
+  eq(input.clipboardStateLine(waiting), 'Not started by the remote desktop yet');
+  eq(input.clipboardStateLine({ ...waiting, controls: 'keep' }), 'Not started by the remote desktop yet');
+  eq(input.clipboardMarkerTitle(waiting), 'The remote desktop has not started its clipboard yet. Nothing is shared until it does.');
+  eq(input.CLIPBOARD_WAITING_TITLE, 'The remote desktop has not started its clipboard yet. Nothing is shared until it does.');
+  // Paused before it started is still not started: turning it on shares nothing.
+  eq(input.clipboardStateLine({ ...waiting, direction: 'paused', resume: 'both' }), 'Not started by the remote desktop yet');
+  eq(input.clipboardMarkerText({ ...waiting, direction: 'paused', resume: 'to-remote' }), 'Clipboard not started');
+  // Started, and a state that says nothing of it, are as they were.
+  for (const started of [true, undefined]) {
+    eq(input.clipboardMarkerText({ ...waiting, started }), 'Clipboard ⇄', String(started));
+    eq(input.clipboardMarkerIcon({ ...waiting, started }).live, true, String(started));
+    eq(input.clipboardStateLine({ ...waiting, started }), 'Shared both ways', String(started));
+  }
+  // Without the channel there is nothing to start.
+  eq(input.clipboardMarkerText({ asked: true, channel: false, started: false }), 'No clipboard');
+  eq(input.clipboardStateLine({ asked: true, channel: false, started: false }), 'Not offered by the server');
+  eq(input.clipboardMarkerTitle({ asked: true, started: false }), input.CLIPBOARD_PENDING_TITLE);
+  // The report itself says nothing on the bar and is no remote copy.
+  eq(input.clipboardEventText({ kind: 'started' }, 1024), null);
+  eq(input.clipboardChannelReport({ kind: 'started' }), undefined);
+  eq(input.clipboardStarted({ kind: 'started' }), true);
+  for (const other of [{ kind: 'channel', open: true }, { kind: 'offer-dropped' }, { kind: 'Started' }, null, undefined, 'started']) {
+    eq(input.clipboardStarted(other), false, JSON.stringify(other));
+  }
+});
+
 test('clipboardStateLine and clipboardMarkerTitle: the state first, then the click or what cannot change here', () => {
   const line = input.clipboardStateLine, title = input.clipboardMarkerTitle;
   const on = { asked: true, channel: true };
@@ -24324,6 +24367,53 @@ pageRun('a reconnect neither counts as a session for the hint nor shows it again
   await flush();
   eq(el('sessionStatus').textContent, 'Reconnected');
   eq([el('barHint').hidden, storedPrefs(run).barHints], [true, 1], 'not shown again, not counted again');
+});
+
+pageRun('Desktop size answers a pick in its own list: the row asked for says so, and then that the remote desktop kept its size (SC-13)', async (text) => {
+  // xrdp reads a resize at its sign-in window and drops it, and
+  // MS-RDPEDISP acknowledges nothing, so nothing is greyed: the list says
+  // what became of the pick (docs/design/2026-11-16-what-a-server-has-started.md, 2).
+  const run = await barLive(text);
+  const { el } = run;
+  const rows = () => el('sizeChoices').children.filter((r) => !r.hidden).map((r) => {
+    const sub = r.children[1].children[1];
+    return [r.children[0].value, r.children[0].checked, sub.hidden ? '' : sub.textContent, sub.dataset.kind || ''];
+  });
+  const noted = () => rows().filter((r) => r[2] !== '');
+  const checked = () => rows().filter((r) => r[1]).map((r) => r[0]);
+  eq([noted(), checked()], [[], ['1280 × 800']], 'nothing asked: no line, the size running checked');
+  el('sizeSelect').value = '1920 × 1080';
+  el('sizeSelect').dispatch('change');
+  eq([noted(), checked()], [[['1920 × 1080', false, store.SIZE_ASKING, 'asking']], ['1280 × 800']],
+     'at once: the row asked for says so, the control still naming the size running');
+  await waitOut(run, 4999);
+  eq(noted(), [['1920 × 1080', false, store.SIZE_ASKING, 'asking']], 'for as long as the page waits');
+  await waitOut(run, 1);
+  eq([noted(), checked(), el('sessionStatus').textContent],
+     [[['1920 × 1080', false, store.SIZE_KEPT, 'kept']], ['1280 × 800'], 'The server kept 1280 × 800'],
+     'no resize came: that row says the remote desktop kept its size, with the bar\'s notice');
+  // A newer pick takes the line with it.
+  el('sizeSelect').value = '1440 × 900';
+  el('sizeSelect').dispatch('change');
+  eq(noted(), [['1440 × 900', false, store.SIZE_ASKING, 'asking']], 'the newer request alone');
+  // Its resize settles it: the control moves and no line is left.
+  run.o.onResize(1440, 900, [{ x: 0, y: 0, width: 1440, height: 900 }]);
+  eq([noted(), checked()], [[], ['1440 × 900']], 'answered: the size running, nothing under it');
+  // A size kept, then any resize: the line is about a desktop that is gone.
+  el('sizeSelect').value = '1920 × 1080';
+  el('sizeSelect').dispatch('change');
+  await waitOut(run, 5000);
+  eq(noted().map((r) => r[3]), ['kept']);
+  run.o.onResize(1280, 800, [{ x: 0, y: 0, width: 1280, height: 800 }]);
+  eq(noted(), [], 'a resize the server made on its own clears it');
+  // And the session's end leaves none for the next.
+  el('sizeSelect').value = '1920 × 1080';
+  el('sizeSelect').dispatch('change');
+  eq(noted().map((r) => r[3]), ['asking']);
+  el('disconnectBtn').dispatch('click');
+  eq(noted(), [], 'gone with the session');
+  // The line is the warning words' colour only once the size was kept.
+  eq(/color:\s*var\(--warn-text\)/.test(cssRule(text, '.choices .subtitle[data-kind="kept"]')), true);
 });
 
 pageRun('a notice brings a tucked bar out, news does not, and an open menu or a waiting reconnect holds it', async (text) => {
@@ -28856,8 +28946,24 @@ pageRun('clipboard, run: a login that got no clipboard channel shows none, in th
   choose(el, 'barClipboardDirection', 'to-local');
   eq([wireOf(run), el('clipboardDirection').value], [[], 'both'], 'its Direction changes nothing yet');
   run.o.onClipboard({ kind: 'channel', open: true });
+  // Having the channel is not having the clipboard (SC-10 of
+  // docs/audit/2026-11-16-server-compatibility.md): until the server
+  // starts its own, which xrdp does not at its sign-in window, the button
+  // waits as the speaker does, its settings ready for when it starts.
+  eq(barClipboard(el), ['Clipboard not started', input.CLIPBOARD_WAITING_TITLE, 'both', false, '',
+                        store.CLIPBOARD_DIRECTION_OPTIONS.map((o) => o.label), 'keep', false]);
+  eq([el('barClipboardState').textContent, el('clipboardMarker').dataset.live, el('clipboardMarker').dataset.arrows, el('clipboardMarker').dataset.keep,
+      el('clipboardMarker').getAttribute('aria-label')],
+     ['Not started by the remote desktop yet', 'false', 'both', 'false', 'Clipboard not started']);
+  overlay = overlayText(run);
+  eq(overlay.slice(overlay.indexOf('Clipboard')).startsWith('ClipboardChannelopen, not started by the remote desktopMode'), true, overlay);
+  eq(el('sessionStatus').textContent, '', 'its start is no line on the bar');
+  run.o.onClipboard({ kind: 'started' });
   eq(barClipboard(el), ['Clipboard ⇄', input.clipboardMarkerTitle({ asked: true, channel: true, direction: 'both', controls: 'keep' }), 'both', false, '',
                         store.CLIPBOARD_DIRECTION_OPTIONS.map((o) => o.label), 'keep', false]);
+  eq([el('barClipboardState').textContent, el('clipboardMarker').dataset.live, el('clipboardMarker').dataset.keep],
+     ['Shared both ways, control characters kept', 'true', 'true']);
+  eq(el('sessionStatus').textContent, '', 'nor is its having started');
   overlay = overlayText(run);
   eq(overlay.slice(overlay.indexOf('Clipboard')).startsWith('ClipboardChannelopenMode'), true, overlay);
   run.o.onStatus('redirecting', 'testhost');
@@ -29008,7 +29114,10 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
      'asked once, and the list put back to the size running');
   eq([radios().every((r, i) => r === before[i]), el('sizeChoices').children.includes(next.parent), run.doc.activeElement === next], [true, true, true],
      'the same radios, the one that had the focus still in the list and focused');
-  eq(el('sizeChoices').children.map((r) => r.children[1].textContent), el('sizeSelect').options.map((o) => o.textContent), 'their words the options\'');
+  // Each row's title, the option's words; the row asked for has its line
+  // under it since SC-13 (docs/design/2026-11-16-what-a-server-has-started.md, 2).
+  eq(el('sizeChoices').children.map((r) => r.children[1].children[0].textContent), el('sizeSelect').options.map((o) => o.textContent), 'their words the options\'');
+  eq(next.parent.children[1].children[1].textContent, store.SIZE_ASKING, 'and the row asked for says so');
   // An option that changes its words or its state is set in place too.
   const option = el('sizeSelect').options.find((o) => o.value === next.value);
   option.textContent = 'Something else';
@@ -29017,7 +29126,7 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
   // Each pick redraws the list, as the handler puts it back.
   const pick = () => { next.checked = true; next.dispatch('change'); };
   pick();
-  eq([radios().every((r, i) => r === before[i]), next.disabled, next.parent.title, next.parent.children[1].textContent], [true, true, 'Not now', 'Something else'], 'set in place');
+  eq([radios().every((r, i) => r === before[i]), next.disabled, next.parent.title, next.parent.children[1].children[0].textContent], [true, true, 'Not now', 'Something else'], 'set in place');
   option.disabled = false;
   option.title = '';
   pick();
@@ -33180,6 +33289,7 @@ pageRun('clipboard, run: automatic mode ended with no channel to share on is sai
   run.o.onStatus('redirecting', 'testhost');
   run.o.onStatus('connected', '');
   run.o.onClipboard({ kind: 'channel', open: true });
+  run.o.onClipboard({ kind: 'started' });
   const said = input.barWords(input.clipboardAutoEndedText(true, 'both'));
   eq([el('sessionStatus').textContent, el('clipboardMarkerLabel').textContent], [said, 'Clipboard ⇄'], 'said by the login that has it');
   run.o.onStatus('redirecting', 'testhost');

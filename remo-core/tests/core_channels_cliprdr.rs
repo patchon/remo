@@ -213,7 +213,9 @@ impl Shared {
     fn init(&mut self) {
         self.server_sends(&GRD_CLIPRDR_CAPS);
         self.server_sends(&RDPECLIP_4_1_2);
-        assert!(self.events().is_empty());
+        // Its clipboard has started, which the frontend shows (SC-10 of
+        // docs/audit/2026-11-16-server-compatibility.md).
+        assert_eq!(self.events(), [ClipboardEvent::Started]);
         assert_eq!(self.sent(), [OUR_CAPS.to_vec(), EMPTY_LIST.to_vec()]);
         self.server_sends(&RDPECLIP_4_1_6);
         assert!(self.events().is_empty());
@@ -609,7 +611,7 @@ fn monitor_ready_gives_the_capabilities_then_the_empty_list_in_a_chunk_each() {
     s.server_sends(&GRD_CLIPRDR_CAPS);
     s.server_sends(&RDPECLIP_4_1_2);
     let mut s = s;
-    assert!(s.events().is_empty());
+    assert_eq!(s.events(), [ClipboardEvent::Started]);
     assert_eq!(
         s.chunks(),
         [
@@ -633,7 +635,7 @@ fn monitor_ready_gives_the_capabilities_then_the_empty_list_in_a_chunk_each() {
 fn a_server_without_long_names_gets_flags_0() {
     let mut s = both();
     s.server_sends(&RDPECLIP_4_1_2);
-    assert!(s.events().is_empty());
+    assert_eq!(s.events(), [ClipboardEvent::Started]);
     assert_eq!(s.sent(), [SHORT_CAPS.to_vec(), EMPTY_LIST.to_vec()]);
 }
 
@@ -650,7 +652,7 @@ fn a_list_before_the_answer_to_the_empty_list_is_not_fetched() {
     let mut s = both();
     s.server_sends(&GRD_CLIPRDR_CAPS);
     s.server_sends(&RDPECLIP_4_1_2);
-    assert!(s.events().is_empty());
+    assert_eq!(s.events(), [ClipboardEvent::Started]);
     s.sent();
     s.press();
     s.server_sends(&list(&[1, 13]));
@@ -733,7 +735,7 @@ fn in_grds_order_the_pull_list_is_kept_out_by_copy_intent_alone() {
         );
         s.server_sends(&GRD_CLIPRDR_CAPS);
         s.server_sends(&RDPECLIP_4_1_2);
-        assert!(s.events().is_empty());
+        assert_eq!(s.events(), [ClipboardEvent::Started]);
         assert_eq!(s.sent(), [OUR_CAPS.to_vec(), EMPTY_LIST.to_vec()]);
         clock.at(2);
         s.server_sends(&OK);
@@ -1730,7 +1732,7 @@ fn a_list_without_text_is_no_text_only_when_it_would_have_been_fetched() {
     );
     s.server_sends(&GRD_CLIPRDR_CAPS);
     s.server_sends(&RDPECLIP_4_1_2);
-    assert!(s.events().is_empty());
+    assert_eq!(s.events(), [ClipboardEvent::Started]);
     s.sent();
     s.press();
     s.server_sends(&no_text);
@@ -1817,7 +1819,11 @@ fn the_answer_to_an_offer_reaches_the_frontend() {
     s.server_sends(&GRD_CLIPRDR_CAPS);
     s.server_sends(&RDPECLIP_4_1_2);
     s.server_sends(&OK);
-    assert_eq!(s.all_events(), [], "the empty list's answer");
+    assert_eq!(
+        s.all_events(),
+        [ClipboardEvent::Started],
+        "the clipboard's start, and nothing for the empty list's answer"
+    );
     assert_eq!(s.offer("mine"), ClipboardOffer::Sent);
     s.server_sends(&OK);
     assert_eq!(s.all_events(), [ClipboardEvent::OfferAnswered { ok: true }]);
@@ -1861,7 +1867,7 @@ fn a_long_answer_is_many_chunks_and_few_sends() {
 fn a_server_without_long_names_gets_a_short_name_offer() {
     let mut s = both();
     s.server_sends(&RDPECLIP_4_1_2);
-    assert!(s.events().is_empty());
+    assert_eq!(s.events(), [ClipboardEvent::Started]);
     s.sent();
     s.server_sends(&OK);
     assert!(s.events().is_empty());
@@ -2632,7 +2638,7 @@ fn filing() -> Shared {
     let mut s = logged_in(&o);
     s.server_sends(&GRD_CLIPRDR_CAPS);
     s.server_sends(&RDPECLIP_4_1_2);
-    assert!(s.events().is_empty());
+    assert_eq!(s.events(), [ClipboardEvent::Started]);
     let sent = s.sent();
     assert_eq!(sent.len(), 2, "our capabilities and the empty list");
     assert_eq!(&sent[0][..2], &[0x07, 0x00], "capabilities first");

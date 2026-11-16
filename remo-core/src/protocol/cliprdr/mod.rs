@@ -776,6 +776,16 @@ pub enum ClipboardEvent {
         /// CB_RESPONSE_OK for an offer this client still holds.
         ok: bool,
     },
+    /// The server's clipboard has started: its first Monitor Ready
+    /// (MS-RDPECLIP 2.2.2.2) of this login, before which every offer is
+    /// [`ClipboardOffer::NotReady`]. A server may name the channel at the
+    /// login and start its clipboard much later: xrdp's is its desktop
+    /// session's, so at its own sign-in window there is none (SC-10 of
+    /// docs/audit/2026-11-16-server-compatibility.md), and a frontend that
+    /// shows the clipboard as shared from the channel alone shows what does
+    /// not work yet. Once a login, before anything else that message
+    /// makes; a later Monitor Ready, a restart, is not said this way.
+    Started,
     /// The server sent Monitor Ready again (MS-RDPECLIP 2.2.2.2), as a
     /// restarted rdpclip.exe does, and this client began the channel again
     /// (3.2.5.1.2), forgetting the offer of this computer's it held and the

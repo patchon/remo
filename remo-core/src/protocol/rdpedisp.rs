@@ -115,6 +115,10 @@ impl DisplayCaps {
 const MIN_DESKTOP_SCALE: u32 = 100;
 const MAX_DESKTOP_SCALE: u32 = 500;
 
+/// MS-RDPBCGR 2.2.1.3.2 and 2.2.1.3.10.1: a physical width or height "MUST
+/// be ignored if it is less than 10 mm or greater than 10,000 mm".
+const PHYSICAL_MM: std::ops::RangeInclusive<u32> = 10..=10_000;
+
 /// 2.2.2.2.1: the only three values `DeviceScaleFactor` may take.
 const DEVICE_SCALES: [u32; 3] = [100, 140, 180];
 
@@ -191,6 +195,34 @@ impl DisplayScale {
     /// The device scale factor, in percent.
     pub fn device(&self) -> u32 {
         self.device
+    }
+
+    /// The physical size, in millimetres, of `width` x `height` pixels asked
+    /// for at this scale, or `None` when a server would ignore it.
+    ///
+    /// 100 % is 96 pixels to the inch, the reference both ends share: the
+    /// desktop scale factor is the browser's device pixel ratio in percent,
+    /// and CSS's inch is 96 CSS pixels (CSS Values and Units 4, 6.2). So
+    /// this is the size the window has by CSS's inch, which is what the
+    /// person looks at. It is not the monitor's own size, which a page
+    /// cannot know.
+    ///
+    /// Why it is sent at all: xrdp draws its sign-in window for a DPI it
+    /// divides out of the millimetres alone, and drew it for 96 on a 200 %
+    /// desktop while both were 0 (SC-12 of
+    /// docs/audit/2026-11-16-server-compatibility.md). Rounded down, so the
+    /// DPI a server divides out is never under the scale's own.
+    ///
+    /// `None` when either side is outside 10 to 10,000 mm: each "MUST be
+    /// ignored" then, and so must the other with it (MS-RDPBCGR 2.2.1.3.2,
+    /// 2.2.1.3.10.1), so half a pair is worth what no pair is.
+    pub fn physical_size(&self, width: u32, height: u32) -> Option<(u32, u32)> {
+        let mm = |pixels: u32| {
+            // In u64: a u32 of pixels times 2,540 does not fit in a u32.
+            let mm = u64::from(pixels) * 2540 / (96 * u64::from(self.desktop));
+            u32::try_from(mm).ok().filter(|mm| PHYSICAL_MM.contains(mm))
+        };
+        Some((mm(width)?, mm(height)?))
     }
 }
 
@@ -668,6 +700,34 @@ mod tests {
         assert_eq!(DisplayScale::from_ratio(2.0).unwrap().device(), 100);
     }
 
+    /// SC-12 (docs/audit/2026-11-16-server-compatibility.md): xrdp draws its
+    /// sign-in window for the DPI it divides out of the millimetres, so the
+    /// size sent is the pixels at 96 to the inch for 100 %, rounded down.
+    #[test]
+    fn a_scale_gives_a_desktop_its_physical_size() {
+        let double = DisplayScale::new(200, 100).unwrap();
+        // 2560 x 1600 at 200 % is 1280 x 800 CSS pixels: 338.67 by 211.67 mm.
+        assert_eq!(double.physical_size(2560, 1600), Some((338, 211)));
+        let plain = DisplayScale::new(100, 100).unwrap();
+        assert_eq!(plain.physical_size(1920, 1080), Some((508, 285)));
+        // xrdp's own division (xrdp_login_wnd_get_monitor_dpi): the DPI a
+        // server reads back is the one asked for, never one under it.
+        assert_eq!((1600 * 127) / (211 * 5), 192);
+        assert_eq!((1080 * 127) / (285 * 5), 96);
+    }
+
+    /// MS-RDPBCGR 2.2.1.3.2 and 2.2.1.3.10.1: either side outside 10 to
+    /// 10,000 mm and the server ignores both, so the pair is not made.
+    #[test]
+    fn a_physical_size_a_server_would_ignore_is_none() {
+        let plain = DisplayScale::new(100, 100).unwrap();
+        assert_eq!(plain.physical_size(37, 1080), None, "9 mm wide");
+        assert_eq!(plain.physical_size(38, 38), Some((10, 10)));
+        assert_eq!(plain.physical_size(1920, 37_796), Some((508, 10_000)));
+        assert_eq!(plain.physical_size(1920, 37_800), None, "10,001 mm tall");
+        assert_eq!(plain.physical_size(u32::MAX, u32::MAX), None);
+    }
+
     #[test]
     fn a_layout_carries_the_scale_it_was_given() {
         let scale = DisplayScale::new(200, 100);
@@ -895,6 +955,26 @@ mod tests {
             let (w, h) = nearest_legal_size(width, height);
             prop_assert!(build_monitor_layout(&[Monitor::primary(w, h, None)], &roomy()).is_ok());
             prop_assert_eq!(nearest_legal_size(w, h), (w, h));
+        }
+    }
+
+    proptest! {
+        /// Every side a layout may have (200 to 8192) at every scale has a
+        /// physical size a server reads, and the DPI it divides out of it
+        /// is never under the scale's own.
+        #[test]
+        fn every_legal_side_has_a_physical_size_at_its_scales_dpi(
+            width in 200u32..=8192,
+            height in 200u32..=8192,
+            percent in 100u32..=500,
+        ) {
+            let scale = DisplayScale::new(percent, 100).unwrap();
+            let (w, h) = scale.physical_size(width, height).unwrap();
+            for (pixels, mm) in [(width, w), (height, h)] {
+                prop_assert!((10..=10_000).contains(&mm));
+                // pixels x 25.4 / mm >= 96 x percent / 100, in whole numbers.
+                prop_assert!(u64::from(pixels) * 2540 >= 96 * u64::from(percent) * u64::from(mm));
+            }
         }
     }
 

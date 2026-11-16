@@ -1210,6 +1210,12 @@ impl CliprdrHandler {
         // a first offer overwrites the user's remote clipboard (spike A).
         out.send(&Pdu::FormatList(Vec::new()), self.long_names);
         log::debug!("[cliprdr] Format List of 0 formats sent");
+        // The first of a login is the server's clipboard starting, which
+        // the frontend shows (SC-10); a later one is a restart, said by
+        // what it drops.
+        if !self.ready {
+            out.events.push(ClipboardEvent::Started);
+        }
         self.ready = true;
         self.answered = false;
         self.first_list_awaiting = true;
@@ -2943,7 +2949,15 @@ mod tests {
         let mut caps = RDPECLIP_4_1_3.to_vec();
         caps[20] = 0x02;
         assert_eq!(sent(&out), [caps, EMPTY_LIST.to_vec()]);
-        assert!(out.events.is_empty());
+        // The frontend hears that the server's clipboard has started, which
+        // at xrdp's sign-in window it has not (SC-10 of
+        // docs/audit/2026-11-16-server-compatibility.md), and hears it once:
+        // a restart's Monitor Ready is no news of that kind.
+        assert_eq!(out.events, [ClipboardEvent::Started]);
+        assert!(h
+            .on_message(RDPECLIP_4_1_2.to_vec(), at(1))
+            .events
+            .is_empty());
         // Every list sent is logged with its count, the empty one included.
         let expected = (
             Level::Debug,

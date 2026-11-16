@@ -90,3 +90,16 @@ absence).
   daemon's) wrote no `gcc_read_client_core_data`
   line, where the build before it wrote one for each of its two connections
   half an hour earlier.
+
+## Amended 2026-11-16: a scale brings its physical size
+
+SC-12 of `docs/audit/2026-11-16-server-compatibility.md`: xrdp works its
+sign-in window's DPI out from the two physical sizes alone and reads no
+scale there, so a 200 % desktop got a window drawn for 96 DPI. A login with
+a scale now sends the size its pixels have at that scale
+(`DisplayScale::physical_size`; `docs/design/2026-11-16-what-a-server-has-started.md`,
+1, with the spike against nine servers), in this block and for each scaled
+monitor of Client Monitor Extended Data. A login without a scale still
+sends 0 and 0, and its bytes are what they were;
+`a_client_with_no_scale_sends_the_tail_at_100_percent` now holds that a
+scale changes the tail's values and nothing before it.
