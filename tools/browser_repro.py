@@ -13,6 +13,9 @@ needed; Google Chrome (not Fedora's chromium) is required for H.264.
 Actions (canvas pixel coordinates):
   wait:S            sleep S seconds
   shot:NAME         save the canvas as OUT/NAME.png
+  pageshot:NAME     save the whole page as OUT/NAME.png: the loading view,
+                    the session bar, the card (a Connect that fails
+                    leaves OUT/failed.png the same way)
   move:X,Y          move the pointer to X,Y
   down:X,Y[,B]      press button B (left, right, middle; default left) at X,Y
   up:X,Y[,B]        release it
@@ -25,6 +28,14 @@ Actions (canvas pixel coordinates):
   latency:X,Y       move the pointer onto (X,Y) and time how long until the
                     pixels there change: the input -> visible-change latency
   status            print the page's status line
+  longtasks         print every task of 50 ms or more the page's main thread
+                    has run since it loaded (Long Tasks API): when each began
+                    and how long it held the thread, and their sum
+  stats             print the session window's Statistics, a line a section
+                    (counts and sizes, as the page shows them)
+  password          type the run's password into the remote desktop, for a
+                    server that takes none at the login and shows its own
+                    sign-in screen (xrdp); never printed
 
 With --perf DIR the whole decode pipeline is timed (decode->present latency,
 queue depth, black frames, first paint) and a PERF SUMMARY is printed. Run it on
@@ -1217,7 +1228,67 @@ WATCH_JS = """
 """
 
 
-def run_actions(page, args, actions):
+# Every long task since the page loaded: the Long Tasks API reports a task of
+# 50 ms or more, and `buffered` hands over the ones from before the observer
+# was made, so the action can be given at any point of a run.
+LONG_TASKS_JS = """
+new Promise((resolve) => {
+  const found = [];
+  const observer = new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) found.push([Math.round(e.startTime), Math.round(e.duration)]);
+  });
+  observer.observe({ type: 'longtask', buffered: true });
+  setTimeout(() => { observer.disconnect(); resolve(found); }, 100);
+})
+"""
+
+
+def long_task_lines(tasks):
+    """The page's long tasks as lines: each one's start and length in ms, then
+    how many there were, their sum and the longest.
+
+    >>> long_task_lines([[1200, 85], [1300, 51]])
+    ['long task at 1200 ms: 85 ms', 'long task at 1300 ms: 51 ms', 'long tasks: 2, 136 ms in all, the longest 85 ms']
+    >>> long_task_lines([])
+    ['long tasks: none of 50 ms or more']
+    """
+    if not tasks:
+        return ["long tasks: none of 50 ms or more"]
+    lines = [f"long task at {start} ms: {length} ms" for start, length in tasks]
+    lengths = [length for _, length in tasks]
+    lines.append(f"long tasks: {len(tasks)}, {sum(lengths)} ms in all, the longest {max(lengths)} ms")
+    return lines
+
+
+# The session window's Statistics as data: window.remoStatistics(), the
+# sections the pane draws (docs/design/2026-10-29-one-log.md, step 3).
+STATISTICS_JS = "typeof window.remoStatistics === 'function' ? window.remoStatistics() : []"
+
+
+def statistics_lines(groups):
+    """Statistics as lines, one a section: its title, then each row.
+
+    >>> statistics_lines([{'title': 'Video', 'rows': [{'key': 'Codec', 'value': 'AVC420'},
+    ...                                               {'key': 'Pictures shown', 'value': '12'}]}])
+    ['stats Video: Codec=AVC420; Pictures shown=12']
+    >>> statistics_lines([])
+    ['stats: the page gave none']
+    """
+    if not groups:
+        return ["stats: the page gave none"]
+    return ["stats {}: {}".format(g.get("title"), "; ".join(
+        "{}={}".format(r.get("key"), r.get("value")) for r in g.get("rows", []))) for g in groups]
+
+
+def save_page(page, path):
+    """The whole page as a PNG at `path`: the card or the loading view, the session bar."""
+    data = page.call("Page.captureScreenshot", {"format": "png"})["data"]
+    with open(path, "wb") as f:
+        f.write(base64.b64decode(data))
+    page.note(f"saved {path}")
+
+
+def run_actions(page, args, actions, password=""):
     rect = page.canvas_rect()
     size = page.canvas_size()
     page.note(f"canvas {size['w']}x{size['h']} at ({rect['x']:.0f},{rect['y']:.0f}) "
@@ -1247,12 +1318,27 @@ def run_actions(page, args, actions):
             time.sleep(float(parts[0]))
         elif name == "status":
             page.note(f"status: {page.status()}")
+        elif name == "longtasks":
+            for line in long_task_lines(page.evaluate(LONG_TASKS_JS, await_promise=True)):
+                page.note(line)
+        elif name == "stats":
+            for line in statistics_lines(page.evaluate(STATISTICS_JS)):
+                page.note(line)
+        elif name == "password":
+            # The one text of the run that is never said: its length alone.
+            try:
+                type_text(page, password)
+            except ValueError:
+                raise ValueError("the password has a character type_text cannot type") from None
+            page.note(f"typed the password, {len(password)} characters")
         elif name == "shot":
             data = page.evaluate("window.remoScreenshot()", await_promise=True)
             path = os.path.join(args.out, parts[0] + ".png")
             with open(path, "wb") as f:
                 f.write(base64.b64decode(data.split(",", 1)[1]))
             page.note(f"saved {path}")
+        elif name == "pageshot":
+            save_page(page, os.path.join(args.out, parts[0] + ".png"))
         elif name in ("move", "down", "up", "click"):
             x, y = int(parts[0]), int(parts[1])
             button = parts[2] if len(parts) > 2 else "left"
@@ -1947,10 +2033,17 @@ def main():
         if args.perf:
             perf_mark(page, "connect pressed")
         ok = seeded and connect(page, args, password)
+        if not ok and not args.expect_refusal:
+            # What the card says of a Connect that failed, as a person sees it: the box under
+            # the card, whose words the status line alone does not give.
+            try:
+                save_page(page, os.path.join(args.out, "failed.png"))
+            except Exception as e:  # noqa: BLE001  # the picture's failure is said, not fatal
+                page.note(f"no picture of the failed page: {e}")
         if ok and not args.expect_refusal:
             if args.perf:
                 perf_mark(page, "status Connected")
-            run_actions(page, args, args.actions)
+            run_actions(page, args, args.actions, password)
             if args.clipboard and args.clipboard != "off":
                 ok = clipboard_checks(page, args, token)
             page.note(f"final status: {page.status()}")
