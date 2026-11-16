@@ -549,6 +549,38 @@ core skips.
   FreeRDP's client before anything is concluded. Ending the desktop session
   on the server (logging out there) gives the next sign-in a new one.
 
+- **SC-12. xrdp's sign-in window is drawn for 96 DPI whatever scale is
+  asked.** The maintainer, 2026-11-16, on a high-resolution screen: the
+  window was "really small". remo asked for 3600 × 2018 at a desktop scale
+  of 200 % and xrdp gave it, with a sign-in window of 350 × 360 device
+  pixels. xrdp 0.10.1 works that window's DPI out from millimetres alone,
+  the primary monitor's `physicalHeight` or Client Core Data's
+  `desktopPhysicalHeight` (`xrdp_login_wnd_get_monitor_dpi`), and its log
+  said `No information is available to determine login screen DPI` and
+  `Using the default_dpi of 96`: remo sent 0 for both, which MS-RDPBCGR
+  2.2.1.3.2 allows. Sent the size the window has by CSS's inch, xrdp logs
+  `1600 pixels over 211 mm (192 DPI)` and draws the window 614 × 630, and
+  every other server of the round draws as before (the spike's table is in
+  `docs/design/2026-11-16-what-a-server-has-started.md`, 1). Fixed in core:
+  a desktop or monitor asked for with a scale is asked for with its
+  physical size. xrdp's desktop after sign-in reads none of it: its X
+  screen is 96 DPI either way, so on such a screen Use full resolution off
+  is what makes it readable.
+
+- **SC-13. xrdp takes no resize at its sign-in window, and the page showed
+  nothing where the size was chosen.** The same session: a Desktop size
+  picked in the session window did nothing. xrdp had display control open
+  and its capabilities sent, read each request and dropped it, its log
+  saying `Not allowing resize. Login in progress.` (`xrdp_wm_can_resize`);
+  MS-RDPEDISP has no acknowledgement, so the client hears nothing. The page
+  did what it does for any server that keeps its size, `The server kept …`
+  on the bar after five seconds and a line in Logs, and the list itself
+  said nothing, the control going back to the size running. Not
+  detectable, so nothing is greyed; fixed in the page: the row asked for
+  says it is being asked for, and then that the remote desktop kept its
+  size (the same design, 2). With SC-10 the page also shows a clipboard
+  the server has not started as waiting (3).
+
 - **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
   that the connection broke.** Prediction 5, confirmed on build 9600 as its
   image installs it: the server selects CredSSP in the X.224 exchange and
