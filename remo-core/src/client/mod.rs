@@ -24,10 +24,11 @@ use crate::protocol::pdu::input::{
     PTRXFLAGS_BUTTON1, PTRXFLAGS_BUTTON2, PTRXFLAGS_DOWN,
 };
 use crate::protocol::pdu::{
-    keep_error_info, save_session_info, status_info_code, SessionInfo, ShareControlHeader,
-    ShareDataHeader, PDUTYPE2_FONTMAP, PDUTYPE2_INPUT, PDUTYPE2_SAVE_SESSION_INFO,
-    PDUTYPE2_SET_ERROR_INFO_PDU, PDUTYPE2_STATUS_INFO_PDU, PDUTYPE2_UPDATE, PDUTYPE_DATAPDU,
-    PDUTYPE_DEACTIVATEALLPDU, PDUTYPE_DEMANDACTIVEPDU, PDUTYPE_SERVER_REDIR_PKT, UPDATETYPE_BITMAP,
+    keep_error_info, logon_needs_attention, save_session_info, status_info_code, SessionInfo,
+    ShareControlHeader, ShareDataHeader, PDUTYPE2_FONTMAP, PDUTYPE2_INPUT,
+    PDUTYPE2_SAVE_SESSION_INFO, PDUTYPE2_SET_ERROR_INFO_PDU, PDUTYPE2_STATUS_INFO_PDU,
+    PDUTYPE2_UPDATE, PDUTYPE_DATAPDU, PDUTYPE_DEACTIVATEALLPDU, PDUTYPE_DEMANDACTIVEPDU,
+    PDUTYPE_SERVER_REDIR_PKT, UPDATETYPE_BITMAP,
 };
 use crate::protocol::rdpsnd::RdpsndHandler;
 use crate::protocol::redirection::ServerRedirection;
@@ -317,12 +318,22 @@ impl<T: Transport> RdpSession<T> {
                         self.stage(Stage::LoggedOn);
                     }
                     Some(SessionInfo::LogonErrors { kind, data }) => {
-                        log_per_message!(
-                            lines,
-                            Warn,
-                            "logon error",
-                            "[client] logon error notification: type 0x{kind:08x}, data 0x{data:08x}"
-                        );
+                        if logon_needs_attention(kind) {
+                            log_per_message!(
+                                lines,
+                                Warn,
+                                "logon error",
+                                "[client] logon error notification: type 0x{kind:08x}, data 0x{data:08x}"
+                            );
+                        } else {
+                            // What a Windows server says at every sign-in (SC-7).
+                            log_per_message!(
+                                lines,
+                                Debug,
+                                "logon notice",
+                                "[client] the server says the logon continues (data 0x{data:08x})"
+                            );
+                        }
                         self.stage(Stage::LogonError { kind, data });
                     }
                     None => log_per_message!(
