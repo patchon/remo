@@ -33,6 +33,12 @@ Actions (canvas pixel coordinates):
                     and how long it held the thread, and their sum
   stats             print the session window's Statistics, a line a section
                     (counts and sizes, as the page shows them)
+  size:CHOICE       pick CHOICE in the session window's Desktop size list,
+                    as a press on its row does ('size:1920 \u00d7 1080')
+  sizes             print that list: each choice, the one running marked,
+                    and the line under a choice asked for or kept
+  bar               print the bar's sound and clipboard markers: each one's
+                    name, and whether it is marked as flowing
   password          type the run's password into the remote desktop, for a
                     server that takes none at the login and shows its own
                     sign-in screen (xrdp); never printed
@@ -1281,6 +1287,72 @@ def statistics_lines(groups):
         "{}={}".format(r.get("key"), r.get("value")) for r in g.get("rows", []))) for g in groups]
 
 
+# The session window's Desktop size list as it is drawn: each choice shown,
+# whether it is the one checked (the size running), and the line under it
+# (docs/design/2026-11-16-what-a-server-has-started.md, 2).
+SIZES_JS = """
+Array.from(document.querySelectorAll('#sizeChoices > .prow')).filter((row) => !row.hidden).map((row) => {
+  const radio = row.querySelector('input[type="radio"]');
+  const sub = row.querySelector('.subtitle');
+  return { value: radio.value, checked: radio.checked, line: sub && !sub.hidden ? sub.textContent : '',
+           kind: sub && sub.dataset.kind ? sub.dataset.kind : '' };
+})
+"""
+
+
+def pick_size_js(choice):
+    """The script that picks `choice` in the Desktop size list as a press on
+    its radio does, answering whether the list has it.
+
+    >>> 'r.value === "1280 x 800"' in pick_size_js('1280 x 800')
+    True
+    """
+    return ("(() => { const radio = Array.from(document.querySelectorAll('#sizeChoices input[type=\"radio\"]'))"
+            ".find((r) => r.value === " + json.dumps(choice) + "); if (!radio || radio.disabled) return false;"
+            " radio.click(); return true; })()")
+
+
+def size_lines(rows):
+    """The Desktop size list as lines: a choice a line, the one checked
+    marked, with the line under it and that line's kind.
+
+    >>> size_lines([{'value': '1280 x 800', 'checked': True, 'line': '', 'kind': ''},
+    ...             {'value': '1920 x 1080', 'checked': False,
+    ...              'line': 'The remote desktop kept its size', 'kind': 'kept'}])
+    ['size * 1280 x 800', 'size   1920 x 1080: The remote desktop kept its size (kept)']
+    >>> size_lines([])
+    ['size: the page shows no list']
+    """
+    if not rows:
+        return ["size: the page shows no list"]
+    return ["size {} {}{}".format(
+        "*" if r.get("checked") else " ", r.get("value"),
+        ": {} ({})".format(r.get("line"), r.get("kind")) if r.get("line") else "") for r in rows]
+
+
+# The bar's two markers as a screen reader has them: each one's name, and
+# whether it is marked as flowing (docs/design/2026-10-22-one-grammar-markers.md).
+BAR_JS = """
+['audioMarker', 'clipboardMarker'].map((id) => {
+  const el = document.getElementById(id);
+  return el ? { id, label: el.getAttribute('aria-label') || '', live: el.dataset.live || '', hidden: el.hidden } : null;
+}).filter(Boolean)
+"""
+
+
+def bar_lines(markers):
+    """The bar's markers as lines: the name, whether it flows, whether it is
+    on the bar.
+
+    >>> bar_lines([{'id': 'clipboardMarker', 'label': 'Clipboard not started', 'live': 'false', 'hidden': True}])
+    ['bar clipboardMarker: Clipboard not started (live false, off the bar)']
+    >>> bar_lines([{'id': 'audioMarker', 'label': 'Audio on', 'live': 'true', 'hidden': False}])
+    ['bar audioMarker: Audio on (live true, on the bar)']
+    """
+    return ["bar {}: {} (live {}, {} the bar)".format(
+        m.get("id"), m.get("label"), m.get("live"), "off" if m.get("hidden") else "on") for m in markers]
+
+
 def save_page(page, path):
     """The whole page as a PNG at `path`: the card or the loading view, the session bar."""
     data = page.call("Page.captureScreenshot", {"format": "png"})["data"]
@@ -1324,6 +1396,15 @@ def run_actions(page, args, actions, password=""):
                 page.note(line)
         elif name == "stats":
             for line in statistics_lines(page.evaluate(STATISTICS_JS)):
+                page.note(line)
+        elif name == "size":
+            picked = page.evaluate(pick_size_js(arg))
+            page.note(f"picked {arg}" if picked else f"no Desktop size named {arg} to pick")
+        elif name == "sizes":
+            for line in size_lines(page.evaluate(SIZES_JS)):
+                page.note(line)
+        elif name == "bar":
+            for line in bar_lines(page.evaluate(BAR_JS)):
                 page.note(line)
         elif name == "password":
             # The one text of the run that is never said: its length alone.
@@ -1508,14 +1589,16 @@ def seed_saved_entry(page, args, url):
     return shown
 
 
-# What the page says of the clipboard: the session bar's marker, and each
+# What the page says of the clipboard: the session bar's marker by its name
+# (its aria-label, which the page sets to clipboardMarkerText; its text
+# content holds the markup's line breaks too), and each
 # section of the session window's Statistics as a map of its rows, from
 # window.remoStatistics(), the same sections as data
 # (docs/design/2026-10-29-one-log.md, step 3).
 CLIPBOARD_STATE_JS = r"""
 (() => {
   const marker = document.getElementById('clipboardMarker');
-  const out = { marker: marker ? marker.textContent : null, keep: marker ? marker.dataset.keep === 'true' : null, groups: {} };
+  const out = { marker: marker ? marker.getAttribute('aria-label') : null, keep: marker ? marker.dataset.keep === 'true' : null, groups: {} };
   const groups = typeof window.remoStatistics === 'function' ? window.remoStatistics() : [];
   for (const g of groups) {
     out.groups[g.title] = {};
