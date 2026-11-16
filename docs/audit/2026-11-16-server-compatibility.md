@@ -1,0 +1,619 @@
+# Server compatibility: a test plan
+
+Asked for by the maintainer on 2026-11-16: test remo against RDP servers
+other than testhost's gnome-remote-desktop, across RDP versions and operating
+systems, to see at least that the simple things work: a sign-in, the
+picture, the pointer and keys, sound, the clipboard.
+
+The README's Compatibility table says of every server but grd 51 "Not yet
+tested; built to the specifications". This round replaces that line with
+what was seen. It is a plan, not yet a record: section 9 is where the
+results go.
+
+Two kinds of statement are kept apart below. **From the code** is what remo
+itself asks for and reads, read off the tree on 2026-11-16. **Expected** is
+what a server is believed to do, from its documentation and from memory,
+measured by nobody here yet; finding out is the point of the round.
+
+## 1. What is in the round, and what is not
+
+In: a server reached directly over TCP 3389 through remo-proxy, signed in to
+with a user name and a password.
+
+Not in, since remo has no code for it: Remote Desktop Gateway, RD Web and
+Azure Virtual Desktop; Kerberos, smart cards and Entra sign-in (CredSSP
+carries NTLMv2 alone, `ideas.md`); a Connection Broker's redirect
+(`ideas.md`, the cookie password); microphone, drives, printers, USB;
+RemoteApp.
+
+## 2. What remo asks a server for (from the code)
+
+This is what predicts where a server other than grd will differ.
+
+| Area | What remo does | Where |
+|---|---|---|
+| Security | Asks for TLS and CredSSP (NLA), RDSTLS on a redirected login alone. A server that selects neither TLS nor CredSSP (Standard RDP Security) is refused. | `client/login.rs`, `x224.rs` |
+| Sign-in without NLA | A server that selects plain TLS gets the user name and **no password**: the person signs in on the remote logon screen. | `client/login.rs` (SEC-01) |
+| Sign-in with NLA | NTLMv2 inside CredSSP, bound to the server's key. No Kerberos. | `protocol/nla/` |
+| TLS | 1.3 and 1.2, ECDHE with AEAD alone. Refused: CBC, static RSA and DHE suites, RSA keys under 2048 bits, P-521. | `docs/protocols.md`, TLS |
+| RDP version | Client Core Data says 10.2 (`0x00080007`), 32 bpp wanted, auto-detect, Status Info and Error Info PDUs supported. | `t125/gcc.rs` |
+| Licensing | A server that licenses at once is taken. One that sends a License Request or a Platform Challenge is **refused**: the client half of MS-RDPELE is not written. | `protocol/lic.rs` |
+| Graphics pipeline | Advertises 8.0, 8.1 with AVC420, 10, 10.1 to 10.7, H.264 allowed in every 10.x set. Decodes **H.264** (AVC420; AVC444's main view, at 4:2:0) and **uncompressed**. Does **not** decode ClearCodec, Planar, Alpha, Progressive or RemoteFX: their area stays as it was, said once in Logs. | `rdpgfx/pdu.rs`, `todo.md` |
+| Without the pipeline | Bitmap updates in Interleaved RLE (15, 16, 24 bpp) and Planar (32 bpp), surface commands in NSCodec. No drawing orders, and none advertised. remo always offers the pipeline; nothing turns it off. | `pdu/caps.rs` |
+| Sound | `rdpsnd` and the two audio dynamic channels; PCM always, Opus where the browser decodes it. Nothing else is offered. | `protocol/rdpsnd.rs` |
+| Clipboard | Text, images and files, long format names where the server has them. | `protocol/cliprdr/` |
+| Keys | Scancodes, fast-path where the server allows it. Unicode key events (Keys, the phone's keyboard) only to a server with `INPUT_FLAG_UNICODE`. | `pdu/fastpath_input.rs` |
+| Keyboard layout | The browser's login always names **`0x0409`, US English**: the wasm sets no other. | `client/options.rs` |
+| Resize | MS-RDPEDISP, one monitor or a layout. A server without it keeps its size. | `protocol/rdpedisp.rs` |
+| Reconnect | No auto-reconnect cookie. A reconnect signs in again with the password in the card's field, and passes grd's routing token as `rejoin`. | `pdu/caps.rs` (CL-58) |
+
+## 3. The servers
+
+"RDP version" is the server's: 7.x is Windows 7 and Server 2008 R2, 8.0 is
+Windows 8 and Server 2012, 8.1 is Windows 8.1 and Server 2012 R2, and
+everything from Windows 10 and Server 2016 on is 10.x. The other servers
+implement the same documents to their own extent and have no version of that
+kind; the graphics capability set they confirm, which Logs names, is the
+nearest thing.
+
+### Tier 1: what a person will try first
+
+| Id | Server | Why it is here |
+|---|---|---|
+| W11 | Windows 11 Pro or Enterprise, current release, NLA on | The commonest RDP server there is. RDP 10.x, TLS 1.3. |
+| WS25 | Windows Server 2025 (or 2022), no RDS role | The server edition in its admin mode, two sessions, no licensing. |
+| XRDP | xrdp 0.10 with xorgxrdp over Xfce, on Debian 13 | The commonest Linux server. No NLA, its own sign-in window, its own graphics choices. |
+| GRD-SW | gnome-remote-desktop in a VM with **no hardware H.264 encoder**, Fedora 45, grd 51 | `todo.md`'s "No picture from a grd without a hardware H.264 encoder": the measurement that item asks for first. |
+| GRD-U | gnome-remote-desktop on Ubuntu 24.04 (grd 46), Remote Login | Another grd version and another distribution's build. |
+
+### Tier 2: breadth
+
+| Id | Server | Why |
+|---|---|---|
+| W10 | Windows 10 22H2 Pro, from the consumer image (Microsoft took the Enterprise evaluation down with the end of support) | Still everywhere. RDP 10.x of an older build, TLS 1.2. |
+| WS19 | Windows Server 2019 or 2016 | The first 10.x servers; TLS 1.2 alone. |
+| XRDP9 | xrdp 0.9 on Ubuntu 22.04 or Debian 12 | No graphics pipeline at all: the legacy bitmap path, which grd never uses. |
+| KRDP | KDE's krdp, Plasma 6 | A third Linux server, H.264 through the pipeline. |
+| SHADOW | FreeRDP's shadow server (`freerdp-shadow-cli`) over an X display | A server whose security and graphics are switches: the way to force one path at a time. |
+
+### Tier 3: refusals, to see that the page says the right thing
+
+| Id | Case | Expected |
+|---|---|---|
+| R-OLD | Windows Server 2012 R2 or Windows 8.1 | Refused at TLS: with an RSA certificate it is believed to offer ECDHE with CBC alone, and AES-GCM only with DHE or static RSA. |
+| R-W7 | Windows 7 or Server 2008 R2, if an image is at hand (Microsoft offers none any more) | The same, or Standard RDP Security. |
+| R-RDPSEC | Any Windows above set to "RDP Security Layer" | Refused: no TLS selected. From the code. |
+| R-NONLA | W11 with NLA turned off | Not a refusal: plain TLS, the password typed on Windows' own logon screen. From the code. |
+| R-LIC | A Windows Server with the RD Session Host role and no licence server, past its grace period or in per-device mode | Refused at licensing, if it sends a License Request. From the code, once the server does. |
+| R-CERT | Any server, the proxy given no pin and no `--insecure-server-tls` | Refused, the last line of Logs naming the server's pin. |
+
+## 4. Where the servers run
+
+Virtual machines on testhost, on libvirt, on a NAT network of their own, so
+nothing but testhost reaches them. They are built by the maintainer's
+infrastructure repository (its `terraform/lab`), from pinned and checked
+cloud images and one cloud-init template a guest, so the round can be run
+again from nothing; that repository's README says how. Every guest has one
+account, whose password is the RDP sign-in too, written with the guests'
+addresses to an env file for `make live_login`.
+
+- **Linux** (built 2026-11-16): XRDP on Debian 13, GRD-SW on Fedora 45,
+  GRD-U on Ubuntu 24.04, each from its distribution's cloud image. 4 vCPUs,
+  4 or 8 GB.
+- **Windows** installs itself from Microsoft's ISO by an answer file, on
+  UEFI with Secure Boot and, for Windows 11 and Server 2025, a TPM 2.0
+  (swtpm). Its disk and network card are ones Windows has its own drivers
+  for, so nothing is added to Setup. The images are Microsoft's evaluations
+  (below), which run 90 days (Windows 11 Enterprise) or 180 (the servers)
+  with no key; getting them means accepting Microsoft's terms, so the
+  download is the maintainer's. One local account **with a password**, an
+  administrator, since a passwordless or Windows Hello-only account cannot
+  sign in over RDP. Remote Desktop is switched on and nothing else of it is
+  set: Network Level Authentication, the security layer and the certificate
+  are Windows' own defaults. Two things are set that Windows does not ship
+  with: sleep is off, and on a server the Windows Audio service is on,
+  without which Remote Desktop plays no sound to any client. No sound card
+  is needed: Windows makes its own Remote Audio device for the session.
+  The QEMU guest agent is installed, so testhost can read a guest's
+  certificate and event logs and change a policy between two runs without
+  a session.
+- **No GPU in any VM.** That is the point of GRD-SW, and for Windows it
+  means H.264 comes from its software encoder.
+
+### The Windows images
+
+Each page was fetched on 2026-11-16 and offered the image then.
+
+| For | Image | Page |
+|---|---|---|
+| W11 | Windows 11 Enterprise evaluation, 26H2, x64 ISO, 90 days | <https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise> |
+| WS25 | Windows Server 2025 evaluation, ISO, 180 days | <https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2025> |
+| WS19 | Windows Server 2019 evaluation, ISO, 180 days | <https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2019> |
+| WS19 (or) | Windows Server 2016 evaluation, ISO, 180 days | <https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2016> |
+| W10 | Windows 10 22H2, the consumer ISO (Home and Pro; Pro is the edition that hosts Remote Desktop) | <https://www.microsoft.com/en-us/software-download/windows10ISO> |
+| R-OLD | Windows Server 2012 R2 evaluation, ISO, 180 days | <https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2012-r2> |
+| every Windows guest | The virtio-win disc, for the QEMU guest agent and the one driver it needs (fetched by the lab itself, pinned to 0.1.302) | <https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/> |
+
+Windows 7, Windows 8.1 and the Windows 10 Enterprise evaluation have no
+official source left, so R-W7 is run only if the maintainer has an image.
+Windows Server 2022 has an evaluation too
+(<https://www.microsoft.com/en-us/evalcenter/evaluate-windows-server-2022>);
+it sits between 2019 and 2025 and is left for when there is time.
+
+SHADOW can also run in a podman container over Xvfb, which is quicker to
+stand up than a VM.
+
+Machine names, addresses, accounts and pins stay out of this file, as out of
+the rest of the tree.
+
+## 5. The proxy for the round
+
+A proxy of its own on its own port, so the deployed one keeps its one
+target and its pin:
+
+```sh
+remo-proxy --listen <address>:9100 \
+    --tls-cert remo-proxy/certs/cert.pem --tls-key remo-proxy/certs/key.pem \
+    --allow-cidr <the VMs' network>/24:3389 \
+    --server-pin sha256//<W11's> --server-pin sha256//<XRDP's> ... \
+    --show-dial-steps --log-browser-debug
+```
+
+- Built from the commit under test, which the results name.
+- **Pins, not `--insecure-server-tls`**: the pin is the documented way in,
+  and each server family has its own shape of certificate, so R-CERT is run
+  once per family first and the pin taken from the refusal. `--server-pin`
+  is repeatable.
+- `--show-dial-steps` and `--log-browser-debug` so a run leaves its evidence
+  in the proxy's log.
+- The page needs a secure origin: `--tls-cert` on the address the browser
+  reaches, or an SSH tunnel to `http://localhost`.
+- On testhost it is the infrastructure repository's `scripts/lab_proxy.sh`
+  (`start <the built binary>`, `stop`, `log`): a copy of the binary as a
+  user unit of its own on loopback, port 9100, allowed the VMs' network on
+  3389 alone, with every guest's pin and no TLS of its own. A browser on
+  another machine reaches it through `ssh -L 9100:localhost:9100`.
+
+## 6. The checks
+
+Each check has an id, what is done and what passes. Run in this order: a
+server that fails S0 or S1 gets its finding written and the rest left.
+
+### S0. The login, with no browser
+
+```sh
+RDP_HOST=<vm> RDP_PORT=3389 RDP_USER=... RDP_PASSWORD=... \
+RDP_SERVER_PIN=sha256//... RUST_LOG=debug make live_login
+```
+
+Passes when it prints `logged in and served, after N redirect(s)`. Kept from
+its trace: the protocol the server selected, the TLS version, suite and
+group, the licensing message, the graphics capability set confirmed, the
+channels joined, the Demand Active's desktop size and input flags. This is
+the table of what each server negotiates, before any picture.
+
+### S1. Connect in the browser
+
+Connect from the card. Passes when the loading view's stages run to a
+picture and the bar's signal turns on. Noted: the seconds to the first
+picture; every `warn` and `error` line of Logs; on Windows, the loading
+view's own words for the Status Info and Save Session Info PDUs (`todo.md`:
+unchecked against a Windows server).
+
+The first screen, headless (`tools/browser_repro.py`, which gained `stats`,
+`pageshot:NAME` and `password` for this round: Statistics as lines, the whole
+page as a picture, and the run's password typed into a remote sign-in screen
+without being printed):
+
+```sh
+RDP_PASSWORD=... python3 tools/browser_repro.py --url "http://localhost:9100/?log=debug" \
+    --host <vm> --user <account> --out <dir> wait:8 status stats shot:first pageshot:page
+```
+
+### S2. The picture
+
+1. The first screen is whole: no black or stale area.
+2. Open a text editor and type a paragraph: every letter shows as typed.
+3. Drag a window across the desktop, then scroll a long page: nothing is
+   left behind.
+4. Play a video for 30 s in a window, then full screen.
+5. Open and close menus and tooltips fast: small updates land.
+
+Passes when all five show what the server's own screen would. Noted:
+Statistics' Video (codec, pictures a second, skipped, decode ms), and Logs'
+`codec ... is not decoded` lines, each naming a codec the server used.
+`tools/sharpness.py` for text sharpness where the codec is AVC444.
+
+### S3. Size
+
+Fit to browser window through three window sizes; one fixed size; Use full
+resolution on and off on a HiDPI screen. Passes when the remote desktop
+takes each size, or the page says `The server kept …` and the picture is
+still whole.
+
+### S4. The pointer
+
+Move over text, a link, a window's edge and a busy program: the cursor
+changes shape with each, the I-beam visible on a light and on a dark
+ground. Click, double click, right click, drag, wheel both ways, the mouse's
+back button. Passes when each does on the remote desktop what it does
+locally.
+
+### S5. Keys
+
+1. Letters, digits, Shift, Caps Lock, Tab, Enter, the arrows, a held key
+   repeating.
+2. The maintainer's own layout: `å ä ö`, and AltGr's `@ £ $ { [ ] } \ | ~`.
+   Noted: which layout the remote session has at the logon screen and after
+   sign-in, since the login names US English.
+3. Ctrl+C, Ctrl+V, Alt+Tab inside the remote desktop (full screen).
+4. Keys: Ctrl+Alt+Del, the Windows key, Print Screen, a character from
+   Characters, a line of Type text.
+5. Typing's four modes, a sentence in each.
+
+Passes when what arrives is what was typed.
+
+### S6. Sound
+
+With Play remote audio on: the speaker turns on, a test tone and a video's
+sound play, in time with the picture; mute and the slider work; five minutes
+of music with no gap and no drift. Noted: Statistics' Sound (format, blocks
+dropped and why, how often the queue ran dry). With Play remote audio off:
+no speaker, and the remote desktop has no sound device or a silent one.
+
+### S7. The clipboard
+
+Text both ways, with `åäö`, an emoji and several lines. An image both ways
+(a screenshot tool on each side). A small file, a folder, and a file over
+256 MiB from the remote desktop; a file and several files to it, by paste
+and by drop. Then Direction's three choices, each letting through only what
+it says. Passes when what was copied is what is pasted.
+
+### S8. The session's life
+
+1. Disconnect, connect again: the same session, its windows as left.
+2. Sign out inside the remote desktop: the card comes back with the
+   server's reason, no reconnect.
+3. Cut the VM's link for 10 s (`virsh domif-setlink`): the picture greys,
+   then answers again. Cut it for 60 s: the page reconnects by itself into
+   the same session. Noted: what a server that is not grd does with the
+   rejoin token.
+4. Restart the server's RDP service, then reboot the server, while
+   connected: the page says what happened and comes back or gives up with a
+   reason.
+5. A second client signs in to the same account from another machine: the
+   first is ended with the server's reason, and does not fight for it by
+   reconnecting.
+6. A wrong password, and an account with no right to sign in remotely: the
+   card's words are true of each.
+7. An hour connected, half of it idle: no drop, memory and the inbound
+   queue steady.
+
+### S9. Two monitors (Tier 1 on Windows, otherwise when there is time)
+
+Two monitors in this window; Use all screens at the desk. Passes when the
+server gives two monitors and each picture lands on its own.
+
+### The browsers
+
+All of S1 to S8 in Chrome with real input. Then S1, S2, S5 and S6 alone in
+Firefox and Safari, and on the phone, against W11 and XRDP. The headless
+harness (`tools/browser_repro.py`) can run S1 and S2's first screen against
+every server unattended; synthetic input proves nothing about S4 and S5.
+
+## 7. Variants by server
+
+- **Windows, graphics.** (a) as installed; (b) with the policy *Prioritize
+  H.264/AVC 444 graphics mode for Remote Desktop Connections* on (Computer
+  Configuration, Administrative Templates, Windows Components, Remote
+  Desktop Services, Remote Desktop Session Host, Remote Session
+  Environment). (a) is what a person has; (b) is expected to make the whole
+  picture H.264.
+- **Windows, sign-in.** NLA on with a local account; NLA off (R-NONLA); a
+  Microsoft account if one is at hand.
+- **xrdp.** Its sign-in window (no NLA: the card's password is not sent).
+  0.10 with its graphics pipeline on and off in `xrdp.ini`; which codec a
+  distribution's build sends is read from Logs.
+- **grd.** GRD-SW with the journal's `[HWAccel` lines kept. GRD-U in both of
+  its modes.
+- **SHADOW.** One run per switch: pipeline off (the legacy path), NSCodec,
+  each security setting.
+
+## 8. What I expect to find
+
+Ordered by how likely and how much it would matter. Each is a prediction to
+be confirmed or struck, and the first four decide what work follows.
+
+1. **Windows as installed paints only part of the screen.** A Windows
+   server is said to send text in ClearCodec and still pictures in
+   Progressive or Planar, with H.264 for video alone, unless policy (b) is
+   on; remo decodes none of the three (`todo.md`, CH-14). If so, the
+   captures of this round are what that item waits for, and two cheaper
+   answers are worth a spike first: asking Windows for full-screen AVC444
+   by the capability flags, and a way to leave the pipeline out so Windows
+   falls back to bitmap updates, which remo does decode.
+2. **GRD-SW shows no picture**, as `todo.md` already reads from grd's
+   source. Every Linux VM and every machine without NVENC or a VA-API
+   encoder is this case.
+3. **The remote keyboard layout is US** on Windows whatever the person
+   types on, since the login says so. A layout setting, or reading the
+   browser's, would be new work.
+4. **Coloured text is soft under AVC444**, the auxiliary chroma view being
+   dropped (`todo.md`, CH-13). Windows is the server that picks AVC444.
+5. **R-OLD and R-W7 are refused at TLS**, which the README can then say.
+6. **xrdp works on its legacy path and its H.264**, and shows nothing for
+   what a build sends as Progressive or RemoteFX.
+7. **Windows-only messages are seen for the first time**: Status Info,
+   Save Session Info, Set Error Info with a reason, a monochrome or
+   inverting pointer (the I-beam), auto-detect at Windows' own pace. Each
+   is read to the specification and never against the real thing.
+8. **A reconnect to Windows is slower than to grd** (a full sign-in, no
+   rejoin), and what Windows does with the routing token is unknown.
+
+## 9. Recording
+
+One row a server in the table below, one cell a check: **ok**, **partial**
+(with its finding's id), **fails**, **refused as designed**, or **not
+run**. A finding is `SC-<n>` under the table: the server, the check, what
+was done, what was seen, the lines of Logs and of the server's own log that
+show it. Each is then fixed, or decided, in a commit of its own
+(CLAUDE.md, Working rules); screenshots and captures stay out of the tree.
+
+The server's side of a failure: on Windows, Event Viewer's
+`Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational` and
+`TerminalServices-LocalSessionManager/Operational`; on xrdp,
+`/var/log/xrdp.log` and `xrdp-sesman.log`; on grd, its journal.
+
+| Server | Build of remo | S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| W11 | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| WS25 | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| W10 | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| WS19 (2019) | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| WS19 (2016, unpatched) | `bbe82e41` | refused as designed (SC-8) | refused as designed (SC-8) | | | | | | | | |
+| R-OLD (Server 2012 R2) | `bbe82e41` | refused as designed (SC-9) | refused as designed (SC-9) | | | | | | | | |
+| XRDP | `bbe82e41` | ok | fails (SC-3, SC-4) | | | | | | | | |
+| GRD-SW | `bbe82e41` | ok | fails (SC-3) | | | | | | | | |
+| GRD-U | `bbe82e41` | ok (SC-2) | fails (SC-3) | | | | | | | | |
+
+### What each server negotiates (S0, 2026-11-16)
+
+From `RUST_LOG=debug make live_login` at master `bbe82e4` with SC-1's fix,
+the harness's native client. Every guest was trusted by its pin; with no
+pin each login was refused naming it (R-CERT), the two grd guests'
+certificates as a CA used as an end entity, as testhost's is.
+
+| | XRDP | GRD-SW | GRD-U |
+|---|---|---|---|
+| Server | xrdp 0.10.1, xorgxrdp 0.10.2, Debian 13 | gnome-remote-desktop 51.0, FreeRDP 3.33.1, Fedora 45 | gnome-remote-desktop 46.3, Ubuntu 24.04 |
+| Security selected | TLS alone (flags `0x01`) | CredSSP (flags `0x0b`), RDSTLS after the redirect | CredSSP (flags `0x0b`), RDSTLS after the redirect |
+| TLS | 1.3, AES-256-GCM, X25519MLKEM768 | 1.3, AES-256-GCM, X25519MLKEM768 | 1.3, AES-256-GCM, X25519 |
+| Server key | RSA 2048 | RSA 3072 (the lab's own) | RSA 3072 (the lab's own) |
+| Sign-in | No password sent: xrdp's own window | NTLMv2 in CredSSP, version 6 | NTLMv2 in CredSSP, version 6 |
+| Licensing | At once | At once | At once |
+| Redirects | 0 | 1 | 1 |
+| Input | Fast-path | Fast-path | Fast-path |
+| Dynamic channels | Version 2; graphics and display control | Version 1; display control and `AUDIO_PLAYBACK_DVC` taken; Telemetry, Input and `RDCamera_Device_Enumerator` refused | Version 1 |
+| Graphics set confirmed | 10.7, H.264 allowed (AVC420 and AVC444) | 10.7, H.264 allowed (AVC420 and AVC444) | 10.7, H.264 allowed (AVC420 and AVC444) |
+| Network auto-detect | None | Not before the first picture | Bandwidth measured while connecting |
+
+The harness decodes nothing and ends at the first thing drawn, so which
+codec each server then sends is S1's and S2's to say.
+
+The two Windows servers, the same way (Windows 11 Enterprise 26H2 build
+26300, Windows Server 2025 Standard build 26100, both as installed):
+
+| | W11 | WS25 |
+|---|---|---|
+| Security selected | CredSSP (flags `0x2f`) | CredSSP (flags `0x2f`) |
+| TLS | 1.3, AES-256-GCM, X25519 | 1.3, AES-256-GCM, X25519 |
+| Server key | RSA 2048, self-signed | RSA 2048, self-signed |
+| Sign-in | NTLMv2 in CredSSP, version 6 | NTLMv2 in CredSSP, version 6 |
+| Licensing | At once | At once |
+| Redirects | 0 | 0 |
+| Input | Fast-path | Fast-path |
+| Dynamic channels | Version 3; graphics and display control taken; `CoreInput`, `MouseCursor`, `Video::Control` and `Video::Data` `v08.01`, `Geometry::v08.01`, `TextInput_ServerToClientDVC`, `Input`, `Notify`, `Location` and `RDCamera_Device_Enumerator` refused | The same |
+| Graphics set confirmed | 10.7, H.264 allowed (AVC420 and AVC444) | 10.7, H.264 allowed (AVC420 and AVC444) |
+| Server's own word | Save Session Info: the logon happened | The same, and a logon notice of type `0xFFFFFFFE` with data 3 (the session continues, a warning) |
+
+The older ones (Windows 10 Pro 22H2 build 19045 from the consumer image,
+not activated; Windows Server 2019 Standard build 17763; Windows Server
+2016 Standard build 14393, each as its image installs it, with no update):
+
+| | W10 | WS19 (2019) | WS19 (2016) |
+|---|---|---|---|
+| Security selected | CredSSP (flags `0x1f`) | CredSSP (flags `0x1f`) | CredSSP (flags `0x1f`) |
+| TLS | 1.2, ECDHE-RSA with AES-256-GCM, secp384r1 | 1.2, the same | 1.2, the same suite, X25519 |
+| Sign-in | NTLMv2 in CredSSP, version 6 | NTLMv2 in CredSSP, version 6 | CredSSP version 4: refused by remo (SC-8) |
+| Dynamic channels | Version 3 | Version 3 | Not reached |
+| Graphics set confirmed | 10.6, H.264 allowed | 10.6, H.264 allowed | Not reached |
+| Server's own word | The logon happened; a logon notice `0xFFFFFFFE` with data 2 | The same | Not reached |
+
+In the browser both behave as Windows 11 does: ClearCodec and Progressive
+as installed, blank blocks on black (SC-6); H.264 alone and the whole
+desktop with the AVC 444 policy on. An unactivated Windows 10 Pro hosts
+Remote Desktop, which no official page had said.
+
+Without a pin both were refused naming it (`UnknownIssuer`: a self-signed
+certificate that is no CA, where grd's is a CA used as an end entity).
+
+### What each server sends (S1, headless, 2026-11-16)
+
+Headless Chrome through the round's proxy, the page of `bbe82e41`, 1280 x
+800, each run about 13 s. Every run reached `Connected` in under a second
+and the session bar; none showed a picture.
+
+| | XRDP | GRD-SW | GRD-U |
+|---|---|---|---|
+| Reaches `Connected` | Yes, 0.2 s | Yes, 0.25 s | Yes, 0.25 s |
+| Graphics commands seen | WireToSurface1, codec `0x000A` (Planar), 64 x 64 tiles: 260 for its sign-in window; after the sign-in WireToSurface2, codec `0x0009` (Progressive) | WireToSurface2, Progressive | WireToSurface2, Progressive |
+| H.264 sent | None | None | None |
+| Pictures shown | 0 | 0 | 0 |
+| Bytes received | 171 KiB at the sign-in window, 411 KiB after the sign-in | 741 KiB | 715 KiB |
+| What the page shows | `Waiting for the first picture`, for as long as it is left | The same | The same |
+| The server's own word | `xrdp_encoder_create: starting gfx rfx pro codec session` | No `[HWAccel` line: no encoder to report | The same |
+
+Windows, as installed and with the policy *Prioritize H.264/AVC 444
+graphics mode for Remote Desktop Connections* (variant b of section 7, set
+through the guest agent as `AVC444ModePreferred` = 1 under
+`HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services`, read
+at the next connection):
+
+| | W11 as installed | WS25 as installed | W11 with the policy | WS25 with the policy |
+|---|---|---|---|---|
+| Reaches `Connected` | Yes, 0.2 s | Yes, 0.2 s | Yes | Yes |
+| Graphics commands seen | WireToSurface1, codec `0x0008` (ClearCodec), 182 in 24 s; WireToSurface2, Progressive, 35; solid fills | ClearCodec and Progressive, fewer on an emptier desktop; solid fills | H.264 alone | H.264 alone |
+| H.264 sent | None | None | Yes, `avc1.4D4020`, the main view | Yes, `avc1.4D4020` |
+| Pictures shown | 0 | 0 | 82 in 17 s, 1.1 ms each to decode | 3 on a still desktop |
+| What the page shows | A black desktop with the solid fills alone: the taskbar and the Start menu as blank blocks, no text, no icon | The same | The whole desktop, sharp | The whole desktop, sharp |
+
+So prediction 1 holds, and so does its cheapest answer: with the policy on,
+a Windows server is the one kind of server here that shows a whole picture
+today. The desktop's background is black in both: whether Windows left the
+wallpaper out for this client or the evaluation has none is S2's to say.
+
+xrdp's sign-in was made blind, the password typed into its window through
+the page's keys and Enter pressed: `xrdp-sesman.log` shows the account
+signed in and its Xorg session started. So the keys reach it, on the US
+layout the login names, and the session behind the sign-in is drawn in
+Progressive as well.
+
+### Findings
+
+What is being done about them is `docs/design/2026-11-16-a-picture-from-every-server.md`.
+Fixed in the working tree on 2026-11-16, each against its test: SC-4 (Planar
+is decoded in the graphics channel: xrdp's sign-in window shows whole),
+SC-7 (the notice is logged at `debug`), SC-8 and SC-9 (the card has words
+for both), and SC-3 and SC-6: Progressive and ClearCodec are decoded, and
+headless every server here that signs in shows its whole desktop as
+installed, with no setting changed on it. SC-5 is open: no server here
+reaches it any more, and the loading view still has no words for a codec
+core skips.
+
+- **SC-6. Windows as installed shows blank blocks.** Windows 11 26H2 and
+  Server 2025 send text and icons as ClearCodec (MS-RDPEGFX 2.2.4.1, codec
+  `0x0008`) and pictures as Progressive, with H.264 for neither, though
+  both confirmed set 10.7 with H.264 allowed; core decodes neither and
+  draws only the solid fills, so a person sees a black desktop with white
+  and grey blocks where the taskbar, a menu or a window is, and can do
+  nothing with it. Unlike SC-3 the loading view goes away, a fill being
+  something drawn, so the page looks broken rather than waiting. With the
+  group policy *Prioritize H.264/AVC 444 graphics mode* on, the same
+  servers send the whole desktop as H.264 and remo shows it whole
+  (measured on both). Three things follow, in the order they cost: the
+  README's Compatibility says that a Windows server needs that policy
+  today; a spike asks whether a capability flag makes Windows choose
+  H.264 without it (prediction 1's first cheaper answer); and ClearCodec
+  joins Progressive on the list of codecs to decode, which also serves
+  SC-3. Decoding the auxiliary view of AVC444 (prediction 4, `todo.md`
+  CH-13) now has its test server too.
+
+- **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
+  that the connection broke.** Prediction 5, confirmed on build 9600 as its
+  image installs it: the server selects CredSSP in the X.224 exchange and
+  resets the connection at the ClientHello, having no suite in common with
+  a client that offers ECDHE with an AEAD cipher alone. The native check
+  reads `TLS handshake failed: Connection reset by peer`; the browser, whose
+  proxy sees the reset, gets `1011 server side failed`, and the card's box
+  says `The connection to the server broke`, `The server or the network
+  between it and the proxy dropped it`. True, and it sends a person looking
+  at their network. A connection that ends between the server's
+  Connection Confirm and the end of the TLS handshake could say that the
+  remote computer may be too old for this client's encryption. The README's
+  Compatibility can now name Windows Server 2012 R2 and Windows 8.1 as
+  refused. (The lab's guest has Secure Boot off and no guest agent: its
+  2014 boot files are refused by today's revocation list, and it takes no
+  current driver's signature.)
+
+- **SC-8. A Windows server without the 2018 CredSSP update is refused, in
+  the protocol's words.** Windows Server 2016 as its 2016 image installs it
+  answers with CredSSP version 4; core refuses a server below version 5,
+  which lacks the binding hash of CVE-2018-0886 (deliberate, and the same
+  in the native check and the browser). The card's box reads `Couldn't
+  connect` over core's own line (`Protocol error: CredSSP: the server
+  speaks version 4; versions below 5 lack the CVE-2018-0886 binding hash,
+  so the login is refused`): right, and no words for a person, who needs
+  to hear that the remote computer is missing a security update from 2018
+  and that installing Windows updates on it is the remedy. `explainFailure`
+  gains a row; the README's Compatibility says that a Windows server needs
+  the May 2018 updates or later.
+
+- **SC-7. A Windows server's ordinary sign-in notice is logged as a logon
+  error.** Server 2025 sends a Save Session Info of type
+  `0xFFFFFFFE` with data 3 at every sign-in, Server 2019 and Windows 10
+  the same with data 2 (MS-RDPBCGR 2.2.10.1.1.4: LOGON_MSG_SESSION_CONTINUE,
+  with LOGON_WARNING or LOGON_FAILED_OTHER), which core writes at `warn`
+  as `logon error notification`. The page's words for it are right (`The
+  server is continuing the sign-in`); the line's level and name are not,
+  for something every sign-in to that server does.
+
+- **SC-3. No picture from a server that sends Progressive, which is every
+  Linux server here.** gnome-remote-desktop 51 and 46 without a hardware
+  H.264 encoder (no NVENC, no VA-API: every virtual machine, and every
+  machine whose GPU has no encoder) and xrdp 0.10.1's sessions send the
+  whole desktop as RemoteFX Progressive (MS-RDPEGFX 2.2.4.2, codec
+  `0x0009`), though all three confirmed capability set 10.7 with H.264
+  allowed. Core says so once (`[rdpgfx] codec 0x0009 (Progressive) is not
+  decoded, its area stays as it was`) and draws nothing. Prediction 2,
+  confirmed for both grd guests; prediction 6 was wrong about xrdp, which
+  never falls back to its legacy path for a client that takes the graphics
+  channel, and whose Debian 13 build sent no H.264. This is the round's
+  largest finding: outside a machine with a hardware encoder, remo shows
+  nothing of a Linux desktop. `todo.md` has it since 2026-11-08, read from
+  grd's source and to be measured first: this is the measurement, and its
+  step 2, a Progressive decoder in core, now has three test servers (grd
+  sends TILE_SIMPLE tiles alone; what xrdp sends is to be read from a
+  capture).
+
+- **SC-4. xrdp's sign-in window is Planar in the graphics channel.** xrdp
+  0.10.1 draws its own sign-in window as WireToSurface1 tiles of codec
+  `0x000A` (Planar, MS-RDPEGFX 2.2.4.3), which RDPGFX's dispatcher does not
+  decode, though core has a Planar decoder on its legacy bitmap path. A
+  person cannot see where to type; signed in blind, the session is SC-3's.
+
+- **SC-5. The page waits for a first picture it knows cannot come.** With
+  SC-3 and SC-4 the loading view reads `Waiting for the first picture`
+  under its changing words for as long as the session is left, the bar's
+  signal green, nothing in the bar's notices; the one line that says why is
+  a warning in Logs. The page has words for a browser that cannot decode
+  (`noPicture`), and none for a server that sends what core does not
+  decode. Whatever becomes of SC-3, a codec core skipped should be said in
+  the loading view once nothing has been drawn (step 1 of the same
+  `todo.md` item).
+
+- **SC-2. Ubuntu 24.04's remote login takes no sign-in after a boot, from
+  any client.** Not remo's: FreeRDP 3.33.1 fails the same way against the
+  same guest and works against GRD-SW. gnome-remote-desktop 46 reads gdm's
+  displays once, when gdm's name appears on the bus; Ubuntu 24.04 starts it
+  a second before gdm, its question is refused (`Error calling
+  GetManagedObjects() when name owner ... came back`), and it then tells
+  every greeter `No connection waiting for handover`. The client is signed
+  in to the system daemon and waits for a redirect that never comes: remo's
+  harness gave up after its 30 s, and FreeRDP was ended by the server with
+  ERRINFO_LOGOFF_BY_USER. Restarting the service once gdm is up mends it,
+  measured; the lab's guest now starts it after gdm. Worth a line in the
+  README's Compatibility once S1 shows what the page says while it waits:
+  a person meets this as remo not connecting.
+
+- **SC-1. `make live_login` traced nothing.** `docs/test-server.md` says
+  `RUST_LOG=debug make live_login` traces the whole login, and the test
+  installed no logger, so the variable did nothing: S0 had no table to
+  give. Found 2026-11-16 at the first run against GRD-SW. Fixed in the
+  test: it calls `remo_log::init()` first, as the proxy does.
+
+When the round is done the README's Compatibility table and
+`docs/protocols.md` say what was seen, server by server, and `todo.md`'s
+four items that waited for another server are updated or taken out.
+
+## 10. The order of work
+
+1. **Stand up Tier 1**: the VM network, the five VMs, the test proxy.
+2. **S0 against all five**: the negotiation table. An hour, unattended.
+3. **S1 and S2's first screen, headless, against all five**: a screenshot
+   each. This already answers predictions 1, 2 and 6.
+4. **Decide** from 2 and 3 what is fixed before the pass with real input:
+   there is little to learn from S4 to S8 on a server with no picture.
+5. **S1 to S8 with real input**, the maintainer at the desk, about half an
+   hour a server.
+6. **Tier 2, then Tier 3.**
+7. **Write up**: the table, the findings, the README.
