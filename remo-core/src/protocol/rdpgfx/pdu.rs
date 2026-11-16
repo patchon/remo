@@ -8,9 +8,7 @@
 // ── RDPGFX command IDs ────────────────────────────────────────────────────────
 pub(super) const CMDID_WIRE_TO_SURFACE_1: u16 = 0x0001;
 pub(super) const CMDID_WIRE_TO_SURFACE_2: u16 = 0x0002;
-// 0x0003 is DELETEENCODINGCONTEXT (2.2.2.3), which only a progressive codec
-// context needs; this client decodes no CAPROGRESSIVE, so the dispatcher
-// ignores it with the unknown ids.
+pub(super) const CMDID_DELETE_ENCODING_CONTEXT: u16 = 0x0003; // 2.2.2.3
 pub(super) const CMDID_SOLID_FILL: u16 = 0x0004;
 pub(super) const CMDID_SURFACE_TO_SURFACE: u16 = 0x0005;
 pub(super) const CMDID_SURFACE_TO_CACHE: u16 = 0x0006;
@@ -39,7 +37,9 @@ pub(super) const CMDID_MAP_SURFACE_TO_SCALED_WINDOW: u16 = 0x0018; // 2.2.2.23
 
 // ── Codec IDs ─────────────────────────────────────────────────────────────────
 pub(super) const CODEC_UNCOMPRESSED: u16 = 0x0000;
+pub(super) const CODEC_CLEARCODEC: u16 = 0x0008; // 2.2.4.1
 pub(super) const CODEC_CAPROGRESSIVE: u16 = 0x0009; // WTS2's only codec (2.2.2.2)
+pub(super) const CODEC_PLANAR: u16 = 0x000A; // 2.2.4.3
 pub(super) const CODEC_AVC420: u16 = 0x000B;
 pub(super) const CODEC_AVC444: u16 = 0x000E;
 pub(super) const CODEC_AVC444V2: u16 = 0x000F;

@@ -23,7 +23,7 @@ const STREAM_HEADER: usize = 20;
 
 /// Why [`decode_nscodec`] refused a picture: nothing of it is painted.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Fault {
+pub(crate) enum Fault {
     /// `len` bytes cannot hold the stream header.
     Short { len: usize },
     /// `width` x `height` in BGRA would pass [`MAX_BITMAP_BYTES`].
@@ -62,7 +62,7 @@ impl Fault {
     }
 }
 
-pub(super) fn decode_nscodec(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, Fault> {
+pub(crate) fn decode_nscodec(data: &[u8], width: usize, height: usize) -> Result<Vec<u8>, Fault> {
     if data.len() < STREAM_HEADER {
         return Err(Fault::Short { len: data.len() });
     }

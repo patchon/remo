@@ -131,7 +131,15 @@ pub struct DrdynvcHandler {
     announce_opus: bool,
     /// Whether compressed data has been warned of: once a handler.
     warned_compressed: bool,
+    /// A harness's ear on the graphics channel (`set_graphics_tap`).
+    #[cfg(any(test, feature = "testing"))]
+    graphics_tap: Option<GraphicsTap>,
 }
+
+/// What a harness hears each graphics message with, before core decodes it
+/// (`DrdynvcHandler::set_graphics_tap`).
+#[cfg(any(test, feature = "testing"))]
+pub type GraphicsTap = Box<dyn FnMut(&[u8])>;
 
 impl Default for DrdynvcHandler {
     fn default() -> Self {
@@ -151,7 +159,19 @@ impl DrdynvcHandler {
             audio: true,
             announce_opus: false,
             warned_compressed: false,
+            #[cfg(any(test, feature = "testing"))]
+            graphics_tap: None,
         }
+    }
+
+    /// Hand every message of the graphics channel to `tap` as it arrives,
+    /// reassembled and still ZGFX-wrapped, before it is decoded: what
+    /// `gfx_capture` records. For a harness alone (the `testing` feature):
+    /// a graphics message is the remote screen, which nothing that ships
+    /// keeps.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_graphics_tap(&mut self, tap: GraphicsTap) {
+        self.graphics_tap = Some(tap);
     }
 
     /// Accept or refuse the server's audio channels. Off, a CREATE_REQ for
@@ -674,6 +694,10 @@ impl DrdynvcHandler {
         let cb_ch_id = ch_id_size(ch_id);
         match self.channels.get_mut(&ch_id) {
             Some(DvcChannel::Gfx(gfx)) => {
+                #[cfg(any(test, feature = "testing"))]
+                if let Some(tap) = self.graphics_tap.as_mut() {
+                    tap(data);
+                }
                 let (new_bitmaps, new_h264, replies, rs) = gfx.process(data)?;
                 out.bitmaps.extend(new_bitmaps);
                 out.h264_nals.extend(new_h264);

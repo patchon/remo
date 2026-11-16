@@ -42,7 +42,9 @@ pub(crate) mod channel;
 mod event;
 mod fastpath;
 mod login;
-mod nscodec;
+// `pub(crate)`: ClearCodec's NSCodec subcodec is this decoder (MS-RDPEGFX
+// 2.2.4.1.1.3.1).
+pub(crate) mod nscodec;
 mod options;
 mod pdu;
 mod surface;
@@ -1338,6 +1340,14 @@ impl<T: Transport> RdpSession<T> {
     #[must_use]
     pub fn rtt_requests(&self) -> u64 {
         self.autodetect.rtt_requests()
+    }
+
+    /// Hand every message of the graphics channel to `tap` before it is
+    /// decoded (`DrdynvcHandler::set_graphics_tap`). A harness's, never a
+    /// frontend's: the `testing` feature alone has it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn tap_graphics(&mut self, tap: crate::protocol::drdynvc::GraphicsTap) {
+        self.drdynvc_handler.set_graphics_tap(tap);
     }
 
     /// Whether this session has the clipboard channel: its login asked for

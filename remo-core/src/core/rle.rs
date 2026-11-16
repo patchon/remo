@@ -620,9 +620,11 @@ pub(crate) fn decode_tile(
     (out, None)
 }
 
+// `pub(crate)`: the graphics channel's tests of a Planar WireToSurface use the
+// same encoder, and a file is one module (clippy's `duplicate_mod`).
 #[cfg(test)]
 #[path = "../../tests/core_codecs_support/rle_encode.rs"]
-mod rle_encode;
+pub(crate) mod rle_encode;
 
 #[cfg(test)]
 mod tests {

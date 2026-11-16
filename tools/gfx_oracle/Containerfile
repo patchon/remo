@@ -1,0 +1,9 @@
+# tools/gfx_oracle/Containerfile: FreeRDP's graphics codecs as a second opinion on core's
+# (docs/design/2026-11-16-a-picture-from-every-server.md). Built and run by `make gfx_oracle`;
+# nothing of it ships.
+FROM registry.fedoraproject.org/fedora:45
+RUN dnf -y install --setopt=install_weak_deps=False gcc pkgconf-pkg-config freerdp-devel libwinpr-devel \
+    && dnf clean all
+COPY oracle.c /src/oracle.c
+RUN gcc -O2 -Wall -Wextra -o /usr/local/bin/gfx-oracle /src/oracle.c $(pkg-config --cflags --libs freerdp3 winpr3)
+ENTRYPOINT ["/usr/local/bin/gfx-oracle"]
