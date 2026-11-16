@@ -4931,7 +4931,7 @@ test("the status line names what onClipboard reports, in formatBytes's units, ne
   // The design's "What the page shows": outcomes, never contents.
   const MiB = 1024 * 1024;
   const say = (ev) => input.clipboardEventText(ev, MiB);
-  eq(say({ kind: 'offer', outcome: 'not-ready', bytes: 0 }), 'clipboard: the clipboard is not ready yet');
+  eq(say({ kind: 'offer', outcome: 'not-ready', bytes: 0 }), 'clipboard: the remote desktop has not started its clipboard yet');
   eq(say({ kind: 'offer', outcome: 'too-large', bytes: 2 * MiB }), 'clipboard: 2.0 MiB is over the 1.0 MiB limit; not shared');
   eq(say({ kind: 'offer', outcome: 'no-channel', bytes: 0 }), 'clipboard: the remote desktop offers no clipboard for this session');
   eq(say({ kind: 'not-copied', reason: 'too-large', bytes: 3.2 * MiB }),
@@ -32004,7 +32004,7 @@ pageRun('clipboard, run: the status line and Statistics name outcomes and sizes,
   const MARKER = 'overlay-marker-åäö-7f3a9';
   const run = await sharingLive(text);
   const say = (ev) => { run.o.onClipboard(ev); return run.el('sessionStatus').textContent; };
-  eq(say({ kind: 'offer', outcome: 'not-ready', bytes: 12 }), 'The clipboard is not ready yet');
+  eq(say({ kind: 'offer', outcome: 'not-ready', bytes: 12 }), 'The remote desktop has not started its clipboard yet');
   eq(say({ kind: 'offer', outcome: 'no-channel', bytes: 12 }), 'The remote desktop offers no clipboard for this session');
   eq(say({ kind: 'offer', outcome: 'too-large', bytes: 2 * 1024 * 1024 }),
      '2.0 MiB is over the 1.0 MiB limit. Not shared.');
@@ -32285,7 +32285,7 @@ pageRun("Use all screens, run: a clipboard line gives way to the companion's way
   for (const tab of [input.TAB_WINDOW, input.TAB_FULLSCREEN]) {
     const run = await cSharing(text, tab, 'tab');
     run.o.onClipboard({ kind: 'offer', outcome: 'not-ready', bytes: 10 });
-    eq(status(run), 'The clipboard is not ready yet', tab);
+    eq(status(run), 'The remote desktop has not started its clipboard yet', tab);
     companionHidden(run, true);
     eq(status(run), input.barWords(COMPANION_HIDDEN), tab + ': the companion hidden after it');
     // A line said while it is hidden is said all the same, since the user
@@ -32347,7 +32347,7 @@ pageRun("Use all screens, run: a paste refused while the companion is hidden is 
     run.o.onClipboard({ kind: 'offer', outcome: 'not-ready', bytes: 10 });
     run.clock.now += 1000;
     run.tab.runTimers();
-    eq(status(run), 'The clipboard is not ready yet', tab + ': a second line, when the first would have gone');
+    eq(status(run), 'The remote desktop has not started its clipboard yet', tab + ': a second line, when the first would have gone');
     run.clock.now += input.CLIPBOARD_LINE_MS - 1000;
     run.tab.runTimers();
     eq(status(run), input.barWords(COMPANION_HIDDEN), tab + ': then the way back');
@@ -32968,7 +32968,7 @@ pageRun("clipboard, run: a resize that has nothing to say leaves a clipboard lin
   choose(el, 'sizeSelect', '1280 × 800');
   run.o.onClipboard({ kind: 'offer', outcome: 'not-ready', bytes: 10 });
   run.o.onResize(1280, 800, [{ x: 0, y: 0, width: 1280, height: 800 }]);
-  eq(el('sessionStatus').textContent, 'The clipboard is not ready yet', 'a clipboard line after the request stays');
+  eq(el('sessionStatus').textContent, 'The remote desktop has not started its clipboard yet', 'a clipboard line after the request stays');
   // Two monitors: a resize whose parts are not as asked says so, over it.
   const two = await clipboardLive(await runPage(text, {
     connections: [savedEntry({ clipboard: true, display: TWO_MONITORS })], lastUsed: 1,
@@ -32976,7 +32976,7 @@ pageRun("clipboard, run: a resize that has nothing to say leaves a clipboard lin
   const served = partsAsAsked(two.o.monitors);
   two.o.onClipboard({ kind: 'offer', outcome: 'not-ready', bytes: 10 });
   two.o.onResize(served.width, served.height, served.parts);
-  eq(two.el('sessionStatus').textContent, 'The clipboard is not ready yet', 'as asked: nothing to say');
+  eq(two.el('sessionStatus').textContent, 'The remote desktop has not started its clipboard yet', 'as asked: nothing to say');
   two.o.onResize(served.parts[0].width, served.parts[0].height, [served.parts[0], null]);
   eq(two.el('sessionStatus').textContent, `The server gave 1 of 2 monitors, ${served.parts[0].width} × ${served.parts[0].height}`);
 });

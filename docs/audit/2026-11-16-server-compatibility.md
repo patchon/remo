@@ -508,6 +508,47 @@ core skips.
   SC-3. Decoding the auxiliary view of AVC444 (prediction 4, `todo.md`
   CH-13) now has its test server too.
 
+- **SC-10. xrdp has no clipboard at its sign-in window, and the page said
+  only that the clipboard was not ready.** The maintainer's first act with
+  real input, 2026-11-16: a password pasted at xrdp's sign-in window, and
+  Logs said `the clipboard is not ready yet`. xrdp's clipboard is served by
+  `xrdp-chansrv`, which its session manager starts with the desktop
+  session: the server names `cliprdr` and joins its channel at the login,
+  and sends no Monitor Ready (MS-RDPECLIP 2.2.2.2) until a person has
+  signed in at its window. Seen both ways: the guest's `xrdp-sesman.log`
+  says `Starting the xrdp channel server` only after a sign-in, and
+  headless, with the clipboard shared, core's `[cliprdr] ready` comes only
+  after the password is typed there. Core is right to offer nothing before
+  Monitor Ready (`ClipboardOffer::NotReady`). The words were the page's own
+  and read as its fault; fixed in the page: `The remote desktop has not
+  started its clipboard yet`. What xrdp leaves a person with at that window
+  is typing the password. Keys' Type text sends characters as Unicode
+  keyboard events, and whether xrdp takes them was not measured.
+
+- **SC-11. An xrdp session can lose its clipboard and sound for good, and
+  nothing says so.** Seen twice on 2026-11-16, cause not found. xrdp's
+  session manager logs `xrdp channel server pid N on display :10 finished`,
+  the desktop session lives on without `xrdp-chansrv`, and every sign-in
+  after that joins it with no channel server: no clipboard (the line of
+  SC-10, for the whole session) and, since its sound goes the same way,
+  presumably none.
+  - The first time the helper ended at the moment the session's second
+    connection ended (signed in to headless at 15:06, joined again at
+    15:55), with nothing in its own log or the kernel's.
+  - The second time it ended during a connection, half a second after the
+    headless clipboard check pressed the copy chord on the Xfce desktop,
+    which copies the desktop's icons as files: its log's last lines are
+    `clipboard_get_file: Can't add client-side file
+    /home/lab/thinclient_drives to clipboard` and `file [trash:///] does
+    not exist`. So a copy of files it cannot list is one way to end it;
+    whether anything remo answered had a part in it was not looked at.
+  - A fresh session's first connection, with the clipboard shared and
+    nothing copied, left the helper running when it ended.
+
+  xrdp's own, unless something remo sends ends it: to be repeated with
+  FreeRDP's client before anything is concluded. Ending the desktop session
+  on the server (logging out there) gives the next sign-in a new one.
+
 - **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
   that the connection broke.** Prediction 5, confirmed on build 9600 as its
   image installs it: the server selects CredSSP in the X.224 exchange and
