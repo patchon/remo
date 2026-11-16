@@ -55,9 +55,10 @@ fn pointer_update_to_rgba_matches_frontends() {
     assert_eq!(px(&mono, 4, 2, 0), CLEAR, "and=1 xor=0");
     assert_eq!(px(&mono, 4, 3, 0), BLACK, "and=1 xor=1 (inverted -> black)");
 
-    // 32 bpp: BGRA source, alpha first, then the AND mask for alpha 0.
-    // px0: alpha 200 -> kept, channels swapped; px1: alpha 0 and=0 -> opaque;
-    // px2: alpha 0 and=1 -> transparent.
+    // 32 bpp with an alpha channel: BGRA source, each pixel's alpha its
+    // own whatever the AND mask says. px0: alpha 200 -> kept, channels
+    // swapped; px1: alpha 0 and=0 -> transparent; px2: alpha 0 and=1 ->
+    // transparent.
     let colour = update(
         32,
         3,
@@ -68,7 +69,7 @@ fn pointer_update_to_rgba_matches_frontends() {
     .to_rgba()
     .expect("a 3x1 32-bpp pointer converts");
     assert_eq!(px(&colour, 3, 0, 0), [3, 2, 1, 200]);
-    assert_eq!(px(&colour, 3, 1, 0), [6, 5, 4, 255]);
+    assert_eq!(px(&colour, 3, 1, 0), CLEAR);
     assert_eq!(px(&colour, 3, 2, 0), CLEAR);
 
     // 24 bpp: BGR source with rows padded to an even byte count. 1x2, so
@@ -78,6 +79,99 @@ fn pointer_update_to_rgba_matches_frontends() {
         .expect("a 1x2 24-bpp pointer converts");
     assert_eq!(px(&bgr, 1, 0, 0), [60, 50, 40, 255], "rows are bottom-up");
     assert_eq!(px(&bgr, 1, 0, 1), [30, 20, 10, 255]);
+}
+
+/// SC-14 (docs/audit/2026-11-16-server-compatibility.md): xorgxrdp sends an
+/// X cursor that has an alpha channel as 32 bpp with an AND mask of zeros
+/// (rdpCursor.c: `memset(cur_mask, 0, ...)`), its transparency the alpha
+/// alone. Read pixel by pixel against the AND mask, every transparent pixel
+/// came out opaque black: a black square the pointer's whole size on an
+/// xrdp desktop.
+#[test]
+fn a_32_bpp_pointer_with_alpha_ignores_its_and_mask() {
+    // 4x2, stored bottom-up: an arrow's two opaque pixels, one half
+    // transparent, the rest alpha 0 and colour 0, under an AND mask of
+    // zeros, which read alone says opaque everywhere.
+    #[rustfmt::skip]
+    let xor = [
+        0, 0, 0, 0,   0, 0, 0, 0,         0, 0, 0, 0,   0, 0, 0, 0,          // bottom row
+        10, 20, 30, 255,   40, 50, 60, 255,   70, 80, 90, 128,   0, 0, 0, 0, // top row
+    ];
+    let rgba = update(32, 4, 2, &[0; 4], &xor).to_rgba().unwrap();
+    assert_eq!(px(&rgba, 4, 0, 0), [30, 20, 10, 255]);
+    assert_eq!(px(&rgba, 4, 1, 0), [60, 50, 40, 255]);
+    assert_eq!(px(&rgba, 4, 2, 0), [90, 80, 70, 128]);
+    assert_eq!(
+        px(&rgba, 4, 3, 0),
+        CLEAR,
+        "alpha 0 under and=0 is transparent"
+    );
+    for x in 0..4 {
+        assert_eq!(px(&rgba, 4, x, 1), CLEAR, "the bottom row, x={x}");
+    }
+
+    // What Windows and gnome-remote-desktop send, measured 2026-11-16: every
+    // transparent pixel alpha 0 with its AND bit 1, or no AND mask at all;
+    // and Windows sets the AND bit under some pixels that have alpha, which
+    // keep it. Both read the same with and without the mask.
+    let xor = [1, 2, 3, 77, 0, 0, 0, 0];
+    for and_mask in [&[0b1100_0000u8, 0][..], &[0b0100_0000, 0], &[]] {
+        let rgba = update(32, 2, 1, and_mask, &xor).to_rgba().unwrap();
+        assert_eq!(px(&rgba, 2, 0, 0), [3, 2, 1, 77], "{and_mask:?}");
+        assert_eq!(px(&rgba, 2, 1, 0), CLEAR, "{and_mask:?}");
+    }
+}
+
+/// A 32 bpp pointer with no alpha anywhere has no alpha channel: its
+/// transparency is the AND mask's, as at 24 bpp. No server of the 2026-11-16
+/// round sends one, and reading its zeros as alpha would make it invisible.
+#[test]
+fn a_32_bpp_pointer_without_alpha_is_read_by_its_and_mask() {
+    let rgba = update(
+        32,
+        3,
+        1,
+        &[0b0010_0000, 0],
+        &[1, 2, 3, 0, 4, 5, 6, 0, 7, 8, 9, 0],
+    )
+    .to_rgba()
+    .unwrap();
+    assert_eq!(px(&rgba, 3, 0, 0), [3, 2, 1, 255], "and=0: opaque");
+    assert_eq!(px(&rgba, 3, 1, 0), [6, 5, 4, 255]);
+    assert_eq!(px(&rgba, 3, 2, 0), CLEAR, "and=1: transparent");
+
+    // A black shape cut by the mask is a pointer too.
+    let rgba = update(32, 2, 1, &[0b0100_0000, 0], &[0; 8])
+        .to_rgba()
+        .unwrap();
+    assert_eq!(px(&rgba, 2, 0, 0), BLACK);
+    assert_eq!(px(&rgba, 2, 1, 0), CLEAR);
+}
+
+/// A hidden X cursor with an alpha channel reaches xorgxrdp as all zeros,
+/// which it sends as 32 bpp zeros under an AND mask of zeros: by the masks
+/// alone an opaque black rectangle the pointer's whole size, which no
+/// server means. It is drawn as nothing.
+#[test]
+fn a_32_bpp_pointer_of_zeros_alone_is_drawn_as_nothing() {
+    let rgba = update(32, 32, 32, &[0; 128], &[0; 32 * 32 * 4])
+        .to_rgba()
+        .unwrap();
+    assert!(
+        rgba.iter().all(|b| *b == 0),
+        "a hidden cursor, not a black square"
+    );
+    // One pixel the mask leaves transparent, and it is a shape again.
+    let rgba = update(32, 2, 1, &[0b0100_0000, 0], &[0; 8])
+        .to_rgba()
+        .unwrap();
+    assert_eq!(px(&rgba, 2, 0, 0), BLACK);
+    // One coloured pixel, and it is a picture again.
+    let rgba = update(32, 2, 1, &[0; 2], &[0, 0, 0, 0, 9, 0, 0, 0])
+        .to_rgba()
+        .unwrap();
+    assert_eq!(px(&rgba, 2, 0, 0), BLACK);
+    assert_eq!(px(&rgba, 2, 1, 0), [0, 0, 9, 255]);
 }
 
 #[test]

@@ -173,8 +173,23 @@ impl PointerEvent {
     ///   which the browser does not invert against the desktop).
     /// - 24 bpp is BGR, rows padded to an even byte count; the AND bit alone
     ///   decides transparency.
-    /// - 32 bpp is BGRA; a non-zero alpha is kept as it is, and only a pixel
-    ///   whose alpha is zero falls back to the AND bit.
+    /// - 32 bpp is BGRA. The specification gives the XOR mask's depth and
+    ///   says nothing of an alpha channel (2.2.9.1.1.4.5), so the rule is
+    ///   what the servers send (SC-14 of
+    ///   docs/audit/2026-11-16-server-compatibility.md):
+    ///   - With an alpha that is not zero anywhere in it, the picture has an
+    ///     alpha channel and each pixel's alpha is its own; the AND mask is
+    ///     not read. Windows and gnome-remote-desktop send alpha 0 with the
+    ///     AND bit 1, or no AND mask, and read the same either way.
+    ///     xorgxrdp sends an X cursor that has alpha under an AND mask of
+    ///     zeros, and read against that mask every transparent pixel was
+    ///     opaque black: a black square round the pointer.
+    ///   - With no alpha anywhere, the AND bit alone decides, as at 24 bpp:
+    ///     zeros read as alpha would make such a pointer invisible.
+    ///   - With no alpha, no colour and an AND mask that leaves nothing
+    ///     out, the masks alone say an opaque black rectangle the pointer's
+    ///     whole size. That is a hidden X cursor as xorgxrdp sends it, and
+    ///     it is drawn as nothing.
     /// - A mask shorter than the geometry implies is not an error: a missing
     ///   AND byte reads as 1 (transparent) and a missing XOR byte as 0.
     ///
@@ -259,6 +274,15 @@ impl PointerEvent {
             }
             _ => {
                 let stride = w * 4;
+                // Whether the picture has an alpha channel: any pixel of it
+                // with an alpha that is not zero.
+                let has_alpha = xor_data
+                    .get(..len)
+                    .unwrap_or(xor_data)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|bgra| bgra[3] != 0);
                 for y in 0..h {
                     let src_y = h - 1 - y;
                     for x in 0..w {
@@ -268,12 +292,20 @@ impl PointerEvent {
                         };
                         let (b, g, r, a) = (bgra[0], bgra[1], bgra[2], bgra[3]);
                         let o = (y * w + x) * 4;
-                        if a != 0 {
-                            rgba[o..o + 4].copy_from_slice(&[r, g, b, a]);
+                        if has_alpha {
+                            // Alpha 0 is transparent: the buffer is zeroed.
+                            if a != 0 {
+                                rgba[o..o + 4].copy_from_slice(&[r, g, b, a]);
+                            }
                         } else if and_bit(x, y) == 0 {
                             rgba[o..o + 4].copy_from_slice(&[r, g, b, 255]);
                         }
                     }
+                }
+                // No alpha, no colour and nothing the mask leaves out: a
+                // hidden cursor as xorgxrdp sends one, not a black square.
+                if !has_alpha && rgba.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 255]) {
+                    rgba.fill(0);
                 }
             }
         }

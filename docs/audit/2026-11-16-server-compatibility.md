@@ -581,6 +581,28 @@ core skips.
   size (the same design, 2). With SC-10 the page also shows a clipboard
   the server has not started as waiting (3).
 
+- **SC-14. A black square round the pointer on an xrdp desktop.** The
+  maintainer, 2026-11-16, signed in to Xfce: a black square of about
+  1.5 cm round the pointer. xorgxrdp sends an X cursor that has an alpha
+  channel as a 32 bpp pointer whose AND mask is all zeros
+  (`rdpCursor.c`, `memset(cur_mask, 0, ...)` beside the ARGB copy), its
+  transparency the alpha alone, at up to 96 x 96 for a client with the
+  large pointer flag. MS-RDPBCGR 2.2.9.1.1.4.5 gives the XOR mask a depth
+  and says nothing of alpha; core read each pixel's alpha and, where it
+  was 0, the AND bit, so every transparent pixel came out opaque black.
+  Counted on the other servers with a spike's line, reverted: Windows 11
+  (64 x 64: 493 pixels with alpha, 3,603 with alpha 0 and the AND bit 1),
+  Server 2019 (two of 32 x 32) and Fedora's gnome-remote-desktop (64 x 64,
+  no AND mask at all) send no pixel with alpha 0 and the AND bit 0, so
+  only xorgxrdp met that reading. xrdp's own sign-in window's pointer is
+  drawn right. Fixed in core: a 32 bpp pointer with any alpha is read by
+  its alpha alone; one with none by its AND mask, as before; and one of
+  zeros alone under a mask of zeros, a hidden cursor as xorgxrdp sends
+  it, is drawn as nothing. Not measured: the signed-in desktop itself
+  after the fix, since a second sign-in as the same account takes over
+  the session the maintainer was in; and whether X's premultiplied alpha
+  is sent as it is, which would darken a pointer's soft edge.
+
 - **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
   that the connection broke.** Prediction 5, confirmed on build 9600 as its
   image installs it: the server selects CredSSP in the X.224 exchange and
