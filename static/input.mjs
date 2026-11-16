@@ -1367,6 +1367,15 @@ const FAILURE_WORDS = [
     'Whoever runs the proxy can name one with --server-ca.'],
   [(t) => t.includes('policy cannot be sent'), "The proxy couldn't say how to check the server",
     "The proxy's log says why."],
+  // The server's end of the connection went inside the TLS handshake (the
+  // wasm's tls_io.rs names the step): what a server with no cipher suite in
+  // common with this page does (SC-9,
+  // docs/audit/2026-11-16-server-compatibility.md). Before the row below,
+  // which the same close reason would otherwise read.
+  [(t) => t.includes('TLS handshake failed') && t.includes('server side failed'),
+    'The remote desktop ended the connection while agreeing on encryption',
+    'It may be too old for this page, as Windows Server 2012 R2 and earlier are. '
+    + 'The network between it and the proxy may also have dropped it.'],
   [(t) => t.includes('server side failed'), 'The connection to the server broke',
     'The server or the network between it and the proxy dropped it.'],
   [(t) => t.includes('unexpected message'), 'The proxy refused what this page sent',
@@ -1383,6 +1392,12 @@ const FAILURE_WORDS = [
     + 'If the proxy turned it away, its log says why.'],
   [(t) => t.includes('login timed out'),
     'The server took too long to sign you in', 'It may be busy, or the network may be slow.'],
+  // CredSSP below version 5 (core's cssp.rs; its page_spellings guard): a
+  // Windows that never took the May 2018 updates, refused before anything of
+  // the password is sent (SC-8, docs/audit/2026-11-16-server-compatibility.md).
+  [(t) => t.includes('lack the CVE-2018-0886 binding hash'),
+    'The remote desktop is missing a security update from 2018',
+    "Your password wasn't sent. Install Windows updates on the remote desktop, then connect again."],
   // The pin is offered only where the text carries it: remo-tls's two
   // refusals that name the flag (verify.rs; its page_spellings guard). The
   // raw text, the pin with it, is in Details (Logs), which the box's button

@@ -39,6 +39,16 @@ fn the_page_reads_a_refusal_before_the_credentials_by_cores_words() {
     assert!(PAGE.contains(words), "explainFailure reads {words:?}");
 }
 
+/// SC-8 of docs/audit/2026-11-16-server-compatibility.md: a server whose
+/// CredSSP is below version 5 is refused before the AUTHENTICATE message,
+/// and the card says what that means for the person by these words.
+#[test]
+fn the_page_reads_a_credssp_too_old_by_cores_words() {
+    let words = "lack the CVE-2018-0886 binding hash";
+    assert!(CSSP.contains(words), "the version's refusal says {words:?}");
+    assert!(PAGE.contains(words), "explainFailure reads {words:?}");
+}
+
 /// COR-006 (D-11): a session the server ended with a Set Error Info PDU
 /// before its disconnect is `RdpError::Disconnected`, whose text begins with
 /// these words and carries the specification's meaning after them, which the

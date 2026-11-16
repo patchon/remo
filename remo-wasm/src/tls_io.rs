@@ -132,6 +132,21 @@ pub async fn handshake(
     }
 }
 
+/// The socket's end while the handshake was still under way, as a failed
+/// handshake that keeps the socket's own reason: the native client reads
+/// `TLS handshake failed: Connection reset by peer` there, and a server
+/// with no cipher suite in common ends a handshake that way (Windows Server
+/// 2012 R2; SC-9 of `docs/audit/2026-11-16-server-compatibility.md`), which
+/// the card can only say once the text names the step.
+fn ended_in_handshake(e: RdpError) -> RdpError {
+    match e {
+        RdpError::Io(why) => RdpError::Io(format!(
+            "TLS handshake failed: the connection ended before it was done: {why}"
+        )),
+        other => other,
+    }
+}
+
 async fn run_handshake(
     inbound: &mut Inbound,
     tunnel: &mut Tunnel,
@@ -145,7 +160,7 @@ async fn run_handshake(
     let out = tunnel.feed(&first)?;
     send(&out)?;
     while tunnel.is_handshaking() {
-        let chunk = inbound.recv_some().await?;
+        let chunk = inbound.recv_some().await.map_err(ended_in_handshake)?;
         let out = tunnel.feed(&chunk)?;
         if !out.is_empty() {
             send(&out)?;
@@ -216,6 +231,21 @@ pub async fn read_exact(
 mod tests {
     use super::{verified_from, Verified};
     use remo_core::protocol::spki::Pin;
+
+    #[test]
+    fn a_socket_that_ends_in_the_handshake_is_a_failed_handshake_with_the_sockets_reason() {
+        let closed = "websocket closed with code 1011 (internal error): server side failed";
+        let said = super::ended_in_handshake(remo_core::RdpError::Io(closed.to_owned()));
+        assert!(
+            matches!(&said, remo_core::RdpError::Io(m) if *m == format!(
+                "TLS handshake failed: the connection ended before it was done: {closed}"
+            )),
+            "{said}"
+        );
+        // What is no socket's end is left as it is.
+        let other = super::ended_in_handshake(remo_core::RdpError::Protocol("x".to_owned()));
+        assert!(matches!(other, remo_core::RdpError::Protocol(m) if m == "x"));
+    }
 
     #[test]
     fn a_readable_key_is_handed_on_with_nothing_to_say() {
