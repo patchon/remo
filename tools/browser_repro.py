@@ -37,6 +37,9 @@ Actions (canvas pixel coordinates):
                     as a press on its row does ('size:1920 \u00d7 1080')
   sizes             print that list: each choice, the one running marked,
                     and the line under a choice asked for or kept
+  cursor:NAME       print the cursor the page shows over the desktop and
+                    save its images, the remote pointer's own pixels, as
+                    OUT/NAME-0.png (and NAME-1.png, the server's own size)
   bar               print the bar's sound and clipboard markers: each one's
                     name, and whether it is marked as flowing
   password          type the run's password into the remote desktop, for a
@@ -104,6 +107,7 @@ import json
 import logging
 import os
 import queue
+import re
 import shutil
 import socket
 import struct
@@ -1353,6 +1357,36 @@ def bar_lines(markers):
         m.get("id"), m.get("label"), m.get("live"), "off" if m.get("hidden") else "on") for m in markers]
 
 
+# The cursor the page shows over the desktop: the canvas's CSS cursor, whose
+# images are the remote pointer's own pixels as data URLs (the plain one
+# and, on a high-resolution screen, the server's own beside it).
+CURSOR_JS = "getComputedStyle(document.getElementById('rdp-canvas')).cursor"
+
+
+def cursor_images(css):
+    """The images a CSS cursor value names as data URLs, in order, each as
+    `(media type, base64 text)`; none for a keyword cursor.
+
+    >>> cursor_images('url("data:image/png;base64,AAAA") 3 4, default')
+    [('image/png', 'AAAA')]
+    >>> cursor_images('image-set(url("data:image/png;base64,AAAA") 1x, url("data:image/png;base64,BBBB") 2x) 3 4, default')
+    [('image/png', 'AAAA'), ('image/png', 'BBBB')]
+    >>> cursor_images('default')
+    []
+    """
+    return re.findall(r'url\("?data:([a-z/+.-]+);base64,([A-Za-z0-9+/=]+)"?\)', css or "")
+
+
+def cursor_words(css):
+    """A CSS cursor value with its data URLs cut to their length, for a log line.
+
+    >>> cursor_words('url("data:image/png;base64,AAAA") 3 4, default')
+    'url(<image/png, 4 base64 characters>) 3 4, default'
+    """
+    return re.sub(r'url\("?data:([a-z/+.-]+);base64,([A-Za-z0-9+/=]+)"?\)',
+                  lambda m: "url(<{}, {} base64 characters>)".format(m.group(1), len(m.group(2))), css or "")
+
+
 def save_page(page, path):
     """The whole page as a PNG at `path`: the card or the loading view, the session bar."""
     data = page.call("Page.captureScreenshot", {"format": "png"})["data"]
@@ -1400,6 +1434,14 @@ def run_actions(page, args, actions, password=""):
         elif name == "size":
             picked = page.evaluate(pick_size_js(arg))
             page.note(f"picked {arg}" if picked else f"no Desktop size named {arg} to pick")
+        elif name == "cursor":
+            value = page.evaluate(CURSOR_JS)
+            page.note(f"cursor: {cursor_words(value)}")
+            for i, (_, data) in enumerate(cursor_images(value)):
+                path = os.path.join(args.out, f"{parts[0]}-{i}.png")
+                with open(path, "wb") as f:
+                    f.write(base64.b64decode(data))
+                page.note(f"saved {path}")
         elif name == "sizes":
             for line in size_lines(page.evaluate(SIZES_JS)):
                 page.note(line)
