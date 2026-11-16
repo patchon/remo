@@ -2182,6 +2182,11 @@ before core's.
     its way (`cardBox`) and the tests hold. Until that day the not-ready and no-channel
     lines were `clipboard: not ready yet` and `clipboard: this session has no clipboard
     channel`, and the bar showed every line as written.
+  - **Amended 2026-11-16** (SC-10, docs/audit/2026-11-16-server-compatibility.md): the
+    not-ready line is `clipboard: the remote desktop has not started its clipboard yet`,
+    on the bar `The remote desktop has not started its clipboard yet`. xrdp starts its
+    clipboard only once a person has signed in at its own window, so a paste there meets
+    this line, and `the clipboard is not ready yet` named nobody's clipboard.
   - **Each line reports one outcome, and nothing clears it**, so in Use all screens it
     gives way to the bar's standing lines (item 6, "Hidden windows"): the page writes
     every clipboard line through one helper (`sayClipboard`) that records it, as the

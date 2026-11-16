@@ -5766,7 +5766,12 @@ export function clipboardEventText(event, max, imageMax) {
   const e = event && typeof event === 'object' ? event : {};
   const limit = (bytes) => (imageMax > 0 && (e.image === true || bytes > imageMax) ? imageMax : max);
   if (e.kind === 'offer') {
-    if (e.outcome === 'not-ready') return 'clipboard: the clipboard is not ready yet';
+    // The server has sent no Monitor Ready. On xrdp that lasts for the whole
+    // of its own sign-in window, its clipboard starting with the session
+    // (SC-10 of docs/audit/2026-11-16-server-compatibility.md), so the line
+    // names whose clipboard is missing: "the clipboard is not ready yet"
+    // read as this page's own fault.
+    if (e.outcome === 'not-ready') return 'clipboard: the remote desktop has not started its clipboard yet';
     // A refused offer of this computer's is the person's own direction,
     // said nowhere; but a clear is Save's or the cross's, and refused in
     // silence the cross seemed to do nothing (docs/design/2026-10-24-file-transfer-settings.md,
