@@ -1,4 +1,4 @@
-.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_decoders suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
+.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_decoders suite_lag suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
 
 # cargo installs into $CARGO_HOME/bin; wasm-pack usually lives there too but
 # that directory is often not on PATH, which is the one manual step this
@@ -414,6 +414,19 @@ suite_decoders:
 	[ -n "$$list" ] || { echo 'suite_decoders: no recording under recordings/ (make suite_record)' >&2; exit 1; }; \
 	for f in $$list; do ./target/debug/examples/session_replay "$$f" --graphics-out recordings/gfx | grep '^graphics'; done
 	$(MAKE) gfx_oracle gfx_replay GFX_CAPTURES=$(CURDIR)/recordings/gfx
+
+# What the page takes to show a picture: every recording whose scene drew the stage's clock
+# replayed at its recorded pace, the page's canvas asked the clock at every animation frame, and
+# each count's time from the moment the replay server sent it held to the budget
+# (tools/suite/replay.py lag; SUITE_DELAY_MS adds a path's delay, which the times then hold too).
+# A recording without a clock is said and left out. Not part of check.
+SUITE_DELAY_MS ?= 0
+suite_lag: proxy
+	@set -e; list="$(SUITE_RECORDINGS)"; \
+	[ -n "$$list" ] || list=$$(for f in $$(find recordings -name '*.rcap' 2>/dev/null | sort); do \
+		grep -qs '"clock"' "$${f%.rcap}.scene.json" && echo "$$f"; done); \
+	[ -n "$$list" ] || { echo 'suite_lag: no recording under recordings/ whose scene drew a clock (make suite_record)' >&2; exit 1; }; \
+	python3 tools/suite/replay.py lag --delay-ms $(SUITE_DELAY_MS) $$list
 
 suite_record:
 	cargo build -q -p remo-live --example session_record

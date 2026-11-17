@@ -4,6 +4,7 @@ ships and to FreeRDP's whole client, and the two pictures compared at every
 hold (docs/design/2026-11-17-the-test-suite.md, 2 to 5).
 
     python3 tools/suite/replay.py run RECORDING... [--speed N|max] [--bound LUMA,CHROMA]
+    python3 tools/suite/replay.py lag RECORDING... [--budget-ms N] [--delay-ms N]
     python3 tools/suite/replay.py oracle RECORDING...
     python3 tools/suite/replay.py view RECORDING [--port 9300]
 
@@ -15,6 +16,16 @@ recording (`NAME.oracle/`); `oracle` makes them again. What a run saw goes
 under `recordings/runs/`: both pictures, a third marking each pixel that
 failed, the page's console and a report. Exit status 0 when every hold of
 every recording passes.
+
+`lag` plays each recording through at its recorded pace and times the page:
+a scene's page draws a clock, a strip of cells that counts its frames
+(tools/suite/stage/, remo-live's examples/support/clock.rs); the replay
+server says the moment each message that moved the clock went out, the
+page's canvas is asked the strip at every animation frame, and how long the
+page took to show each count is the time between the two. It is the page's
+own share of a picture's delay, on loopback: the proxy, the TLS, core's
+decoding, the browser's and the drawing. A recording whose scene drew no
+clock (`NAME.scene.json` says where it is) has nothing to time.
 
 `view` plays one without stopping, behind a proxy on loopback, for a person's
 own browser: remo itself as the viewer of a recording.
@@ -39,6 +50,30 @@ The pure parts are doctested (`make test_tools`):
     ('listening', {'address': '127.0.0.1:3390'})
     >>> said('warning play 0: core stopped')[0]
     'warning'
+    >>> said('clock-at 0 81 7 1520')
+    ('clock-at', {'play': 0, 'pdu': 81, 'count': 7, 'millis': 1520})
+    >>> said('clock 0 81 7 1700000000123456')
+    ('clock', {'play': 0, 'pdu': 81, 'count': 7, 'micros': 1700000000123456})
+
+What the page took for each count: three went out at 1000, 1050 and 1100 ms,
+the page showed the first at 1012 and, having skipped the second, the third
+at 1108; the second was on screen, as something no older than itself, from
+1108 too. A count the page never showed has no time:
+
+    >>> lags([(1, 1000.0), (2, 1050.0), (3, 1100.0)], [(1012, 1), (1108, 3)])
+    [12.0, 58.0, 8.0]
+    >>> lags([(1, 1000.0), (2, 1050.0)], [(1012, 1)])
+    [12.0, None]
+    >>> lags([(7, 1000.0)], [(990, 7), (1004, 7)])   # a count seen before it was sent is another round's
+    [4.0]
+    >>> lags([(5, 1000.0), (6, 1040.0), (5, 1080.0)], [(1010, 5), (1050, 6), (1090, 5)])   # a count that comes again
+    [10.0, 10.0, 10.0]
+    >>> percentile([10, 20, 30, 40], 95), percentile([10], 95), percentile([], 95)
+    (40, 10, None)
+    >>> clock_of([{'what': 'begun', 'clock': {'x': 150, 'y': 46, 'cell': 8, 'bits': 16}}])
+    '150,46,8,16'
+    >>> clock_of([{'what': 'begun'}]) is None
+    True
 """
 import argparse
 import base64
@@ -73,6 +108,9 @@ STABLE_READS = 4
 STABLE_EVERY_S = 0.06
 # How long a hold may take to settle: the design's section 6.
 SETTLE_BUDGET_MS = 500
+# What the page may take to show a picture, 95 times in 100: the design's
+# section 6, the page's share of a key or a click to its picture.
+LAG_BUDGET_MS = 100
 SETTLE_GIVE_UP_S = 8
 
 
@@ -93,6 +131,10 @@ def said(line):
     if word == 'ended':
         why = rest.split(' ', 2)[2] if len(parts) > 2 else '-'
         return word, {'play': int(parts[0]), 'sent': int(parts[1]), 'why': None if why == '-' else why}
+    if word == 'clock-at':
+        return word, {'play': int(parts[0]), 'pdu': int(parts[1]), 'count': int(parts[2]), 'millis': int(parts[3])}
+    if word == 'clock':
+        return word, {'play': int(parts[0]), 'pdu': int(parts[1]), 'count': int(parts[2]), 'micros': int(parts[3])}
     if word == 'listening':
         return word, {'address': parts[0]}
     if word == 'accepted':
@@ -233,17 +275,19 @@ class Replay:
     """The replay server (remo-live's `session_replay` example) on a recording,
     its standard output read a line at a time."""
 
-    def __init__(self, recording, log_path, speed='1', holds=True, port=0):
+    def __init__(self, recording, log_path, speed='1', holds=True, port=0, clock=None):
         binary = os.path.join(ROOT, 'target', 'debug', 'examples', 'session_replay')
         argv = [binary, recording, '--listen', f'127.0.0.1:{port}', '--speed', str(speed)]
         if not holds:
             argv.append('--no-holds')
+        if clock:
+            argv += ['--clock', clock]
         self.log = open(log_path, 'w', buffering=1)  # noqa: SIM115  # closed with the process
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.log, text=True, bufsize=1)
         self.lines = queue.Queue()
         threading.Thread(target=self._read, daemon=True).start()
-        self.meta, self.plays, self.holds, self.warnings = {}, {}, [], []
+        self.meta, self.plays, self.holds, self.warnings, self.marks = {}, {}, [], [], []
         while True:
             word, fields = self.next(15)
             if word == 'recording':
@@ -252,6 +296,8 @@ class Replay:
                 self.plays[fields['play']] = fields
             elif word == 'hold-at':
                 self.holds.append(fields)
+            elif word == 'clock-at':
+                self.marks.append(fields)
             elif word == 'warning':
                 self.warnings.append(fields['text'])
             elif word == 'listening':
@@ -461,28 +507,7 @@ def run_one(recording, out, speed, bound):
         proxy = subprocess.Popen(
             [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
              '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN], stdout=proxy_log, stderr=proxy_log)
-        width, height = int(meta.get('width', 1280)), int(meta.get('height', 800))
-        argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
-                '--user-data-dir=' + os.path.join(scratch, 'chrome-profile'),
-                f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
-                '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
-                '--headless=new', 'about:blank']
-        cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
-        page = br.Page(cdp, os.path.join(out, 'console.log'))
-        deadline = time.monotonic() + 10
-        while True:
-            try:
-                page.navigate(f'http://localhost:{proxy_port}/?log=debug')
-                break
-            except (RuntimeError, TimeoutError):
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.2)
-        ns = argparse.Namespace(user='replay', host='127.0.0.1', port=replay.port, domain='', display=None,
-                                width=width, height=height, expect_refusal=False, clipboard=None,
-                                clipboard_controls=None, clipboard_auto=False, audio=False)
-        if not br.connect(page, ns, 'replay'):
-            raise RuntimeError(f'the page did not connect to the replay: {page.status()}')
+        cdp, page = start_page(scratch, out, meta, replay.port, proxy_port)
 
         kept = oracle_dir(recording)
         compare = os.path.join(ROOT, 'target', 'debug', 'examples', 'picture_compare')
@@ -557,6 +582,212 @@ def run_one(recording, out, speed, bound):
     return report
 
 
+def clock_of(scene):
+    """Where a scene said its clock is, as `session_replay --clock` takes it,
+    or None for a scene that drew none."""
+    for event in scene:
+        clock = event.get('clock') if event.get('what') == 'begun' else None
+        if clock:
+            return '{x},{y},{cell},{bits}'.format(**clock)
+    return None
+
+
+def lags(sent, shown):
+    """How long the page took for each count: `sent` is (count, when its
+    message went out) in order, `shown` (when, count) each time the page's
+    clock changed, all in milliseconds of one clock. A count is on screen from
+    the first moment after it went out that the page shows it or one sent
+    after it; one the page never came to has None."""
+    out = [None] * len(sent)
+    done = 0
+    for when, count in shown:
+        # The newest message with this count that had gone out by then.
+        at = max((i for i in range(done, len(sent)) if sent[i][0] == count and sent[i][1] <= when), default=None)
+        if at is None:
+            continue
+        for i in range(done, at + 1):
+            out[i] = round(when - sent[i][1], 1)
+        done = at + 1
+    return out
+
+
+def percentile(values, p):
+    """The value at or below which `p` percent of `values` lie (nearest rank)."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, -(-len(ordered) * p // 100) - 1)]
+
+
+# Asked of the page at every animation frame: the row through the middles of
+# the clock's cells, read off the canvas wherever it is drawn, and the count
+# it says, kept each time it changes with the moment (the wall clock, which
+# the replay server's moments are in too).
+CLOCK_JS = """
+(() => {
+  const strip = %s;
+  const cells = strip.bits + 5;
+  const seen = window.__remoClock = { samples: [], frames: 0, stop: false };
+  const read = (d) => {
+    const bits = [];
+    for (let i = 0; i < cells; i++) {
+      const at = (i * strip.cell + (strip.cell >> 1)) * 4;
+      const luma = (d[at] + 2 * d[at + 1] + d[at + 2]) / 4;
+      if (luma >= 160) bits.push(1); else if (luma <= 96) bits.push(0); else return null;
+    }
+    const n = bits.length;
+    if (bits[0] !== 1 || bits[1] !== 0 || bits[n - 2] !== 0 || bits[n - 1] !== 1) return null;
+    const count = bits.slice(2, n - 3);
+    if (count.reduce((a, b) => a + b, 0) %% 2 !== bits[n - 3]) return null;
+    return count.reduce((v, b) => v * 2 + b, 0);
+  };
+  let last = null;
+  const tick = async () => {
+    if (seen.stop) return;
+    seen.frames++;
+    try {
+      const d = await window.remoPixels(strip.x, strip.y + (strip.cell >> 1), cells * strip.cell, 1);
+      const count = read(d);
+      if (count !== null && count !== last) { last = count; seen.samples.push([Date.now(), count]); }
+    } catch (_) { /* no canvas yet */ }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return true;
+})()
+"""
+
+
+def start_page(scratch, out, meta, replay_port, proxy_port):
+    """Headless Chrome on the page a proxy at `proxy_port` serves, connected
+    through it to the replay at `replay_port`: (cdp, page)."""
+    width, height = int(meta.get('width', 1280)), int(meta.get('height', 800))
+    argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
+            '--user-data-dir=' + os.path.join(scratch, 'chrome-profile'),
+            f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
+            '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
+            '--headless=new', 'about:blank']
+    cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
+    page = br.Page(cdp, os.path.join(out, 'console.log'))
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            page.navigate(f'http://localhost:{proxy_port}/?log=debug')
+            break
+        except (RuntimeError, TimeoutError):
+            if time.monotonic() > deadline:
+                cdp.close()
+                raise
+            time.sleep(0.2)
+    ns = argparse.Namespace(user='replay', host='127.0.0.1', port=replay_port, domain='', display=None,
+                            width=width, height=height, expect_refusal=False, clipboard=None,
+                            clipboard_controls=None, clipboard_auto=False, audio=False)
+    if not br.connect(page, ns, 'replay'):
+        status = page.status()
+        cdp.close()
+        raise RuntimeError(f'the page did not connect to the replay: {status}')
+    return cdp, page
+
+
+def lag_one(recording, out, budget_ms, delay_ms=0):
+    """Replay `recording` through at its own pace and time the page's showing
+    of each count of the scene's clock. With `delay_ms`, the server's bytes
+    reach the proxy that much later (tools/netem_relay.py between the two):
+    a path's delay, which the times then hold as well."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix='remo-suite-')
+    report = {'recording': recording, 'passed': False, 'budget_ms': budget_ms, 'delay_ms': delay_ms}
+    replay = proxy = cdp = relay = None
+    try:
+        scene_file = recording.removesuffix('.rcap') + '.scene.json'
+        try:
+            with open(scene_file) as f:
+                clock = clock_of(json.load(f))
+        except FileNotFoundError:
+            clock = None
+        if not clock:
+            raise RuntimeError('its scene drew no clock to time the page by (record it again)')
+        replay = Replay(recording, os.path.join(out, 'replay.log'), holds=False, clock=clock)
+        report['meta'] = replay.meta
+        if not replay.marks:
+            raise RuntimeError('core read no count of the clock off the recording')
+        target = replay.port
+        if delay_ms:
+            target = free_port()
+            relay = subprocess.Popen(
+                [sys.executable, os.path.join(ROOT, 'tools', 'netem_relay.py'), '--listen', f'127.0.0.1:{target}',
+                 '--to', f'127.0.0.1:{replay.port}', '--delay-ms', str(delay_ms)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    socket.create_connection(('127.0.0.1', target), timeout=0.2).close()
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError('the delaying relay did not start') from None
+                    time.sleep(0.05)
+            # The probe was a client of the replay's: it is over before the page's begins.
+            while replay.next(5)[0] != 'ended':
+                pass
+        proxy_port = free_port()
+        proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
+        proxy = subprocess.Popen(
+            [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
+             '--allow', f'127.0.0.1:{target}', '--server-pin', PIN], stdout=proxy_log, stderr=proxy_log)
+        cdp, page = start_page(scratch, out, replay.meta, target, proxy_port)
+        x, y, cell, bits = (int(n) for n in clock.split(','))
+        page.evaluate(CLOCK_JS % json.dumps({'x': x, 'y': y, 'cell': cell, 'bits': bits}))
+        sent = []
+        while True:
+            word, fields = replay.next(120)
+            if word == 'clock':
+                sent.append((fields['count'], fields['micros'] / 1000))
+            elif word == 'ended':
+                if fields['why'] and len(sent) < len(replay.marks):
+                    raise RuntimeError(f"the replay ended early: {fields['why']}")
+                break
+            if len(sent) == len(replay.marks):
+                break
+        # The last counts are given the time any picture is given to settle.
+        time.sleep(SETTLE_BUDGET_MS / 1000)
+        seen = page.evaluate('(window.__remoClock.stop = true, window.__remoClock)')
+        shown = [(when, count) for when, count in seen['samples']]
+        took = lags(sent, shown)
+        timed = [t for t in took if t is not None]
+        report.update({
+            'counts_sent': len(sent), 'counts_shown': len(timed), 'never_shown': len(took) - len(timed),
+            'frames_sampled': seen['frames'],
+            'p50_ms': percentile(timed, 50), 'p95_ms': percentile(timed, 95), 'max_ms': max(timed, default=None),
+            'over_budget': sum(1 for t in timed if t > budget_ms),
+        })
+        with open(os.path.join(out, 'lag.json'), 'w') as f:
+            json.dump({'sent': sent, 'shown': shown, 'lags': took}, f)
+        # The last count sent may be one the page had no frame left to show.
+        report['passed'] = bool(timed) and report['p95_ms'] <= budget_ms and report['never_shown'] <= 1
+    except Exception as e:  # noqa: BLE001  # said in the report, and the run goes on to the next recording
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(f'{recording}: {report["error"]}')
+    finally:
+        if cdp:
+            cdp.close()
+        if proxy:
+            proxy.terminate()
+            proxy.wait(5)
+        if relay:
+            relay.terminate()
+            relay.wait(5)
+        if replay:
+            replay.close()
+        shutil.rmtree(scratch, ignore_errors=True)
+    with open(os.path.join(out, 'lag-report.json'), 'w') as f:
+        json.dump(report, f, indent=1)
+    for dirpath, _, names in os.walk(out):
+        for name in names:
+            os.chmod(os.path.join(dirpath, name), 0o600)
+    return report
+
+
 def view(recording, port):
     build()
     replay = Replay(recording, os.devnull, holds=False)
@@ -587,6 +818,13 @@ def main():
     run.add_argument('--speed', default='1', help='the recorded pace times this, or max (1)')
     run.add_argument('--bound', default='{},{}'.format(*DEFAULT_BOUND),
                      help='LUMA,CHROMA a picture with H.264 may differ by, or none (%(default)s)')
+    lg = sub.add_parser('lag', help="replay recordings at their own pace and time the page by the scene's clock")
+    lg.add_argument('recordings', nargs='+')
+    lg.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    lg.add_argument('--budget-ms', type=float, default=LAG_BUDGET_MS,
+                    help='what 95 in 100 counts may take to show (%(default)s)')
+    lg.add_argument('--delay-ms', type=float, default=0,
+                    help="delay the server's bytes this long on their way to the proxy, as a path would")
     ora = sub.add_parser('oracle', help="make FreeRDP's pictures of recordings again")
     ora.add_argument('recordings', nargs='+')
     vw = sub.add_parser('view', help='play a recording for a person\'s own browser')
@@ -607,8 +845,22 @@ def main():
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
         return 0
-    bound = None if args.bound == 'none' else tuple(int(n) for n in args.bound.split(','))
     out = args.out or os.path.join(ROOT, 'recordings', 'runs', time.strftime('%Y%m%d-%H%M%S'))
+    if args.what == 'lag':
+        failed = 0
+        for recording in args.recordings:
+            name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
+            report = lag_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.budget_ms, args.delay_ms)
+            failed += not report['passed']
+            print('{}  {}: {}'.format(
+                'pass' if report['passed'] else 'FAIL', recording,
+                report.get('error') or '{} counts, shown after {} ms at the median, {} at 95 in 100, {} at most; '
+                '{} over {} ms, {} never shown'.format(
+                    report['counts_sent'], report['p50_ms'], report['p95_ms'], report['max_ms'],
+                    report['over_budget'], report['budget_ms'], report['never_shown'])))
+        print(f'{len(args.recordings) - failed} of {len(args.recordings)} recordings within the budget; the run is in {out}')
+        return 1 if failed else 0
+    bound = None if args.bound == 'none' else tuple(int(n) for n in args.bound.split(','))
     failed = 0
     for recording in args.recordings:
         name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
