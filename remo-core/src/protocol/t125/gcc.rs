@@ -365,8 +365,9 @@ impl Default for ClientData {
             // with the code in core that reads it: login drops `rdpsnd`
             // when `LoginOptions::audio` is off, adds `cliprdr` when
             // `LoginOptions::clipboard` is set
-            // (docs/design/2026-09-28-clipboard.md), and `rdpdr` (device
-            // redirection) is named by nothing until something reads it.
+            // (docs/design/2026-09-28-clipboard.md), and adds `rdpdr` with
+            // the sound, whose initialization the session then runs
+            // (`protocol::rdpdr`).
             channels: vec![
                 Channel {
                     name: "rdpsnd".into(),
