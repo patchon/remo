@@ -879,6 +879,25 @@ pub fn h264_fields(nal: &H264NalEvent) -> [(&'static str, JsScalar); 7] {
     ]
 }
 
+/// The rectangles of an `onH264` chunk's `rects`, in desktop pixels: what
+/// of the picture its stream names as the server's (MS-RDPEGFX 2.2.4.4's
+/// regionRects, `H264NalEvent::regions`), each placed at the picture's
+/// origin and cut to its `clip` by core's `PictureClip::painted`, or `None`
+/// for a picture that names none of its own, which is painted whole. A
+/// picture with no clip paints nothing, so its list is empty. A Windows
+/// server codes a video's rectangle alone and the rest of the picture
+/// decodes to green (SC-19 of
+/// docs/audit/2026-11-16-server-compatibility.md).
+pub fn picture_rects(nal: &H264NalEvent, clip: Option<&PictureClip>) -> Option<Vec<DesktopPart>> {
+    let regions = nal.regions.as_ref()?;
+    Some(clip.map_or_else(Vec::new, |clip| {
+        clip.painted(
+            (nal.dest_left, nal.dest_top),
+            regions.iter().map(|r| (r.left, r.top, r.right, r.bottom)),
+        )
+    }))
+}
+
 /// Where an `onH264` chunk's picture is painted, the two keys the chunk
 /// carries beside [`h264_fields`]' (R11 of
 /// `docs/design/2026-10-02-page-geometry-onto-core.md`): `part`, the index
@@ -1019,6 +1038,42 @@ mod tests {
             bits_per_pixel: 32,
             data: vec![0; 24],
         }
+    }
+
+    /// An `onH264` chunk's `rects` (SC-19): the stream's rectangles on the
+    /// desktop, cut to the picture's clip; none for a picture that names
+    /// none of its own, and an empty list for one that names nothing or
+    /// has no clip.
+    #[test]
+    fn a_pictures_rects_are_its_regions_on_the_desktop() {
+        use super::picture_rects;
+        use remo_core::display::monitors::picture_clip;
+        use remo_core::protocol::rdpgfx::PictureRegion;
+        let region = |left, top, right, bottom| PictureRegion {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        let mut nal = H264NalEvent::new(vec![0, 0, 0, 1, 0x67]);
+        (nal.dest_left, nal.dest_top) = (100, 50);
+        (nal.visible_width, nal.visible_height) = (640, 480);
+        let clip = picture_clip(&[], (1280, 800), (100, 50), (640, 480));
+        assert_eq!(
+            picture_rects(&nal, clip.as_ref()),
+            None,
+            "the whole picture"
+        );
+        nal.regions = Some(vec![region(16, 32, 336, 212), region(600, 400, 700, 500)]);
+        let rects: Vec<_> = picture_rects(&nal, clip.as_ref())
+            .unwrap()
+            .iter()
+            .map(|r| (r.origin, r.size))
+            .collect();
+        assert_eq!(rects, [((116, 82), (320, 180)), ((700, 450), (40, 80))]);
+        assert_eq!(picture_rects(&nal, None), Some(Vec::new()), "no clip");
+        nal.regions = Some(Vec::new());
+        assert_eq!(picture_rects(&nal, clip.as_ref()), Some(Vec::new()));
     }
 
     #[test]

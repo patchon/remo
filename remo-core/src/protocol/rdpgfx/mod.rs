@@ -27,6 +27,7 @@ mod clear;
 mod codec;
 mod pdu;
 mod progressive;
+mod regions;
 #[cfg(test)]
 mod replay;
 mod reset;
@@ -38,7 +39,7 @@ use blit::{
     blit_into_surface, clip_rect_to_surface, clip_to, extract_region, fill_surface, make_bitmap,
 };
 use cache::{bound_for, BitmapCache, Refused};
-use codec::{is_h264_keyframe, parse_avc420, parse_avc444};
+use codec::{avc_regions_bounds, is_h264_keyframe, parse_avc420, parse_avc444, AvcRect};
 // Re-exported so `crate::protocol::rdpgfx::build_caps_advertise` keeps naming
 // it after the split; it stays crate-private (CP-13).
 pub(crate) use pdu::build_caps_advertise;
@@ -147,6 +148,71 @@ pub struct H264NalEvent {
     /// a session with `LoginOptions::ack_frames_when_decoded` waits to hear
     /// back through `RdpSession::frame_decoded` before acknowledging it.
     pub frame_id: u32,
+    /// What of the decoded picture is to be painted: the stream's
+    /// regionRects (MS-RDPEGFX 2.2.4.4, "the regions of the frame that are
+    /// to be updated"), in the picture's own pixels from its top-left
+    /// corner. Only these are the server's picture. A Windows server codes
+    /// a video's rectangle alone and leaves the rest of the picture
+    /// whatever the decoder makes of nothing, green, while it draws the
+    /// desktop around it in other codecs onto the same surface (seen
+    /// 2026-11-17 on Windows Server 2025, SC-19 of
+    /// docs/audit/2026-11-16-server-compatibility.md); gnome-remote-desktop
+    /// names its damage and codes the whole frame, so there the rectangles
+    /// and the whole picture paint the same. A picture overtaken before it
+    /// was painted leaves its rectangles to the next, whose decoded
+    /// picture holds them too. `None` is the whole picture, for an event
+    /// not made from such a stream ([`new`](Self::new)); the handler always
+    /// gives a list, empty for a stream that names none, which paints
+    /// nothing.
+    pub regions: Option<Vec<PictureRegion>>,
+}
+
+/// One rectangle of a picture that is to be painted
+/// ([`H264NalEvent::regions`]): an RDPGFX_RECT16 (MS-RDPEGFX 2.2.1.2), its
+/// right and bottom bounds exclusive, in the picture's own pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PictureRegion {
+    /// The leftmost column.
+    pub left: u16,
+    /// The topmost row.
+    pub top: u16,
+    /// The column past the last.
+    pub right: u16,
+    /// The row past the last.
+    pub bottom: u16,
+}
+
+/// The most rectangles a picture hands on as they came; a stream that
+/// names more hands on their bounding box, so a frontend's clip stays a
+/// path it can make at a picture's pace. A Windows server names a few.
+const MAX_PICTURE_REGIONS: usize = 256;
+
+/// The rectangles a stream named, as an event carries them: those that
+/// hold a pixel, or past [`MAX_PICTURE_REGIONS`] of them the one that
+/// bounds them all.
+fn picture_regions(regions: &[AvcRect]) -> Vec<PictureRegion> {
+    let kept: Vec<PictureRegion> = regions
+        .iter()
+        .filter(|r| r.right > r.left && r.bottom > r.top)
+        .map(|r| PictureRegion {
+            left: r.left,
+            top: r.top,
+            right: r.right,
+            bottom: r.bottom,
+        })
+        .collect();
+    if kept.len() <= MAX_PICTURE_REGIONS {
+        return kept;
+    }
+    avc_regions_bounds(regions)
+        .map(|(left, top, right, bottom)| PictureRegion {
+            left,
+            top,
+            right,
+            bottom,
+        })
+        .into_iter()
+        .collect()
 }
 
 impl H264NalEvent {
@@ -171,6 +237,7 @@ impl H264NalEvent {
             is_key: is_h264_keyframe(&data),
             data,
             frame_id: 0,
+            regions: None,
         }
     }
 }
@@ -387,13 +454,31 @@ struct Surface {
     /// draws this surface's pictures while it draws them
     /// (`pictures_cover`).
     shown_on: Option<u16>,
-    /// Whether the frontend draws H.264 pictures of this surface, each whole
-    /// where the surface shows: set by its first (`take_path`). Unlike
-    /// `pixels_held` it says nothing of copies, which draw no picture.
+    /// Whether the frontend draws H.264 pictures of this surface where the
+    /// surface shows: set by its first (`take_path`). Unlike `pixels_held`
+    /// it says nothing of copies, which draw no picture.
     frontend_pictures: bool,
+    /// The part of the surface whose pixels are the frontend's: the
+    /// rectangles its H.264 pictures named (MS-RDPEGFX 2.2.4.4's
+    /// regionRects), less whatever core has painted over them since. Core's
+    /// buffer does not hold what is there, so nothing is taken from it
+    /// where a rectangle meets this ([`holds`](Self::holds)); the rest of
+    /// the surface is core's as before. A Windows server codes a video's
+    /// rectangle this way on the surface it draws the desktop on (SC-19 of
+    /// docs/audit/2026-11-16-server-compatibility.md); a picture that names
+    /// the whole surface, as gnome-remote-desktop's first does, loses the
+    /// whole (`pixels_held`).
+    frontend: regions::Regions,
 }
 
 impl Surface {
+    /// Whether `data` holds what the server put on the `w` x `h` pixels at
+    /// (`x`, `y`): the surface holds its pixels and none of them is the
+    /// frontend's.
+    fn holds(&self, x: usize, y: usize, w: usize, h: usize) -> bool {
+        self.pixels_held && !self.frontend.meets(surface_rect(x, y, w, h))
+    }
+
     /// The bytes the surface's pixels take, held or not: what the surfaces'
     /// budget counts for it, and what the first write allocates. A surface
     /// is made only when this fits the pixel buffer budget, so the product
@@ -410,6 +495,18 @@ impl Surface {
         }
         &mut self.data
     }
+}
+
+/// A rectangle of a surface as [`regions::Regions`] takes one: its corner
+/// and size as exclusive bounds, held to what an `i32` holds.
+fn surface_rect(x: usize, y: usize, w: usize, h: usize) -> regions::Rect {
+    let at = |v: usize| i32::try_from(v).unwrap_or(i32::MAX);
+    (
+        at(x),
+        at(y),
+        at(x.saturating_add(w)),
+        at(y.saturating_add(h)),
+    )
 }
 
 /// A graphics command the raw H.264 path does not honour. It hands each
@@ -505,7 +602,7 @@ impl UnhonouredSaid {
         self.0 |= what.bit();
         log::debug!(
             "[rdpgfx] {} (surface {surface}) is not honoured: the frontend draws each \
-             H.264 picture whole where its surface shows (said once a channel)",
+             H.264 picture where its surface shows (said once a channel)",
             what.what()
         );
     }
@@ -1044,9 +1141,13 @@ impl RdpgfxHandler {
     /// are on its monitor. The next of them covers whatever a command drew
     /// there. It walks every surface, which `MAX_SURFACES` bounds.
     fn pictures_cover(&self, surf_id: u16) -> bool {
-        self.surfaces
-            .iter()
-            .any(|(&id, s)| s.frontend_pictures && (id == surf_id || s.shown_on == Some(surf_id)))
+        self.surfaces.iter().any(|(&id, s)| {
+            // A surface's own pictures cover it when they named the
+            // whole of it; one whose pictures name a part, as a Windows
+            // server's video does, takes every other command as drawn.
+            s.frontend_pictures
+                && ((id == surf_id && !s.pixels_held) || s.shown_on == Some(surf_id))
+        })
     }
 
     /// Move each H.264 event of an unmapped surface to where the surface is
@@ -1080,7 +1181,13 @@ impl RdpgfxHandler {
     /// [`place_unmapped_frames`](Self::place_unmapped_frames), or hold it
     /// back ([`holds_back`](Self::holds_back)). The wire-to-surface handlers have
     /// looked the surface up before parsing the payload, so it is there.
-    fn push_nal(&mut self, nals: &mut Vec<H264NalEvent>, surf_id: u16, data: Vec<u8>) {
+    fn push_nal(
+        &mut self,
+        nals: &mut Vec<H264NalEvent>,
+        surf_id: u16,
+        data: Vec<u8>,
+        regions: &[AvcRect],
+    ) {
         let Some(s) = self.surfaces.get(&surf_id) else {
             return;
         };
@@ -1104,6 +1211,7 @@ impl RdpgfxHandler {
         (nal.dest_left, nal.dest_top) = (s.output_x, s.output_y);
         (nal.visible_width, nal.visible_height) = (u32::from(s.width), u32::from(s.height));
         nal.frame_id = self.current_frame;
+        nal.regions = Some(picture_regions(regions));
         if self.holds_back(s, surf_id) {
             log::trace!(
                 "[rdpgfx] frame {} of surface {surf_id} held for the copy that places it",
@@ -1381,6 +1489,7 @@ impl RdpgfxHandler {
                 shown_at: None,
                 shown_on: None,
                 frontend_pictures: false,
+                frontend: regions::Regions::default(),
             },
         );
     }
@@ -1815,13 +1924,20 @@ impl RdpgfxHandler {
                 }
             }
             CODEC_AVC420 => match parse_avc420(bmp_data) {
-                Ok(stream) => self.push_nal(h264_nals, surf_id, stream.h264_data),
-                Err(why) => log_per_message!(
-                    self.lines,
-                    Warn,
-                    "malformed AVC420 picture",
-                    "[rdpgfx] WTS1 on surface {surf_id}: {why}, skipped"
-                ),
+                Ok(stream) => {
+                    self.frontend_took(surf_id, &stream.regions);
+                    self.push_nal(h264_nals, surf_id, stream.h264_data, &stream.regions);
+                }
+                Err(why) => {
+                    // What the server drew there is unknown to both sides.
+                    self.lose_pixels(surf_id);
+                    log_per_message!(
+                        self.lines,
+                        Warn,
+                        "malformed AVC420 picture",
+                        "[rdpgfx] WTS1 on surface {surf_id}: {why}, skipped"
+                    );
+                }
             },
             CODEC_AVC444 | CODEC_AVC444V2 => {
                 // The main view (stream1, MS-RDPEGFX 2.2.4.5) is a plain
@@ -1838,16 +1954,30 @@ impl RdpgfxHandler {
                             parsed.lc,
                             parsed.aux_len
                         );
-                        if let Some(stream) = parsed.stream1 {
-                            self.push_nal(h264_nals, surf_id, stream.h264_data);
+                        match parsed.stream1 {
+                            Some(stream) => {
+                                self.frontend_took(surf_id, &stream.regions);
+                                self.push_nal(
+                                    h264_nals,
+                                    surf_id,
+                                    stream.h264_data,
+                                    &stream.regions,
+                                );
+                            }
+                            // The auxiliary view alone: what it changes on
+                            // the surface is nothing core or a frontend has.
+                            None => self.lose_pixels(surf_id),
                         }
                     }
-                    Err(why) => log_per_message!(
-                        self.lines,
-                        Warn,
-                        "malformed AVC444 picture",
-                        "[rdpgfx] WTS1 on surface {surf_id}: {why}, skipped"
-                    ),
+                    Err(why) => {
+                        self.lose_pixels(surf_id);
+                        log_per_message!(
+                            self.lines,
+                            Warn,
+                            "malformed AVC444 picture",
+                            "[rdpgfx] WTS1 on surface {surf_id}: {why}, skipped"
+                        );
+                    }
                 }
             }
             _ => {
@@ -2159,7 +2289,9 @@ impl RdpgfxHandler {
             let right = clipped.iter().map(|r| r.0 + r.2).max().unwrap_or(0);
             let bottom = clipped.iter().map(|r| r.1 + r.3).max().unwrap_or(0);
             let (w, h) = (right - left, bottom - top);
-            if w.saturating_mul(h) < sum {
+            // Only where the buffer holds what lies between them too: part
+            // of the box may be the frontend's (`Surface::frontend`).
+            if w.saturating_mul(h) < sum && s.holds(left, top, w, h) {
                 clipped = vec![(left, top, w, h)];
             }
         }
@@ -2214,10 +2346,11 @@ impl RdpgfxHandler {
         let Some(s) = self.surfaces.get(&surf_id) else {
             return;
         };
-        if !s.pixels_held {
+        let (x, y, w, h) = clip_rect_to_surface(s, left, top, right, bottom);
+        let held = s.holds(x, y, w, h);
+        if !held {
             self.unhonoured.say(Unhonoured::CacheFrom, surf_id);
         }
-        let (x, y, w, h) = clip_rect_to_surface(s, left, top, right, bottom);
         if w == 0 || h == 0 {
             return;
         }
@@ -2225,8 +2358,7 @@ impl RdpgfxHandler {
         // surface that holds them; extract_region refuses nothing that fits,
         // since every cache bound is under the pixel buffer budget.
         let stored = self.cache.store(cache_slot, w, h, || {
-            s.pixels_held
-                .then(|| extract_region(&s.data, usize::from(s.width), x, y, w, h))
+            held.then(|| extract_region(&s.data, usize::from(s.width), x, y, w, h))
                 .flatten()
         });
         // Types and lengths only: the pixels are the remote desktop's.
@@ -2301,7 +2433,7 @@ impl RdpgfxHandler {
                 };
                 // Nothing is staged from a surface whose pixels core does not
                 // hold: what its buffer has there is black, not the picture.
-                let region = if src.pixels_held {
+                let region = if src.holds(x, y, w, h) {
                     let Some(region) =
                         extract_region(&src.data, usize::from(src.width), x, y, w, h)
                     else {
@@ -2372,7 +2504,21 @@ impl RdpgfxHandler {
             }
         }
         let Some(mut region) = region else {
-            self.lose_pixels(dst_id);
+            // Nothing is drawn, and what lies where the copy lands is then
+            // nothing core saw: those rectangles of the destination, not
+            // the whole of it.
+            let points: Vec<SurfaceRect> = (0..dest_count)
+                .filter_map(|i| {
+                    let at = data.get(14 + i * 4..18 + i * 4)?;
+                    Some((
+                        i32::from(u16::from_le_bytes([at[0], at[1]])),
+                        i32::from(u16::from_le_bytes([at[2], at[3]])),
+                        w,
+                        h,
+                    ))
+                })
+                .collect();
+            self.lose_rects(dst_id, &points);
             return;
         };
 
@@ -2419,9 +2565,21 @@ impl RdpgfxHandler {
             self.unhonoured.say(Unhonoured::CacheOnto, surf_id);
         }
         // An entry without pixels draws nothing, and what lies where it
-        // lands is then nothing core saw (`Surface::pixels_held`).
+        // lands is then nothing core saw (`Surface::frontend`).
         let Some(pixels) = &ce.data else {
-            self.lose_pixels(surf_id);
+            let (w, h) = (ce.width, ce.height);
+            let points: Vec<SurfaceRect> = (0..dest_count)
+                .filter_map(|i| {
+                    let at = data.get(6 + i * 4..10 + i * 4)?;
+                    Some((
+                        i32::from(u16::from_le_bytes([at[0], at[1]])),
+                        i32::from(u16::from_le_bytes([at[2], at[3]])),
+                        w,
+                        h,
+                    ))
+                })
+                .collect();
+            self.lose_rects(surf_id, &points);
             return;
         };
 
@@ -2472,8 +2630,52 @@ impl RdpgfxHandler {
             return;
         }
         if let Some(s) = self.surfaces.get_mut(&surf_id) {
-            s.pixels_held = false;
             s.frontend_pictures = true;
+        }
+    }
+
+    /// The frontend paints `regions` of `surf_id` from an H.264 picture
+    /// (MS-RDPEGFX 2.2.4.4): those pixels are its from now, not the
+    /// buffer's (`Surface::frontend`), and a picture that names the whole
+    /// surface loses the whole (`Surface::pixels_held`).
+    fn frontend_took(&mut self, surf_id: u16, regions: &[AvcRect]) {
+        let Some(s) = self.surfaces.get_mut(&surf_id) else {
+            return;
+        };
+        let (width, height) = (i32::from(s.width), i32::from(s.height));
+        for r in regions {
+            s.frontend.add((
+                i32::from(r.left),
+                i32::from(r.top),
+                i32::from(r.right).min(width),
+                i32::from(r.bottom).min(height),
+            ));
+        }
+        if s.frontend.holds_whole((0, 0, width, height)) {
+            s.pixels_held = false;
+        }
+    }
+
+    /// `rects` of `surf_id` are no longer what its buffer says: a copy or a
+    /// cache entry without pixels landed there, drawing nothing
+    /// (`Surface::frontend`, which a rectangle core never saw joins as one
+    /// the frontend painted does). Rectangles that take the whole surface
+    /// lose the whole (`Surface::pixels_held`).
+    fn lose_rects(&mut self, surf_id: u16, rects: &[SurfaceRect]) {
+        let Some(s) = self.surfaces.get_mut(&surf_id) else {
+            return;
+        };
+        let (width, height) = (i32::from(s.width), i32::from(s.height));
+        for &(x, y, w, h) in rects {
+            let side = |at: i32, len: usize, most: i32| {
+                at.saturating_add(i32::try_from(len).unwrap_or(i32::MAX))
+                    .min(most)
+            };
+            s.frontend
+                .add((x.max(0), y.max(0), side(x, w, width), side(y, h, height)));
+        }
+        if s.frontend.holds_whole((0, 0, width, height)) {
+            s.pixels_held = false;
         }
     }
 
@@ -2546,6 +2748,151 @@ pub(crate) mod tests {
     /// An AVC420 WIRE_TO_SURFACE_1 of one IDR whose one region is `rect`.
     fn avc420_wts1(surface: u16, rect: (u16, u16, u16, u16)) -> Vec<u8> {
         avc420_wts1_with(surface, rect, &[rect], &IDR)
+    }
+
+    /// A Windows server's surface is both: a video's rectangle in H.264,
+    /// which the frontend paints, and the desktop around it in codecs core
+    /// decodes, with fills, copies and cache entries of that same surface
+    /// between them (SC-19). Only the video's rectangle is not core's: what
+    /// lies outside it is taken from the buffer as before, and what core
+    /// paints over the video is its own again. Until 2026-11-17 the first
+    /// H.264 picture lost the whole surface, and File Explorer opened
+    /// after a video was black holes where its cached tiles and fills went.
+    #[test]
+    fn a_videos_rectangle_is_the_frontends_and_the_rest_of_its_surface_stays_cores() {
+        crate::test_log::install();
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(0, 64, 64);
+        stream.extend(map_surface(0, 0, 0));
+        stream.extend(wts1_uncompressed(0, (0, 0, 64, 64), 0x33));
+        // The video: the destRect is the surface, the region what is coded.
+        stream.extend(avc420_wts1_with(
+            0,
+            (0, 0, 64, 64),
+            &[(16, 16, 48, 48)],
+            &IDR,
+        ));
+        let (_, nals, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(nals.len(), 1);
+        assert!(surface(&gfx, 0).pixels_held, "the surface is still core's");
+
+        // A tile beside the video goes into the cache and comes out again.
+        let mut stream = surface_to_cache(0, 1, (0, 0, 8, 8));
+        stream.extend(cache_to_surface(1, 0, &[(56, 56)]));
+        // A fill beside it, and a copy of what lies beside it.
+        stream.extend(solid_fill(0, (1, 2, 3), &[(0, 56, 8, 64)]));
+        stream.extend(surface_to_surface(0, 0, (0, 0, 8, 8), (56, 0)));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [
+                (56, 56, 63, 63, 8, 8),
+                (0, 56, 7, 63, 8, 8),
+                (56, 0, 63, 7, 8, 8)
+            ],
+            "each drawn"
+        );
+        assert_eq!(bitmaps[0].data, [0x33; 8 * 8 * 4], "the tile's own pixels");
+
+        // Out of the video's rectangle core has nothing to take: a cache
+        // entry of it has no pixels and a copy of it draws nothing, each
+        // said once. One pixel of it in the rectangle is enough.
+        let mut stream = surface_to_cache(0, 2, (10, 10, 20, 20));
+        stream.extend(cache_to_surface(2, 0, &[(0, 0)]));
+        stream.extend(surface_to_surface(0, 0, (40, 40, 56, 56), (0, 8)));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert!(
+            bitmaps.is_empty(),
+            "nothing of the video's is core's to draw"
+        );
+
+        // Painted over by core, the rectangle is core's again.
+        let mut stream = wts1_uncompressed(0, (16, 16, 48, 48), 0x77);
+        stream.extend(surface_to_cache(0, 3, (20, 20, 28, 28)));
+        stream.extend(cache_to_surface(3, 0, &[(0, 0)]));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(bitmaps.len(), 2);
+        assert_eq!(bitmaps[1].data, [0x77; 8 * 8 * 4]);
+
+        // Nothing drawn onto such a surface is said to be lost: only the
+        // two that took from the video's rectangle are.
+        let said: Vec<String> = crate::test_log::records()
+            .into_iter()
+            .filter(|(_, line)| line.contains("is not honoured"))
+            .map(|(_, line)| line)
+            .collect();
+        assert_eq!(said.len(), 3, "{said:#?}");
+        assert!(said.iter().any(|l| l.contains("SURFACE_TO_CACHE out of")));
+        assert!(said.iter().any(|l| l.contains("CACHE_TO_SURFACE")));
+        assert!(said.iter().any(|l| l.contains("SURFACE_TO_SURFACE out of")));
+    }
+
+    /// A picture that names the whole surface, as gnome-remote-desktop's
+    /// first does, is the whole surface lost, as before.
+    #[test]
+    fn a_picture_that_names_its_whole_surface_loses_the_whole() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(0, 64, 64);
+        stream.extend(map_surface(0, 0, 0));
+        stream.extend(avc420_wts1(0, (0, 0, 64, 64)));
+        gfx.dispatch_pdus(&stream);
+        assert!(!surface(&gfx, 0).pixels_held);
+        // A malformed picture's place is unknown to both: the whole too.
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(0, 64, 64);
+        stream.extend(wts1(0, CODEC_AVC420, (0, 0, 64, 64), &[1, 0, 0]));
+        gfx.dispatch_pdus(&stream);
+        assert!(!surface(&gfx, 0).pixels_held);
+    }
+
+    /// A Windows server codes a video's rectangle and nothing else of the
+    /// picture, which the decoder leaves green, and names the rectangle in
+    /// the stream's regionRects (MS-RDPEGFX 2.2.4.4): they go on with the
+    /// access unit, for a frontend to paint those alone (SC-19).
+    #[test]
+    fn an_avc420_pictures_region_rects_go_on_with_it() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(0, 1280, 800);
+        stream.extend(map_surface(0, 0, 0));
+        // The destRect is the surface; the regions are what was coded: a
+        // video's rectangle and a strip, and one that holds no pixel.
+        stream.extend(avc420_wts1_with(
+            0,
+            (0, 0, 1280, 800),
+            &[(96, 160, 1056, 736), (0, 0, 64, 16), (5, 5, 5, 9)],
+            &IDR,
+        ));
+        let (_, nals, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(nals.len(), 1);
+        let region = |left, top, right, bottom| PictureRegion {
+            left,
+            top,
+            right,
+            bottom,
+        };
+        assert_eq!(
+            nals[0].regions,
+            Some(vec![region(96, 160, 1056, 736), region(0, 0, 64, 16)])
+        );
+        // A stream that names none paints nothing, which is not the whole
+        // picture; an event made by hand names the whole.
+        let mut stream = avc420_wts1_with(0, (0, 0, 1280, 800), &[], &IDR);
+        stream.extend(avc420_wts1_with(
+            0,
+            (0, 0, 1280, 800),
+            &(0..300u16)
+                .map(|i| (i, i, i + 2, i + 3))
+                .collect::<Vec<_>>(),
+            &IDR,
+        ));
+        let (_, nals, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(nals[0].regions, Some(Vec::new()));
+        assert_eq!(
+            nals[1].regions,
+            Some(vec![region(0, 0, 301, 302)]),
+            "past 256 of them, the one that bounds them"
+        );
+        assert_eq!(H264NalEvent::new(IDR.to_vec()).regions, None);
     }
 
     #[test]
@@ -6017,9 +6364,10 @@ pub(crate) mod tests {
         ]
     }
 
-    /// The raw H.264 path draws each H.264 picture whole where its
-    /// surface shows, which is exact for what grd sends and for nothing
-    /// that composes a surface otherwise. Each command that needs more is
+    /// The raw H.264 path draws each H.264 picture where its surface
+    /// shows, in the rectangles its stream names, which is exact for what
+    /// grd sends and for a Windows server's video on its desktop's surface
+    /// (SC-19), and for nothing that takes pixels out of a picture. Each command that needs more is
     /// named at debug, once a channel for each, however often it comes, so
     /// that a server that composes shows in a log rather than mis-rendering
     /// in silence: a copy out of an H.264 surface that its picture cannot
@@ -6032,7 +6380,7 @@ pub(crate) mod tests {
         let said = |what: &str| {
             format!(
                 "[rdpgfx] {what} (surface 2) is not honoured: the frontend draws each \
-                 H.264 picture whole where its surface shows (said once a channel)"
+                 H.264 picture where its surface shows (said once a channel)"
             )
         };
         let expected = [
@@ -6068,7 +6416,7 @@ pub(crate) mod tests {
             [
                 "[rdpgfx] CACHE_TO_SURFACE onto an H.264 surface or of an entry taken \
               from one (surface 3) is not honoured: the frontend draws each H.264 \
-              picture whole where its surface shows (said once a channel)"
+              picture where its surface shows (said once a channel)"
             ]
         );
     }
@@ -6155,7 +6503,7 @@ pub(crate) mod tests {
             vec![format!(
                 "[rdpgfx] SURFACE_TO_SURFACE out of an H.264 surface that its picture \
                  cannot follow (surface {surface}) is not honoured: the frontend draws \
-                 each H.264 picture whole where its surface shows (said once a channel)"
+                 each H.264 picture where its surface shows (said once a channel)"
             )]
         };
         let none = Vec::<String>::new;
@@ -6214,7 +6562,7 @@ pub(crate) mod tests {
         let said = |what: &str| {
             format!(
                 "[rdpgfx] {what} (surface 1) is not honoured: the frontend draws each \
-                 H.264 picture whole where its surface shows (said once a channel)"
+                 H.264 picture where its surface shows (said once a channel)"
             )
         };
         let under_pictures = [
@@ -6317,7 +6665,7 @@ pub(crate) mod tests {
     fn uncompressed_data_onto_an_h264_surface_is_said_by_wts1() {
         let said = vec![
             "[rdpgfx] WIRE_TO_SURFACE of uncompressed data onto an H.264 surface (surface 1) \
-             is not honoured: the frontend draws each H.264 picture whole where its surface \
+             is not honoured: the frontend draws each H.264 picture where its surface \
              shows (said once a channel)"
                 .to_string(),
         ];
