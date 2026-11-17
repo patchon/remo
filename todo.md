@@ -23,7 +23,7 @@ taken out; git history keeps it.
 
 - [ ] **A 4K first frame in Progressive holds the browser's main thread for 0.6 s** (measured 2026-11-16, `docs/design/2026-11-16-a-picture-from-every-server.md`, section 6: two tasks of about 360 ms and 250 ms at 3880 x 2192 from a gnome-remote-desktop without a hardware encoder; 65 ms at 1280 x 800; a tile costs about 60 microseconds natively, `cargo bench -p remo-core --bench gfx_codecs`). First the cost of a `Bitmap` and a draw call a tile in the page's path (one bitmap a region, or drawing from the surface), then decoding in the video worker, each against those numbers. Not measured on a phone
 
-- [ ] **The bitmap codecs have no fuzz seeds, and Statistics does not count their pictures.** Seeds of ClearCodec, Planar and Progressive WireToSurface commands for the `rdpgfx_dispatch` fuzz target (`make fuzz_seed`); and Statistics' Video says `0 shown` for a session drawn in them, since it counts H.264 pictures alone (seen 2026-11-16 on every server of the round but Windows with the AVC 444 policy)
+- [ ] **The bitmap codecs have no fuzz seeds.** Seeds of ClearCodec, Planar and Progressive WireToSurface commands for the `rdpgfx_dispatch` fuzz target (`make fuzz_seed`)
 
 ## Project
 
