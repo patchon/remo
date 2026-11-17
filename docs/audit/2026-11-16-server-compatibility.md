@@ -690,6 +690,47 @@ core skips.
   files copied on such a desktop coming here, and whether another client
   fares the same, which the server's log gives no reason to doubt.
 
+- **SC-18. xrdp reports no round trip, and neither did Windows; what the
+  page builds on it stays blank there.** The maintainer, 2026-11-17, on
+  xrdp: no round trip and no count of pictures. The round trip is the
+  server's own measurement (MS-RDPBCGR 2.2.14: its RTT Measure Request,
+  the client's response, and its Network Characteristics Result), so a
+  client has it only from a server that measures. Counted 2026-11-17 in
+  the page at `?log=trace`, one session each of 49 to 58 s with a few
+  pointer moves and keys:
+
+  | | XRDP | GRD-SW | W11 |
+  |---|---|---|---|
+  | Message channel in the login | None | Yes | Yes |
+  | RTT Measure Requests | 0 | 131 | 0 |
+  | Network Characteristics Results | 0 | 37 | 0 |
+  | Bandwidth measurements begun | 0 | 7 | 8 |
+  | Statistics' Connection | `Not measured yet` | `Local (2 ms)` | `Not measured yet` |
+
+  Server 2019 read `Not measured yet` too, after 35 s at `?log=debug`,
+  where the requests are not written. So on xrdp, and on Windows as remo
+  asks it, for the whole session: the bar's signal has no bar lit and
+  says it is not measured; Monitor's Round trip has no point; Typing's
+  Automatic never leaves as you type, since it switches on a reported
+  round trip; and a connection gone silent is neither greyed, but at
+  the browser's own `offline`, nor ended as lost by the page's watch,
+  which arms on the server's requests, so a dead connection waits for
+  the browser's own close. Not tried:
+  whether Windows measures for a client whose Client Core Data says
+  `CONNECTION_TYPE_AUTODETECT` (0x07, 2.2.1.3.2) where remo says LAN
+  (0x06), which wants its own spike since the same field lets a server
+  set aside the client's performance flags.
+
+  The count of pictures is the page's own gap, on the backlog since the
+  round (`todo.md`): Statistics' Pictures, Decoding, Codec and Decoder
+  hint, and Monitor's Pictures and Decoding, count H.264 pictures alone,
+  and xrdp paints in Planar and Progressive, as gnome-remote-desktop
+  without a hardware encoder and Windows as installed do; all four
+  sessions above read `0 shown`. Monitor's Key to picture and Click to
+  picture do take a bitmap as the picture that answers. The rest of
+  Statistics read as on any server: bytes each way, the queue, Display,
+  Input and Clipboard; Sound was not looked at here.
+
 - **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
   that the connection broke.** Prediction 5, confirmed on build 9600 as its
   image installs it: the server selects CredSSP in the X.224 exchange and
