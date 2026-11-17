@@ -21,7 +21,7 @@
 )]
 
 use async_trait::async_trait;
-use remo_core::bitmap::Bitmap;
+use remo_core::bitmap::{Bitmap, Painted};
 use remo_core::display::monitors::{DesktopPart, PictureClip};
 use remo_core::protocol::autodetect::{NetworkSeen, SEC_AUTODETECT_REQ};
 use remo_core::protocol::rdpsnd::AudioFormat;
@@ -54,6 +54,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Duration;
+
+/// A count of pictures of bitmaps as `run` said it: how many, and their
+/// codecs' names.
+type PaintedSaid = (u32, Vec<&'static str>);
 
 /// The proxy URL the page connected to. `redirect_destination` reports the
 /// target it names, so a "redirecting" status is checkable text.
@@ -105,6 +109,9 @@ struct Page {
     tokens: Rc<RefCell<Vec<Option<Vec<u8>>>>>,
     /// Every network result `run` said, in order.
     networks: Rc<RefCell<Vec<NetworkSaid>>>,
+    /// Each count of pictures of bitmaps the loop handed on: how many, and
+    /// their codecs' names (`SessionHost::painted`).
+    painted: Rc<RefCell<Vec<PaintedSaid>>>,
     /// The TLS policy the page's connection ran under, as `tls_policy`
     /// answers: `None`, not known, unless a test sets it.
     policy: Rc<Cell<Option<PolicyKind>>>,
@@ -257,6 +264,12 @@ impl SessionHost for Page {
         self.policy.get()
     }
 
+    fn painted(&self, painted: Painted) {
+        self.painted
+            .borrow_mut()
+            .push((painted.pictures, painted.codecs.names().collect()));
+    }
+
     fn network(&self, seen: NetworkSeen) {
         self.networks.borrow_mut().push((
             seen.latest.map(|n| n.average_rtt_ms),
@@ -336,6 +349,9 @@ fn a_session_logs_in_delivers_a_frame_and_reports_the_server_hanging_up() {
             Call::Status("closed".into(), "RDP event error: Connection closed".into()),
         ]
     );
+    // The frame's message is one picture, counted for the controller's
+    // `pictures_painted()` once its bitmap has been handed on.
+    assert_eq!(*page.painted.borrow(), [(1, vec!["Uncompressed"])]);
     assert_eq!(
         page.ends(),
         [EndStatus {
@@ -1725,6 +1741,11 @@ fn a_session_that_served_the_desktop_gets_a_fresh_budget() {
             .count(),
         handovers as usize,
         "every handover painted once"
+    );
+    assert_eq!(
+        page.painted.borrow().iter().map(|(n, _)| n).sum::<u32>(),
+        handovers,
+        "and each of those is one picture counted"
     );
     drop(controller);
 }
