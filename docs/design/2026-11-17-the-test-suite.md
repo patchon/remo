@@ -423,3 +423,39 @@ what a real pointer feels like stays a desk check.
 Next in this layer, in the order they are wanted: sound, by a signal
 whose frequencies say what was played; the clipboard both ways; the sizes;
 a reconnect.
+
+## 17. Sound, by a tone that says what it is
+
+`tools/suite/live.py sound` (2026-11-18): the page signs in with sound
+asked for, the guest's browser shows the stage's `sound` scene, and one
+press on it, made through the page, plays three seconds of 440 Hz on the
+left and 880 Hz on the right (a browser plays nothing before a press).
+
+What the page plays is taken where it hands each block to the browser to
+be played: a script the harness puts in the page before it loads hears
+every `AudioBufferSourceNode.start`, with the block's samples and the
+moment it is to sound. Nothing in the page knows of it, and it is past
+everything the page does to sound: the channel, core's formats, the
+wasm, the page's queue and its mute.
+
+- **Each side plays its own tone and not the other's**: the share of a
+  side's power at its frequency is at least 90 %, and at the other side's
+  at most 5 % (Goertzel's filter over what sounded). Sides swapped, or
+  mixed to one, fail.
+- **For as long as it sounded there**: from the first loud sample to the
+  last, three seconds to within 0.3.
+- **With no gap**: no block is to start more than a millisecond after
+  the one before it ends, where the page's queue ran dry and a click is
+  heard.
+
+A connection never heard begins muted, so the harness opens the bar's
+speaker and presses its Mute, as a person would. **Shown to see a
+fault**: `--muted` leaves it, and the check fails with nothing played.
+
+Passing 2026-11-18 on Windows 10, Windows 11 and Windows Server 2025:
+44.1 kHz PCM, 27 blocks, three seconds loud at a peak of 0.5, which is
+the scene's own level, each side 100 % its own tone, no gap and no block
+dropped.
+
+It holds what is played, not when: a delay between the guest's sound and
+the page's is a live measure of its own, as the picture's is.
