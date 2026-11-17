@@ -13,7 +13,7 @@
 
 use crate::socket::{send_note, NoteKind, NoteOutbound, WsClose};
 use remo_core::bitmap::{BitmapCodecs, Painted};
-use remo_core::protocol::autodetect::{NetworkCharacteristics, NetworkSeen};
+use remo_core::protocol::autodetect::{Heartbeat, NetworkCharacteristics, NetworkSeen};
 use remo_tls::PolicyKind;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -55,6 +55,11 @@ struct LinkState {
     /// another (`NetworkSeen::rtt_requests_unprompted`): the cadence the
     /// page's watch for a silent connection needs to have seen.
     rtt_requests_unprompted: Cell<u64>,
+    /// How many Heartbeat PDUs the current login has had and what the
+    /// latest said (`NetworkSeen::heartbeats`): a Windows server's word
+    /// while its desktop is still, missed ones a lost connection.
+    heartbeats: Cell<u64>,
+    heartbeat: Cell<Option<Heartbeat>>,
     /// The pictures core painted itself and handed to the page as bitmaps,
     /// for the life of the controller and across any redirect, and the
     /// codecs they came in (`RdpEvent::Painted`): what the page's
@@ -88,6 +93,8 @@ impl Link {
         self.0
             .rtt_requests_unprompted
             .set(seen.rtt_requests_unprompted);
+        self.0.heartbeats.set(seen.heartbeats);
+        self.0.heartbeat.set(seen.heartbeat);
     }
 
     /// Add the pictures core says it painted, as `SessionHost::painted` is
@@ -126,6 +133,18 @@ impl Link {
     #[must_use]
     pub fn rtt_requests_unprompted(&self) -> u64 {
         self.0.rtt_requests_unprompted.get()
+    }
+
+    /// How many Heartbeat PDUs the current login has had.
+    #[must_use]
+    pub fn heartbeats(&self) -> u64 {
+        self.0.heartbeats.get()
+    }
+
+    /// The current login's latest heartbeat, or `None`.
+    #[must_use]
+    pub fn heartbeat(&self) -> Option<Heartbeat> {
+        self.0.heartbeat.get()
     }
 
     /// How many Network Characteristics Results the current login has had.
@@ -253,7 +272,7 @@ mod tests {
 
     #[test]
     fn the_servers_network_result_is_the_last_said_and_every_clone_reads_it() {
-        use remo_core::protocol::autodetect::{NetworkCharacteristics, NetworkSeen};
+        use remo_core::protocol::autodetect::{Heartbeat, NetworkCharacteristics, NetworkSeen};
         let link = Link::default();
         let page = link.clone();
         assert_eq!(page.network(), None, "nothing before a result");
@@ -268,12 +287,25 @@ mod tests {
             results: 7,
             rtt_requests: 12,
             rtt_requests_unprompted: 9,
+            heartbeats: 4,
+            heartbeat: Some(Heartbeat {
+                period_s: 1,
+                warn_after: 8,
+                reconnect_after: 12,
+            }),
         });
         assert_eq!(
             (page.network(), page.network_results(), page.rtt_requests()),
             (Some(result), 7, 12)
         );
         assert_eq!(page.rtt_requests_unprompted(), 9);
+        assert_eq!(
+            (
+                page.heartbeats(),
+                page.heartbeat().map(|b| (b.warn_ms(), b.reconnect_ms()))
+            ),
+            (4, Some((8_000, 20_000)))
+        );
         // A redirected login starts its own detection, none until its server
         // says: core's login tells its network sink so before it reads
         // anything (R1-01), and `BrowserHost::network` brings it here.
@@ -282,7 +314,7 @@ mod tests {
             (
                 page.network(),
                 page.network_results(),
-                page.rtt_requests() + page.rtt_requests_unprompted()
+                page.rtt_requests() + page.rtt_requests_unprompted() + page.heartbeats()
             ),
             (None, 0, 0)
         );

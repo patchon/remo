@@ -3821,7 +3821,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, LINK_SILENT_LINE, QUIET_LINE, ANSWERING_LINE,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE,
              clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
@@ -4430,12 +4430,17 @@
     /// does is end the session as lost for the reconnect to rejoin.
     function watchLink(now, bytesIn) {
       if (!controller) return;
-      let requests, unprompted;
+      let requests, unprompted, heartbeats, warnMs, lostMs;
       try {
         requests = controller.round_trip_requests();
         unprompted = controller.round_trip_requests_unprompted();
+        // A Windows server's cadence, and its own word on how long a
+        // silence is (MS-RDPBCGR 2.2.16.1).
+        heartbeats = controller.heartbeats();
+        warnMs = controller.heartbeat_warn_ms();
+        lostMs = controller.heartbeat_reconnect_ms();
       } catch (_) { return; }
-      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, watching: linkWatched() });
+      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, heartbeats, warnMs, lostMs, watching: linkWatched() });
       linkState = state;
       if (lost && sessionSettings.reconnect === true) { linkLost(); return; }
       // Quiet until something is heard: a hidden page's reading that does
@@ -4490,9 +4495,11 @@
     /// its end, once its socket at last closes, goes nowhere: its attempt is
     /// done with (connectAttempts).
     function linkLost() {
+      // How long it heard nothing: the page's own wait, or a heartbeat's.
+      const silentMs = linkState ? linkState.silent * LINK_TICK_MS : undefined;
       linkReset();
       attempts.cancel();
-      onStatus('closed', LINK_SILENT_LINE, { kind: 'lost', code: null, reason: '' });
+      onStatus('closed', linkSilentLine(silentMs), { kind: 'lost', code: null, reason: '' });
     }
     /// A key sent at `at` (the browser's own time of the press) waits for
     /// the next picture; a picture answers every key waiting

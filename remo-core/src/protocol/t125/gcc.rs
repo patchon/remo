@@ -37,6 +37,11 @@ const RNS_UD_CS_SUPPORT_STATUSINFO_PDU: u16 = 0x0004;
 const RNS_UD_CS_VALID_CONNECTION_TYPE: u16 = 0x0020;
 const RNS_UD_CS_SUPPORT_NETCHAR_AUTODETECT: u16 = 0x0080;
 const RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL: u16 = 0x0100;
+/// The Heartbeat PDU (2.2.16.1): a server that has it sends one "at a
+/// regular cadence when no other data is sent" (1.3.10), which is how a
+/// dead connection to a Windows server is told from its still desktop
+/// (SC-18 of docs/audit/2026-11-16-server-compatibility.md).
+const RNS_UD_CS_SUPPORT_HEARTBEAT_PDU: u16 = 0x0400;
 
 /// The User Data Header type of Client Multitransport Channel Data
 /// (MS-RDPBCGR 2.2.1.3.8).
@@ -557,8 +562,8 @@ fn build_core_data(cd: &ClientData) -> Vec<u8> {
     write_u16_le(&mut buf, 24); // HighColorDepth
     write_u16_le(&mut buf, 0x000f); // SupportedColorDepths (all depths)
                                     // earlyCapabilityFlags: SUPPORT_ERRINFO_PDU, WANT_32BPP_SESSION, SUPPORT_STATUSINFO_PDU,
-                                    // VALID_CONNECTION_TYPE (connectionType below), SUPPORT_NETCHAR_AUTODETECT
-                                    // and SUPPORT_DYNVC_GFX_PROTOCOL.
+                                    // VALID_CONNECTION_TYPE (connectionType below), SUPPORT_NETCHAR_AUTODETECT,
+                                    // SUPPORT_DYNVC_GFX_PROTOCOL and SUPPORT_HEARTBEAT_PDU.
     write_u16_le(
         &mut buf,
         RNS_UD_CS_SUPPORT_ERRINFO_PDU
@@ -566,7 +571,8 @@ fn build_core_data(cd: &ClientData) -> Vec<u8> {
             | RNS_UD_CS_SUPPORT_STATUSINFO_PDU
             | RNS_UD_CS_VALID_CONNECTION_TYPE
             | RNS_UD_CS_SUPPORT_NETCHAR_AUTODETECT
-            | RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL,
+            | RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL
+            | RNS_UD_CS_SUPPORT_HEARTBEAT_PDU,
     );
     buf.extend_from_slice(&[0u8; 64]); // ClientDigProductId
     write_u8(&mut buf, 6); // ConnectionType (LAN)
@@ -1200,9 +1206,10 @@ mod tests {
         expected.extend_from_slice(&[0u8; 64]); // imeFileName
         expected.extend_from_slice(&[0x01, 0xca, 0x01, 0x00]); // postBeta2ColorDepth, clientProductId
         expected.extend_from_slice(&[0, 0, 0, 0]); // serialNumber
-                                                   // earlyCaps 0x01a7: ERRINFO 1, 32BPP 2, STATUSINFO 4 (2026-10-30, the
-                                                   // progress line), VALID_CONNECTION_TYPE 0x20, NETCHAR 0x80, GFX 0x100.
-        expected.extend_from_slice(&[0x18, 0x00, 0x0f, 0x00, 0xa7, 0x01]); // highColorDepth, supported, earlyCaps
+                                                   // earlyCaps 0x05a7: ERRINFO 1, 32BPP 2, STATUSINFO 4 (2026-10-30, the
+                                                   // progress line), VALID_CONNECTION_TYPE 0x20, NETCHAR 0x80, GFX 0x100,
+                                                   // HEARTBEAT 0x400 (2026-11-17, SC-18).
+        expected.extend_from_slice(&[0x18, 0x00, 0x0f, 0x00, 0xa7, 0x05]); // highColorDepth, supported, earlyCaps
         expected.extend_from_slice(&[0u8; 64]); // clientDigProductId
         expected.extend_from_slice(&[0x06, 0x00]); // connectionType LAN, pad
         expected.extend_from_slice(&[0, 0, 0, 0]); // serverSelectedProtocol

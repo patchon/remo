@@ -814,13 +814,40 @@ core skips.
   again only as it paints. The 41 to 43 ms on a network whose
   gnome-remote-desktop reads 3 are what the server timed while the page
   was busiest, drawing the sign-in's first pictures, which is when it
-  asks; another run read `Local (11 ms)`. Left open: a Windows server
+  asks; another run read `Local (11 ms)`. A Windows server
   reports rarely on a quiet desktop, so the signal there is its last
-  word with its age; how its lowest moves in a stall was not measured,
-  so Typing's Automatic is not known to switch on Windows; and a dead
-  connection to Windows still waits for the browser's own close, which
-  the Heartbeat PDU (2.2.16.1) would tell sooner (`ideas.md`). xrdp
-  measures nothing, as before.
+  word with its age. xrdp measures nothing, as before.
+
+  **A dead connection to Windows is told by its heartbeats** (the same
+  day, the maintainer's ask). With `RNS_UD_CS_SUPPORT_HEARTBEAT_PDU` set
+  in Client Core Data a Windows server sends a Heartbeat PDU (MS-RDPBCGR
+  1.3.10, 2.2.16.1) whenever it has sent nothing else for its period: an
+  idle native session of 100 s on W11 got 58, and its longest silence
+  fell from 60 s to 2.0 s. Each says its period and after how many
+  missed ones to warn and to reconnect:
+
+  | | W11 | WS2025 | WS2019 | W10 | GRD-SW |
+  |---|---|---|---|---|---|
+  | Heartbeats in 20 s, native | 58 in 100 s | 14 | 15 | 15 | 0 |
+  | Period | 1 s | 1 s | 1 s | 1 s | |
+  | Warn after | 8 missed | 8 | 8 | 8 | |
+  | Reconnect after | 12 more | 12 more | 8 more | 8 more | |
+
+  Core counts them and the page's watch takes them for a cadence, with
+  the heartbeat's own waits where they are longer than its 3 s and 20 s.
+  With the lab's proxy stopped under a W11 session in the page: for 11 s,
+  `Not answering` and then the session as before; for 24 s, the session
+  ended as lost at 20 s and was reconnected into once the proxy ran
+  again. The same 6 s under GRD-SW read `Not answering` and came back
+  as before, and xrdp's sign-in window shows.
+
+  **A Windows server's reports do not show a stall.** Typing in the
+  page through a relay that added 40 ms and held everything for 1.5 s
+  and later for 3 s: its results came about every 7 s, their lowest 43
+  to 48 ms throughout, their average 43 to 46 but for one of 94 ms six
+  seconds after the first stall. So Typing's Automatic, which switches
+  on a reported round trip of 300 ms, does not switch on Windows by the
+  server's word, as it cannot on xrdp, which says none.
 
   **The count of pictures was the page's own gap, closed 2026-11-17.**
   Statistics' Pictures and Codec, Monitor's Pictures and the end note

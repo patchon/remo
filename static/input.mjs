@@ -2907,7 +2907,12 @@ export const LINK_ASKED_TICKS = 3;
 /// stopped asking well before it went quiet was not keeping a cadence.
 export const LINK_ASKING_MS = 2000;
 /// What the end says, in Logs and in the next session's note to the proxy.
-export const LINK_SILENT_LINE = `the connection went silent: nothing heard from the server for ${LINK_SILENT_MS / 1000} s`;
+/// `ms` is how long the silence was: the page's own wait, or a heartbeat's
+/// where that is longer.
+export function linkSilentLine(ms = LINK_SILENT_MS) {
+  return `the connection went silent: nothing heard from the server for ${Math.round(ms / 1000)} s`;
+}
+export const LINK_SILENT_LINE = linkSilentLine();
 
 /// The silence watch over one reading of the page's tick: `reading` is `{
 /// at, bytesIn, requests, unprompted, watching }`, `at` the tick's time in
@@ -2926,29 +2931,44 @@ export const LINK_SILENT_LINE = `the connection went silent: nothing heard from 
 /// A server that asks only as it paints never asks unprompted, and a
 /// silence of its still desktop is none (SC-18 of
 /// docs/audit/2026-11-16-server-compatibility.md: a Windows server's is
-/// silent for up to a minute). A login's count below the last read is a
-/// new login's, watched afresh.
+/// silent for up to a minute), unless it sends heartbeats: `heartbeats` is
+/// how many Heartbeat PDUs the login has counted (MS-RDPBCGR 2.2.16.1,
+/// heartbeats()), and a server that sent one on LINK_ASKED_TICKS readings
+/// keeps a cadence too, whose silence is quiet after `warnMs` and lost
+/// after `lostMs`, the heartbeat's own counts (heartbeat_warn_ms(),
+/// heartbeat_reconnect_ms()), where those are longer than the page's. A
+/// login's count below the last read is a new login's, watched afresh.
 export function linkWatch(state, reading) {
   const r = reading && typeof reading === 'object' ? reading : {};
   const bytes = typeof r.bytesIn === 'bigint' || typeof r.bytesIn === 'number' ? Number(r.bytesIn) : NaN;
   if (!Number.isFinite(r.at) || !Number.isFinite(bytes) || !Number.isInteger(r.requests) || !Number.isInteger(r.unprompted)) return { state, lost: false, quiet: false };
-  if (!state || r.requests < state.requests) {
-    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, asked: 0, askedAt: null, heardAt: r.at, silent: 0 }, lost: false, quiet: false };
+  // A server that sends no heartbeat counts none.
+  const heartbeats = Number.isInteger(r.heartbeats) ? r.heartbeats : 0;
+  if (!state || r.requests < state.requests || heartbeats < state.heartbeats) {
+    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats, asked: 0, beats: 0, askedAt: null, heardAt: r.at, silent: 0 }, lost: false, quiet: false };
   }
   const asked = r.requests > state.requests;
-  const heard = asked || bytes > state.bytesIn;
+  const beat = heartbeats > state.heartbeats;
+  const heard = asked || beat || bytes > state.bytesIn;
   const next = {
-    at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted,
+    at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats,
     asked: state.asked + (r.unprompted > state.unprompted ? 1 : 0),
+    beats: state.beats + (beat ? 1 : 0),
     askedAt: asked ? r.at : state.askedAt,
     heardAt: heard ? r.at : state.heardAt,
     silent: 0,
   };
   if (heard || r.watching !== true || r.at - state.at > LINK_LATE_MS) return { state: next, lost: false, quiet: false };
   next.silent = state.silent + 1;
-  const kept = next.asked >= LINK_ASKED_TICKS && next.heardAt - next.askedAt <= LINK_ASKING_MS;
+  // A server that has sent heartbeats sends one whenever it sends nothing
+  // else (MS-RDPBCGR 1.3.10), so its silence counts whenever the last one
+  // was, and for as long as it says itself (2.2.16.1), never less than the
+  // page's own waits.
+  const beating = next.beats >= LINK_ASKED_TICKS;
+  const kept = beating || (next.asked >= LINK_ASKED_TICKS && next.heardAt - next.askedAt <= LINK_ASKING_MS);
+  const wait = (own, servers) => (beating && Number.isFinite(servers) ? Math.max(own, servers) : own);
   const silentMs = next.silent * LINK_TICK_MS;
-  return { state: next, lost: kept && silentMs >= LINK_SILENT_MS, quiet: kept && silentMs >= LINK_QUIET_MS };
+  return { state: next, lost: kept && silentMs >= wait(LINK_SILENT_MS, r.lostMs), quiet: kept && silentMs >= wait(LINK_QUIET_MS, r.warnMs) };
 }
 
 /// The bar's line while a reconnect waits, for `plan` (reconnectPlan's)
