@@ -43,7 +43,7 @@ mod dwt;
 mod rlgr;
 
 use dwt::COEFFICIENTS;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// blockType (2.2.4.2.1).
 const BLOCK_SYNC: u16 = 0xCCC0;
@@ -176,6 +176,16 @@ impl std::fmt::Debug for Painted {
 #[derive(Default)]
 pub(super) struct Progressive {
     tiles: HashMap<(u16, u16), Tile>,
+    /// The graphics frame `shared`'s tiles were decoded in
+    /// ([`decode_in_frame`](Self::decode_in_frame)); none outside a frame.
+    frame: Option<u32>,
+    /// The tiles decoded so far in that frame, each with whether its
+    /// region's transform was Reduce-Extrapolate: what a later region of
+    /// the frame paints from where its rectangles reach them and it
+    /// carries no tile of its own there (2.2.4.2.1.5, "tiles are not
+    /// repeated in successive RFX_PROGRESSIVE_REGION entries"). At most a
+    /// surface's tiles.
+    shared: HashMap<(u16, u16), bool>,
 }
 
 /// The bytes of a stream or a block, read from the front.
@@ -241,6 +251,48 @@ impl Progressive {
     /// its earlier tiles left in the decoder stays, as the server's
     /// encoder has it.
     pub(super) fn decode(
+        &mut self,
+        stream: &[u8],
+        width: usize,
+        height: usize,
+    ) -> Result<Vec<Painted>, String> {
+        // A stream outside any frame shares no tile with another.
+        self.frame = None;
+        self.shared.clear();
+        self.blocks(stream, width, height)
+    }
+
+    /// [`decode`](Self::decode) for a stream of the graphics channel's
+    /// frame `frame` (MS-RDPEGFX 2.2.2.11 to 2.2.2.12). The regions of one
+    /// frame share their tiles (2.2.4.2.1.5): a frame "is bracketed between
+    /// the RDPGFX_START_FRAME_PDU and the RDPGFX_END_FRAME_PDU, and can
+    /// span multiple" streams, and a region's rectangles are "completely
+    /// covered by the tiles enumerated in the tiles field of this
+    /// RFX_PROGRESSIVE_REGION entry and by tiles that were specified in
+    /// RFX_PROGRESSIVE_REGION entries that previously appeared within the
+    /// current frame". So each region is painted from its own tiles and,
+    /// where its rectangles reach them, from those decoded earlier in the
+    /// frame.
+    ///
+    /// # Errors
+    ///
+    /// As [`decode`](Self::decode).
+    pub(super) fn decode_in_frame(
+        &mut self,
+        stream: &[u8],
+        width: usize,
+        height: usize,
+        frame: u32,
+    ) -> Result<Vec<Painted>, String> {
+        if self.frame != Some(frame) {
+            self.frame = Some(frame);
+            self.shared.clear();
+        }
+        self.blocks(stream, width, height)
+    }
+
+    /// A stream's blocks, each region of it decoded and painted.
+    fn blocks(
         &mut self,
         stream: &[u8],
         width: usize,
@@ -343,21 +395,79 @@ impl Progressive {
             surface: (width, height),
         };
         let mut seen = 0usize;
+        // The tiles this region carries itself, each painted as it is
+        // decoded.
+        let mut own = HashSet::new();
         while let Some(block) = tile_blocks.block() {
             let (kind, body) = block?;
             seen += 1;
-            match kind {
+            let at = match kind {
                 BLOCK_TILE_SIMPLE | BLOCK_TILE_FIRST => {
-                    self.first_pass(body, kind == BLOCK_TILE_FIRST, &region, painted)?;
+                    self.first_pass(body, kind == BLOCK_TILE_FIRST, &region, painted)?
                 }
                 BLOCK_TILE_UPGRADE => self.upgrade(body, &region, painted)?,
                 other => return Err(format!("block {other:#06x} among a region's tiles")),
-            }
+            };
+            own.insert(at);
+            self.shared.insert(at, region.extrapolated);
         }
         if seen != usize::from(tiles) {
             return Err(format!("a region of {tiles} tiles with {seen} in it"));
         }
+        self.paint_shared(&region, &own, painted);
         Ok(())
+    }
+
+    /// Paint, within `region`'s rectangles, the tiles decoded earlier in
+    /// the frame that it carries none of its own for (2.2.4.2.1.5): each
+    /// from the coefficients it holds, by the transform it was decoded
+    /// with, which gives the pixels it was painted with then. In the
+    /// grid's order, so that what a stream paints is the same every time.
+    fn paint_shared(
+        &self,
+        region: &Region<'_>,
+        own: &HashSet<(u16, u16)>,
+        painted: &mut Vec<Painted>,
+    ) {
+        if self.shared.len() == own.len() {
+            // Every tile of the frame so far is this region's own.
+            return;
+        }
+        let mut earlier: Vec<((u16, u16), bool)> = self
+            .shared
+            .iter()
+            .filter(|(at, _)| !own.contains(at))
+            .map(|(&at, &extrapolated)| (at, extrapolated))
+            .collect();
+        earlier.sort_unstable_by_key(|&((x, y), _)| (y, x));
+        for ((x, y), extrapolated) in earlier {
+            let (Ok((left, top)), Some(tile)) = (region.place(x, y), self.tiles.get(&(x, y)))
+            else {
+                continue;
+            };
+            let reached = region.rects.iter().any(|r| {
+                left < r.x + r.width
+                    && r.x < left + TILE
+                    && top < r.y + r.height
+                    && r.y < top + TILE
+            });
+            if !reached {
+                continue;
+            }
+            let mut planes = planes();
+            let mut scratch = Box::new([0i16; COEFFICIENTS]);
+            for c in 0..3 {
+                planes[c] = tile.current[c];
+                inverse(extrapolated, &mut planes[c], &mut scratch);
+            }
+            paint(
+                &colours(&planes),
+                (left, top),
+                region.rects,
+                region.surface,
+                painted,
+            );
+        }
     }
 
     /// An RFX_PROGRESSIVE_TILE_SIMPLE (2.2.4.2.1.5.3), the three components
@@ -371,7 +481,7 @@ impl Progressive {
         progressive: bool,
         region: &Region<'_>,
         painted: &mut Vec<Painted>,
-    ) -> Result<(), String> {
+    ) -> Result<(u16, u16), String> {
         let mut r = Reader(body);
         let header = (|| {
             let quant = [r.u8()?, r.u8()?, r.u8()?];
@@ -448,7 +558,7 @@ impl Progressive {
             region.surface,
             painted,
         );
-        Ok(())
+        Ok((x, y))
     }
 
     /// An RFX_PROGRESSIVE_TILE_UPGRADE (2.2.4.2.1.5.5): more bits of each
@@ -459,7 +569,7 @@ impl Progressive {
         body: &[u8],
         region: &Region<'_>,
         painted: &mut Vec<Painted>,
-    ) -> Result<(), String> {
+    ) -> Result<(u16, u16), String> {
         let mut r = Reader(body);
         let header = (|| {
             let quant = [r.u8()?, r.u8()?, r.u8()?];
@@ -528,7 +638,7 @@ impl Progressive {
             region.surface,
             painted,
         );
-        Ok(())
+        Ok((x, y))
     }
 }
 
@@ -596,11 +706,18 @@ impl Region<'_> {
     }
 
     fn inverse(&self, plane: &mut [i16; COEFFICIENTS], scratch: &mut [i16; COEFFICIENTS]) {
-        if self.extrapolated {
-            dwt::inverse_extrapolated(plane, scratch);
-        } else {
-            dwt::inverse(plane, scratch);
-        }
+        inverse(self.extrapolated, plane, scratch);
+    }
+}
+
+/// The inverse transform of a tile's component: Reduce-Extrapolate's
+/// (3.3.8.2.2) where the region that carried the tile said so, else the
+/// ordinary one.
+fn inverse(extrapolated: bool, plane: &mut [i16; COEFFICIENTS], scratch: &mut [i16; COEFFICIENTS]) {
+    if extrapolated {
+        dwt::inverse_extrapolated(plane, scratch);
+    } else {
+        dwt::inverse(plane, scratch);
     }
 }
 
@@ -807,6 +924,146 @@ mod tests {
             .iter()
             .all(|px| *px == [128, 128, 128, 0xFF]));
         assert_eq!(codec.tiles(), 1);
+    }
+
+    /// MS-RDPEGFX 2.2.4.2.1.5: the regions of one frame "can share the
+    /// tiles defined in the tiles field of each entry. In this scenario,
+    /// tiles are not repeated in successive RFX_PROGRESSIVE_REGION
+    /// entries", and a region's rectangles are "completely covered by the
+    /// tiles enumerated in the tiles field of this RFX_PROGRESSIVE_REGION
+    /// entry and by tiles that were specified in RFX_PROGRESSIVE_REGION
+    /// entries that previously appeared within the current frame", where
+    /// the frame is the graphics channel's, START_FRAME to END_FRAME, and
+    /// "can span multiple" Progressive streams. Windows Server 2025 sends a
+    /// playing video so (seen 2026-11-17): a row of tiles in one stream,
+    /// under rectangles that cover a corner of them, and the rest of those
+    /// tiles' area as a rectangle of the frame's next stream, which carries
+    /// none of them. Painted from its own tiles alone, that rectangle kept
+    /// the picture before.
+    #[test]
+    fn a_regions_rectangles_are_painted_from_the_tiles_of_the_frames_earlier_regions_too() {
+        let luma = [0xA8, 0x62, 0x6D, 0xFF, 0xF7, 0x00];
+        // Tile (0, 0) under a rectangle of its left 16 columns; then, in
+        // another stream, tile (1, 0) under one that begins in tile (0, 0).
+        let first = region((0, 0, 16, 64), 6, 0, &[simple(0, 0, 0, [&luma, &[], &[]])]);
+        let second = region((16, 0, 112, 64), 6, 0, &[simple(1, 0, 0, [&[], &[], &[]])]);
+        // The tile whole, as a region of all of it paints it.
+        let whole = Progressive::default()
+            .decode(
+                &region((0, 0, 64, 64), 6, 0, &[simple(0, 0, 0, [&luma, &[], &[]])]),
+                128,
+                64,
+            )
+            .unwrap()
+            .remove(0)
+            .pixels;
+        let columns = |from: usize, to: usize| {
+            let mut out = Vec::new();
+            for row in 0..64 {
+                out.extend_from_slice(&whole[(row * 64 + from) * 4..(row * 64 + to) * 4]);
+            }
+            out
+        };
+
+        let mut codec = Progressive::default();
+        let painted = codec.decode_in_frame(&first, 128, 64, 7).unwrap();
+        assert_eq!(painted.len(), 1);
+        assert_eq!((painted[0].x, painted[0].width), (0, 16));
+        assert_eq!(painted[0].pixels, columns(0, 16));
+        let painted = codec.decode_in_frame(&second, 128, 64, 7).unwrap();
+        let rects: Vec<_> = painted
+            .iter()
+            .map(|p| (p.x, p.y, p.width, p.height))
+            .collect();
+        assert_eq!(
+            rects,
+            [(64, 0, 64, 64), (16, 0, 48, 64)],
+            "its own tile, then the shared one"
+        );
+        assert_eq!(
+            painted[1].pixels,
+            columns(16, 64),
+            "the earlier tile's own pixels"
+        );
+
+        // A tile of an earlier frame is not shared, nor one of a stream
+        // outside any frame, and a tile the region carries itself is
+        // painted once.
+        for frames in [[Some(7), Some(8)], [None, None], [Some(7), None]] {
+            let mut codec = Progressive::default();
+            let mut go = |stream: &[u8], frame: Option<u32>| match frame {
+                Some(frame) => codec.decode_in_frame(stream, 128, 64, frame).unwrap(),
+                None => codec.decode(stream, 128, 64).unwrap(),
+            };
+            go(&first, frames[0]);
+            let painted = go(&second, frames[1]);
+            assert_eq!(painted.len(), 1, "{frames:?}");
+            assert_eq!(painted[0].x, 64, "{frames:?}");
+        }
+        let mut codec = Progressive::default();
+        codec.decode_in_frame(&first, 128, 64, 7).unwrap();
+        let both = region(
+            (16, 0, 112, 64),
+            6,
+            0,
+            &[
+                simple(0, 0, 0, [&[], &[], &[]]),
+                simple(1, 0, 0, [&[], &[], &[]]),
+            ],
+        );
+        let painted = codec.decode_in_frame(&both, 128, 64, 7).unwrap();
+        let rects: Vec<_> = painted.iter().map(|p| (p.x, p.width)).collect();
+        assert_eq!(rects, [(16, 48), (64, 64)], "each of its own tiles, once");
+    }
+
+    /// A shared tile is painted as it was decoded: by the transform of the
+    /// region that carried it, whatever the region that shares it uses.
+    #[test]
+    fn a_shared_tile_keeps_the_transform_it_was_decoded_with() {
+        let luma = [0xA8, 0x62, 0x6D, 0xFF, 0xF7, 0x00];
+        for (own, sharing) in [
+            (0, REGION_REDUCE_EXTRAPOLATE),
+            (REGION_REDUCE_EXTRAPOLATE, 0),
+        ] {
+            let whole = Progressive::default()
+                .decode(
+                    &region(
+                        (0, 0, 64, 64),
+                        6,
+                        own,
+                        &[simple(0, 0, 0, [&luma, &[], &[]])],
+                    ),
+                    128,
+                    64,
+                )
+                .unwrap()
+                .remove(0)
+                .pixels;
+            let mut codec = Progressive::default();
+            codec
+                .decode_in_frame(
+                    &region((0, 0, 1, 1), 6, own, &[simple(0, 0, 0, [&luma, &[], &[]])]),
+                    128,
+                    64,
+                    3,
+                )
+                .unwrap();
+            let painted = codec
+                .decode_in_frame(
+                    &region(
+                        (0, 0, 128, 64),
+                        6,
+                        sharing,
+                        &[simple(1, 0, 0, [&[], &[], &[]])],
+                    ),
+                    128,
+                    64,
+                    3,
+                )
+                .unwrap();
+            assert_eq!(painted.len(), 2);
+            assert_eq!(painted[1].pixels, whole, "own={own} sharing={sharing}");
+        }
     }
 
     #[test]

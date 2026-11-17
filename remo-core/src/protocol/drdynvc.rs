@@ -13,7 +13,9 @@ use crate::error::RdpError;
 use crate::protocol::rdpedisp::{DisplayControl, DisplayScale, Monitor, RdpedispHandler};
 use crate::protocol::rdpgfx::{H264NalEvent, RdpgfxHandler};
 use crate::protocol::rdpsnd::{AudioEvent, RdpsndHandler};
+use std::cell::Cell;
 use std::collections::HashMap;
+use std::rc::Rc;
 
 // ── DYNVC message commands ────────────────────────────────────────────────────
 const CMD_CREATE_REQ: u8 = 0x01;
@@ -134,6 +136,10 @@ pub struct DrdynvcHandler {
     announce_opus: bool,
     /// Whether compressed data has been warned of: once a handler.
     warned_compressed: bool,
+    /// The session's count of pictures asked back
+    /// (`RdpgfxHandler::share_tickets`): one count for every graphics
+    /// channel it opens, so a ticket is never given twice.
+    picture_tickets: Rc<Cell<u32>>,
     /// A harness's ear on the graphics channel (`set_graphics_tap`).
     #[cfg(any(test, feature = "testing"))]
     graphics_tap: Option<GraphicsTap>,
@@ -162,6 +168,7 @@ impl DrdynvcHandler {
             audio: true,
             announce_opus: false,
             warned_compressed: false,
+            picture_tickets: Rc::new(Cell::new(0)),
             #[cfg(any(test, feature = "testing"))]
             graphics_tap: None,
         }
@@ -224,6 +231,39 @@ impl DrdynvcHandler {
             }
         }
         out
+    }
+
+    /// The pixels of a picture a graphics channel asked back, as
+    /// `RdpgfxHandler::picture_pixels`: what the channel did once it had
+    /// them, everything that waited behind the picture included, as
+    /// [`process`](Self::process) answers it. A ticket no channel waits
+    /// for answers nothing.
+    pub fn picture_pixels(&mut self, ticket: u32, pixels: Option<&[u8]>) -> DvcOutput {
+        let mut out = DvcOutput::default();
+        for (&ch_id, channel) in &mut self.channels {
+            if let DvcChannel::Gfx(gfx) = channel {
+                let (bitmaps, h264_nals, replies, reset) = gfx.picture_pixels(ticket, pixels);
+                out.bitmaps.extend(bitmaps);
+                out.h264_nals.extend(h264_nals);
+                if reset.is_some() {
+                    out.reset = reset;
+                }
+                out.painted.add(gfx.take_painted());
+                for reply in replies.into_iter().chain(gfx.take_ready_acks()) {
+                    out.outgoing
+                        .extend(wrap_data_pdus(ch_id, ch_id_size(ch_id), &reply));
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a graphics channel waits for a picture's pixels
+    /// ([`picture_pixels`](Self::picture_pixels)).
+    pub fn awaits_picture(&self) -> bool {
+        self.channels
+            .values()
+            .any(|channel| matches!(channel, DvcChannel::Gfx(gfx) if gfx.awaits_picture()))
     }
 
     /// Process one DVC PDU, received whole on the static `drdynvc` channel.
@@ -479,6 +519,7 @@ impl DrdynvcHandler {
         if name == GFX_CHANNEL_NAME {
             let mut gfx = RdpgfxHandler::new();
             gfx.set_ack_frames_when_decoded(self.ack_frames_when_decoded);
+            gfx.share_tickets(Rc::clone(&self.picture_tickets));
             // Build CAPS_ADVERTISE and wrap it in a DATA PDU
             let caps_pdus = gfx.on_channel_created();
             self.channels.insert(ch_id, DvcChannel::Gfx(Box::new(gfx)));

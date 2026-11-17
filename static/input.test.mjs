@@ -598,13 +598,14 @@ test('framePresenter counts what it drew and what it never got to', () => {
 /// A workerVideo over a fake worker: every message posted with its transfer
 /// list, and the page's hooks as they are reached.
 function workerVideoHarness(generation = 1) {
-  const h = { posted: [], reported: [], decoded: [], configured: [], failed: [], warned: [], gone: [] };
+  const h = { posted: [], reported: [], decoded: [], configured: [], failed: [], warned: [], gone: [], pixels: [] };
   h.v = input.workerVideo({
     post: (message, transfer) => h.posted.push([message, transfer]),
     config: { decoder: { optimizeForLatency: true, hardwareAcceleration: 'prefer-software' }, limit: 64, maxAgeMs: 1000 },
     generation,
     events: {
       report: (frameId) => h.reported.push(frameId),
+      pixels: (ticket, bytes) => h.pixels.push([ticket, bytes]),
       decoded: (surfaceId, ms) => h.decoded.push([surfaceId, ms]),
       configured: (surfaceId, codec) => h.configured.push([surfaceId, codec]),
       failed: (surfaceId, error, how) => h.failed.push([surfaceId, error, how]),
@@ -678,6 +679,25 @@ test("workerVideo hands on the worker's word that a configured decoder went, onc
   h.v.receive({ type: 'configured', surfaceId: 4, codec: 'avc1.64000A', generation: 5 });
   h.v.receive({ type: 'gone', surfaceId: 4, generation: 5 });
   eq(h.gone, [1, 2, 4]);
+});
+
+test("workerVideo hands a picture's pixels from the worker to the page as bytes, or none, and answers one asked back after close at once", () => {
+  const h = workerVideoHarness(2);
+  const buffer = new Uint8Array([1, 2, 3, 255]).buffer;
+  eq(h.v.receive({ type: 'pixels', ticket: 4, bytes: buffer, generation: 2 }), true);
+  eq(h.v.receive({ type: 'pixels', ticket: 5, generation: 2 }), true);
+  eq(h.v.receive({ type: 'pixels', ticket: 6, generation: 1 }), false, "another generation's");
+  eq(h.pixels.map((p) => p[0]), [4, 5]);
+  if (!(h.pixels[0][1] instanceof Uint8Array) || h.pixels[0][1].buffer !== buffer) throw new Error("the pixels are not the worker's buffer as a Uint8Array");
+  eq(Array.from(h.pixels[0][1]), [1, 2, 3, 255]);
+  eq(h.pixels[1][1], undefined);
+  // A chunk asked back crosses with its readback, as the rest of it.
+  h.v.accept({ ...ownChunk(8), readback: { ticket: 7, x: 0, y: 0, width: 2, height: 2 } });
+  eq(h.posted[1][0].chunk.readback, { ticket: 7, x: 0, y: 0, width: 2, height: 2 });
+  h.v.close();
+  h.v.accept({ ...ownChunk(9), readback: { ticket: 8, x: 0, y: 0, width: 2, height: 2 } });
+  eq(h.pixels[2], [8, undefined], 'answered at once, with none');
+  eq(h.reported, [], 'and not reported as a frame as well');
 });
 
 test('workerVideo counts and codecs are what the worker last answered, asked for again at each call', () => {
@@ -8254,6 +8274,91 @@ test('a chunk the decoder never answers is reported once it is too old', () => {
   eq(l.size, 1);
 });
 
+test("a chunk claimed is taken out unreported, for the caller to report, and every report says its chunk", () => {
+  // surfaceDecoders claims a decoded chunk: one core asked back is
+  // answered by its copy, later, and never by the ledger as well.
+  const seen = [];
+  const l = input.decodeLedger({ report: (id, entry) => seen.push([id, entry]) });
+  const asked = { t: 0, frameId: 3, readback: { ticket: 9 } };
+  l.add(1, asked);
+  l.add(2, { t: 0, frameId: 4 });
+  if (l.claim(1) !== asked) throw new Error('the entry is not what claim gives');
+  eq(seen, [], 'not reported');
+  eq(l.claim(1), undefined, 'and gone');
+  eq(l.size, 1);
+  l.dropAll();
+  eq(seen, [[4, { t: 0, frameId: 4 }]], 'a report carries its entry');
+});
+
+// ── A picture core asks back (docs/design/2026-11-17-a-video-among-the-desktop.md) ─
+// A Windows server codes a video's rectangle as H.264 on the surface it
+// draws the desktop on, and core, which composes that surface, asks the
+// decoded rectangle back rather than have the page draw it.
+
+/// A VideoFrame whose copyTo records what it was asked and fills the
+/// destination with `fill`, answering `layout` (one RGBA plane unless the
+/// test gives another), or rejects with `refuse`.
+function copyableFrame({ visible = { x: 0, y: 0 }, fill = 7, layout, refuse } = {}) {
+  const f = {
+    visibleRect: visible, asked: [],
+    copyTo(dest, options) {
+      f.asked.push(options);
+      if (refuse) return Promise.reject(refuse);
+      dest.fill(fill);
+      return Promise.resolve(layout || [{ offset: 0, stride: options.rect.width * 4 }]);
+    },
+  };
+  return f;
+}
+
+testAsync('framePixels copies the rectangle asked as RGBA, from where the visible picture begins', async () => {
+  const frame = copyableFrame({ visible: { x: 0, y: 2 } });
+  const bytes = await input.framePixels(frame, { x: 16, y: 18, width: 5, height: 3 });
+  eq(frame.asked, [{ rect: { x: 16, y: 20, width: 5, height: 3 }, format: 'RGBA' }]);
+  eq([bytes.length, bytes[0], bytes[bytes.length - 1]], [5 * 3 * 4, 7, 7]);
+  if (!(bytes instanceof Uint8Array)) throw new Error('not a Uint8Array, which the wasm takes');
+});
+
+testAsync('framePixels refuses an odd corner rather than read a pixel off', async () => {
+  // Chrome 158 asked for an odd corner of a 4:2:0 picture copies from the
+  // even one before it and says nothing (measured 2026-11-17).
+  for (const rect of [{ x: 17, y: 18, width: 4, height: 4 }, { x: 16, y: 19, width: 4, height: 4 },
+                      { x: 16, y: 18, width: 0, height: 4 }, { x: 16, y: 18, width: 4, height: 0 }]) {
+    const frame = copyableFrame();
+    let refused = null;
+    try { await input.framePixels(frame, rect, () => new Uint8Array(rect.width * rect.height * 4)); } catch (e) { refused = e; }
+    if (!refused) throw new Error('copied ' + JSON.stringify(rect));
+    eq(frame.asked, [], 'and copyTo was never asked');
+  }
+  // An odd corner once the visible picture's own is added is as odd.
+  let refused = null;
+  try { await input.framePixels(copyableFrame({ visible: { x: 1, y: 0 } }), { x: 16, y: 18, width: 4, height: 4 }); } catch (e) { refused = e; }
+  if (!refused) throw new Error('copied from an odd corner of the coded picture');
+});
+
+testAsync("framePixels reads the page's own drawing where copyTo gives no RGBA, and rejects where there is neither", async () => {
+  const rect = { x: 2, y: 4, width: 3, height: 2 };
+  const drawn = () => new Uint8Array(3 * 2 * 4).fill(9);
+  // A copyTo that does not know `format` copies the frame's own planes.
+  const planes = copyableFrame({ layout: [{ offset: 0, stride: 3 }, { offset: 6, stride: 2 }, { offset: 8, stride: 2 }] });
+  const asks = [];
+  const fromDrawing = await input.framePixels(planes, rect, (...args) => { asks.push(args.slice(1)); return drawn(); });
+  eq([fromDrawing.length, fromDrawing[0]], [24, 9]);
+  eq(asks, [[2, 4, 3, 2]], 'the same rectangle of the same frame');
+  // One that refuses the options.
+  const refusing = copyableFrame({ refuse: new TypeError('no such format') });
+  eq((await input.framePixels(refusing, rect, drawn))[0], 9);
+  // With no drawing to read, or one of another size, the promise rejects.
+  for (const [frame, read] of [[copyableFrame({ refuse: new TypeError('no') }), undefined],
+                               [copyableFrame({ layout: [{ offset: 0, stride: 3 }] }), undefined],
+                               [copyableFrame({ layout: [{ offset: 0, stride: 3 }] }), () => new Uint8Array(5)],
+                               [copyableFrame({ layout: [{ offset: 0, stride: 3 }] }), () => null]]) {
+    let rejected = false;
+    try { await input.framePixels(frame, rect, read); } catch (_) { rejected = true; }
+    if (!rejected) throw new Error('resolved with no pixels to give');
+  }
+});
+
 // ── One decoder per surface (docs/design/2026-09-25-browser-multi-monitor.md) ─
 // grd encodes one H.264 stream per RDPGFX surface, one surface per monitor,
 // and paces each by its own acknowledgements. Two streams fed to one decoder
@@ -8355,6 +8460,9 @@ function surfaces(opts = {}) {
     decoders: [], frames: [], reported: [], drawn: [], painted: [], refreshes: [], scheduledFor: [],
     configured: [], decoded: [], failed: [], unsupported: [], clock: 0, sending: undefined,
     paints: () => true, squared: [], warned: [], gone: [],
+    // What was answered for the pictures core asked back, [ticket, bytes],
+    // and each copy asked of a frame, for the test to settle.
+    pixels: [], copies: [],
   };
   h.v = input.surfaceDecoders({
     createDecoder(init) {
@@ -8368,6 +8476,11 @@ function surfaces(opts = {}) {
     encodedChunk: (init) => ({ ...init, frameId: h.sendingFrameId }),
     config: { optimizeForLatency: true, hardwareAcceleration: 'prefer-software' },
     report: (id) => h.reported.push(id),
+    pixels: (ticket, bytes) => h.pixels.push([ticket, bytes]),
+    copyPixels(frame, rect) {
+      if (opts.copyThrows) throw new TypeError('no copyTo');
+      return new Promise((resolve, reject) => h.copies.push({ frame, rect, resolve, reject }));
+    },
     draw: (picture) => {
       h.drawn.push(picture);
       const painted = h.paints(picture);
@@ -8614,6 +8727,130 @@ test('surfaceDecoders reports a decoded chunk once and draws it where its surfac
   if (p.frame !== frame) throw new Error('drew another frame');
   eq(frame.closed, 1, 'closed once drawn');
   eq(h.reported, [key], 'reported once');
+});
+
+/// A readback as onH264 has it, and what a settled promise needs to be seen.
+const askedBack = (ticket) => ({ rects: [], readback: { ticket, x: 16, y: 18, width: 4, height: 2 } });
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+testAsync('surfaceDecoders decodes a picture core asked back, copies its rectangle out and answers with it, never drawing or reporting it', async () => {
+  const h = surfaces();
+  h.send(1, KEYFRAME, askedBack(5));
+  eq(h.pixels, [], 'nothing answered before the decoder gives the picture');
+  h.clock = 9;
+  const frame = h.decoders[0].answer(1280, 832);
+  eq(h.decoded, [[1, 9]], 'its decode is timed as any picture is');
+  eq(h.copies.length, 1);
+  if (h.copies[0].frame !== frame) throw new Error('copied another frame: a picture is copied as the decoder gave it');
+  eq(h.copies[0].rect, { x: 16, y: 18, width: 4, height: 2 });
+  eq(frame.closed, 0, 'the frame stays open until its pixels are out');
+  eq([h.pixels, h.reported, h.squared.length], [[], [], 0]);
+  const bytes = new Uint8Array(4 * 2 * 4).fill(3);
+  h.copies[0].resolve(bytes);
+  await settled();
+  eq(h.pixels.length, 1);
+  eq(h.pixels[0][0], 5);
+  if (h.pixels[0][1] !== bytes) throw new Error('the pixels answered are not the ones copied');
+  eq(frame.closed, 1, 'closed once copied');
+  h.refresh();
+  eq([h.drawn.length, h.refreshes.length, h.reported], [0, 0, []], 'never offered to the presenter, never reported as a frame');
+  eq(sums(h.v.counts()), { frames: 0, dropped: 0 }, "nor counted: core counts the frame it painted");
+  // The next picture of the surface is a delta the same decoder takes.
+  h.send(1, DELTA, askedBack(6));
+  h.decoders[0].answer(1280, 832);
+  h.copies[1].resolve(new Uint8Array(32));
+  await settled();
+  eq(h.pixels.map((p) => p[0]), [5, 6]);
+  eq(h.decoders.length, 1);
+});
+
+testAsync('surfaceDecoders answers a picture asked back with no pixels, once, whenever none can come', async () => {
+  // Core draws nothing more of the remote desktop until the answer.
+  const none = surfaces({ noDecoder: true });
+  none.send(1, KEYFRAME, askedBack(1));
+  eq(none.pixels, [[1, undefined]], 'a browser with no decoder');
+
+  const h = surfaces({ maxAgeMs: 1000 });
+  h.send(1, DELTA, askedBack(2));
+  eq(h.pixels, [[2, undefined]], 'a delta before the first keyframe');
+  h.send(1, KEYFRAME_NO_PPS, askedBack(3));
+  eq(h.pixels[1], [3, undefined], 'a keyframe with nothing to configure from');
+  h.decoders[0].refuseConfig = true;
+  h.send(1, KEYFRAME, askedBack(4));
+  eq(h.pixels[2], [4, undefined], 'a keyframe configure() threw on');
+  h.decoders[0].refuseConfig = false;
+  h.send(1, KEYFRAME, askedBack(5));
+  h.decoders[0].refuseDecode = true;
+  h.send(1, DELTA, askedBack(6));
+  eq(h.pixels[3], [6, undefined], 'a chunk decode() threw on');
+  h.decoders[0].refuseDecode = false;
+  eq(h.pixels.length, 4, 'the keyframe the decoder took is still awaited');
+  // The decoder never answers it: the sweep does.
+  h.v.sweep(2000);
+  eq(h.pixels[4], [5, undefined], 'a chunk the decoder never answered');
+  // A decoder that fails with one in it, and a session that drops them all.
+  h.send(1, DELTA, askedBack(7));
+  h.decoders[0].fail(new Error('decode error'));
+  eq(h.pixels[5], [7, undefined], 'lost with its decoder');
+  h.send(1, KEYFRAME, askedBack(8));
+  h.v.dropAll();
+  eq(h.pixels[6], [8, undefined], 'dropped at a resize');
+  h.v.close();
+  h.send(1, KEYFRAME, askedBack(9));
+  eq(h.pixels[7], [9, undefined], 'after the session');
+  eq(h.reported, [], 'none of them reported as a frame as well');
+  eq(h.pixels.length, 8);
+});
+
+testAsync('surfaceDecoders answers a picture whose copy fails or never ends with no pixels, once, and says a failure once', async () => {
+  const h = surfaces({ maxAgeMs: 1000 });
+  h.send(1, KEYFRAME, askedBack(1));
+  const first = h.decoders[0].answer(1280, 832);
+  h.copies[0].reject(new TypeError('no RGBA'));
+  await settled();
+  eq(h.pixels, [[1, undefined]]);
+  eq(first.closed, 1);
+  eq(h.warned.length, 1);
+  // A copy that hangs is given up by the sweep, and its late end answers
+  // nothing more.
+  h.send(1, DELTA, askedBack(2));
+  h.clock = 100;
+  const second = h.decoders[0].answer(1280, 832);
+  h.v.sweep(900);
+  eq(h.pixels.length, 1, 'not yet too old');
+  h.v.sweep(1200);
+  eq(h.pixels[1], [2, undefined], 'given up');
+  h.copies[1].resolve(new Uint8Array(32));
+  await settled();
+  eq(h.pixels.length, 2, 'answered once');
+  eq(second.closed, 1, 'and its frame closed when the copy ended');
+  // A copy that fails again is not said again.
+  h.send(1, DELTA, askedBack(3));
+  h.decoders[0].answer(1280, 832);
+  h.copies[2].reject(new TypeError('no RGBA'));
+  await settled();
+  eq(h.pixels[2], [3, undefined]);
+  eq(h.warned.length, 1, 'said once');
+
+  // A copyPixels that throws outright is the same failure.
+  const t = surfaces({ copyThrows: true });
+  t.send(1, KEYFRAME, askedBack(4));
+  const frame = t.decoders[0].answer(1280, 832);
+  eq(t.pixels, [[4, undefined]]);
+  eq(frame.closed, 1);
+});
+
+test('surfaceDecoders draws a picture it is not asked back as before, on a surface whose last picture was asked back', () => {
+  // The keyframe fed again after a decoder fallback carries no readback:
+  // it is decoded for the pictures after it, reported nowhere, and its
+  // empty list of rectangles paints nothing.
+  const h = surfaces();
+  h.send(1, KEYFRAME, { rects: [], readback: undefined });
+  h.decoders[0].answer(1280, 832);
+  eq([h.pixels, h.copies.length], [[], 0]);
+  h.refresh();
+  eq(h.drawn.length, 1, 'offered to the presenter, whose draw paints none of an empty list');
+  eq(h.drawn[0].rects, []);
 });
 
 test('surfaceDecoders draws a frame whose display size is not its visible size as one with square pixels', () => {

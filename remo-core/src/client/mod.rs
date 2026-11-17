@@ -720,16 +720,7 @@ impl<T: Transport> RdpSession<T> {
                 for ev in audio_events {
                     self.pending_audio.push_back(ev);
                 }
-                if let Some(reset) = &reset {
-                    self.width = reset.width;
-                    self.height = reset.height;
-                }
-                self.pending_events
-                    .extend(queue_drdynvc_events(bitmaps, h264_nals, reset));
-                // The pictures that ended in this message, after its bitmaps.
-                if !painted.is_empty() {
-                    self.pending_events.push_back(RdpEvent::Painted(painted));
-                }
+                self.queue_graphics(bitmaps, h264_nals, reset, painted);
                 continue;
             }
 
@@ -951,6 +942,51 @@ impl<T: Transport> RdpSession<T> {
     pub fn frame_decoded(&mut self, frame_id: u32) {
         self.pending_frame_acks
             .extend(self.drdynvc_handler.frame_decoded(frame_id));
+    }
+
+    /// The pixels of the picture an
+    /// [`H264NalEvent`](crate::protocol::rdpgfx::H264NalEvent)'s
+    /// [`readback`](crate::protocol::rdpgfx::H264NalEvent::readback) asked
+    /// for, under its ticket: `width` x `height` of them, red first, four
+    /// bytes each, or `None` where the decoder gave none (the picture was
+    /// dropped, refused or lost with its decoder). Called once for every
+    /// such event, in place of [`frame_decoded`](Self::frame_decoded).
+    ///
+    /// Core puts them on the surface the picture was coded for, which it
+    /// composes itself, and goes on with what waited behind the picture on
+    /// the graphics channel
+    /// (`docs/design/2026-11-17-a-video-among-the-desktop.md`): the bitmaps
+    /// and events that makes come from the next
+    /// [`recv_event`](Self::recv_event) calls, before anything is read, and
+    /// a frame's acknowledgement goes out there. Like `frame_decoded`, this
+    /// call only queues, so it cannot be cancelled half-way. A ticket that
+    /// is not waited for, or pixels of another size than asked, change
+    /// nothing but the wait's end.
+    pub fn picture_pixels(&mut self, ticket: u32, pixels: Option<&[u8]>) {
+        let out = self.drdynvc_handler.picture_pixels(ticket, pixels);
+        self.pending_frame_acks.extend(out.outgoing);
+        self.queue_graphics(out.bitmaps, out.h264_nals, out.reset, out.painted);
+    }
+
+    /// Queue what the graphics channel made as the events a frontend gets,
+    /// and take a reset's size as the session's.
+    fn queue_graphics(
+        &mut self,
+        bitmaps: Vec<Bitmap>,
+        h264_nals: Vec<crate::protocol::rdpgfx::H264NalEvent>,
+        reset: Option<crate::protocol::rdpgfx::GraphicsReset>,
+        painted: crate::bitmap::Painted,
+    ) {
+        if let Some(reset) = &reset {
+            self.width = reset.width;
+            self.height = reset.height;
+        }
+        self.pending_events
+            .extend(queue_drdynvc_events(bitmaps, h264_nals, reset));
+        // The pictures that ended in this message, after its bitmaps.
+        if !painted.is_empty() {
+            self.pending_events.push_back(RdpEvent::Painted(painted));
+        }
     }
 
     async fn flush_pending_frame_acks(&mut self) -> Result<(), RdpError> {
@@ -3975,6 +4011,106 @@ mod tests {
             // acknowledgement: cmdId 0x000D, frameId 5 at +12.
             assert_eq!(payload[10..12], [0x0D, 0x00]);
             assert_eq!(payload[22..26], 5u32.to_le_bytes());
+        }
+
+        /// docs/design/2026-11-17-a-video-among-the-desktop.md: a picture on
+        /// a surface core paints is asked back, and the frontend's answer
+        /// only queues: what core then draws, the picture and what waited
+        /// behind it, comes from the next `recv_event` calls, and the frame's
+        /// acknowledgement goes out there.
+        #[test]
+        fn a_pictures_pixels_are_drawn_and_its_frame_acknowledged_on_the_next_recv_event() {
+            let (mut session, _, sent) = session();
+            session.drdynvc_channel = Some(DRDYNVC_CHANNEL);
+            session.drdynvc_handler.set_ack_frames_when_decoded(true);
+            let mut create = vec![0x10, 3];
+            create.extend_from_slice(b"Microsoft::Windows::RDS::Graphics\0");
+            session.drdynvc_handler.process(&create).unwrap();
+            let gfx = |cmd: u16, body: &[u8]| {
+                let mut p = cmd.to_le_bytes().to_vec();
+                p.extend_from_slice(&0u16.to_le_bytes());
+                p.extend_from_slice(&((8 + body.len()) as u32).to_le_bytes());
+                p.extend_from_slice(body);
+                p
+            };
+            // Surface 0, 16 x 16, shown at the desktop's origin.
+            let mut surface = 0u16.to_le_bytes().to_vec();
+            surface.extend_from_slice(&[16, 0, 16, 0, 0x20]);
+            let map = [0u8; 12];
+            // The whole of it painted uncompressed: the surface is core's.
+            let mut paint = vec![0, 0, 0, 0, 0x20, 0, 0, 0, 0, 16, 0, 16, 0];
+            paint.extend_from_slice(&(16u32 * 16 * 4).to_le_bytes());
+            paint.extend_from_slice(&[0x33; 16 * 16 * 4]);
+            let mut start = 0u32.to_le_bytes().to_vec();
+            start.extend_from_slice(&5u32.to_le_bytes());
+            // An AVC420 picture whose stream names (4, 4)-(12, 12).
+            let mut bmp = 1u32.to_le_bytes().to_vec();
+            bmp.extend_from_slice(&[4, 0, 4, 0, 12, 0, 12, 0, 0, 0]);
+            bmp.extend_from_slice(&[0, 0, 0, 1, 0x65, 0x88, 0x84, 0x00]);
+            let mut wts = vec![0, 0, 0x0B, 0, 0x20, 0, 0, 0, 0, 16, 0, 16, 0];
+            wts.extend_from_slice(&(bmp.len() as u32).to_le_bytes());
+            wts.extend_from_slice(&bmp);
+            // A fill beside it, which waits behind the picture.
+            let fill = [0u8, 0, 9, 9, 9, 0xFF, 1, 0, 0, 0, 0, 0, 2, 0, 2, 0];
+            let mut data = vec![0x30, 3, 0xE0, 0x04];
+            for part in [
+                gfx(0x0009, &surface),
+                gfx(0x000F, &map),
+                gfx(0x0001, &paint),
+                gfx(0x000B, &start),
+                gfx(0x0001, &wts),
+                gfx(0x0004, &fill),
+                gfx(0x000C, &5u32.to_le_bytes()),
+            ] {
+                data.extend(part);
+            }
+            let out = session.drdynvc_handler.process(&data).unwrap();
+            assert_eq!(out.bitmaps.len(), 1, "what was painted before the picture");
+            let asked = out.h264_nals[0]
+                .readback
+                .expect("the picture is asked back");
+            assert_eq!(
+                (asked.left, asked.top, asked.width, asked.height),
+                (4, 4, 8, 8)
+            );
+            assert!(out.outgoing.is_empty());
+            assert!(session.drdynvc_handler.awaits_picture());
+
+            session.picture_pixels(asked.ticket, Some(&[10u8, 20, 30, 255].repeat(8 * 8)));
+            assert!(
+                sent.borrow().is_empty(),
+                "nothing sent from the call itself"
+            );
+            assert!(!session.drdynvc_handler.awaits_picture());
+            let RdpEvent::Bitmap(bitmaps) = recv_event_ready(&mut session).unwrap() else {
+                panic!("expected the picture and the fill as bitmaps");
+            };
+            assert_eq!(
+                bitmaps
+                    .iter()
+                    .map(|b| (b.dest_left, b.dest_top, b.width, b.height))
+                    .collect::<Vec<_>>(),
+                [(4, 4, 8, 8), (0, 0, 2, 2)]
+            );
+            assert_eq!(bitmaps[0].data, [30u8, 20, 10, 255].repeat(8 * 8));
+            assert_eq!(
+                recv_painted(&mut session).pictures,
+                1,
+                "one frame, drawn whole"
+            );
+            {
+                let sent = sent.borrow();
+                assert_eq!(sent.len(), 1, "the frame's acknowledgement");
+                let (channel, payload) = mcs_request(&sent[0]);
+                assert_eq!(channel, DRDYNVC_CHANNEL);
+                assert_eq!(payload[10..12], [0x0D, 0x00]);
+                assert_eq!(payload[22..26], 5u32.to_le_bytes());
+            }
+
+            // An answer nobody waits for is nothing.
+            session.picture_pixels(asked.ticket, None);
+            recv_event_pends(&mut session);
+            assert_eq!(sent.borrow().len(), 1);
         }
 
         /// DEC-REQ-004 (audit 2026-10-22): a graphics payload ZGFX cannot

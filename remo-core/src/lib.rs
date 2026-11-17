@@ -104,6 +104,6 @@ pub use protocol::cliprdr::{
 pub use protocol::pdu::error_info::ErrorInfo;
 pub use protocol::pdu::input::{KBDFLAGS_EXTENDED, KBDFLAGS_EXTENDED1};
 pub use protocol::rdpedisp::{DisplayControl, DisplayScale, Monitor};
-pub use protocol::rdpgfx::{H264NalEvent, MonitorArea, PictureRegion};
+pub use protocol::rdpgfx::{H264NalEvent, MonitorArea, PictureRegion, Readback};
 pub use protocol::redirection::ServerRedirection;
 pub use protocol::t125::gcc::MonitorLayout;

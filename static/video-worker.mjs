@@ -14,7 +14,7 @@
 // reach the session after it (the page drops another generation's). Tested
 // under node against a fake of this global in video-worker.test.mjs; the
 // browser runs the real one.
-import { surfaceDecoders, clipToRects } from './input.mjs';
+import { surfaceDecoders, clipToRects, framePixels } from './input.mjs';
 
 let canvas = null;
 let ctx = null;
@@ -25,16 +25,41 @@ let generation = 0;
 // decode time are two hooks of surfaceDecoders', and a picture's draw may
 // close others, so a frame's worth of answers is one postMessage.
 const outgoing = [];
+// The buffers that go with the batch transferred, not copied: a picture's
+// pixels on their way back to core.
+const transfers = [];
 let flushQueued = false;
-function post(message) {
+function post(message, transfer) {
   outgoing.push(message);
+  if (transfer) transfers.push(...transfer);
   if (flushQueued) return;
   flushQueued = true;
   queueMicrotask(() => {
     flushQueued = false;
     const batch = outgoing.splice(0);
-    if (batch.length) self.postMessage({ type: 'batch', messages: batch });
+    if (batch.length) self.postMessage({ type: 'batch', messages: batch }, transfers.splice(0));
   });
+}
+
+/// The drawing of a rectangle of a decoded picture read back off a canvas:
+/// framePixels' way where copyTo gives no RGBA. One canvas, kept, grown to
+/// the largest rectangle asked.
+let readCanvas = null;
+let readCtx = null;
+function readDrawn(frame, x, y, width, height) {
+  if (typeof OffscreenCanvas !== 'function') return null;
+  if (!readCanvas) {
+    readCanvas = new OffscreenCanvas(width, height);
+    readCtx = readCanvas.getContext('2d', { willReadFrequently: true });
+  }
+  if (readCanvas.width < width) readCanvas.width = width;
+  if (readCanvas.height < height) readCanvas.height = height;
+  // Cleared first: where a picture does not reach, nothing of the one read
+  // before it is taken for its own.
+  readCtx.clearRect(0, 0, width, height);
+  readCtx.drawImage(frame, x, y, width, height, 0, 0, width, height);
+  const data = readCtx.getImageData(0, 0, width, height).data;
+  return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
 }
 
 /// An error as it crosses to the page: its name and message, since an
@@ -73,6 +98,14 @@ function start(config) {
     encodedChunk: (init) => new EncodedVideoChunk(init),
     config: config.decoder || {},
     report: (frameId) => post({ type: 'decoded', frameId, generation: g }),
+    // A picture core asked back, answered with its pixels or with none.
+    pixels: (ticket, bytes) => {
+      if (!bytes) { post({ type: 'pixels', ticket, generation: g }); return; }
+      // The whole of a buffer crosses; a view of part of one is copied.
+      const whole = bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? bytes : bytes.slice();
+      post({ type: 'pixels', ticket, bytes: whole.buffer, generation: g }, [whole.buffer]);
+    },
+    copyPixels: (frame, rect) => framePixels(frame, rect, readDrawn),
     draw: drawPicture,
     closeFrame: (frame) => { try { frame.close(); } catch (_) { /* already closed */ } },
     squareFrame: (frame, displayWidth, displayHeight) => new VideoFrame(frame, { displayWidth, displayHeight }),
@@ -133,6 +166,7 @@ self.onmessage = (e) => {
       // A chunk of another generation belongs to decoders already dropped;
       // reported under its own generation, which the page lets go.
       if (video && m.generation === generation) video.accept(m.chunk);
+      else if (m.chunk.readback) post({ type: 'pixels', ticket: m.chunk.readback.ticket, generation: m.generation });
       else post({ type: 'decoded', frameId: m.chunk.frameId, generation: m.generation });
       break;
     case 'dropAll':

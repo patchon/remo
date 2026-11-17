@@ -5,7 +5,7 @@ use crate::avc::annexb_to_avcc;
 use crate::events::EndStatus;
 use crate::events::{
     audio_args, audio_codec_str, bitmap_args, clip_fields, clipboard_fields, h264_fields,
-    part_fields, picture_rects, ClipboardReport, JsScalar,
+    part_fields, picture_rects, readback_fields, ClipboardReport, JsScalar,
 };
 use js_sys::{Array, Object, Reflect, Uint8Array, Uint8ClampedArray};
 use remo_core::bitmap::Bitmap;
@@ -258,6 +258,12 @@ pub fn deliver_h264(callback: &js_sys::Function, nal: H264NalEvent, clip: Option
             list.push(&object(&part_fields(rect)));
         }
         set(&chunk, "rects", &list);
+    }
+    // A picture core asks back (`readback`): the page decodes it, copies
+    // the rectangle named and answers `picture_pixels` under the ticket,
+    // drawing nothing of it. The key is left out of every other chunk.
+    if let Some(asked) = readback_fields(&nal) {
+        set(&chunk, "readback", &object(&asked));
     }
     let avcc = annexb_to_avcc(nal.data);
     set(&chunk, "data", &Uint8Array::from(avcc.as_slice()).into());

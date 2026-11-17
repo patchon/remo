@@ -12,6 +12,18 @@ use remo_core::{
 };
 use wasm_bindgen::prelude::*;
 
+/// A rectangle of a decoded picture as the page read it
+/// ([`InputEvent::PicturePixels`]). It is what was on the remote screen, so
+/// its `Debug` says how many bytes and never which.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Pixels(pub Vec<u8>);
+
+impl std::fmt::Debug for Pixels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pixels({} bytes)", self.0.len())
+    }
+}
+
 /// One thing the page did, on its way from a DOM listener to the session
 /// task. The variants are the `RdpController` methods one for one; the task
 /// turns each into the `RdpSession` call of the same name.
@@ -134,6 +146,17 @@ pub enum InputEvent {
     FrameDecoded {
         /// The `frameId` `onH264` was given with the chunk.
         frame_id: u32,
+    },
+    /// The pixels of a picture core asked back (`onH264`'s `readback`), or
+    /// none where the page's decoder gave none: core puts them on the
+    /// surface it composes and goes on with what waited behind the picture
+    /// (`docs/design/2026-11-17-a-video-among-the-desktop.md`). In place of
+    /// `FrameDecoded` for such a chunk.
+    PicturePixels {
+        /// The `ticket` of the chunk's `readback`.
+        ticket: u32,
+        /// The rectangle asked for, red first, four bytes a pixel.
+        pixels: Option<Pixels>,
     },
     /// Ask the server for a different desktop size (MS-RDPEDISP). Carried
     /// on the input channel like every other event, so it cannot race the
@@ -314,6 +337,9 @@ pub fn coalesce_mouse_moves(batch: Vec<InputEvent>) -> Vec<InputEvent> {
 /// the session showed lands wherever the remote focus is; and a press or
 /// release replayed after the server answered the first Format List counts
 /// as the user's copy, which fetches the remote clipboard as it stood.
+/// A picture's pixels go too: they answer the session that asked, which has
+/// ended, and the new one counts its tickets from the start, so an old
+/// answer could be taken for a picture it is not.
 /// Everything else goes on in its place: moves, lock states, the wheels,
 /// frames decoded, sizes asked for and kept, and layouts asked for.
 ///
@@ -335,6 +361,7 @@ pub fn after_login(queued: Vec<InputEvent>) -> (Vec<InputEvent>, usize) {
                     | InputEvent::KeyTap { .. }
                     | InputEvent::UnicodeKey { .. }
                     | InputEvent::MouseButton { .. }
+                    | InputEvent::PicturePixels { .. }
             )
         })
         .collect();
@@ -569,6 +596,22 @@ impl RdpController {
         let _ = self
             .input_tx
             .unbounded_send(InputEvent::FrameDecoded { frame_id });
+    }
+
+    /// The pixels of the picture `onH264` asked back with `readback`, under
+    /// its `ticket`: the `width` x `height` rectangle at (`x`, `y`) of the
+    /// decoded picture, red first, four bytes a pixel, as
+    /// `VideoFrame.copyTo` gives them with `format: 'RGBA'` (WebCodecs
+    /// 9.4.5, 9.6); or nothing (`undefined` or `null`) where the decoder
+    /// gave no picture: the chunk was dropped, refused or lost to a decoder
+    /// reset. Every chunk with a `readback` is answered here, once, and
+    /// never also through [`frame_decoded`](RdpController::frame_decoded):
+    /// core draws nothing more of the remote desktop until it is.
+    pub fn picture_pixels(&self, ticket: u32, pixels: Option<Vec<u8>>) {
+        let _ = self.input_tx.unbounded_send(InputEvent::PicturePixels {
+            ticket,
+            pixels: pixels.map(Pixels),
+        });
     }
 
     /// Ask the server for a `width` x `height` desktop (MS-RDPEDISP) at
@@ -1087,7 +1130,7 @@ impl RdpController {
 
 #[cfg(test)]
 mod tests {
-    use super::{after_login, coalesce_mouse_moves, input_channel, InputEvent};
+    use super::{after_login, coalesce_mouse_moves, input_channel, InputEvent, Pixels};
     use crate::login::MonitorRequest;
     use crate::socket::{inbound_channel, WsMessage};
     use futures_channel::mpsc::TryRecvError;
@@ -1102,6 +1145,35 @@ mod tests {
             out.push(event);
         }
         out
+    }
+
+    /// A picture's pixels cross as they are, under their ticket, and a
+    /// picture with none as none; and what was on the remote screen is in
+    /// no `Debug` of the event, which says only how much of it there is.
+    #[test]
+    fn a_pictures_pixels_are_queued_under_their_ticket_and_never_printed() {
+        let (controller, mut rx) = input_channel();
+        controller.picture_pixels(7, Some(vec![0xAB, 0xCD, 0xEF, 0xFF]));
+        controller.picture_pixels(8, None);
+        let queued = drain(&mut rx);
+        assert_eq!(
+            queued,
+            [
+                InputEvent::PicturePixels {
+                    ticket: 7,
+                    pixels: Some(Pixels(vec![0xAB, 0xCD, 0xEF, 0xFF])),
+                },
+                InputEvent::PicturePixels {
+                    ticket: 8,
+                    pixels: None,
+                },
+            ]
+        );
+        let printed = format!("{queued:?}");
+        assert!(printed.contains("Pixels(4 bytes)"), "{printed}");
+        for byte in ["171", "205", "239", "ab", "AB", "cd", "CD"] {
+            assert!(!printed.contains(byte), "{printed}");
+        }
     }
 
     #[test]
@@ -1483,6 +1555,15 @@ mod tests {
             InputEvent::ClipboardControls {
                 controls: ClipboardControls::Keep,
             },
+            // An answer to the session that ended, with pixels and without.
+            InputEvent::PicturePixels {
+                ticket: 0,
+                pixels: Some(Pixels(vec![1, 2, 3, 255])),
+            },
+            InputEvent::PicturePixels {
+                ticket: 1,
+                pixels: None,
+            },
         ];
         let (kept, dropped) = after_login(queued);
         assert_eq!(
@@ -1514,7 +1595,11 @@ mod tests {
                 },
             ]
         );
-        assert_eq!(dropped, 7, "a character is a key, and so is a tap");
+        assert_eq!(
+            dropped, 9,
+            "a character is a key, and so is a tap; and a picture's pixels answer the \
+             session that asked"
+        );
         assert_eq!(after_login(vec![]), (vec![], 0));
     }
 

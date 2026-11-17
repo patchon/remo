@@ -187,6 +187,35 @@ fn a_session_is_held_only_where_no_frame_is_open() {
         .starts_with(&format!("the session ended at PDU {cut}: ")));
 }
 
+/// A recording's graphics channel as a capture (`make suite_decoders`):
+/// every message of the channel in the order it came, each as core's
+/// handler is handed it, and nothing of any other channel.
+#[test]
+fn a_recordings_graphics_channel_is_written_as_a_capture_of_its_messages() {
+    let pdus = scene();
+    let confirm =
+        session_capture::plain_tls_confirm(&testing::connection_confirm(Some(2))).unwrap();
+    let capture = replay::graphics_of(&confirm, &pdus, &testing::options());
+    let messages = remo_core::gfx_capture::messages(&capture).unwrap();
+    // The scene's graphics: what core's own run of it painted or framed.
+    let (steps, _) = replay::between_frames(&confirm, &pdus, &testing::options());
+    assert!(steps.iter().any(|step| step.painted));
+    assert!(
+        !messages.is_empty(),
+        "the scene's graphics messages are in the capture"
+    );
+    // Each is a ZGFX-wrapped message a fresh handler reads, in order.
+    let mut gfx = remo_core::protocol::rdpgfx::RdpgfxHandler::new();
+    for message in &messages {
+        gfx.process(message).unwrap();
+    }
+    // The same recording gives the same capture.
+    assert_eq!(
+        capture,
+        replay::graphics_of(&confirm, &pdus, &testing::options())
+    );
+}
+
 #[test]
 fn the_holds_are_the_picture_at_rest_one_a_second_while_it_moves_and_the_end() {
     let pdus = scene();

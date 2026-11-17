@@ -17,6 +17,7 @@
 //! may be, never what a picture should be.
 
 use remo_core::client::{LoginOptions, RdpEvent, RdpSession};
+use remo_core::gfx_capture;
 use remo_core::session_capture::{self, Connection};
 use remo_core::testing::{poll_once, Inbox, Scripted};
 use std::cell::RefCell;
@@ -172,6 +173,30 @@ pub fn between_frames(
     pdus: &[TimedPdu],
     options: &LoginOptions,
 ) -> (Vec<Step>, Option<String>) {
+    walk(confirm, pdus, options, None)
+}
+
+/// The graphics channel of a connection as a capture
+/// (`remo_core::gfx_capture`): every message of it in the order it came,
+/// as `make live_capture` writes one, so that `make gfx_oracle` and `make
+/// gfx_replay` hold core's decoders to FreeRDP's on a session recording
+/// too, stream for stream. It holds what was on the remote screen, as the
+/// recording does.
+pub fn graphics_of(confirm: &[u8], pdus: &[TimedPdu], options: &LoginOptions) -> Vec<u8> {
+    let capture = Rc::new(RefCell::new(Vec::new()));
+    gfx_capture::begin(&mut capture.borrow_mut());
+    walk(confirm, pdus, options, Some(&capture));
+    capture.take()
+}
+
+/// [`between_frames`], with each graphics message added to `graphics` as
+/// core comes to it.
+fn walk(
+    confirm: &[u8],
+    pdus: &[TimedPdu],
+    options: &LoginOptions,
+    graphics: Option<&Rc<RefCell<Vec<u8>>>>,
+) -> (Vec<Step>, Option<String>) {
     let inbox: Inbox = Rc::new(RefCell::new(confirm.iter().copied().collect()));
     let transport = Scripted::over(Rc::clone(&inbox), Rc::default());
     let mut login = Some(Box::pin(RdpSession::login(transport, options)));
@@ -185,7 +210,12 @@ pub fn between_frames(
                     between.push(Step::default());
                     continue;
                 }
-                Poll::Ready(Ok(ready)) => {
+                Poll::Ready(Ok(mut ready)) => {
+                    if let Some(capture) = graphics.map(Rc::clone) {
+                        ready.tap_graphics(Box::new(move |message| {
+                            gfx_capture::append(&mut capture.borrow_mut(), message);
+                        }));
+                    }
                     session = Some(ready);
                     login = None;
                 }
