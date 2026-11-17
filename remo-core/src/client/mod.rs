@@ -651,6 +651,7 @@ impl<T: Transport> RdpSession<T> {
                 log::trace!("[recv_event] FastPath data_len={}", data.len());
                 let mut budget = UpdateBudget::new();
                 let result = parse_fastpath_updates(&data, &mut self.frag_buf, &mut budget);
+                let picture = budget.picture();
                 budget.finish();
                 self.pending_acks.extend(result.frame_ids.iter().copied());
                 self.flush_pending_acks().await?;
@@ -662,6 +663,8 @@ impl<T: Transport> RdpSession<T> {
                 if !bitmaps.is_empty() {
                     self.pending_events.push_back(RdpEvent::Bitmap(bitmaps));
                 }
+                // The PDU as the one picture it painted, after its bitmaps.
+                self.pending_events.extend(picture.map(RdpEvent::Painted));
                 self.pending_events
                     .extend(result.pointers.into_iter().map(RdpEvent::Pointer));
                 continue;
@@ -698,7 +701,7 @@ impl<T: Transport> RdpSession<T> {
             // channel's agreement as on rdpsnd.
             if Some(ch) == self.drdynvc_channel {
                 let agreed = self.audio_agreed();
-                let (bitmaps, h264_nals, audio_events, reset) =
+                let (bitmaps, h264_nals, audio_events, reset, painted) =
                     self.handle_drdynvc_data(&data).await?;
                 self.say_audio_agreed(agreed);
                 for ev in audio_events {
@@ -710,6 +713,10 @@ impl<T: Transport> RdpSession<T> {
                 }
                 self.pending_events
                     .extend(queue_drdynvc_events(bitmaps, h264_nals, reset));
+                // The pictures that ended in this message, after its bitmaps.
+                if !painted.is_empty() {
+                    self.pending_events.push_back(RdpEvent::Painted(painted));
+                }
                 continue;
             }
 
@@ -744,6 +751,10 @@ impl<T: Transport> RdpSession<T> {
             let mut lines = PerMessage::default();
             let mut budget = UpdateBudget::new();
             let walked = self.walk_io_pdus(&data, &mut lines, &mut budget).await;
+            // The indication as the one picture it painted, after the
+            // bitmaps its Update PDUs queued.
+            self.pending_events
+                .extend(budget.picture().map(RdpEvent::Painted));
             budget.finish();
             lines.finish("client");
             if let Some(event) = walked? {
@@ -1033,6 +1044,7 @@ impl<T: Transport> RdpSession<T> {
             Vec<crate::protocol::rdpgfx::H264NalEvent>,
             Vec<crate::protocol::rdpsnd::AudioEvent>,
             Option<crate::protocol::rdpgfx::GraphicsReset>,
+            crate::bitmap::Painted,
         ),
         RdpError,
     > {
@@ -1045,7 +1057,13 @@ impl<T: Transport> RdpSession<T> {
             self.drdynvc_handler.static_message_lost()?;
         }
         let Some(assembled) = message_or_drop("drdynvc", pushed) else {
-            return Ok((vec![], vec![], vec![], None));
+            return Ok((
+                vec![],
+                vec![],
+                vec![],
+                None,
+                crate::bitmap::Painted::default(),
+            ));
         };
         let out = self.drdynvc_handler.process(&assembled)?;
 
@@ -1057,7 +1075,13 @@ impl<T: Transport> RdpSession<T> {
             }
         }
 
-        Ok((out.bitmaps, out.h264_nals, out.audio, out.reset))
+        Ok((
+            out.bitmaps,
+            out.h264_nals,
+            out.audio,
+            out.reset,
+            out.painted,
+        ))
     }
 
     /// Offer `text`, the local clipboard's, to the remote (MS-RDPECLIP
@@ -2393,6 +2417,14 @@ mod tests {
             }
         }
 
+        /// The next event, which is the count of the pictures just delivered.
+        fn recv_painted(session: &mut RdpSession<Scripted>) -> crate::bitmap::Painted {
+            match recv_event_ready(session).unwrap() {
+                RdpEvent::Painted(painted) => painted,
+                _ => panic!("expected the pictures' count"),
+            }
+        }
+
         /// A FastPath update PDU (MS-RDPBCGR 2.2.9.1.2) as it arrives on the
         /// wire: fpOutputHeader, length, then the updates.
         fn fastpath_frame(updates: &[u8]) -> Vec<u8> {
@@ -2489,6 +2521,48 @@ mod tests {
                 _ => panic!("expected a bitmap"),
             }
             assert!(sent.borrow().is_empty());
+        }
+
+        /// The legacy path names no frame, so a message that painted is the
+        /// picture a frontend counts: after its bitmaps, once, with the
+        /// codecs its rects came in, and none for a message that painted
+        /// nothing.
+        #[test]
+        fn a_message_of_bitmaps_is_followed_by_its_count_as_one_picture() {
+            let (mut session, inbox, _) = session();
+            // Two rects in one fast-path PDU: uncompressed, and Interleaved
+            // RLE at 16 bits a pixel (a white run of one pixel).
+            let rle = BITMAP_COMPRESSION | NO_BITMAP_COMPRESSION_HDR;
+            let mut white = u16s(&[0, 0, 0, 0, 1, 1, 16, rle, 1]);
+            white.push(0xFD);
+            let mut payload = u16s(&[UPDATETYPE_BITMAP]);
+            payload.extend_from_slice(&bitmap_update_body(&[one_pixel_rect(1, 1), white]));
+            inbox.borrow_mut().extend(fastpath_frame(&fp_update(
+                FASTPATH_UPDATETYPE_BITMAP,
+                &payload,
+            )));
+            assert!(matches!(
+                recv_event_ready(&mut session).unwrap(),
+                RdpEvent::Bitmap(b) if b.len() == 2
+            ));
+            let painted = recv_painted(&mut session);
+            assert_eq!(painted.pictures, 1);
+            assert_eq!(
+                painted.codecs.names().collect::<Vec<_>>(),
+                ["Uncompressed", "RLE"]
+            );
+            recv_event_pends(&mut session);
+
+            // A PDU that paints nothing counts nothing.
+            inbox.borrow_mut().extend(fastpath_frame(&fp_update(
+                FASTPATH_UPDATETYPE_PTR_NULL,
+                &[],
+            )));
+            assert!(matches!(
+                recv_event_ready(&mut session).unwrap(),
+                RdpEvent::Pointer(PointerEvent::Hide)
+            ));
+            recv_event_pends(&mut session);
         }
 
         #[test]
@@ -2647,6 +2721,7 @@ mod tests {
                 recv_event_ready(&mut session).unwrap(),
                 RdpEvent::Bitmap(b) if b.len() == 1
             ));
+            assert_eq!(recv_painted(&mut session).pictures, 1);
             assert!(matches!(
                 recv_event_ready(&mut session).unwrap(),
                 RdpEvent::Pointer(PointerEvent::Hide)
@@ -2665,6 +2740,9 @@ mod tests {
                 recv_event_ready(&mut session).unwrap(),
                 RdpEvent::Bitmap(b) if b.len() == 1
             ));
+            let painted = recv_painted(&mut session);
+            assert_eq!(painted.pictures, 1);
+            assert_eq!(painted.codecs.names().collect::<Vec<_>>(), ["Uncompressed"]);
 
             // Other update types, and a bitmap update with no rects, are skipped.
             let pdu = build_data_pdu(0x0001_0001, IO_CHANNEL, PDUTYPE2_UPDATE, &u16s(&[0x0002]));
@@ -2706,6 +2784,8 @@ mod tests {
                 recv_event_ready(&mut session).unwrap(),
                 RdpEvent::Bitmap(b) if b.len() == 1 && b[0].width == 2
             ));
+            // One indication is one message of the server's: one picture.
+            assert_eq!(recv_painted(&mut session).pictures, 1);
             recv_event_pends(&mut session);
             assert!(inbox.borrow().is_empty());
         }
@@ -2736,6 +2816,7 @@ mod tests {
                     ),
                     "totalLength {bad:#06x}"
                 );
+                assert_eq!(recv_painted(&mut session).pictures, 1);
                 recv_event_pends(&mut session);
                 // First: nothing comes out of the indication.
                 inbox
@@ -3083,6 +3164,10 @@ mod tests {
                 [[(1, 1)], [(2, 2)]],
                 "each PDU's bitmaps an event, and the rect past the budget not decoded"
             );
+            // The rects refused and the one dropped are of no picture's codec.
+            let painted = recv_painted(&mut session);
+            assert_eq!(painted.pictures, 1);
+            assert_eq!(painted.codecs.names().collect::<Vec<_>>(), ["Uncompressed"]);
             recv_event_pends(&mut session);
             let dropped: Vec<_> = crate::test_log::records()
                 .into_iter()

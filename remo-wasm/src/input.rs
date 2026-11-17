@@ -926,6 +926,28 @@ impl RdpController {
         self.queue.bytes_out()
     }
 
+    /// How many pictures core has painted itself in this session and handed
+    /// to `onBitmap`, for the life of the controller and across any
+    /// redirect: a frame of the graphics channel that drew any bitmap, or
+    /// on a server without one a message that did (`RdpEvent::Painted`).
+    /// An H.264 picture is not among them; the page counts those where it
+    /// decodes them, and Statistics' Pictures is the two together. Held to
+    /// `u32::MAX`.
+    pub fn pictures_painted(&self) -> u32 {
+        u32::try_from(self.link.pictures()).unwrap_or(u32::MAX)
+    }
+
+    /// The codecs of those pictures in the specifications' names, each
+    /// once, joined with `, ` (`Planar, Progressive`), or the empty string
+    /// before the first: Statistics' Codec row beside the H.264 streams'.
+    pub fn picture_codecs(&self) -> String {
+        self.link
+            .picture_codecs()
+            .names()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The average round trip, in milliseconds, of the server's latest
     /// Network Characteristics Result (MS-RDPBCGR 2.2.14.1.5), or
     /// `undefined` before the current login's first and from a server that

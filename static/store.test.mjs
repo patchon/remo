@@ -1949,6 +1949,25 @@ test('Video reads the pictures shown, a second and skipped, the decode time, the
   eq(rowsOf(statisticsGroups(liveState({ codec: 'vp8' })), 'Video')[2], 'Codec=vp8');
 });
 
+test('Video counts the pictures core painted with the ones decoded here, and names their codecs', () => {
+  // SC-18 of docs/audit/2026-11-16-server-compatibility.md: a session drawn
+  // in bitmap codecs read "0 shown" with its picture on screen.
+  eq([store.picturesShown(312, 40), store.picturesShown(undefined, 40), store.picturesShown(5, NaN), store.picturesShown(0, 0)],
+     [352, 40, 5, 0], 'the two counts together, each as far as it is known');
+  eq(store.picturesShown(undefined, undefined), undefined, 'neither known is no count');
+  eq(store.picturesShown(3, -1), 3, 'a count below nothing is none');
+  // xrdp's: no H.264, so no decode time and no decoder hint.
+  eq(rowsOf(statisticsGroups(liveState({ frames: 45, decodeMs: null, codec: '', bitmapCodecs: 'Planar, Progressive', decoder: null })), 'Video'),
+     ['Pictures=45 shown', 'Decoding=—', 'Codec=Planar, Progressive', 'Decoder hint=—']);
+  // A session of both names both, the H.264 streams first.
+  eq(rowsOf(statisticsGroups(liveState({ bitmapCodecs: 'ClearCodec' })), 'Video')[2], 'Codec=H.264 (avc1.64082A), ClearCodec');
+  eq(rowsOf(statisticsGroups(liveState({ codec: 'vp8', bitmapCodecs: 'Planar' })), 'Video')[2], 'Codec=vp8, Planar');
+  // Nothing readable is nothing said.
+  eq([0, null, undefined, '', ' , '].map((bitmapCodecs) => rowsOf(statisticsGroups(liveState({ bitmapCodecs })), 'Video')[2]),
+     Array(5).fill('Codec=H.264 (avc1.64082A)'));
+  eq(rowsOf(statisticsGroups(liveState({ codec: '', bitmapCodecs: '' })), 'Video')[2], 'Codec=—');
+});
+
 test('Display reads the desktop and the visible area', () => {
   eq(rowsOf(statisticsGroups(liveState()), 'Display'), ['Desktop=1280 × 800', 'Visible area=1280 × 800 at 0,0, scale 1']);
 });

@@ -9,7 +9,7 @@
 //! commands share the flip, as `flip_vertical` for their packed rows, and the
 //! size cap.
 
-use crate::bitmap::Bitmap;
+use crate::bitmap::{Bitmap, BitmapCodecs, Painted};
 use crate::core::io::*;
 use crate::core::lines::{log_per_message, PerMessage};
 use crate::core::rle;
@@ -58,6 +58,10 @@ pub(crate) struct UpdateBudget {
     left: usize,
     dropped: usize,
     lines: PerMessage,
+    /// Whether the message painted anything, and the codecs of what it
+    /// painted ([`picture`](Self::picture)).
+    painted: bool,
+    codecs: BitmapCodecs,
 }
 
 impl UpdateBudget {
@@ -71,7 +75,22 @@ impl UpdateBudget {
             left: bytes,
             dropped: 0,
             lines: PerMessage::default(),
+            painted: false,
+            codecs: BitmapCodecs::default(),
         }
+    }
+
+    /// A rect of the message, decoded in `codec`, goes on to the frontend.
+    pub(super) fn painted(&mut self, codec: BitmapCodecs) {
+        self.painted = true;
+        self.codecs.insert(codec);
+    }
+
+    /// The message as the one picture it is, once it has painted anything:
+    /// the legacy path names no frame a frontend could count by, so a
+    /// message of the server's is the unit ([`Painted`]).
+    pub(crate) fn picture(&self) -> Option<Painted> {
+        self.painted.then(|| Painted::one(self.codecs))
     }
 
     /// How many lines of each kind this message has written so far, which
@@ -189,6 +208,13 @@ pub(super) fn parse_bitmap_update(
             continue;
         }
 
+        // A compressed bitmap of 32 bits a pixel is RDP 6.0's planar codec,
+        // one of fewer Interleaved RLE (MS-RDPBCGR 2.2.9.1.1.3.1.2.2).
+        let codec = match (flags & BITMAP_COMPRESSION != 0, bpp) {
+            (false, _) => BitmapCodecs::UNCOMPRESSED,
+            (true, 32) => BitmapCodecs::PLANAR,
+            (true, _) => BitmapCodecs::RLE,
+        };
         let pixel_data = if flags & BITMAP_COMPRESSION != 0 {
             let compressed = if flags & NO_BITMAP_COMPRESSION_HDR == 0 && raw.len() >= 8 {
                 // Parse TS_CD_HEADER: cbCompFirstRowSize(2) + cbCompMainBodySize(2) +
@@ -242,6 +268,7 @@ pub(super) fn parse_bitmap_update(
             fault.say(budget.lines());
         }
 
+        budget.painted(codec);
         bitmaps.push(Bitmap {
             dest_left: i32::from(dest_left),
             dest_top: i32::from(dest_top),

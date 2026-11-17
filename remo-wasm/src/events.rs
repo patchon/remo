@@ -5,7 +5,7 @@
 use crate::query::proxy_target;
 use crate::socket::{WsClose, CLOSED_BEFORE_OPEN, ERROR_BEFORE_OPEN};
 use crate::transport::OPEN_STEP;
-use remo_core::bitmap::Bitmap;
+use remo_core::bitmap::{Bitmap, Painted};
 use remo_core::display::monitors::{served_parts, DesktopPart, PictureClip};
 use remo_core::protocol::rdpsnd::{AudioCodec, AudioFormat};
 use remo_core::{
@@ -226,6 +226,10 @@ pub enum Outgoing {
     /// rects of one frame, and they may overlap, so the later ones have to
     /// be drawn over the earlier ones and not in some other order.
     Bitmaps(Vec<Bitmap>),
+    /// Pictures of bitmaps ended, each already drawn: a count and their
+    /// codecs for the controller's `pictures_painted()` and
+    /// `picture_codecs()`, which the page's Statistics reads. No callback.
+    Painted(Painted),
     /// H.264 NALs for the page's `VideoDecoder`. The core never decodes
     /// them -- it links no codec -- so these cross to JS as bytes. Order
     /// matters here too, within each `surface_id`'s stream: a decoder fed
@@ -285,6 +289,7 @@ pub enum Outgoing {
 pub fn outgoing(result: Result<RdpEvent, RdpError>) -> Outgoing {
     match result {
         Ok(RdpEvent::Bitmap(bitmaps)) => Outgoing::Bitmaps(bitmaps),
+        Ok(RdpEvent::Painted(painted)) => Outgoing::Painted(painted),
         Ok(RdpEvent::Deactivated) => Outgoing::End(TaskEnd::Deactivated),
         Ok(RdpEvent::Redirect(redirect)) => Outgoing::Redirect(redirect),
         Ok(RdpEvent::Ready) => Outgoing::Ready,
@@ -1025,6 +1030,11 @@ mod tests {
             }
             _ => panic!("bitmaps not delivered"),
         }
+        let count = remo_core::bitmap::Painted::one(remo_core::bitmap::BitmapCodecs::CLEARCODEC);
+        assert!(matches!(
+            outgoing(Ok(RdpEvent::Painted(count))),
+            Outgoing::Painted(painted) if painted == count
+        ));
         let mut nal = H264NalEvent::new(vec![0, 0, 0, 1, 0x67]);
         (nal.dest_left, nal.dest_top, nal.is_key) = (-1, 2, true);
         match outgoing(Ok(RdpEvent::H264Nal(vec![nal]))) {

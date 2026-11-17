@@ -31,7 +31,7 @@ use async_trait::async_trait;
 use futures_channel::mpsc::{TryRecvError, UnboundedReceiver};
 use futures_channel::oneshot;
 use futures_util::{FutureExt, StreamExt};
-use remo_core::bitmap::Bitmap;
+use remo_core::bitmap::{Bitmap, Painted};
 use remo_core::display::monitors::{picture_clip, DesktopPart, PictureClip};
 use remo_core::protocol::autodetect::NetworkSeen;
 use remo_core::protocol::rdpsnd::AudioFormat;
@@ -172,6 +172,14 @@ pub trait SessionHost {
 
     /// One bitmap update, ready to draw.
     fn bitmap(&self, bmp: &Bitmap);
+
+    /// Pictures of bitmaps have ended, each already handed to
+    /// [`bitmap`](Self::bitmap): how many, a frame of the graphics channel
+    /// or a message of the legacy path each, and their codecs
+    /// (`RdpEvent::Painted`). The page has no callback for it and reads the
+    /// sums as `pictures_painted()` and `picture_codecs()`, as it reads the
+    /// bytes, for Statistics' Pictures and Codec.
+    fn painted(&self, painted: Painted);
 
     /// One H.264 frame, for the page's own decoder, and where its picture
     /// is painted: the part it belongs to and what of it to paint, `None`
@@ -331,6 +339,10 @@ impl SessionHost for BrowserHost {
 
     fn bitmap(&self, bmp: &Bitmap) {
         deliver_bitmap(&self.cb.on_bitmap, bmp);
+    }
+
+    fn painted(&self, painted: Painted) {
+        self.link.painted(painted);
     }
 
     fn h264(&self, nal: H264NalEvent, clip: Option<PictureClip>) {
@@ -594,6 +606,7 @@ pub async fn run<H: SessionHost + 'static>(
                                     host.bitmap(&bmp);
                                 }
                             }
+                            Outgoing::Painted(painted) => host.painted(painted),
                             Outgoing::H264(nals) => {
                                 for nal in nals {
                                     let clip = shown.clip(&nal);

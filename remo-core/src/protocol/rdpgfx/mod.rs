@@ -14,7 +14,7 @@
 //! rather than dropping them.
 
 use crate::avc::annexb;
-use crate::bitmap::Bitmap;
+use crate::bitmap::{Bitmap, BitmapCodecs, Painted};
 use crate::core::lines::{log_per_message, PerMessage};
 use crate::error::RdpError;
 use crate::protocol::zgfx::ZgfxContext;
@@ -768,6 +768,14 @@ pub struct RdpgfxHandler {
     /// form one) has been said: once a channel, since a server that sends
     /// one sends them throughout.
     empty_picture_said: bool,
+    /// Whether a bitmap has gone to the frontend since the last picture
+    /// was counted, in the open frame or outside one, and the codecs
+    /// decoded since then ([`Painted`]).
+    frame_painted: bool,
+    frame_codecs: BitmapCodecs,
+    /// The pictures counted and not yet taken
+    /// ([`take_painted`](Self::take_painted)).
+    painted: Painted,
     /// A harness's ear on the bitmap streams (`set_wire_tap`).
     #[cfg(any(test, feature = "testing"))]
     wire_tap: Option<WireTap>,
@@ -820,6 +828,9 @@ impl RdpgfxHandler {
             held: HeldEvents::default(),
             unhonoured: UnhonouredSaid::default(),
             empty_picture_said: false,
+            frame_painted: false,
+            frame_codecs: BitmapCodecs::default(),
+            painted: Painted::default(),
             #[cfg(any(test, feature = "testing"))]
             wire_tap: None,
         }
@@ -913,6 +924,25 @@ impl RdpgfxHandler {
         Ok((bitmaps, h264_nals, responses, reset))
     }
 
+    /// The pictures of bitmaps that ended since this was last called, and
+    /// the codecs decoded for them: a frame that sent the frontend any
+    /// bitmap, counted at its END_FRAME (MS-RDPEGFX 2.2.2.12; "the frame is
+    /// shown" then, 3.3.5.12) or at the START_FRAME that follows a frame
+    /// left open, and what a message painted outside any frame, counted at
+    /// that message's end. A frame of H.264 alone is none: the frontend
+    /// that decodes it counts it. Called after each [`process`](Self::process).
+    pub fn take_painted(&mut self) -> Painted {
+        std::mem::take(&mut self.painted)
+    }
+
+    /// Count the picture painted since the last, if anything was.
+    fn end_picture(&mut self) {
+        if std::mem::take(&mut self.frame_painted) {
+            self.painted
+                .add(Painted::one(std::mem::take(&mut self.frame_codecs)));
+        }
+    }
+
     /// A message of this channel was lost before it got here, in the DVC
     /// reassembly: a ZGFX payload the server's history holds and ours never
     /// will, so the stream is lost as if the decoder had refused it, and
@@ -956,8 +986,14 @@ impl RdpgfxHandler {
                 break;
             }
             let body = &data[offset + GFX_HEADER_SIZE..offset + pdu_len];
+            let sent = bitmaps.len();
             self.dispatch_one(cmd_id, body, &mut bitmaps, &mut h264_nals, &mut outgoing);
+            self.frame_painted |= bitmaps.len() > sent;
             offset += pdu_len;
+        }
+        // What was painted outside a frame is this message's picture.
+        if !self.frame_open {
+            self.end_picture();
         }
         self.place_unmapped_frames(&mut h264_nals);
         // A copy or a mapping in this message may have placed a surface
@@ -1148,6 +1184,9 @@ impl RdpgfxHandler {
                 // NOT be nested" (3.2.5.11), and the spec says nothing of what
                 // a client does with one that was left open.
                 self.held.let_go(&self.surfaces, |_| true, h264_nals);
+                // Its bitmaps, or those sent outside any frame, are a
+                // picture ended here.
+                self.end_picture();
                 // 2.2.2.11: timestamp, then frameId.
                 if let Some(id) = data.get(4..8) {
                     self.current_frame = u32::from_le_bytes([id[0], id[1], id[2], id[3]]);
@@ -1166,6 +1205,7 @@ impl RdpgfxHandler {
                 // placed goes where it was: its surface's own origin.
                 self.frame_open = false;
                 self.held.let_go(&self.surfaces, |_| true, h264_nals);
+                self.end_picture();
                 if let Some(ack) = self.on_end_frame(data) {
                     log::trace!("[rdpgfx] END_FRAME → ack sent");
                     outgoing.push(ack);
@@ -1716,6 +1756,7 @@ impl RdpgfxHandler {
                     return;
                 }
                 let pixels = bmp_data[..expected].to_vec();
+                self.frame_codecs.insert(BitmapCodecs::UNCOMPRESSED);
                 self.paint_decoded(surf_id, dest_left, dest_top, w, h, pixels, bitmaps);
             }
             CODEC_CLEARCODEC => {
@@ -1744,6 +1785,7 @@ impl RdpgfxHandler {
                             self.unhonoured.say(Unhonoured::Uncompressed, surf_id);
                         }
                         if w > 0 && h > 0 {
+                            self.frame_codecs.insert(BitmapCodecs::CLEARCODEC);
                             self.paint_decoded(surf_id, dest_left, dest_top, w, h, canvas, bitmaps);
                         }
                     }
@@ -1766,6 +1808,7 @@ impl RdpgfxHandler {
                         if self.pictures_cover(surf_id) {
                             self.unhonoured.say(Unhonoured::Uncompressed, surf_id);
                         }
+                        self.frame_codecs.insert(BitmapCodecs::PLANAR);
                         self.paint_decoded(surf_id, dest_left, dest_top, w, h, pixels, bitmaps);
                     }
                     None => self.say_refused(codec_id, bmp_data.len(), w, h),
@@ -1956,6 +1999,7 @@ impl RdpgfxHandler {
                     let (Ok(x), Ok(y)) = (u16::try_from(p.x), u16::try_from(p.y)) else {
                         continue;
                     };
+                    self.frame_codecs.insert(BitmapCodecs::PROGRESSIVE);
                     self.paint_decoded(surf_id, x, y, p.width, p.height, p.pixels, bitmaps);
                 }
             }
@@ -2487,7 +2531,7 @@ pub(crate) mod tests {
         (gfx.surfaces.len(), gfx.surface_bytes)
     }
 
-    fn map_surface(id: u16, ox: u32, oy: u32) -> Vec<u8> {
+    pub(crate) fn map_surface(id: u16, ox: u32, oy: u32) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(&id.to_le_bytes());
         b.extend_from_slice(&0u16.to_le_bytes());
@@ -3746,7 +3790,7 @@ pub(crate) mod tests {
         s
     }
 
-    fn wts1_uncompressed(surface: u16, rect: (u16, u16, u16, u16), fill: u8) -> Vec<u8> {
+    pub(crate) fn wts1_uncompressed(surface: u16, rect: (u16, u16, u16, u16), fill: u8) -> Vec<u8> {
         let (w, h) = (rect.2 - rect.0, rect.3 - rect.1);
         let pixels = vec![fill; w as usize * h as usize * 4];
         wts1(surface, CODEC_UNCOMPRESSED, rect, &pixels)
@@ -5638,6 +5682,146 @@ pub(crate) mod tests {
 
     /// RDPGFX_WIRE_TO_SURFACE_PDU_1 (MS-RDPEGFX 2.2.2.1) of `codec`, XRGB,
     /// carrying `bmp`: the one builder every WTS1 helper here goes through.
+    /// The names of the codecs a count carries.
+    fn codec_names(painted: Painted) -> Vec<&'static str> {
+        painted.codecs.names().collect()
+    }
+
+    /// xrdp sends START_FRAME, each WireToSurface and END_FRAME as messages
+    /// of their own (seen 2026-11-17: 45 frames as 961 rectangles), so a
+    /// picture is counted at the frame's end and never by its rectangles
+    /// or messages.
+    #[test]
+    fn a_frame_of_bitmaps_is_one_picture_at_its_end_frame_however_it_arrived() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut setup = create_surface(1, 8, 8);
+        setup.extend(map_surface(1, 0, 0));
+        gfx.dispatch_pdus(&setup);
+        assert!(gfx.take_painted().is_empty());
+
+        gfx.dispatch_pdus(&start_frame(7));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&wts1_uncompressed(1, (0, 0, 2, 2), 0x33));
+        assert_eq!(bitmaps.len(), 1);
+        assert!(gfx.take_painted().is_empty(), "the frame is still open");
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&wts1(
+            1,
+            CODEC_CLEARCODEC,
+            (2, 3, 4, 5),
+            &clear_run(0, [1, 2, 3], 3),
+        ));
+        assert_eq!(bitmaps.len(), 1);
+        assert!(gfx.take_painted().is_empty(), "the frame is still open");
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&end_frame(7));
+        assert!(bitmaps.is_empty());
+        let painted = gfx.take_painted();
+        assert_eq!(painted.pictures, 1);
+        assert_eq!(codec_names(painted), ["Uncompressed", "ClearCodec"]);
+        assert!(gfx.take_painted().is_empty(), "taken once");
+
+        // Two whole frames in one message are two pictures.
+        let mut two = Vec::new();
+        for id in [8, 9] {
+            two.extend(start_frame(id));
+            two.extend(wts2_progressive_grey(1, (0, 0, 8, 8)));
+            two.extend(end_frame(id));
+        }
+        gfx.dispatch_pdus(&two);
+        let painted = gfx.take_painted();
+        assert_eq!(painted.pictures, 2);
+        assert_eq!(codec_names(painted), ["Progressive"]);
+    }
+
+    #[test]
+    fn a_frame_that_sends_the_frontend_no_bitmap_is_no_picture() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(0, 64, 64);
+        stream.extend(map_surface(0, 0, 0));
+        // An empty frame, a frame of H.264 alone, which the frontend
+        // counts, and a frame whose only stream is refused.
+        stream.extend(start_frame(1));
+        stream.extend(end_frame(1));
+        stream.extend(start_frame(2));
+        stream.extend(avc420_wts1(0, (0, 0, 64, 64)));
+        stream.extend(end_frame(2));
+        stream.extend(start_frame(3));
+        stream.extend(wts1(0, CODEC_PLANAR, (0, 0, 4, 4), &[]));
+        stream.extend(end_frame(3));
+        let (bitmaps, nals, _) = gfx.dispatch_pdus(&stream);
+        assert!(bitmaps.is_empty());
+        assert_eq!(nals.len(), 1);
+        assert!(gfx.take_painted().is_empty());
+    }
+
+    #[test]
+    fn bitmaps_outside_a_frame_are_one_picture_a_message() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 8, 8);
+        stream.extend(map_surface(1, 0, 0));
+        stream.extend(wts1_uncompressed(1, (0, 0, 2, 2), 0x33));
+        stream.extend(wts1_uncompressed(1, (2, 2, 4, 4), 0x44));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(bitmaps.len(), 2);
+        let painted = gfx.take_painted();
+        assert_eq!(painted.pictures, 1);
+        assert_eq!(codec_names(painted), ["Uncompressed"]);
+        // And what is painted before a START_FRAME is not that frame's.
+        let mut stream = wts1_uncompressed(1, (0, 0, 2, 2), 0x55);
+        stream.extend(start_frame(1));
+        stream.extend(wts1_uncompressed(1, (0, 0, 2, 2), 0x66));
+        stream.extend(end_frame(1));
+        gfx.dispatch_pdus(&stream);
+        assert_eq!(gfx.take_painted().pictures, 2);
+    }
+
+    #[test]
+    fn a_frame_left_open_is_counted_when_the_next_one_starts() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 8, 8);
+        stream.extend(map_surface(1, 0, 0));
+        stream.extend(start_frame(1));
+        stream.extend(wts1_uncompressed(1, (0, 0, 2, 2), 0x33));
+        gfx.dispatch_pdus(&stream);
+        assert!(gfx.take_painted().is_empty());
+        gfx.dispatch_pdus(&start_frame(2));
+        assert_eq!(gfx.take_painted().pictures, 1);
+        gfx.dispatch_pdus(&end_frame(2));
+        assert!(gfx.take_painted().is_empty(), "frame 2 painted nothing");
+    }
+
+    #[test]
+    fn a_fill_is_a_picture_of_no_codec_and_a_copy_shows_what_was_decoded_unseen() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 8, 8);
+        stream.extend(map_surface(1, 0, 0));
+        stream.extend(start_frame(1));
+        stream.extend(solid_fill(1, (1, 2, 3), &[(0, 0, 4, 4)]));
+        stream.extend(end_frame(1));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(bitmaps.len(), 1);
+        let painted = gfx.take_painted();
+        assert_eq!(painted.pictures, 1);
+        assert!(painted.codecs.is_empty());
+
+        // Decoded into a surface with no mapping, where the frontend sees
+        // nothing, then copied to the one that shows: the picture is the
+        // copy's frame, its codec the decoded stream's.
+        let mut stream = create_surface(2, 8, 8);
+        stream.extend(start_frame(2));
+        stream.extend(wts1_uncompressed(2, (0, 0, 4, 4), 0x77));
+        stream.extend(end_frame(2));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert!(bitmaps.is_empty());
+        assert_eq!(gfx.take_painted().pictures, 0);
+        let mut stream = start_frame(3);
+        stream.extend(surface_to_surface(2, 1, (0, 0, 4, 4), (0, 0)));
+        stream.extend(end_frame(3));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(bitmaps.len(), 1);
+        let painted = gfx.take_painted();
+        assert_eq!(painted.pictures, 1);
+        assert_eq!(codec_names(painted), ["Uncompressed"]);
+    }
+
     fn wts1(surface: u16, codec: u16, rect: (u16, u16, u16, u16), bmp: &[u8]) -> Vec<u8> {
         let mut b = le16(&[surface, codec]);
         b.push(0x20);

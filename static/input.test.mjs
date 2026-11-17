@@ -19043,6 +19043,46 @@ pageRun("a one-window session, run: Statistics' pictures shown are the ones #rdp
      'a picture past the canvas is not');
 });
 
+pageRun("a one-window session, run: Statistics and Monitor count the frames core painted itself, with their codecs (SC-18)", async (text) => {
+  // SC-18 of docs/audit/2026-11-16-server-compatibility.md: xrdp, a Windows
+  // server as installed and a gnome-remote-desktop without a hardware
+  // encoder draw in bitmap codecs, which no decoder of the page's counts,
+  // and Statistics read "0 shown" with the picture on screen. The count is
+  // core's, a frame each (RdpEvent::Painted), read off the controller.
+  const run = await oneWindowLive(text, '1280 × 800');
+  const { el } = run;
+  const video = () => {
+    const rows = run.tab.remoStatistics().find((g) => g.title === 'Video').rows;
+    return ['Pictures', 'Codec'].map((key) => rows.find((r) => r.key === key).value.replace(/, \d+ a second/, ''));
+  };
+  // The fake controller answers 0 for what it is not told, the wasm's
+  // answer before the first picture: nothing shown, no codec.
+  overlayText(run);
+  eq(video(), ['0 shown', '—'], 'before the first picture');
+  let painted = 45;
+  run.controller.pictures_painted = () => painted;
+  run.controller.picture_codecs = () => 'Planar, Progressive';
+  overlayText(run);
+  eq(video(), ['45 shown', 'Planar, Progressive'], 'the frames core painted, in its names for their codecs');
+  // An H.264 picture the page decodes is counted with them.
+  run.o.onH264(corePictureClip({ ...lgChunk(1, true), surfaceId: 1, x: 0, y: 0, visibleWidth: 2560, visibleHeight: 1600 },
+                               [{ x: 0, y: 0, width: 2560, height: 1600 }], [2560, 1600]));
+  run.tab.runFrames();
+  overlayText(run);
+  eq(video(), ['46 shown', 'H.264 (avc1.64000A), Planar, Progressive'], 'both kinds together, the streams first');
+  // Monitor's Pictures is the same sum, a second: 20 more in each of the
+  // tick's half seconds.
+  for (let i = 0; i < 4; i++) { painted += 20; await waitOut(run, 500); }
+  showInfo(el);
+  el('navMonitor').dispatch('click');
+  eq(el('monPicturesNow').textContent, '40 shown', 'the rate now, of core\'s frames');
+  // A controller freed between the check and the call: last tick's video
+  // counts alone, never a throw.
+  run.controller.pictures_painted = () => { throw new Error('null pointer passed to rust'); };
+  overlayText(run);
+  eq(video()[0], '1 shown', 'not measured this tick');
+});
+
 pageRun("one window and two monitors in it, run: a picture is clipped to the clip the wasm made, and one with none is not drawn", async (text) => {
   // R10 and R11: core's picture_clip, which the wasm hands on each onH264
   // object. A's padded left surface keeps its 48 padding rows off the canvas

@@ -172,9 +172,123 @@ impl Bitmap {
     }
 }
 
+/// The codecs of the pictures core decoded itself, as a set: a frontend
+/// that counts pictures names them beside its count, in the names the
+/// specifications give them ([`names`](Self::names)).
+///
+/// # Examples
+///
+/// ```
+/// use remo_core::bitmap::BitmapCodecs;
+///
+/// let mut codecs = BitmapCodecs::PROGRESSIVE;
+/// codecs.insert(BitmapCodecs::PLANAR);
+/// assert_eq!(codecs.names().collect::<Vec<_>>(), ["Planar", "Progressive"]);
+/// assert!(BitmapCodecs::default().is_empty());
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BitmapCodecs(u8);
+
+impl BitmapCodecs {
+    /// Pixels sent as they are: an uncompressed TS_BITMAP_DATA (MS-RDPBCGR
+    /// 2.2.9.1.1.3.1.2.2), a Surface Bits command of no codec (2.2.9.2.1)
+    /// or an RDPGFX_CODECID_UNCOMPRESSED WireToSurface (MS-RDPEGFX 2.2.2.1).
+    pub const UNCOMPRESSED: Self = Self(1 << 0);
+    /// Interleaved RLE (MS-RDPBCGR 2.2.9.1.1.3.1.2.4), a compressed
+    /// TS_BITMAP_DATA of under 32 bits a pixel.
+    pub const RLE: Self = Self(1 << 1);
+    /// The RDP 6.0 planar codec (MS-RDPEGDI 2.2.2.5.1): a compressed
+    /// TS_BITMAP_DATA of 32 bits a pixel, or RDPGFX_CODECID_PLANAR.
+    pub const PLANAR: Self = Self(1 << 2);
+    /// NSCodec (MS-RDPNSC) in a Surface Bits command.
+    pub const NSCODEC: Self = Self(1 << 3);
+    /// ClearCodec (MS-RDPEGFX 2.2.4.1).
+    pub const CLEARCODEC: Self = Self(1 << 4);
+    /// RemoteFX Progressive (MS-RDPEGFX 2.2.4.2).
+    pub const PROGRESSIVE: Self = Self(1 << 5);
+
+    /// Every codec with its name, in the order [`names`](Self::names)
+    /// gives them.
+    const NAMED: [(Self, &'static str); 6] = [
+        (Self::UNCOMPRESSED, "Uncompressed"),
+        (Self::RLE, "RLE"),
+        (Self::PLANAR, "Planar"),
+        (Self::NSCODEC, "NSCodec"),
+        (Self::CLEARCODEC, "ClearCodec"),
+        (Self::PROGRESSIVE, "Progressive"),
+    ];
+
+    /// Add `other`'s codecs to these.
+    pub fn insert(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    /// No codec at all.
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// Whether every codec of `other` is among these.
+    #[must_use]
+    pub fn contains(self, other: Self) -> bool {
+        self.0 & other.0 == other.0
+    }
+
+    /// The codecs' names, each once, in one fixed order whatever order they
+    /// were added in.
+    pub fn names(self) -> impl Iterator<Item = &'static str> {
+        Self::NAMED
+            .into_iter()
+            .filter(move |(codec, _)| self.contains(*codec))
+            .map(|(_, name)| name)
+    }
+}
+
+/// Pictures core decoded and handed on as [`Bitmap`]s, counted for a
+/// frontend that shows how many it drew (`RdpEvent::Painted`). A picture is
+/// a frame of the graphics channel that painted anything (MS-RDPEGFX
+/// 2.2.2.11 to 2.2.2.12: "the frame is shown" at its END_FRAME, 3.3.5.12),
+/// however many rectangles and messages it came in; where the server names
+/// no frame, on the legacy path and for what a graphics channel paints
+/// outside one, it is one message of the server's that painted anything.
+/// An H.264 picture is not counted here: the frontend that decodes it
+/// counts it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Painted {
+    /// How many pictures ended, each already handed on.
+    pub pictures: u32,
+    /// The codecs they, or anything decoded since the last count, came in;
+    /// empty for pictures of fills and copies alone.
+    pub codecs: BitmapCodecs,
+}
+
+impl Painted {
+    /// One picture in `codecs`.
+    #[must_use]
+    pub fn one(codecs: BitmapCodecs) -> Self {
+        Self {
+            pictures: 1,
+            codecs,
+        }
+    }
+
+    /// No picture and no codec: nothing to say.
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        self.pictures == 0 && self.codecs.is_empty()
+    }
+
+    /// Add `other`'s pictures and codecs to these.
+    pub fn add(&mut self, other: Self) {
+        self.pictures = self.pictures.saturating_add(other.pictures);
+        self.codecs.insert(other.codecs);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::Bitmap;
+    use super::{Bitmap, BitmapCodecs, Painted};
     use proptest::prelude::*;
 
     fn bitmap(bits_per_pixel: i32, width: i32, height: i32, data: Vec<u8>) -> Bitmap {
@@ -278,5 +392,59 @@ mod tests {
                 prop_assert_eq!(rgba.len(), pixels * 4);
             }
         }
+    }
+
+    #[test]
+    fn codec_names_come_once_each_in_one_order() {
+        let mut codecs = BitmapCodecs::default();
+        assert!(codecs.is_empty());
+        assert_eq!(codecs.names().count(), 0);
+        codecs.insert(BitmapCodecs::PROGRESSIVE);
+        codecs.insert(BitmapCodecs::UNCOMPRESSED);
+        codecs.insert(BitmapCodecs::PROGRESSIVE);
+        assert_eq!(
+            codecs.names().collect::<Vec<_>>(),
+            ["Uncompressed", "Progressive"]
+        );
+        assert!(codecs.contains(BitmapCodecs::PROGRESSIVE));
+        assert!(!codecs.contains(BitmapCodecs::PLANAR));
+        let mut all = BitmapCodecs::default();
+        for (codec, _) in BitmapCodecs::NAMED {
+            all.insert(codec);
+        }
+        assert_eq!(
+            all.names().collect::<Vec<_>>(),
+            [
+                "Uncompressed",
+                "RLE",
+                "Planar",
+                "NSCodec",
+                "ClearCodec",
+                "Progressive"
+            ]
+        );
+    }
+
+    #[test]
+    fn painted_adds_pictures_and_codecs_and_saturates() {
+        let mut painted = Painted::default();
+        assert!(painted.is_empty());
+        painted.add(Painted::one(BitmapCodecs::PLANAR));
+        painted.add(Painted::one(BitmapCodecs::CLEARCODEC));
+        assert_eq!(painted.pictures, 2);
+        assert_eq!(
+            painted.codecs.names().collect::<Vec<_>>(),
+            ["Planar", "ClearCodec"]
+        );
+        painted.add(Painted {
+            pictures: u32::MAX,
+            codecs: BitmapCodecs::default(),
+        });
+        assert_eq!(painted.pictures, u32::MAX);
+        assert!(!Painted {
+            pictures: 0,
+            codecs: BitmapCodecs::RLE
+        }
+        .is_empty());
     }
 }

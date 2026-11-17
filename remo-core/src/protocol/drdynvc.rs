@@ -8,7 +8,7 @@
 //! [`rdpgfx`](crate::protocol::rdpgfx) decodes; display control and audio
 //! are read too, and every other channel is refused.
 
-use crate::bitmap::Bitmap;
+use crate::bitmap::{Bitmap, Painted};
 use crate::error::RdpError;
 use crate::protocol::rdpedisp::{DisplayControl, DisplayScale, Monitor, RdpedispHandler};
 use crate::protocol::rdpgfx::{H264NalEvent, RdpgfxHandler};
@@ -111,6 +111,9 @@ pub struct DvcOutput {
     /// What the server reset the graphics to: the desktop size and, with
     /// several monitors, where each one is.
     pub reset: Option<crate::protocol::rdpgfx::GraphicsReset>,
+    /// The pictures of bitmaps that ended in this payload, and their codecs
+    /// (`RdpEvent::Painted`).
+    pub painted: Painted,
 }
 
 /// The dynamic virtual channel multiplexer (MS-RDPEDYC).
@@ -704,6 +707,7 @@ impl DrdynvcHandler {
                 if rs.is_some() {
                     out.reset = rs;
                 }
+                out.painted.add(gfx.take_painted());
                 // With the replies, any acknowledgement the handler had to
                 // give up waiting for (`MAX_FRAMES_AWAITING_DECODE`).
                 for r in replies.into_iter().chain(gfx.take_ready_acks()) {
@@ -904,7 +908,8 @@ mod tests {
     use super::*;
     use crate::protocol::rdpgfx::build_caps_advertise;
     use crate::protocol::rdpgfx::tests::{
-        create_surface, end_frame, pdu, reset_graphics, surfaces_held, zgfx_raw,
+        create_surface, end_frame, map_surface, pdu, reset_graphics, start_frame, surfaces_held,
+        wts1_uncompressed, zgfx_raw,
     };
     use log::Level;
     use proptest::prelude::*;
@@ -1001,6 +1006,7 @@ mod tests {
             && out.outgoing.is_empty()
             && out.audio.is_empty()
             && out.reset.is_none()
+            && out.painted.is_empty()
     }
 
     fn with_audio(cb: u8, ch_id: u32) -> DrdynvcHandler {
@@ -1983,6 +1989,27 @@ mod tests {
         assert_eq!(&ack[12..16], &0x11223344u32.to_le_bytes());
         assert_eq!(&ack[16..20], &1u32.to_le_bytes(), "totalFramesDecoded");
         assert_eq!(out.reset, None);
+    }
+
+    /// A frame's bitmaps come as its messages do, and its count as one
+    /// picture with the message that ends it (`RdpEvent::Painted`).
+    #[test]
+    fn a_graphics_frames_count_comes_with_the_message_that_ends_it() {
+        let mut h = with_gfx(0, 1);
+        let mut frame = create_surface(1, 8, 8);
+        frame.extend(map_surface(1, 0, 0));
+        frame.extend(start_frame(5));
+        frame.extend(wts1_uncompressed(1, (0, 0, 2, 2), 0x33));
+        let out = h.process(&data(0, 1, &zgfx_raw(&frame))).unwrap();
+        assert_eq!(out.bitmaps.len(), 1);
+        assert!(out.painted.is_empty(), "the frame is open");
+        let out = h.process(&data(0, 1, &zgfx_raw(&end_frame(5)))).unwrap();
+        assert!(out.bitmaps.is_empty());
+        assert_eq!(out.painted.pictures, 1);
+        assert_eq!(
+            out.painted.codecs.names().collect::<Vec<_>>(),
+            ["Uncompressed"]
+        );
     }
 
     #[test]

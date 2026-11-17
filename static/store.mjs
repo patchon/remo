@@ -2027,9 +2027,10 @@ export function versionDate(date) {
 /// rather than NaN, since Statistics is drawn from the moment it opens,
 /// before a decoder is configured or a picture drawn. `rates`, numbersRate's
 /// `{ in, out, pictures }` once a second has been measured, adds each
-/// total's rate. `frames` and `dropped` are summed over every surface;
-/// `surfaces`, the same counts for each live one, adds that surface's rows
-/// with two or more (surfaceRows).
+/// total's rate. `frames` and `dropped` are summed over every surface,
+/// `frames` with the pictures core painted itself (picturesShown), whose
+/// codecs are `bitmapCodecs`; `surfaces`, the decoders' counts for each
+/// live one, adds that surface's rows with two or more (surfaceRows).
 export function statisticsGroups(state, rates) {
   const s = state && typeof state === 'object' ? state : {};
   const r = rates && typeof rates === 'object' ? rates : null;
@@ -2063,7 +2064,7 @@ export function statisticsGroups(state, rates) {
         row('Pictures', picturesText(s.frames, s.dropped, r && r.pictures)),
         ...surfaceRows(s.surfaces),
         row('Decoding', typeof s.decodeMs === 'number' && Number.isFinite(s.decodeMs) ? s.decodeMs.toFixed(1) + ' ms a picture' : '—'),
-        row('Codec', codecText(s.codec)),
+        row('Codec', codecText(s.codec, s.bitmapCodecs)),
         // WebCodecs' hardwareAcceleration is a hint (7.9), so the row names
         // the request, never the result (CLAUDE.md, Specs).
         row('Decoder hint', shown(s.decoder)),
@@ -2275,13 +2276,34 @@ function picturesText(frames, dropped, rate) {
   return parts.length ? parts.join(', ') : '—';
 }
 
+/// A list of codec names as the page holds it, `, ` between them, as its
+/// names; anything that is no text is none.
+function codecNames(list) {
+  return typeof list === 'string' && list ? list.split(',').map((c) => c.trim()).filter(Boolean) : [];
+}
+
 /// Every stream H.264 (an avc1 codec string, WebCodecs' AVC registration)
 /// is said so, with the strings; anything else as the decoder was
-/// configured with it.
-function codecText(codec) {
-  const codecs = typeof codec === 'string' && codec ? codec.split(',').map((c) => c.trim()).filter(Boolean) : [];
-  if (!codecs.length) return '—';
-  return codecs.every((c) => c.startsWith('avc1')) ? `H.264 (${codecs.join(', ')})` : codecs.join(', ');
+/// configured with it. After them the codecs of the pictures core painted
+/// itself, `bitmapCodecs`, in the names core gives them
+/// (`picture_codecs()`): a session drawn in those alone names those alone.
+function codecText(codec, bitmapCodecs) {
+  const codecs = codecNames(codec);
+  const decoded = !codecs.length ? [] : [codecs.every((c) => c.startsWith('avc1')) ? `H.264 (${codecs.join(', ')})` : codecs.join(', ')];
+  const all = [...decoded, ...codecNames(bitmapCodecs)];
+  return all.length ? all.join(', ') : '—';
+}
+
+/// The pictures a session has shown: the ones decoded here (`decoded`, the
+/// H.264 pictures the page's decoders drew) and the ones core painted
+/// itself (`painted`, the wasm's `pictures_painted()`: a frame of bitmaps
+/// each), together, each as far as it is a count; `undefined` when neither
+/// is. Statistics' and Monitor's Pictures and the end note's are this
+/// (SC-18 of docs/audit/2026-11-16-server-compatibility.md: a session
+/// drawn in bitmap codecs read 0 shown).
+export function picturesShown(decoded, painted) {
+  const counts = [decoded, painted].filter((n) => Number.isFinite(n) && n >= 0);
+  return counts.length ? counts.reduce((sum, n) => sum + n, 0) : undefined;
 }
 
 /// The clipboard group (docs/design/2026-09-28-clipboard.md, "What the page

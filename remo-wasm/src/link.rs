@@ -12,6 +12,7 @@
 //! all it needs, as for [`Traffic`](crate::socket::Traffic).
 
 use crate::socket::{send_note, NoteKind, NoteOutbound, WsClose};
+use remo_core::bitmap::{BitmapCodecs, Painted};
 use remo_core::protocol::autodetect::{NetworkCharacteristics, NetworkSeen};
 use remo_tls::PolicyKind;
 use std::cell::{Cell, RefCell};
@@ -50,6 +51,12 @@ struct LinkState {
     /// How many round-trip requests the current login has had: requests
     /// with no new result are a round trip long now.
     rtt_requests: Cell<u64>,
+    /// The pictures core painted itself and handed to the page as bitmaps,
+    /// for the life of the controller and across any redirect, and the
+    /// codecs they came in (`RdpEvent::Painted`): what the page's
+    /// Statistics adds to the H.264 pictures it counts itself.
+    pictures: Cell<u64>,
+    picture_codecs: Cell<BitmapCodecs>,
 }
 
 impl Link {
@@ -74,6 +81,32 @@ impl Link {
         self.0.network.set(seen.latest);
         self.0.network_results.set(seen.results);
         self.0.rtt_requests.set(seen.rtt_requests);
+    }
+
+    /// Add the pictures core says it painted, as `SessionHost::painted` is
+    /// told them, and their codecs.
+    pub fn painted(&self, painted: Painted) {
+        self.0.pictures.set(
+            self.0
+                .pictures
+                .get()
+                .saturating_add(u64::from(painted.pictures)),
+        );
+        let mut codecs = self.0.picture_codecs.get();
+        codecs.insert(painted.codecs);
+        self.0.picture_codecs.set(codecs);
+    }
+
+    /// How many pictures core has painted itself in this session.
+    #[must_use]
+    pub fn pictures(&self) -> u64 {
+        self.0.pictures.get()
+    }
+
+    /// The codecs of the pictures core painted itself in this session.
+    #[must_use]
+    pub fn picture_codecs(&self) -> BitmapCodecs {
+        self.0.picture_codecs.get()
     }
 
     /// How many round-trip requests the current login has had.
@@ -179,6 +212,31 @@ mod tests {
     use remo_core::RdpError;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    /// The pictures are the session's, summed for the controller's life: a
+    /// redirected login's `set_network` starts the network's numbers over
+    /// and leaves these.
+    #[test]
+    fn the_pictures_painted_add_up_across_logins_and_every_clone_reads_them() {
+        use remo_core::bitmap::{BitmapCodecs, Painted};
+        use remo_core::protocol::autodetect::NetworkSeen;
+        let link = Link::default();
+        let page = link.clone();
+        assert_eq!(page.pictures(), 0);
+        assert!(page.picture_codecs().is_empty());
+        link.painted(Painted::one(BitmapCodecs::PLANAR));
+        link.painted(Painted {
+            pictures: 3,
+            codecs: BitmapCodecs::PROGRESSIVE,
+        });
+        link.set_network(NetworkSeen::default());
+        link.painted(Painted::one(BitmapCodecs::default()));
+        assert_eq!(page.pictures(), 5);
+        assert_eq!(
+            page.picture_codecs().names().collect::<Vec<_>>(),
+            ["Planar", "Progressive"]
+        );
+    }
 
     #[test]
     fn the_servers_network_result_is_the_last_said_and_every_clone_reads_it() {

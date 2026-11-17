@@ -8,7 +8,7 @@
 //! command's line goes through the PDU's `UpdateBudget`, which holds the
 //! lines of one fast-path PDU to their bound (BUG-006).
 
-use crate::bitmap::Bitmap;
+use crate::bitmap::{Bitmap, BitmapCodecs};
 use crate::client::bitmap_update::{flip_vertical, UpdateBudget};
 use crate::client::nscodec::decode_nscodec;
 use crate::core::io::*;
@@ -186,6 +186,11 @@ pub(super) fn parse_surface_bits_cmd(
         return SurfaceBits::Refused;
     }
 
+    budget.painted(if codec_id == 1 {
+        BitmapCodecs::NSCODEC
+    } else {
+        BitmapCodecs::UNCOMPRESSED
+    });
     // destRight and destBottom "SHOULD be ignored, as the width of the
     // encoded bitmap image is specified in the Extended Bitmap Data"
     // (2.2.9.2.1), so the bitmap is painted whole at destLeft and destTop,

@@ -6,7 +6,7 @@
 //! needs to draw a cursor. Both are public API, re-exported from `client`
 //! and from the crate root.
 
-use crate::bitmap::Bitmap;
+use crate::bitmap::{Bitmap, Painted};
 use crate::core::lines::{log_per_message, PerMessage};
 use crate::protocol::cliprdr::ClipboardEvent;
 use crate::protocol::rdpsnd::AudioFormat;
@@ -357,6 +357,7 @@ impl PointerEvent {
 ///     match event {
 ///         RdpEvent::Ready => "ready",
 ///         RdpEvent::Bitmap(_) | RdpEvent::H264Nal(_) => "picture",
+///         RdpEvent::Painted(_) => "pictures counted",
 ///         RdpEvent::Resize { .. } => "resize",
 ///         RdpEvent::Deactivated | RdpEvent::Redirect(_) => "end",
 ///         RdpEvent::Audio { .. } | RdpEvent::AudioAgreed(_) => "audio",
@@ -382,6 +383,7 @@ impl PointerEvent {
 ///     match event {
 ///         RdpEvent::Ready => "ready",
 ///         RdpEvent::Bitmap(_) | RdpEvent::H264Nal(_) => "picture",
+///         RdpEvent::Painted(_) => "pictures counted",
 ///         RdpEvent::Resize { .. } => "resize",
 ///         RdpEvent::Deactivated | RdpEvent::Redirect(_) => "end",
 ///         RdpEvent::Audio { .. } | RdpEvent::AudioAgreed(_) => "audio",
@@ -414,6 +416,14 @@ pub enum RdpEvent {
     /// [`is_session_output`](Self::is_session_output) does not count an empty
     /// one. Paint them in order: later rectangles may overlap earlier ones.
     Bitmap(Vec<Bitmap>),
+    /// Pictures core decoded itself have ended, each already handed on as
+    /// [`Bitmap`](Self::Bitmap)s: a count for a frontend that shows how
+    /// many pictures it drew and in which codecs, and nothing to paint
+    /// ([`Painted`]). It follows the bitmaps of the message that ended the
+    /// picture, and comes alone when that message painted nothing itself,
+    /// as an END_FRAME sent apart from its frame's bitmaps does. Never
+    /// empty. H.264 pictures are the frontend's own to count.
+    Painted(Painted),
     /// Undecoded H.264 access units, for the frontend to decode: core links
     /// no codec. In the browser the decoder is the page's `VideoDecoder`.
     ///
@@ -540,7 +550,9 @@ impl RdpEvent {
             | RdpEvent::Deactivated
             | RdpEvent::Redirect(_)
             | RdpEvent::Clipboard(_)
-            | RdpEvent::AudioAgreed(_) => false,
+            | RdpEvent::AudioAgreed(_)
+            // A count of what `Bitmap` events already carried.
+            | RdpEvent::Painted(_) => false,
         }
     }
 }

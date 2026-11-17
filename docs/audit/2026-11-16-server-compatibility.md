@@ -715,21 +715,83 @@ core skips.
   round trip; and a connection gone silent is neither greyed, but at
   the browser's own `offline`, nor ended as lost by the page's watch,
   which arms on the server's requests, so a dead connection waits for
-  the browser's own close. Not tried:
-  whether Windows measures for a client whose Client Core Data says
-  `CONNECTION_TYPE_AUTODETECT` (0x07, 2.2.1.3.2) where remo says LAN
-  (0x06), which wants its own spike since the same field lets a server
-  set aside the client's performance flags.
+  the browser's own close.
 
-  The count of pictures is the page's own gap, on the backlog since the
-  round (`todo.md`): Statistics' Pictures, Decoding, Codec and Decoder
-  hint, and Monitor's Pictures and Decoding, count H.264 pictures alone,
-  and xrdp paints in Planar and Progressive, as gnome-remote-desktop
-  without a hardware encoder and Windows as installed do; all four
-  sessions above read `0 shown`. Monitor's Key to picture and Click to
-  picture do take a bitmap as the picture that answers. The rest of
-  Statistics read as on any server: bytes each way, the queue, Display,
-  Input and Clipboard; Sound was not looked at here.
+  **Windows measures a round trip for FreeRDP and not for remo, and why
+  is not found** (the spike of 2026-11-17, the maintainer's ask; every
+  change reverted). Declaring `CONNECTION_TYPE_AUTODETECT` (0x07,
+  MS-RDPBCGR 2.2.1.3.2) where remo says LAN (0x06) made each Windows
+  guest measure bandwidth more often and send more, and none asked for
+  a round trip, one session of 50 s each at `?log=trace`:
+
+  | | W11 | WS2019 | WS2025 | W10 |
+  |---|---|---|---|---|
+  | Bandwidth measurements, LAN | 10 | 7 | 15 | 30 |
+  | Bandwidth measurements, auto-detect | 134 | 45 | 47 | 82 |
+  | Received, LAN | 56.0 KiB | 35.0 KiB | 99.3 KiB | 430.1 KiB |
+  | Received, auto-detect | 590.0 KiB | 218.9 KiB | 255.3 KiB | 364.6 KiB |
+  | RTT Measure Requests, either | 0 | 0 | 0 | 0 |
+  | Network Characteristics Results, either | 0 | 0 | 0 | 0 |
+
+  The same W11 guest asks FreeRDP 3.33.1 (the lab's control client,
+  `/network:lan`, 40 s) for a round trip and reports one, in every form
+  tried:
+
+  | FreeRDP | Bandwidth measurements | RTT Measure Requests | Network Characteristics Results |
+  |---|---|---|---|
+  | `/network:lan` | 38 | 21 | 7 |
+  | `/network:auto` (45 s) | 29 | 153 | 16 |
+  | `-multitransport` | 36 | 12 | 5 |
+  | `-heartbeat` | 40 | 23 | 7 |
+  | `-gfx` | 41 | 23 | 6 |
+  | `-multitransport -heartbeat` | 31 | 19 | 7 |
+
+  Its first result came after four bandwidth results, before any RTT
+  Measure Request. Core's native client (`make live_capture`, 30 s, no
+  browser and no proxy) gets what the page gets, 17 bandwidth
+  measurements and nothing else, so the difference is in what core
+  sends, not in the browser's path. Ruled out, each by a native run of
+  20 s or a browser run of 50 s that changed nothing: the connection
+  type; a Bandwidth Measure Results as FreeRDP writes it (the Stop's own
+  10 bytes counted, which makes the first burst 3226 bytes in both
+  clients where core says 3216, and a `timeDelta` of 0, which FreeRDP
+  sends for a burst inside a millisecond where core sends 1);
+  FreeRDP's other early capability flags (strong asymmetric keys,
+  monitor layout PDU, dynamic time zone, heartbeat). Read and found the
+  same in both: the response's header, type and security flag, the MCS
+  request it goes in, and the message channel joined. Not compared:
+  Client Info, the Confirm Active's capability sets, and what FreeRDP
+  sends on its other channels. A round trip on Windows would light the
+  signal, let Automatic typing switch and arm the watch for a silent
+  connection there, so the lead is in `ideas.md`.
+
+  **The count of pictures was the page's own gap, closed 2026-11-17.**
+  Statistics' Pictures and Codec, Monitor's Pictures and the end note
+  counted H.264 pictures alone, and xrdp paints in Planar and
+  Progressive, as gnome-remote-desktop without a hardware encoder and
+  Windows as installed do; all four sessions above read `0 shown`. The
+  page cannot count them by what it is handed: xrdp sends START_FRAME,
+  each WireToSurface and END_FRAME as messages of their own, and one
+  session's 45 frames were 961 rectangles. So core counts a frame of the
+  graphics channel that painted, at its END_FRAME (`RdpEvent::Painted`,
+  CLAUDE.md, Events), and the page adds that count to its decoders'.
+  Read after it in the page, with the frames counted off the same
+  session's trace:
+
+  | | XRDP | GRD-SW | W11 | WS2019 |
+  |---|---|---|---|---|
+  | Frames ended | 59 | 2 | 13 | 8 |
+  | Of them, painted nothing | 0 | 0 | 1 | 1 |
+  | Statistics' Pictures | `59 shown` | `2 shown` | `12 shown` | `7 shown` |
+  | Statistics' Codec | `Planar, Progressive` | `Progressive` | `ClearCodec, Progressive` | `ClearCodec, Progressive` |
+  | Rectangles handed to the page | 1702 | 261 | 73 | 25 |
+
+  Decoding and Decoder hint stay a dash in such a session: the time core
+  takes to decode is not measured, and there is no decoder to hint.
+  Monitor's Key to picture and Click to picture took a bitmap as the
+  picture that answers before this. The rest of Statistics read as on
+  any server: bytes each way, the queue, Display, Input and Clipboard;
+  Sound was not looked at here.
 
 - **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
   that the connection broke.** Prediction 5, confirmed on build 9600 as its

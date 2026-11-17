@@ -3810,7 +3810,7 @@
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
-             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
+             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
@@ -4392,6 +4392,7 @@
       // The video's counts, which the video worker answers a tick late; the
       // asking is also what keeps a session's end note's numbers fresh.
       const counts = video.counts();
+      const frames = picturesShown(counts.frames, paintedPictures().count);
       const now = performance.now();
       // The sound's numbers while the session asked for sound, and the
       // pointer's moves (docs/design/2026-11-10-sound-and-pointer-numbers.md).
@@ -4399,7 +4400,7 @@
       const sound = sessionAudio ? { soundBytes: soundMeter.bytes, soundPlayed: soundMeter.played,
         soundDropped: soundMeter.dropped.shed + soundMeter.dropped.held + soundMeter.dropped.refused,
         buffered: soundBuffered(), levelL: soundMeter.levelL, levelR: soundMeter.levelR } : {};
-      const next = monitorTake(monitorSamples, { at: now, bytesIn, bytesOut, frames: counts.frames, dropped: counts.dropped, queued, decodeMs: debugState.decodeMs,
+      const next = monitorTake(monitorSamples, { at: now, bytesIn, bytesOut, frames, dropped: counts.dropped, queued, decodeMs: debugState.decodeMs,
         ...sound, moves: pointerMeter.moves });
       if (next !== monitorSamples) { monitorSamples = next; monitorRatesKept = null; monVersion++; }
       watchRoundTrip(now);
@@ -11940,6 +11941,21 @@
       decoder: null, decodeMs: null,
     };
 
+    /// The pictures core painted itself in this session, which no decoder
+    /// of the page's counts: how many, a frame of bitmaps each, and their
+    /// codecs' names (the wasm's pictures_painted() and picture_codecs(),
+    /// RdpEvent::Painted). Statistics, Monitor and the end note add them to
+    /// the H.264 pictures the video counted (picturesShown): a session
+    /// drawn in bitmap codecs, as xrdp's is, read 0 shown (SC-18 of
+    /// docs/audit/2026-11-16-server-compatibility.md). Nothing of either
+    /// with no controller, or one freed between the check and the call.
+    function paintedPictures() {
+      try {
+        if (controller) return { count: controller.pictures_painted(), codecs: controller.picture_codecs() };
+      } catch (_) { /* freed under us: not measured this tick */ }
+      return { count: undefined, codecs: undefined };
+    }
+
     /// The session's numbers as the page has them now, which Statistics
     /// reads (statisticsState).
     function sessionNumbers() {
@@ -11959,13 +11975,14 @@
       // since its last picture: grd paces each monitor by its own surface's
       // acknowledgements, so one can stop while the sum still rises.
       const counts = video.counts();
+      const painted = paintedPictures();
       return {
         width: debugState.width, height: debugState.height,
         redirects: debugState.redirects,
         uptimeMs: debugState.connectedAt ? Date.now() - debugState.connectedAt : undefined,
         queuedBytes, bytesIn, bytesOut,
-        codec: video.codecs().join(', '), decoder: debugState.decoder,
-        frames: counts.frames, dropped: counts.dropped, surfaces: counts.surfaces,
+        codec: video.codecs().join(', '), bitmapCodecs: painted.codecs, decoder: debugState.decoder,
+        frames: picturesShown(counts.frames, painted.count), dropped: counts.dropped, surfaces: counts.surfaces,
         decodeMs: debugState.decodeMs,
         // A Use all screens session holds its keys in its own record, and
         // the one-window map is empty there.
