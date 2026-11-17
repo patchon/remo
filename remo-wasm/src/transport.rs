@@ -361,6 +361,7 @@ impl WsTransport {
         // out of bytes, as the proxy's.
         let tx_msg = tx.clone();
         let first_slot = first.clone();
+        let link_pong = link.clone();
         let onmessage = Closure::wrap(Box::new(move |e: MessageEvent| {
             let msg = match e.data().dyn_into::<ArrayBuffer>() {
                 Ok(ab) => match first_slot.borrow_mut().route(Uint8Array::new(&ab).to_vec()) {
@@ -379,6 +380,13 @@ impl WsTransport {
                     // still waiting for the socket to say anything.
                     Some(TextRoute::Step(line)) => {
                         log::info!(target: PROXY_TARGET, "{line}");
+                        return;
+                    }
+                    // The proxy's answer to the page's ping, timed by the
+                    // event's own time stamp, which is on the clock the
+                    // ping was sent by (`performance.now()`, HR-Time 3).
+                    Some(TextRoute::Pong(number)) => {
+                        link_pong.pong(number, e.time_stamp());
                         return;
                     }
                     Some(TextRoute::Queue(text)) => WsMessage::Text(text),

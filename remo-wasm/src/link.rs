@@ -11,6 +11,7 @@
 //! page's calls and the task take turns, so `RefCell`s behind an `Rc` are
 //! all it needs, as for [`Traffic`](crate::socket::Traffic).
 
+use crate::probe::PathProbe;
 use crate::socket::{send_note, NoteKind, NoteOutbound, WsClose};
 use remo_core::bitmap::{BitmapCodecs, Painted};
 use remo_core::protocol::autodetect::{Heartbeat, NetworkCharacteristics, NetworkSeen};
@@ -66,6 +67,10 @@ struct LinkState {
     /// Statistics adds to the H.264 pictures it counts itself.
     pictures: Cell<u64>,
     picture_codecs: Cell<BitmapCodecs>,
+    /// The current socket's pings to the proxy and their answers: the
+    /// page's own round trip
+    /// (docs/design/2026-11-17-a-round-trip-of-our-own.md).
+    probe: RefCell<PathProbe>,
 }
 
 impl Link {
@@ -167,6 +172,8 @@ impl Link {
         let number = self.0.sockets.get().wrapping_add(1);
         self.0.sockets.set(number);
         self.0.policy.set(None);
+        // A new connection's path is its own: its pings start over.
+        *self.0.probe.borrow_mut() = PathProbe::default();
         *self.0.socket.borrow_mut() = Some((number, socket));
         *self.0.last_close.borrow_mut() = None;
         number
@@ -212,6 +219,47 @@ impl Link {
     /// [`note`](Self::note) sends a note.
     pub fn debug_line(&self, text: &str) {
         self.send_note(NoteKind::Debug, text);
+    }
+
+    /// Ask the proxy for a round trip at `now_ms`, the page's
+    /// `performance.now()`: a ping on the current socket while it is open
+    /// and none waits for its answer ([`PathProbe::ask`]).
+    pub fn ping(&self, now_ms: f64) {
+        let socket = self.0.socket.borrow();
+        let Some((_, socket)) = socket.as_ref().filter(|(_, socket)| socket.is_open()) else {
+            return;
+        };
+        let mut probe = self.0.probe.borrow_mut();
+        if let Some(number) = probe.ask(now_ms) {
+            if let Err(e) = send_note(socket.as_ref(), NoteKind::Ping, &number.to_string()) {
+                probe.unsent();
+                log::debug!("ping to the proxy not sent: {e}");
+            }
+        }
+    }
+
+    /// The proxy answered ping `number`, at `now_ms` on the same clock.
+    pub fn pong(&self, number: u32, now_ms: f64) {
+        self.0.probe.borrow_mut().answered(number, now_ms);
+    }
+
+    /// The latest round trip to the proxy on the current socket, in
+    /// milliseconds, or `None` before its first.
+    #[must_use]
+    pub fn path_round_trip_ms(&self) -> Option<u32> {
+        self.0.probe.borrow().latest_ms()
+    }
+
+    /// How many of the current socket's pings the proxy has answered.
+    #[must_use]
+    pub fn path_round_trips(&self) -> u64 {
+        self.0.probe.borrow().answers()
+    }
+
+    /// How long the ping that waits has waited at `now_ms`, or `None`.
+    #[must_use]
+    pub fn path_waiting_ms(&self, now_ms: f64) -> Option<u32> {
+        self.0.probe.borrow().waiting_ms(now_ms)
     }
 
     fn send_note(&self, kind: NoteKind, text: &str) {
@@ -436,6 +484,50 @@ mod tests {
         link.socket_closed(two);
         page.note("after the session");
         assert_eq!(second_sent.borrow().len(), 2);
+    }
+
+    /// The page's own round trip
+    /// (docs/design/2026-11-17-a-round-trip-of-our-own.md): a ping on the
+    /// current socket, one at a time, timed to its answer, and a new socket
+    /// starts over, its path being its own.
+    #[test]
+    fn a_ping_goes_on_the_open_socket_one_at_a_time_and_its_answer_is_the_round_trip() {
+        let link = Link::default();
+        let page = link.clone();
+        page.ping(10.0);
+        assert_eq!(page.path_waiting_ms(20.0), None, "no socket: none sent");
+        let (closed, closed_sent) = recorder(false);
+        let one = link.socket_opened(closed);
+        page.ping(30.0);
+        assert!(closed_sent.borrow().is_empty(), "not to a socket not open");
+        assert_eq!(page.path_waiting_ms(40.0), None, "and none waits");
+        link.socket_closed(one);
+
+        let (socket, sent) = recorder(true);
+        link.socket_opened(socket);
+        page.ping(1000.0);
+        page.ping(1500.0);
+        assert_eq!(*sent.borrow(), ["PING: 0"], "the second waits its turn");
+        assert_eq!(page.path_waiting_ms(1500.0), Some(500));
+        link.pong(0, 1042.0);
+        assert_eq!(
+            (page.path_round_trip_ms(), page.path_round_trips()),
+            (Some(42), 1)
+        );
+        page.ping(2000.0);
+        assert_eq!(sent.borrow().last().map(String::as_str), Some("PING: 1"));
+        // A redirect's socket: nothing of the last one's path stands, and a
+        // late answer to its ping is none.
+        let (next, next_sent) = recorder(true);
+        link.socket_opened(next);
+        assert_eq!(
+            (page.path_round_trip_ms(), page.path_round_trips()),
+            (None, 0)
+        );
+        link.pong(1, 2100.0);
+        assert_eq!(page.path_round_trips(), 0);
+        page.ping(3000.0);
+        assert_eq!(*next_sent.borrow(), ["PING: 0"]);
     }
 
     #[test]
