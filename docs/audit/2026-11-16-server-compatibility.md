@@ -547,7 +547,9 @@ core skips.
 
   xrdp's own, unless something remo sends ends it: to be repeated with
   FreeRDP's client before anything is concluded. Ending the desktop session
-  on the server (logging out there) gives the next sign-in a new one.
+  on the server (logging out there) gives the next sign-in a new one. An
+  end during a connection also leaves the account's file mount dead for
+  every session after it (SC-17).
 
 - **SC-12. xrdp's sign-in window is drawn for 96 DPI whatever scale is
   asked.** The maintainer, 2026-11-16, on a high-resolution screen: the
@@ -649,6 +651,44 @@ core skips.
   not measured on the wire, since core logs no pointer update, so that
   one came and was dropped is not excluded, nor was another client tried.
   It mends itself at the first widget whose pointer differs.
+
+- **SC-17. After xrdp's channel server ends uncleanly during a
+  connection, no file pasted from this computer arrives, in any later
+  session of that account, and nothing says so.** The maintainer,
+  2026-11-17: a file pasted from their computer, the clipboard box saying
+  `1 file from this computer`, and Xfce saying there was nothing on the
+  clipboard to paste. xrdp's own. Its channel server serves a pasted
+  file from a FUSE mount in the account's home (`thinclient_drives`),
+  there while a client is connected and unmounted when it leaves. One
+  that ends while a client is connected leaves the mount dead,
+  `Transport endpoint is not connected`, as a kill does and as one of
+  SC-11's two ends must have, the lab account's being dead by that
+  evening's last session; and it outlives the session: every channel
+  server after it, in every later session, fails `xfuse_init` at its
+  check of the mount point (its log: `mkdir .../thinclient_drives
+  failed (File exists)`, twice as a client connects), has
+  no file system, and drops each file of a list it is given
+  (`clipboard_c2s_in_files: failed to add clip dir item`,
+  `xfuse_add_clip_dir_item` with no `g_xfs`), so the selection it
+  offers X holds no file. On the wire remo's Format List is answered
+  OK, the file list is asked for and sent, and no File Contents Request
+  ever comes, which is also what a list nobody has pasted yet looks
+  like, so the page cannot tell and what it says is what the server
+  acknowledged. Measured 2026-11-17 in sessions of a second account,
+  with the harness's `drop:PATH` (a 300,000-byte file whose name has a
+  space and a letter outside ASCII, dropped on the Xfce desktop, which
+  pastes it):
+
+  | The account's mount | The file on the remote Desktop | xrdp's channel server's log |
+  |---|---|---|
+  | A new session, none left behind | whole, the same SHA-256 | nothing |
+  | A new session after one whose channel server was killed mid-connection | none | `mkdir ... failed (File exists)`, `failed to add clip dir item` |
+  | The same session, the dead mount unmounted (`fusermount3 -u`), joined again | whole, the same SHA-256 | nothing new |
+
+  So a text still crosses and a file does not, until the dead mount is
+  unmounted on the server and the client connects again. Not looked at:
+  files copied on such a desktop coming here, and whether another client
+  fares the same, which the server's log gives no reason to doubt.
 
 - **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
   that the connection broke.** Prediction 5, confirmed on build 9600 as its
