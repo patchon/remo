@@ -3810,7 +3810,7 @@
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
-             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
+             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
@@ -4290,47 +4290,75 @@
     /// last reported and how many it has, for Automatic and Monitor's chart.
     function watchRoundTrip(now) {
       if (!controller) return;
-      let roundTrip, reports, requests;
+      let serverMs, reports, unprompted, pathMs, answers, waitingMs;
       // Freed between the check and the call: no reading this tick.
       try {
-        roundTrip = controller.round_trip_ms();
+        // The page's own round trip, to the proxy and back: asked for here,
+        // one ping at a time, and read with the server's
+        // (docs/design/2026-11-17-a-round-trip-of-our-own.md).
+        controller.ping(now);
+        serverMs = controller.round_trip_ms();
         reports = controller.round_trip_reports();
         // The requests the server sent on a clock of its own: a Windows
         // server's, each among a picture's bytes, say nothing of a round
         // trip still awaited (SC-18 of
         // docs/audit/2026-11-16-server-compatibility.md).
-        requests = controller.round_trip_requests_unprompted();
+        unprompted = controller.round_trip_requests_unprompted();
+        pathMs = controller.path_round_trip_ms();
+        answers = controller.path_round_trips();
+        waitingMs = controller.path_waiting_ms(now);
       } catch (_) { return; }
       // Each login counts from 0, a redirect's and a reconnect's too: a
       // count under the last read is a new login's, counted from 0.
-      if (Number.isInteger(reports) && reports < (monRttReports ?? 0)) monRttReports = 0;
-      if (Number.isInteger(requests) && requests < (monRttRequests ?? 0)) monRttRequests = 0;
-      // A report counted, and more than the last read: a fresh round trip.
-      const fresh = Number.isInteger(reports) && reports > (monRttReports ?? 0);
+      if (Number.isInteger(unprompted) && unprompted < (monRttRequests ?? 0)) monRttRequests = 0;
+      // Each measurement as it last came, for Statistics' two rows.
+      if (Number.isInteger(reports) && reports !== monRttReports) {
+        if (reports > (monRttReports ?? 0)) serverRoundTrip = { ms: serverMs, at: now };
+        else if (reports < monRttReports) serverRoundTrip = null;
+        monRttReports = reports;
+      }
+      if (Number.isInteger(answers) && answers !== pathAnswers) {
+        if (answers > (pathAnswers ?? 0)) pathRoundTrip = { ms: pathMs, at: now };
+        else pathRoundTrip = null;
+        pathAnswers = answers;
+      }
+      pathWaitingMs = Number.isFinite(waitingMs) ? waitingMs : undefined;
+      // Whose measurement is the connection's, and its fresh value: the
+      // server's while it measures on a clock of its own, else the path's.
+      const fed = roundTripFeed(roundTripState, { serverMs, reports, unprompted, pathMs, answers, waitingMs });
+      roundTripState = fed.state;
+      if (fed.source !== roundTripVia) {
+        // Another measurement from here on: the chart and the signal start
+        // over rather than run the two together.
+        if (roundTripVia !== null) { monRtt = []; signalState = null; }
+        roundTripVia = fed.source;
+        monVersion++;
+      }
+      const fresh = fed.value !== undefined;
       if (fresh) {
-        monRtt = monitorEvents(monRtt, { at: now, value: roundTrip });
+        monRtt = monitorEvents(monRtt, { at: now, value: fed.value });
         monVersion++;
       }
       // The signal's smoothing and level, on every tick: a better level
       // waits its time whether or not a report comes
       // (docs/design/2026-11-12-signal-and-quiet-name.md, Smoothed).
-      signalState = signalStep(signalState, now, fresh ? roundTrip : null);
-      if (Number.isInteger(reports)) monRttReports = reports;
+      signalState = signalStep(signalState, now, fresh ? fed.value : null);
       // The server still asking: what the Round trip's line climbs by while
       // no report comes (roundTripTail).
-      if (Number.isInteger(requests) && requests > (monRttRequests ?? 0)) monRttAskedAt = now;
-      if (Number.isInteger(requests)) monRttRequests = requests;
-      const { state, change } = autoTyping(typingState, { at: now, roundTrip, reports });
+      if (Number.isInteger(unprompted) && unprompted > (monRttRequests ?? 0)) monRttAskedAt = now;
+      if (Number.isInteger(unprompted)) monRttRequests = unprompted;
+      const roundTrip = fed.typing.roundTrip;
+      const { state, change } = autoTyping(typingState, { at: now, roundTrip, reports: fed.typing.reports });
       typingState = state;
       typingStalled = state.stalled;
       if (!change || sessionSettings.typing !== 'auto') return;
       if (change === 'stalled') {
         // Until two calm minutes switch back, so not "from now on" (R1-11
         // in docs/audit/2026-11-06-release-review/).
-        step('info', 'page', `typing: whole key presses while the network is unsteady, the remote desktop reported a round trip of ${roundTrip} ms`);
+        step('info', 'page', `typing: whole key presses while the network is unsteady, a round trip of ${Math.round(roundTrip)} ms`);
         sayOnBar('Whole key presses while the network is unsteady, since it stalled');
       } else {
-        step('info', 'page', 'typing: as you type again, the remote desktop has reported steady round trips for two minutes');
+        step('info', 'page', 'typing: as you type again, the round trips have been steady for two minutes');
         sayOnBar('As you type again, since the network has been steady for two minutes');
       }
     }
@@ -4355,6 +4383,18 @@
     /// null before a report this session.
     let signalState = null;
     let monRttReports = null;
+    /// Both round trips as the tick read them
+    /// (docs/design/2026-11-17-a-round-trip-of-our-own.md): roundTripFeed's
+    /// state and whose measurement is the connection's now ('server',
+    /// 'path' or null); the server's latest report and the path's latest
+    /// answer, `{ ms, at }`, for Statistics' rows; how many answers the
+    /// proxy has given this connection, and how long a ping has waited.
+    let roundTripState = null;
+    let roundTripVia = null;
+    let serverRoundTrip = null;
+    let pathRoundTrip = null;
+    let pathAnswers = null;
+    let pathWaitingMs;
     /// The round-trip requests counted, and when the count last moved.
     let monRttRequests = null;
     let monRttAskedAt = null;
@@ -4362,7 +4402,11 @@
     /// asking still: it asks every 70 ms or 700 ms, and the tick reads every
     /// 500 ms.
     const MON_ASKING_MS = 2000;
-    const monAsking = (at) => monRttAskedAt !== null && at - monRttAskedAt <= MON_ASKING_MS;
+    /// Whether a round trip is still awaited: of the server's own, while it
+    /// goes on asking; of the path's, while a ping waits for its answer.
+    const monAsking = (at) => (roundTripVia === 'path'
+      ? pathWaitingMs !== undefined
+      : monRttAskedAt !== null && at - monRttAskedAt <= MON_ASKING_MS);
     let monKeyEvents = [];
     let monKeysWaiting = [];
     /// The button presses a picture answered, and those waiting for one
@@ -4377,6 +4421,12 @@
       monRtt = [];
       signalState = null;
       monRttReports = null;
+      roundTripState = null;
+      roundTripVia = null;
+      serverRoundTrip = null;
+      pathRoundTrip = null;
+      pathAnswers = null;
+      pathWaitingMs = undefined;
       monRttRequests = null;
       monRttAskedAt = null;
       monKeyEvents = [];
@@ -4430,8 +4480,12 @@
     /// does is end the session as lost for the reconnect to rejoin.
     function watchLink(now, bytesIn) {
       if (!controller) return;
-      let requests, unprompted, heartbeats, warnMs, lostMs;
+      let requests, unprompted, heartbeats, warnMs, lostMs, answers;
       try {
+        // The proxy's answers to the page's pings: the connection's own
+        // cadence, whatever the server
+        // (docs/design/2026-11-17-a-round-trip-of-our-own.md, 4).
+        answers = controller.path_round_trips();
         requests = controller.round_trip_requests();
         unprompted = controller.round_trip_requests_unprompted();
         // A Windows server's cadence, and its own word on how long a
@@ -4440,13 +4494,13 @@
         warnMs = controller.heartbeat_warn_ms();
         lostMs = controller.heartbeat_reconnect_ms();
       } catch (_) { return; }
-      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, heartbeats, warnMs, lostMs, watching: linkWatched() });
+      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, heartbeats, warnMs, lostMs, answers, watching: linkWatched() });
       linkState = state;
       if (lost && sessionSettings.reconnect === true) { linkLost(); return; }
       // Quiet until something is heard: a hidden page's reading that does
       // not count clears nothing, nor does a quiet the offline event set.
       if (quiet) setQuiet(true);
-      else if (linkQuiet && state && state.heardAt === now) setQuiet(false);
+      else if (linkQuiet && state && state.wokeAt === now) setQuiet(false);
     }
     /// The connection quiet or heard again: the picture, the dot and a word
     /// on the bar; `said` false clears it without a word (a new login, an
@@ -4472,7 +4526,7 @@
     function drawSignal() {
       // The round trip smoothed and its level held (signalStep).
       const st = signalState;
-      const sig = connectionSignal(st ? st.srtt : undefined, st ? performance.now() - st.at : undefined, linkQuiet, st ? st.level : undefined);
+      const sig = connectionSignal(st ? st.srtt : undefined, st ? performance.now() - st.at : undefined, linkQuiet, st ? st.level : undefined, roundTripVia);
       if (signalEl.dataset.bars !== String(sig.bars)) {
         // Filling from the bottom up, emptying from the top down.
         signalEl.dataset.dir = sig.bars < Number(signalEl.dataset.bars || 0) ? 'down' : 'up';
@@ -12012,7 +12066,11 @@
         // The round trip last reported and how old it is, and whether the
         // connection is quiet: Network's Connection row
         // (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
-        roundTrip: signalState ? { ms: signalState.srtt, ageMs: performance.now() - signalState.at, level: signalState.level } : undefined,
+        roundTrip: signalState ? { ms: signalState.srtt, ageMs: performance.now() - signalState.at, level: signalState.level, via: roundTripVia } : undefined,
+        // Each measurement there is, for its own row
+        // (docs/design/2026-11-17-a-round-trip-of-our-own.md, 2).
+        pathRoundTrip: pathRoundTrip ? { ms: pathRoundTrip.ms, ageMs: performance.now() - pathRoundTrip.at, waitingMs: pathWaitingMs } : undefined,
+        serverRoundTrip: serverRoundTrip ? { ms: serverRoundTrip.ms, ageMs: performance.now() - serverRoundTrip.at } : undefined,
         quiet: linkQuiet,
       };
     }

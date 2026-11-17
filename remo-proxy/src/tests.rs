@@ -2609,6 +2609,10 @@ fn the_page_speaks_the_proxys_note_and_step_grammar() {
     for line in [
         format!("pub const NOTE_PREFIX: &str = {:?};", super::NOTE_PREFIX),
         format!("pub const DEBUG_PREFIX: &str = {:?};", super::DEBUG_PREFIX),
+        // The page's ping and the answer it reads
+        // (docs/design/2026-11-17-a-round-trip-of-our-own.md).
+        format!("pub const PING_PREFIX: &str = {:?};", super::PING_PREFIX),
+        format!("pub const PONG_PREFIX: &str = {:?};", super::PONG_PREFIX),
         format!(
             "pub const NOTE_MAX_BYTES: usize = {};",
             super::NOTE_MAX_BYTES

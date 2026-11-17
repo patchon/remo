@@ -5229,6 +5229,71 @@ test("linkWatch takes a server's heartbeats for its cadence, and its own counts 
   eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, 'two readings: not armed');
 });
 
+test("linkWatch takes the proxy's answers to the page's pings for a cadence of the connection's own, whatever the server", () => {
+  // docs/design/2026-11-17-a-round-trip-of-our-own.md, The page, 4: xrdp
+  // asks for no round trip and sends no heartbeat, and a connection to it
+  // that died waited for the browser's own close.
+  let s = null;
+  let at = 1000;
+  let bytes = 0, answers = 0, asked = 0, unprompted = 0;
+  const tick = (watching = true) => {
+    at += 500;
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, unprompted, answers, watching });
+    s = r.state;
+    return r;
+  };
+  const ticks = (n, step, watching = true) => Array.from({ length: n }, (_, i) => { step(i); return tick(watching); });
+  const nothing = () => {};
+  const answered = () => { answers += 1; };
+  tick();
+  // A still xrdp desktop: no byte for minutes, every ping answered.
+  eq(ticks(240, answered).some((r) => r.quiet || r.lost), false, 'two minutes still, the proxy answering: never quiet');
+  let dead = ticks(40, nothing);
+  eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [5, 39], 'no answer and no byte: quiet at 3 s, lost at 20 s');
+  // Bytes still coming are a connection that lives, whatever a ping does.
+  s = null;
+  tick();
+  ticks(5, answered);
+  eq(ticks(100, () => { bytes += 100; }).some((r) => r.quiet || r.lost), false, 'the picture still comes');
+  // Unwatched readings do not count, as for the server's cadences.
+  s = null;
+  tick();
+  ticks(5, answered);
+  eq(ticks(100, nothing, false).some((r) => r.quiet || r.lost), false);
+  eq(ticks(40, nothing).findIndex((r) => r.lost), 39, 'watched again: 20 s from then');
+  // Answers on two readings alone arm nothing: a proxy that answers none
+  // (an older build) leaves the watch to the server's cadences.
+  s = null;
+  tick();
+  ticks(2, answered);
+  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false);
+  // The server's own cadence is judged apart: the proxy answers while the
+  // server behind it is gone, and gnome-remote-desktop's silence is still
+  // one.
+  s = null;
+  tick();
+  ticks(6, () => { answers += 1; asked += 1; unprompted += 1; bytes += 35; });
+  dead = ticks(40, answered);
+  eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [5, 39], 'the server silent behind an answering proxy');
+  // A new connection's answers count from 0 again, armed afresh.
+  s = null;
+  asked = 0; unprompted = 0;
+  tick();
+  ticks(5, answered);
+  answers = 0;
+  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, "the last connection's answers are not this one's");
+  ticks(3, answered);
+  eq(ticks(40, nothing).findIndex((r) => r.lost), 39);
+  // Anything heard, an answer included, is what ends a quiet.
+  s = null;
+  tick();
+  ticks(5, answered);
+  eq(ticks(8, nothing)[7].quiet, true);
+  answers += 1;
+  const back = tick();
+  eq([back.quiet, back.state.wokeAt === at], [false, true], 'an answer: heard again');
+});
+
 test('linkWatch says a connection is quiet after 3 s of the same silence, until anything is heard', () => {
   // docs/design/2026-11-11-quiet-connection-and-rating.md: the picture greys
   // long before the connection is taken for lost.
@@ -23616,6 +23681,41 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   eq(off.controller.freed, 0, 'Reconnect automatically off: kept');
 });
 
+pageRun("a server that measures nothing: the page's own round trip to the proxy is the connection's, Automatic's and the watch's", async (text) => {
+  // docs/design/2026-11-17-a-round-trip-of-our-own.md: xrdp asks for no
+  // round trip, so the signal was unlit, Automatic never switched and a
+  // dead connection waited for the browser's own close.
+  const run = await oneWindowLive(text, '1280 × 800');
+  const wire = { bytes: 0n, pathMs: undefined, answers: 0, waitingMs: undefined, pings: [] };
+  Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => 0, round_trip_requests_unprompted: () => 0,
+    round_trip_ms: () => undefined, round_trip_reports: () => 0, heartbeats: () => 0,
+    ping: (now) => { wire.pings.push(now); }, path_round_trip_ms: () => wire.pathMs, path_round_trips: () => wire.answers,
+    path_waiting_ms: () => wire.waitingMs });
+  run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+  const network = () => run.tab.remoStatistics().find((g) => g.title === 'Network').rows;
+  await waitOut(run, 500);
+  eq([wire.pings.length > 0, network()[0].value], [true, 'Not measured yet'], 'asked on the tick, nothing answered yet');
+  // The proxy answers each: 41 ms.
+  for (let i = 0; i < 10; i++) { wire.pathMs = 41; wire.answers += 1; await waitOut(run, 500); }
+  eq([network()[0].value, network().slice(5).map((r) => r.key + '=' + r.value)],
+     ['Good (41 ms to the proxy)', ['Round trip to the proxy=41 ms']], "Statistics says whose it is, and has its row");
+  eq([run.el('dot').dataset.bars, run.el('dot').getAttribute('aria-label')], ['3', 'Connection: Good (41 ms to the proxy)'], "the bar's signal too");
+  eq(/Typing=?Automatic, as you type/.test(statsText(run)), true);
+  // A stall: the ping waits. At 300 ms Automatic sends whole key presses.
+  wire.waitingMs = 800;
+  await waitOut(run, 500);
+  eq(/Automatic, whole key presses while the network is unsteady/.test(statsText(run)), true, 'a ping that has waited 300 ms');
+  eq(detailLines(run.el).some(([, , line]) => line === 'typing: whole key presses while the network is unsteady, a round trip of 800 ms'), true, 'and Logs say so');
+  // And it goes on: no answer and no byte for 3 s greys the picture, for
+  // 20 s the session is ended as lost and reconnected.
+  for (let t = 500; t < 3000; t += 500) { wire.waitingMs += 500; await waitOut(run, 500); }
+  eq([run.el('canvasWrapper').dataset.quiet, run.el('connState').textContent], ['true', input.QUIET_LINE], '3 s');
+  for (let t = 3000; t < 19500; t += 500) { wire.waitingMs += 500; await waitOut(run, 500); }
+  eq(run.controller.freed, 0, '19.5 s: still the session');
+  await waitOut(run, 500);
+  eq([run.controller.freed, run.el('sessionStatus').textContent], [1, 'Connection lost. Reconnecting in 1 s, attempt 1 of 8'], '20 s: lost');
+});
+
 pageRun("a Windows server's heartbeats arm the watch: missed for its 8 s the picture greys, for its 20 s the session is rejoined (SC-18)", async (text) => {
   // MS-RDPBCGR 2.2.16.1: a heartbeat a second while nothing else is sent,
   // a warning after 8 missed and a reconnect after 12 more.
@@ -26064,7 +26164,7 @@ pageRun("Automatic sends whole key presses from a reported round trip of 0.3 s u
      ['Whole key presses while the network is unsteady, since it stalled', true],
      'said on the bar, and in Statistics, as lasting while the network is unsteady (R1-11 in docs/audit/2026-11-06-release-review/)');
   const logged = (words) => el('detailsLines').children.some((li) => li.children[1].textContent === 'page' && li.children[3].textContent === words);
-  eq(logged('typing: whole key presses while the network is unsteady, the remote desktop reported a round trip of 950 ms'), true, 'and in Logs');
+  eq(logged('typing: whole key presses while the network is unsteady, a round trip of 950 ms'), true, 'and in Logs');
   // The same report read again and again, the desktop still and the server
   // measuring nothing, is no calm.
   roundTrip = 20;
@@ -26078,7 +26178,7 @@ pageRun("Automatic sends whole key presses from a reported round trip of 0.3 s u
   await waitOut(run, 500);
   eq(type(), AS_TYPED, 'two calm minutes: as you type again');
   eq([el('sessionStatus').textContent, /TypingAutomatic, as you type/.test(statsText(run)),
-      logged('typing: as you type again, the remote desktop has reported steady round trips for two minutes')],
+      logged('typing: as you type again, the round trips have been steady for two minutes')],
      ['As you type again, since the network has been steady for two minutes', true, true], 'said, shown and logged');
   // Another mode chosen takes over; the network followed meanwhile.
   report(990);

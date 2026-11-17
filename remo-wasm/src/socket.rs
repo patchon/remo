@@ -276,6 +276,13 @@ pub const NOTE_PREFIX: &str = "NOTE: ";
 /// (docs/design/2026-10-28-debug-lines-to-the-proxy.md).
 pub const DEBUG_PREFIX: &str = "DEBUG: ";
 
+/// What the page's ping to the proxy starts with, `PING: <n>`: the page's
+/// own round trip, to the proxy and back
+/// (docs/design/2026-11-17-a-round-trip-of-our-own.md).
+pub const PING_PREFIX: &str = "PING: ";
+/// What the proxy's answer to a ping starts with, `PONG: <n>`.
+pub const PONG_PREFIX: &str = "PONG: ";
+
 /// Which of the page's words to the proxy a Text message is, which its
 /// prefix says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -285,6 +292,9 @@ pub enum NoteKind {
     End,
     /// One of the page's layout lines, [`DEBUG_PREFIX`].
     Debug,
+    /// A ping for the proxy to answer, its text the ping's number,
+    /// [`PING_PREFIX`].
+    Ping,
 }
 
 impl NoteKind {
@@ -292,6 +302,7 @@ impl NoteKind {
         match self {
             Self::End => NOTE_PREFIX,
             Self::Debug => DEBUG_PREFIX,
+            Self::Ping => PING_PREFIX,
         }
     }
 }
@@ -435,7 +446,11 @@ pub enum TextRoute {
     /// `logger::PROXY_TARGET` as it arrives, and never queued, so it is
     /// never read as an `ERROR:` reason.
     Step(String),
-    /// A step line with no text, which says nothing and goes nowhere.
+    /// The proxy's answer to the page's ping, `PONG: <n>`, as its number:
+    /// timed as it arrives and never queued (`Link::pong`).
+    Pong(u32),
+    /// A step line with no text, or an answer with no number a ping could
+    /// have carried, which says nothing and goes nowhere.
     Blank,
     /// Any other text, queued as it always was ([`WsMessage::Text`]).
     Queue(String),
@@ -443,6 +458,14 @@ pub enum TextRoute {
 
 /// Where a Text message from the proxy goes ([`TextRoute`]).
 pub fn route_text(text: String) -> TextRoute {
+    if let Some(number) = text.strip_prefix(PONG_PREFIX) {
+        // A ping's number is a `u32` in decimal digits and nothing else.
+        let digits = !number.is_empty() && number.bytes().all(|b| b.is_ascii_digit());
+        return match number.parse() {
+            Ok(number) if digits => TextRoute::Pong(number),
+            _ => TextRoute::Blank,
+        };
+    }
     let Some(step) = text.strip_prefix("STEP:") else {
         return TextRoute::Queue(text);
     };
@@ -1632,6 +1655,26 @@ mod tests {
             TextRoute::Step("ERROR: target refused".into()),
             "a step that reads like an error is still a step"
         );
+        // The proxy's answer to a ping is its number, and one with no
+        // number a ping carries goes nowhere, never to the queue.
+        assert_eq!(route_text("PONG: 7".into()), TextRoute::Pong(7));
+        assert_eq!(
+            route_text("PONG: 4294967295".into()),
+            TextRoute::Pong(u32::MAX)
+        );
+        for none in [
+            "PONG: ",
+            "PONG: 4294967296",
+            "PONG: +1",
+            "PONG: 1 ",
+            "PONG: x",
+        ] {
+            assert_eq!(route_text(none.into()), TextRoute::Blank, "{none}");
+        }
+        assert_eq!(
+            route_text("PONG:1".into()),
+            TextRoute::Queue("PONG:1".into())
+        );
         assert_eq!(route_text("STEP:".into()), TextRoute::Blank);
         assert_eq!(route_text("STEP: \t ".into()), TextRoute::Blank);
         for other in [
@@ -2014,6 +2057,7 @@ mod notes {
             *socket.sent.borrow(),
             ["DEBUG: window 844 × 290 at 2.625x, visual 844 × 290 at 0,0 scale 1"]
         );
+        assert_eq!(note_message(NoteKind::Ping, "42"), "PING: 42");
         let ragged = format!("{}€", "a".repeat(298));
         assert_eq!(
             note_message(NoteKind::Debug, &ragged),
@@ -2104,13 +2148,19 @@ mod props {
         ) {
             let text = if step { format!("STEP:{text}") } else { text };
             match route_text(text.clone()) {
+                TextRoute::Pong(number) => {
+                    let digits = text.strip_prefix("PONG: ");
+                    prop_assert_eq!(digits.and_then(|d| d.parse().ok()), Some(number));
+                }
                 TextRoute::Step(line) => {
                     prop_assert!(text.starts_with("STEP:"));
                     prop_assert!(!line.is_empty());
                     prop_assert!(line.chars().count() <= MAX_STEP_CHARS * 6);
                     prop_assert!(line.chars().all(|c| c == '\t' || !c.is_control()));
                 }
-                TextRoute::Blank => prop_assert!(text.starts_with("STEP:")),
+                TextRoute::Blank => {
+                    prop_assert!(text.starts_with("STEP:") || text.starts_with("PONG: "));
+                }
                 TextRoute::Queue(queued) => {
                     prop_assert!(!text.starts_with("STEP:"));
                     prop_assert_eq!(queued, text);

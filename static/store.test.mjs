@@ -1968,6 +1968,75 @@ test('Video counts the pictures core painted with the ones decoded here, and nam
   eq(rowsOf(statisticsGroups(liveState({ codec: '', bitmapCodecs: '' })), 'Video')[2], 'Codec=—');
 });
 
+test("roundTripFeed takes the server's own round trip while it measures on its own clock, else the path's, and feeds Automatic by either", () => {
+  // docs/design/2026-11-17-a-round-trip-of-our-own.md.
+  eq(store.ROUND_TRIP_OWN_TICKS, 3);
+  let s = null;
+  const tick = (reading) => {
+    const r = store.roundTripFeed(s, { serverMs: undefined, reports: 0, unprompted: 0, pathMs: undefined, answers: 0, waitingMs: undefined, ...reading });
+    s = r.state;
+    return r;
+  };
+  // xrdp: nothing of the server's, the path answering every tick.
+  eq(tick({}), { state: s, source: null, value: undefined, typing: { roundTrip: undefined, reports: 0 } }, 'nothing measured yet');
+  let r = tick({ pathMs: 41, answers: 1 });
+  eq([r.source, r.value, r.typing], ['path', 41, { roundTrip: 41, reports: 1 }]);
+  r = tick({ pathMs: 41, answers: 1 });
+  eq([r.source, r.value, r.typing.reports], ['path', undefined, 1], 'no new answer: nothing fresh');
+  // A ping that has waited 300 ms is a stall seen as it happens.
+  r = tick({ pathMs: 41, answers: 1, waitingMs: 299 });
+  eq(r.typing, { roundTrip: undefined, reports: 1 });
+  r = tick({ pathMs: 41, answers: 1, waitingMs: 800 });
+  eq(r.typing, { roundTrip: 800, reports: 2 }, 'a wait of 300 ms or more, fresh at each reading');
+  r = tick({ pathMs: 1900, answers: 2 });
+  eq([r.value, r.typing], [1900, { roundTrip: 1900, reports: 3 }], 'and its answer when it comes');
+  // A ping never answered, by a proxy that answers none, is no stall.
+  s = null;
+  eq(tick({ waitingMs: 60000 }).typing, { roundTrip: undefined, reports: 0 });
+  // Windows: a report now and then, none of its requests unprompted: the
+  // path's is the connection's, and Automatic hears both.
+  s = null;
+  tick({});
+  r = tick({ serverMs: 44, reports: 1 });
+  eq([r.source, r.value], ['server', 44], "the server's word while the path has not answered");
+  r = tick({ serverMs: 44, reports: 1, pathMs: 41, answers: 1 });
+  eq([r.source, r.value], ['path', 41]);
+  r = tick({ serverMs: 950, reports: 2, pathMs: 41, answers: 2 });
+  eq([r.source, r.value, r.typing.roundTrip], ['path', 41, 950], "the worst of the fresh ones is Automatic's");
+  // gnome-remote-desktop: unprompted requests on three readings, and from
+  // then on its own measurement, which holds the whole way to the server.
+  s = null;
+  tick({});
+  eq(tick({ serverMs: 3, reports: 1, unprompted: 1, pathMs: 2, answers: 1 }).source, 'path');
+  eq(tick({ serverMs: 3, reports: 2, unprompted: 2, pathMs: 2, answers: 2 }).source, 'path');
+  r = tick({ serverMs: 3, reports: 3, unprompted: 3, pathMs: 2, answers: 3 });
+  eq([r.source, r.value], ['server', 3], 'three readings: the server keeps its own clock');
+  r = tick({ serverMs: 3, reports: 3, unprompted: 3, pathMs: 2, answers: 4 });
+  eq([r.source, r.value], ['server', undefined], 'and a path answer is not its fresh report');
+  // A new login's counts start under the last: counted from there, the
+  // server's clock to be seen again.
+  r = tick({ serverMs: undefined, reports: 0, unprompted: 0, pathMs: 2, answers: 1 });
+  eq([r.source, r.value], ['path', 2], "its first answer, counted from nothing");
+  r = tick({ serverMs: 77, reports: 1, pathMs: 5, answers: 2 });
+  eq([r.source, r.value, r.typing.roundTrip], ['path', 5, 77]);
+});
+
+test("Statistics says a round trip to the proxy is one, and has a row for each measurement there is", () => {
+  eq(store.connectionRating(42, 0, false, undefined, 'path'), { text: 'Good (42 ms to the proxy)', warn: false, tone: 'good' });
+  eq(store.connectionRating(42, 12000, false, undefined, 'path').text, 'Good (42 ms to the proxy, 12 s ago)');
+  eq(store.connectionRating(42, 0, false, undefined, 'server').text, 'Good (42 ms)');
+  eq(store.connectionSignal(42, 0, false, undefined, 'path').label, 'Good (42 ms to the proxy)');
+  const network = (over) => rowsOf(statisticsGroups(liveState(over)), 'Network');
+  eq(network({}).length, 5, 'none measured: no row of either');
+  eq(network({ roundTrip: { ms: 41, ageMs: 200, via: 'path' }, pathRoundTrip: { ms: 41.4, ageMs: 200 } }),
+     ['Connection=Good (41 ms to the proxy)', 'Received=48.2 MiB', 'Sent=5.1 KiB', 'Queued=0 B', 'Redirects=0', 'Round trip to the proxy=41 ms']);
+  eq(network({ roundTrip: { ms: 3, ageMs: 200, via: 'server' }, pathRoundTrip: { ms: 2, ageMs: 100 }, serverRoundTrip: { ms: 3, ageMs: 200 } }).slice(5),
+     ['Round trip to the proxy=2 ms', 'Round trip the server reports=3 ms']);
+  // A Windows server's rare word, with its age; a ping still waiting.
+  eq(network({ pathRoundTrip: { ms: 41, ageMs: 2600, waitingMs: 2100 }, serverRoundTrip: { ms: 44, ageMs: 71000 } }).slice(5),
+     ['Round trip to the proxy=41 ms, no answer for 2 s', 'Round trip the server reports=44 ms, 1 min ago']);
+});
+
 test('Display reads the desktop and the visible area', () => {
   eq(rowsOf(statisticsGroups(liveState()), 'Display'), ['Desktop=1280 × 800', 'Visible area=1280 × 800 at 0,0, scale 1']);
 });

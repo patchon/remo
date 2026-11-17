@@ -85,6 +85,7 @@ pub mod login;
 pub mod options;
 pub mod panic_hook;
 pub mod policy;
+pub mod probe;
 pub mod query;
 pub mod session;
 pub mod socket;

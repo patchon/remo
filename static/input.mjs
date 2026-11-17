@@ -2936,30 +2936,52 @@ export const LINK_SILENT_LINE = linkSilentLine();
 /// heartbeats()), and a server that sent one on LINK_ASKED_TICKS readings
 /// keeps a cadence too, whose silence is quiet after `warnMs` and lost
 /// after `lostMs`, the heartbeat's own counts (heartbeat_warn_ms(),
-/// heartbeat_reconnect_ms()), where those are longer than the page's. A
-/// login's count below the last read is a new login's, watched afresh.
+/// heartbeat_reconnect_ms()), where those are longer than the page's. And
+/// whatever the server, the connection has a cadence of its own: `answers`
+/// is how many of the page's pings the proxy has answered
+/// (path_round_trips(), docs/design/2026-11-17-a-round-trip-of-our-own.md),
+/// and one whose pings were answered on LINK_ASKED_TICKS readings and that
+/// then hears no answer and no byte is quiet after LINK_QUIET_MS and lost
+/// after LINK_SILENT_MS, judged apart from the server's cadences, since
+/// the proxy answers while the server behind it is gone. `state.wokeAt` is
+/// when anything was last heard, an answer included, which is what ends a
+/// quiet. A login's count below the last read is a new login's, watched
+/// afresh.
 export function linkWatch(state, reading) {
   const r = reading && typeof reading === 'object' ? reading : {};
   const bytes = typeof r.bytesIn === 'bigint' || typeof r.bytesIn === 'number' ? Number(r.bytesIn) : NaN;
   if (!Number.isFinite(r.at) || !Number.isFinite(bytes) || !Number.isInteger(r.requests) || !Number.isInteger(r.unprompted)) return { state, lost: false, quiet: false };
-  // A server that sends no heartbeat counts none.
+  // A server that sends no heartbeat counts none, and a proxy that answers
+  // no ping none.
   const heartbeats = Number.isInteger(r.heartbeats) ? r.heartbeats : 0;
+  const answers = Number.isInteger(r.answers) ? r.answers : 0;
   if (!state || r.requests < state.requests || heartbeats < state.heartbeats) {
-    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats, asked: 0, beats: 0, askedAt: null, heardAt: r.at, silent: 0 }, lost: false, quiet: false };
+    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats, answers,
+      asked: 0, beats: 0, pongs: 0, askedAt: null, heardAt: r.at, wokeAt: r.at, silent: 0, pathSilent: 0 }, lost: false, quiet: false };
   }
   const asked = r.requests > state.requests;
   const beat = heartbeats > state.heartbeats;
-  const heard = asked || beat || bytes > state.bytesIn;
+  const more = bytes > state.bytesIn;
+  // What the server sent, and what the connection carried at all: the
+  // proxy answers a ping while the server behind it is gone, so its answer
+  // is the path's word and none of the server's.
+  const heard = asked || beat || more;
+  const answered = answers > state.answers;
+  const pathHeard = answered || more;
+  // A new connection's answers count from 0: armed afresh.
+  const reconnected = answers < state.answers;
+  const counts = r.watching === true && r.at - state.at <= LINK_LATE_MS;
   const next = {
-    at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats,
+    at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats, answers,
     asked: state.asked + (r.unprompted > state.unprompted ? 1 : 0),
     beats: state.beats + (beat ? 1 : 0),
+    pongs: reconnected ? 0 : state.pongs + (answered ? 1 : 0),
     askedAt: asked ? r.at : state.askedAt,
     heardAt: heard ? r.at : state.heardAt,
-    silent: 0,
+    wokeAt: heard || answered ? r.at : state.wokeAt,
+    silent: heard || !counts ? 0 : state.silent + 1,
+    pathSilent: pathHeard || reconnected || !counts ? 0 : state.pathSilent + 1,
   };
-  if (heard || r.watching !== true || r.at - state.at > LINK_LATE_MS) return { state: next, lost: false, quiet: false };
-  next.silent = state.silent + 1;
   // A server that has sent heartbeats sends one whenever it sends nothing
   // else (MS-RDPBCGR 1.3.10), so its silence counts whenever the last one
   // was, and for as long as it says itself (2.2.16.1), never less than the
@@ -2968,7 +2990,14 @@ export function linkWatch(state, reading) {
   const kept = beating || (next.asked >= LINK_ASKED_TICKS && next.heardAt - next.askedAt <= LINK_ASKING_MS);
   const wait = (own, servers) => (beating && Number.isFinite(servers) ? Math.max(own, servers) : own);
   const silentMs = next.silent * LINK_TICK_MS;
-  return { state: next, lost: kept && silentMs >= wait(LINK_SILENT_MS, r.lostMs), quiet: kept && silentMs >= wait(LINK_QUIET_MS, r.warnMs) };
+  // The path's own cadence is the page's: a ping every reading while none
+  // waits, so no answer and no byte is a connection that carries nothing.
+  const pathMs = next.pongs >= LINK_ASKED_TICKS ? next.pathSilent * LINK_TICK_MS : 0;
+  return {
+    state: next,
+    lost: (kept && silentMs >= wait(LINK_SILENT_MS, r.lostMs)) || pathMs >= LINK_SILENT_MS,
+    quiet: (kept && silentMs >= wait(LINK_QUIET_MS, r.warnMs)) || pathMs >= LINK_QUIET_MS,
+  };
 }
 
 /// The bar's line while a reconnect waits, for `plan` (reconnectPlan's)

@@ -849,6 +849,30 @@ core skips.
   on a reported round trip of 300 ms, does not switch on Windows by the
   server's word, as it cannot on xrdp, which says none.
 
+  **A round trip of the page's own, for xrdp and for a stall anywhere**
+  (the same day, `docs/design/2026-11-17-a-round-trip-of-our-own.md`).
+  RDP gives a client no echo, so the page asks the proxy on the session's
+  own websocket (`PING: <n>`, answered `PONG: <n>` in order with what is
+  relayed) and times the path to it and back. Where the server does not
+  measure on a clock of its own that is the connection's measurement,
+  said as one; Typing's Automatic goes by it too, and the watch for a
+  silent connection takes its answers for a cadence. Read in the page:
+
+  | | XRDP | W11 | GRD-SW |
+  |---|---|---|---|
+  | Statistics' Connection | `Local (1 ms to the proxy)` | `Local (1 ms to the proxy)` | `Local (1 ms)` |
+  | Round trip to the proxy | `0 ms` | `0 ms` | `1 ms` |
+  | Round trip the server reports | none | `42 ms` once it reports | `1 ms` |
+  | The lab's proxy stopped for 6 s | `Not answering`, `no answer for 3 s`, then back | (heartbeats, above) | `Not answering`, then back |
+
+  With a relay between the browser and the proxy adding 40 ms, a W11
+  session read `Good (42 ms to the proxy)`, and typing through a stall
+  of 1.5 s there switched Automatic to whole key presses; the same stall
+  on xrdp, the proxy stopped, switched it too. The same relay between
+  the proxy and the server switched nothing: that leg is not timed, the
+  proxy being a pipe there, and in the documented deployment it is the
+  few milliseconds of the dial. xrdp itself still measures nothing.
+
   **The count of pictures was the page's own gap, closed 2026-11-17.**
   Statistics' Pictures and Codec, Monitor's Pictures and the end note
   counted H.264 pictures alone, and xrdp paints in Planar and

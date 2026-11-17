@@ -2515,6 +2515,119 @@ async fn browser_debug_lines_are_not_logged_without_the_flag() {
     assert!(logged("844 × 290").is_empty(), "{:#?}", logged("844"));
 }
 
+/// The next message the browser's side gets, which must be a Text.
+async fn expect_text(ws: &mut Ws) -> String {
+    match within_real(REAL_PATIENCE, next_message(ws)).await {
+        Ok(Some(Ok(Message::Text(text)))) => text.to_string(),
+        other => panic!("expected a text message, got {other:?}"),
+    }
+}
+
+/// docs/design/2026-11-17-a-round-trip-of-our-own.md: the page times the
+/// path to the proxy with a ping the proxy answers on the session's own
+/// connection, in order with what it relays, and nothing of it is relayed,
+/// counted or logged.
+#[tokio::test]
+async fn a_ping_is_answered_with_its_number_in_order_and_relays_nothing() {
+    captured_log::watch_this_thread();
+    let addr = serve(loopback_router()).await;
+    let (_target, listener) = target_listener().await;
+    let (mut ws, mut srv) = relayed_session(addr, &listener).await;
+
+    ws.send(Message::Text("PING: 7".into())).await.unwrap();
+    assert_eq!(expect_text(&mut ws).await, "PONG: 7");
+    // In order with the relay: a frame from the server, then the answer to
+    // a ping sent after it was.
+    srv.write_all(b"picture").await.unwrap();
+    assert_eq!(expect_binary(&mut ws).await, b"picture");
+    ws.send(Message::Text("PING: 4294967295".into()))
+        .await
+        .unwrap();
+    assert_eq!(expect_text(&mut ws).await, "PONG: 4294967295");
+    // What is no ping is answered with nothing: no number, a number too
+    // long, a sign, a space, another prefix.
+    for not_a_ping in [
+        "PING: ",
+        "PING: 12345678901",
+        "PING: -1",
+        "PING: 1 2",
+        "PING: x",
+        "PING:1",
+        "ping: 1",
+        "PONG: 1",
+    ] {
+        ws.send(Message::Text(not_a_ping.into())).await.unwrap();
+    }
+    ws.send(Message::Text("PING: 9".into())).await.unwrap();
+    assert_eq!(expect_text(&mut ws).await, "PONG: 9", "none of those was");
+    // Nothing of a ping reached the server: the next byte it reads is the
+    // browser's own.
+    ws.send(Message::Binary(b"x".to_vec().into()))
+        .await
+        .unwrap();
+    let mut got = [0u8; 1];
+    srv.read_exact(&mut got).await.unwrap();
+    assert_eq!(&got, b"x");
+    assert!(logged("PING").is_empty() && logged("PONG").is_empty());
+}
+
+#[tokio::test]
+async fn the_pages_pings_do_not_reset_the_idle_timer() {
+    // As the keepalive's: an echo is no session traffic, so a session that
+    // carries nothing ends at the idle timeout however often the page asks.
+    const IDLE: Duration = Duration::from_secs(1);
+    let addr = serve(build_router(
+        None,
+        loopback_policy(),
+        OriginPolicy::default(),
+        SessionLimits {
+            idle_timeout: IDLE,
+            ..Default::default()
+        },
+    ))
+    .await;
+    let (_target, listener) = target_listener().await;
+    let (mut ws, mut srv) = relayed_session(addr, &listener).await;
+    let asking = tokio::spawn(async move {
+        for n in 0u32.. {
+            if ws
+                .send(Message::Text(format!("PING: {n}").into()))
+                .await
+                .is_err()
+            {
+                break;
+            }
+            // Its answer, or the relay's close at the idle timeout.
+            if !matches!(next_message(&mut ws).await, Some(Ok(Message::Text(_)))) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    let eof = within_real(REAL_PATIENCE, read_to_eof(&mut srv))
+        .await
+        .expect("the idle timer ends the relay despite the page's pings");
+    assert_eq!(eof, b"", "the target sees a clean end at the idle timeout");
+    asking.abort();
+}
+
+#[tokio::test]
+async fn a_ping_before_the_relay_is_not_answered() {
+    let addr = serve(loopback_router()).await;
+    let (target, listener) = target_listener().await;
+    let mut ws = ws_target(addr, &target.to_string()).await;
+    ws.send(Message::Text("PING: 1".into())).await.unwrap();
+    ws.send(Message::Binary(connection_request(PROTOCOL_SSL).into()))
+        .await
+        .unwrap();
+    let _srv = accept_and_confirm(&listener, &plain_connection_confirm()).await;
+    expect_policy_frame(&mut ws).await;
+    // The Confirm is the next message, not an answer to the ping.
+    assert_eq!(expect_binary(&mut ws).await, plain_connection_confirm());
+    ws.send(Message::Text("PING: 2".into())).await.unwrap();
+    assert_eq!(expect_text(&mut ws).await, "PONG: 2");
+}
+
 #[tokio::test]
 async fn a_note_before_the_relay_is_not_logged() {
     captured_log::watch_this_thread();

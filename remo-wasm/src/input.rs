@@ -1009,6 +1009,37 @@ impl RdpController {
         self.link.heartbeat().map(|beat| beat.reconnect_ms())
     }
 
+    /// Ask the proxy for a round trip, at `now_ms`, the page's
+    /// `performance.now()`: a Text message `PING: <n>` on the session's
+    /// socket, which the proxy answers in order with what it relays
+    /// (docs/design/2026-11-17-a-round-trip-of-our-own.md). One at a time:
+    /// nothing is sent while the last still waits for its answer, nor on a
+    /// socket that is not open. The page calls it on its half-second tick.
+    pub fn ping(&self, now_ms: f64) {
+        self.link.ping(now_ms);
+    }
+
+    /// The latest round trip to the proxy and back on the session's current
+    /// connection, in milliseconds, or `undefined` before its first answer
+    /// and from a proxy that answers none: the path's, which the page shows
+    /// where the server measures no round trip of its own, as xrdp does not.
+    pub fn path_round_trip_ms(&self) -> Option<u32> {
+        self.link.path_round_trip_ms()
+    }
+
+    /// How many of the current connection's pings have been answered, so
+    /// the page tells a fresh round trip from the last. Held to `u32::MAX`.
+    pub fn path_round_trips(&self) -> u32 {
+        u32::try_from(self.link.path_round_trips()).unwrap_or(u32::MAX)
+    }
+
+    /// How long the ping that waits for its answer has waited at `now_ms`,
+    /// in milliseconds, or `undefined` when none does: the round trip now
+    /// is at least that, which is how the page sees a stall as it happens.
+    pub fn path_waiting_ms(&self, now_ms: f64) -> Option<u32> {
+        self.link.path_waiting_ms(now_ms)
+    }
+
     /// The routing token of the session's last login, which `connect()`
     /// takes back as `rejoin` to put the person back into that session after
     /// a drop (docs/design/2026-10-21-rejoin-after-a-drop.md, D4): after a

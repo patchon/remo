@@ -2046,7 +2046,7 @@ export function statisticsGroups(state, rates) {
         // (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
         (() => {
           const rt = s.roundTrip && typeof s.roundTrip === 'object' ? s.roundTrip : {};
-          const c = connectionRating(rt.ms, rt.ageMs, s.quiet === true, rt.level);
+          const c = connectionRating(rt.ms, rt.ageMs, s.quiet === true, rt.level, rt.via);
           return row('Connection', c.text, c.warn, c.tone);
         })(),
         row('Received', total(s.bytesIn, r && r.in)),
@@ -2056,6 +2056,9 @@ export function statisticsGroups(state, rates) {
         // and Statistics never disagree.
         row('Queued', formatBytes(s.queuedBytes), backlogText(s.queuedBytes) !== ''),
         row('Redirects', count(s.redirects)),
+        // Each measurement there is, named for what it is
+        // (docs/design/2026-11-17-a-round-trip-of-our-own.md, 2).
+        ...roundTripRows(s.pathRoundTrip, s.serverRoundTrip),
       ],
     },
     {
@@ -2795,6 +2798,86 @@ function lateKeysText(late) {
   return `${late.count}, longest ${Math.round(late.longestMs)} ms`;
 }
 
+/// How many readings must each see the server ask for a round trip
+/// unprompted before its own measurement is the connection's: the watch's
+/// own evidence of a server on a clock of its own (LINK_ASKED_TICKS).
+export const ROUND_TRIP_OWN_TICKS = 3;
+
+/// The half-second tick's reading of both round trips, the server's own
+/// and the page's to the proxy, as one
+/// (docs/design/2026-11-17-a-round-trip-of-our-own.md, The page). `state`
+/// is null at a go-live; `reading` is `{ serverMs, reports, unprompted,
+/// pathMs, answers, waitingMs }`: the server's latest report and how many
+/// it has sent (round_trip_ms(), round_trip_reports()), how many requests
+/// it sent unprompted (round_trip_requests_unprompted()), the path's
+/// latest answer and how many (path_round_trip_ms(), path_round_trips()),
+/// and how long a ping has waited (path_waiting_ms()). Answers `{ state,
+/// source, value, typing }`:
+///
+/// - `source`, whose measurement is the connection's: `'server'` once the
+///   server has asked unprompted on ROUND_TRIP_OWN_TICKS readings this
+///   login, as gnome-remote-desktop does; else `'path'` once the proxy has
+///   answered, which is xrdp's, measuring nothing, and a Windows server's,
+///   whose reports are rare and blind to a stall; else `'server'` with a
+///   report and null with none.
+/// - `value`, that source's fresh round trip this reading, or undefined.
+/// - `typing`, autoTyping's reading: the worst fresh round trip of either
+///   kind, a ping that has waited TYPING_STALL_MS among them once the proxy
+///   has answered at all, and a count that moves with each.
+///
+/// A count below the last read is a new login's or a new connection's,
+/// counted from there.
+export function roundTripFeed(state, reading) {
+  const s = state && typeof state === 'object' ? state : { reports: 0, unprompted: 0, own: 0, answers: 0, fed: 0 };
+  const r = reading && typeof reading === 'object' ? reading : {};
+  const n = (value) => (Number.isInteger(value) && value >= 0 ? value : 0);
+  const ms = (value) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
+  const reports = n(r.reports), unprompted = n(r.unprompted), answers = n(r.answers);
+  // A new login counts from 0, its server's clock to be seen again, and
+  // so does a new connection's path.
+  const relogin = reports < s.reports || unprompted < s.unprompted;
+  const before = relogin ? { reports: 0, unprompted: 0, own: 0 } : s;
+  const own = before.own + (unprompted > before.unprompted ? 1 : 0);
+  const serverFresh = reports > before.reports && ms(r.serverMs) !== undefined;
+  const pathFresh = answers > (answers < s.answers ? 0 : s.answers) && ms(r.pathMs) !== undefined;
+  const source = own >= ROUND_TRIP_OWN_TICKS ? 'server' : answers > 0 ? 'path' : reports > 0 ? 'server' : null;
+  const fresh = [];
+  if (serverFresh) fresh.push(r.serverMs);
+  if (pathFresh) fresh.push(r.pathMs);
+  const waiting = ms(r.waitingMs);
+  if (answers > 0 && waiting !== undefined && waiting >= TYPING_STALL_MS) fresh.push(waiting);
+  const fed = s.fed + fresh.length;
+  return {
+    state: { reports, unprompted, own, answers, fed },
+    source,
+    value: source === 'server' ? (serverFresh ? r.serverMs : undefined) : source === 'path' ? (pathFresh ? r.pathMs : undefined) : undefined,
+    typing: { roundTrip: fresh.length ? Math.max(...fresh) : undefined, reports: fed },
+  };
+}
+
+/// Statistics' rows for each round trip there is: the page's own to the
+/// proxy (`path`, `{ ms, ageMs, waitingMs }`, a ping that has waited 2 s
+/// or more said with it) and the server's (`server`, `{ ms, ageMs }`, its
+/// age once RATING_OLD_MS old, as a Windows server's often is).
+function roundTripRows(path, server) {
+  const rows = [];
+  const known = (m) => m && typeof m === 'object' && typeof m.ms === 'number' && Number.isFinite(m.ms) && m.ms >= 0;
+  if (known(path)) {
+    const waits = typeof path.waitingMs === 'number' && path.waitingMs >= 2000 ? `, no answer for ${Math.floor(path.waitingMs / 1000)} s` : '';
+    rows.push(row('Round trip to the proxy', `${Math.round(path.ms)} ms${waits}`, waits !== ''));
+  }
+  if (known(server)) rows.push(row('Round trip the server reports', `${Math.round(server.ms)} ms${agoWords(server.ageMs)}`));
+  return rows;
+}
+
+/// `, N s ago` and its like for an age of RATING_OLD_MS or more, else
+/// nothing.
+function agoWords(ageMs) {
+  if (!(typeof ageMs === 'number' && ageMs >= RATING_OLD_MS)) return '';
+  const sec = Math.floor(ageMs / 1000);
+  return sec < 60 ? `, ${sec} s ago` : sec < 3600 ? `, ${Math.floor(sec / 60)} min ago` : `, ${Math.floor(sec / 3600)} h ago`;
+}
+
 /// The bounds of connectionRating's words, each the round trip under which
 /// it is said, in ms; past the last, Bad (TYPING_STALL_MS, so Statistics and
 /// Automatic typing agree on what is unsteady).
@@ -2806,7 +2889,9 @@ const RATING_OLD_MS = 10000;
 /// reported (`rttMs`, `ageMs` since it came) in words, and whether it warns
 /// (Poor, Bad, Not answering); Not answering while the connection is
 /// `quiet` (docs/design/2026-11-11-quiet-connection-and-rating.md, 2).
-export function connectionRating(rttMs, ageMs, quiet = false, level) {
+/// `via` is whose measurement it is, roundTripFeed's source: `'path'` is
+/// the page's own, to the proxy and back, which the words then say.
+export function connectionRating(rttMs, ageMs, quiet = false, level, via) {
   if (quiet) return { text: 'Not answering', warn: true, tone: 'bad' };
   if (typeof rttMs !== 'number' || !Number.isFinite(rttMs) || rttMs < 0) return { text: 'Not measured yet', warn: false, tone: null };
   // Rated as written, so the word and the number never disagree, unless
@@ -2815,23 +2900,22 @@ export function connectionRating(rttMs, ageMs, quiet = false, level) {
   const ms = Math.round(rttMs);
   const found = RATINGS.find(([under]) => ms < under);
   const word = Number.isInteger(level) && LEVEL_WORDS[level] ? LEVEL_WORDS[level] : found ? found[1] : 'Bad';
-  let ago = '';
-  if (typeof ageMs === 'number' && ageMs >= RATING_OLD_MS) {
-    const sec = Math.floor(ageMs / 1000);
-    ago = sec < 60 ? `, ${sec} s ago` : sec < 3600 ? `, ${Math.floor(sec / 60)} min ago` : `, ${Math.floor(sec / 3600)} h ago`;
-  }
+  const ago = agoWords(ageMs);
   const warn = word === 'Poor' || word === 'Bad';
   // Its colour: good to Good, fair Fair, bad from Poor
   // (docs/design/2026-11-12-signal-and-quiet-name.md, 3).
-  return { text: `${word} (${ms} ms${ago})`, warn, tone: warn ? 'bad' : word === 'Fair' ? 'fair' : 'good' };
+  // A round trip the page measured itself is to the proxy and back, and
+  // says so (docs/design/2026-11-17-a-round-trip-of-our-own.md, 2).
+  const where = via === 'path' ? ' to the proxy' : '';
+  return { text: `${word} (${ms} ms${where}${ago})`, warn, tone: warn ? 'bad' : word === 'Fair' ? 'fair' : 'good' };
 }
 
 /// The bar's signal: how many of its four bars are lit and their colour,
 /// from connectionRating's word, and its words for the signal's name
 /// (docs/design/2026-11-12-signal-and-quiet-name.md, 2).
 const SIGNAL_BARS = { Local: 4, Excellent: 4, Good: 3, Fair: 2, Poor: 1, Bad: 1 };
-export function connectionSignal(rttMs, ageMs, quiet = false, level) {
-  const r = connectionRating(rttMs, ageMs, quiet, level);
+export function connectionSignal(rttMs, ageMs, quiet = false, level, via) {
+  const r = connectionRating(rttMs, ageMs, quiet, level, via);
   return { bars: SIGNAL_BARS[r.text.split(' ')[0]] || 0, tone: r.tone, label: r.text };
 }
 
