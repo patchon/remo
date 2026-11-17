@@ -2132,7 +2132,14 @@ impl RdpgfxHandler {
         // A tile's coefficients are its surface's, kept for as long as the
         // surface is (3.3.1.3), whatever codec context a stream names.
         let decoder = self.progressive.entry(surf_id).or_default();
-        match decoder.decode(stream, width, height) {
+        // The regions of one frame share their tiles (2.2.4.2.1.5), and a
+        // frame's regions can come in several streams.
+        let decoded = if self.frame_open {
+            decoder.decode_in_frame(stream, width, height, self.current_frame)
+        } else {
+            decoder.decode(stream, width, height)
+        };
+        match decoded {
             Ok(painted) => {
                 if self.pictures_cover(surf_id) {
                     self.unhonoured.say(Unhonoured::Uncompressed, surf_id);
@@ -5108,6 +5115,11 @@ pub(crate) mod tests {
     /// with one simple tile at the grid's (0, 0) and no coefficients, which
     /// decodes to mid grey.
     fn wts2_progressive_grey(surface: u16, rect: (u16, u16, u16, u16)) -> Vec<u8> {
+        wts2_progressive_grey_at(surface, rect, 0)
+    }
+
+    /// The same with its tile at the grid's (`tile_x`, 0).
+    fn wts2_progressive_grey_at(surface: u16, rect: (u16, u16, u16, u16), tile_x: u8) -> Vec<u8> {
         let block = |kind: u16, body: &[u8]| {
             let mut b = kind.to_le_bytes().to_vec();
             b.extend_from_slice(&(body.len() as u32 + 6).to_le_bytes());
@@ -5115,7 +5127,9 @@ pub(crate) mod tests {
             b
         };
         // quantIdx x 3, xIdx, yIdx, flags, the three lengths and tailLen.
-        let tile = block(0xCCC5, &[0; 16]);
+        let mut tile = [0u8; 16];
+        tile[3] = tile_x;
+        let tile = block(0xCCC5, &tile);
         let mut region = vec![0x40, 1, 0, 1, 0, 0, 1, 0];
         region.extend_from_slice(&(tile.len() as u32).to_le_bytes());
         region.extend(le16(&[rect.0, rect.1, rect.2, rect.3]));
@@ -5983,6 +5997,49 @@ pub(crate) mod tests {
                 }
             }
         }
+    }
+
+    /// The regions of one frame share their tiles (MS-RDPEGFX 2.2.4.2.1.5),
+    /// and the frame is the graphics channel's, START_FRAME to END_FRAME: a
+    /// second stream of the same frame is painted from the first one's
+    /// tile where its rectangle reaches it and it carries none there, as
+    /// Windows Server 2025 sends a playing video (seen 2026-11-17). In the
+    /// next frame, and outside any frame, a stream is painted from its own
+    /// tiles alone.
+    #[test]
+    fn wts2_progressive_streams_of_one_frame_share_their_tiles() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 128, 64);
+        stream.extend(map_surface(1, 0, 0));
+        stream.extend(start_frame(3));
+        // Tile (0, 0) under its left 16 columns; then tile (1, 0) under a
+        // rectangle that begins in tile (0, 0).
+        stream.extend(wts2_progressive_grey_at(1, (0, 0, 16, 64), 0));
+        stream.extend(wts2_progressive_grey_at(1, (16, 0, 112, 64), 1));
+        stream.extend(end_frame(3));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [
+                (0, 0, 15, 63, 16, 64),
+                (64, 0, 127, 63, 64, 64),
+                (16, 0, 63, 63, 48, 64)
+            ],
+            "the first stream's corner; the second's own tile, and the first's under its rectangle"
+        );
+        assert_eq!(px(surface(&gfx, 1), 40, 10), [128, 128, 128, 0xFF]);
+
+        let mut next = start_frame(4);
+        next.extend(wts2_progressive_grey_at(1, (16, 0, 112, 64), 1));
+        next.extend(end_frame(4));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&next);
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [(64, 0, 127, 63, 64, 64)],
+            "another frame's tile is not shared"
+        );
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&wts2_progressive_grey_at(1, (16, 0, 112, 64), 1));
+        assert_eq!(bitmaps.len(), 1, "nor is one shared outside any frame");
     }
 
     #[test]

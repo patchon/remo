@@ -28,8 +28,19 @@ const PLANAR: u16 = 0x000A;
 /// What a replay heard that the comparison needs, in order: the surfaces
 /// coming and going, as the oracle is told of them, and the bitmap streams.
 enum Heard {
-    Surface { id: u16, width: u16, height: u16 },
-    DeleteSurface { id: u16 },
+    Surface {
+        id: u16,
+        width: u16,
+        height: u16,
+    },
+    /// A frame began: the oracle hands its id to FreeRDP's Progressive
+    /// decoder, whose regions share their tiles within a frame.
+    Frame {
+        id: u32,
+    },
+    DeleteSurface {
+        id: u16,
+    },
     Reset,
     Stream(Stream),
 }
@@ -90,6 +101,7 @@ fn heard(file: &[u8]) -> Result<Vec<Heard>, String> {
             WireEvent::Surface { id, width, height } => Heard::Surface { id, width, height },
             WireEvent::DeleteSurface { id } => Heard::DeleteSurface { id },
             WireEvent::Reset => Heard::Reset,
+            WireEvent::Frame { id } => Heard::Frame { id },
             WireEvent::Stream {
                 surface,
                 codec: codec @ (CLEARCODEC | PROGRESSIVE | PLANAR),
@@ -129,6 +141,9 @@ struct ProgressiveSurface {
 struct Decoders {
     clear: super::clear::ClearCodec,
     surfaces: std::collections::HashMap<u16, ProgressiveSurface>,
+    /// The frame that began last, 0 before any: what the oracle hands
+    /// FreeRDP's Progressive decoder with each stream.
+    frame: u32,
 }
 
 /// What core decodes one stream to, hashed as the oracle hashes it, or
@@ -154,7 +169,7 @@ fn decoded(decoders: &mut Decoders, stream: &Stream) -> Option<String> {
             let surface = decoders.surfaces.get_mut(&stream.surface)?;
             let painted = surface
                 .decoder
-                .decode(&stream.bytes, surface.width, surface.height)
+                .decode_in_frame(&stream.bytes, surface.width, surface.height, decoders.frame)
                 .ok()?;
             for p in painted {
                 for row in 0..p.height {
@@ -188,6 +203,7 @@ fn compare(name: &str, file: &[u8], expected: &str) -> Result<String, String> {
     let mut decoders = Decoders {
         clear: super::clear::ClearCodec::new(),
         surfaces: std::collections::HashMap::new(),
+        frame: 0,
     };
     let mut index = 0usize;
     for item in &heard {
@@ -211,6 +227,10 @@ fn compare(name: &str, file: &[u8], expected: &str) -> Result<String, String> {
             }
             Heard::Reset => {
                 decoders.surfaces.clear();
+                continue;
+            }
+            Heard::Frame { id } => {
+                decoders.frame = *id;
                 continue;
             }
             Heard::Stream(stream) => stream,
