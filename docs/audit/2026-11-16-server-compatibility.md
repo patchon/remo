@@ -598,10 +598,57 @@ core skips.
   drawn right. Fixed in core: a 32 bpp pointer with any alpha is read by
   its alpha alone; one with none by its AND mask, as before; and one of
   zeros alone under a mask of zeros, a hidden cursor as xorgxrdp sends
-  it, is drawn as nothing. Not measured: the signed-in desktop itself
-  after the fix, since a second sign-in as the same account takes over
-  the session the maintainer was in; and whether X's premultiplied alpha
-  is sent as it is, which would darken a pointer's soft edge.
+  it, is drawn as nothing. The maintainer, 2026-11-17, on the signed-in
+  desktop with the fix deployed: the square is gone. Not measured:
+  whether X's premultiplied alpha is sent as it is, which would darken a
+  pointer's soft edge.
+
+- **SC-15. An xrdp desktop's pointer keeps the size its session was born
+  with.** The maintainer, 2026-11-17, on Xfce: the pointer was "really
+  large", and one press of + on Xfce's mouse size put it back to the
+  regular size. The server's own, whatever the client. Xfce's
+  `/Gtk/CursorThemeSize` is 0 as installed, which xfsettingsd writes as
+  `Xcursor.size: 0`, and with no size libXcursor 1.2.3 takes `Xft.dpi`
+  × 16 / 72 and, with none in the resources a program read, the screen's
+  shorter side in pixels over 48 (`_XcursorGetDisplayInfo`), then the
+  theme's nearest (Adwaita: 24, 30, 36, 48, 72, 96); a program keeps the
+  pointer it loaded. The sizes measured are the last rule's (2082 / 48
+  is 43, nearest 48; 1038 / 48 is 21, nearest 24) and not the DPI's,
+  which is 24 for both; which program set the desktop's pointer, and why
+  it had no `Xft.dpi`, which `xrdb` shows as 96 once the session is up,
+  was not traced. The
+  maintainer's session began at 3600 × 2018 (Use full resolution on, at
+  200 %) and was then asked down to about 1754 × 1006 (off), each remote
+  pixel a CSS pixel, so a pointer loaded for the large screen was drawn
+  twice the size the desktop under it was. Measured 2026-11-17 in
+  sessions of a second account made for it, the X server's pointer read
+  with XFixes' `GetCursorImage` and the page's with the harness's
+  `cursor:NAME`:
+
+  | Session | `CursorThemeSize` | The X server's pointer | The page's |
+  |---|---|---|---|
+  | Begun at 3680 × 2082, 200 % | 0 | 48 × 48 | 48 × 48 as 1x beside 96 × 96 as 2x |
+  | The same, joined again at 1794 × 1038, 100 % | 0 | 48 × 48 | SC-16 |
+  | The same, the size set to 16 | 16 | 24 × 24 | not read |
+  | Begun at 1794 × 1038, 100 % | 0 | 24 × 24 | 24 × 24 |
+
+  The page draws the pointer it is sent at the desktop's own scale, so
+  nothing is changed in remo. On the server, a mouse size set in Xfce, or
+  a new session at the size it will be used at, gives the regular pointer.
+
+- **SC-16. After joining a running xrdp session again, the pointer is
+  xrdp's own arrow until the desktop's next changes.** Seen in SC-15's
+  second row: 14 s after the sign-in that joined the session, with the
+  pointer moved over the desktop, the page still showed the 32 × 32 arrow
+  of xrdp's sign-in window, while the X server's pointer there was the
+  session's 48 × 48 one. xorgxrdp sends a pointer where X sets one
+  (`rdpSpriteSetCursor`, to every connection it has then), and its
+  handling of a new connection (`rdpClientConGotConnection`) sends none,
+  so a client that connects to a session whose pointer does not change
+  hears of none. Read from xorgxrdp 0.10.2's source and the page's cursor;
+  not measured on the wire, since core logs no pointer update, so that
+  one came and was dropped is not excluded, nor was another client tried.
+  It mends itself at the first widget whose pointer differs.
 
 - **SC-9. Windows Server 2012 R2 is refused at TLS, and the page says only
   that the connection broke.** Prediction 5, confirmed on build 9600 as its
