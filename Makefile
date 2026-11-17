@@ -1,4 +1,4 @@
-.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
+.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_decoders suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
 
 # cargo installs into $CARGO_HOME/bin; wasm-pack usually lives there too but
 # that directory is often not on PATH, which is the one manual step this
@@ -403,6 +403,18 @@ suite_replay: proxy
 # Record a real server's whole session for the suite (remo-live/examples/session_record.rs):
 # live_login's variables, and SESSION_RECORD_OUT, a file under recordings/, which git ignores,
 # since it holds everything the server sent. A recording for the picture is made without sound.
+# The decoders of the suite's recordings: each session recording's graphics channel written as
+# a capture under recordings/gfx/ (session_replay --graphics-out) and held to FreeRDP's decoders
+# stream for stream, as gfx_oracle and gfx_replay hold any capture. Where suite_replay says a
+# picture differs, this says whether a decoder does, and at which stream. Not part of check.
+suite_decoders:
+	cargo build -q -p remo-live --example session_replay
+	@set -e; list="$(SUITE_RECORDINGS)"; \
+	[ -n "$$list" ] || list=$$(find recordings -name '*.rcap' 2>/dev/null | sort); \
+	[ -n "$$list" ] || { echo 'suite_decoders: no recording under recordings/ (make suite_record)' >&2; exit 1; }; \
+	for f in $$list; do ./target/debug/examples/session_replay "$$f" --graphics-out recordings/gfx | grep '^graphics'; done
+	$(MAKE) gfx_oracle gfx_replay GFX_CAPTURES=$(CURDIR)/recordings/gfx
+
 suite_record:
 	cargo build -q -p remo-live --example session_record
 	RUST_LOG=$${RUST_LOG:-warn} ./target/debug/examples/session_record

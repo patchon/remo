@@ -5,6 +5,12 @@
 //!   cargo run -p remo-live --example session_replay -- FILE
 //!       [--listen 127.0.0.1:3390] [--speed 1|4|max] [--no-holds]
 //!       [--rest-ms 200] [--every-ms 1000]
+//!     session_replay FILE --graphics-out DIR
+//!
+//! With `--graphics-out` nothing is served: each connection's graphics
+//! channel is written into DIR as a capture (`SERVER-NAME.N.gfx`, after
+//! the recording's directory and its own name), for `make gfx_oracle` and
+//! `make gfx_replay`: `make suite_decoders` runs the three.
 //!
 //! A client is given `remo-live/tests/fixtures/server_cert.pem` as its pin
 //! and has to ask for the static channels the recording's login asked for
@@ -39,8 +45,53 @@ fn usage(why: &str) -> ! {
     std::process::exit(2);
 }
 
+/// Write each connection's graphics channel into `dir` as
+/// `SERVER-NAME.N.gfx`, a capture as `make live_capture` writes one, readable by
+/// its owner alone: it holds what was on the remote screen, as the
+/// recording does.
+fn write_graphics(dir: &str, recording: &str, plays: &[replay::Play], options: &LoginOptions) {
+    use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
+    // Named as a run's directory is: the server's directory and the scene.
+    let path = std::path::Path::new(recording);
+    let part = |p: Option<&std::ffi::OsStr>| p.and_then(|s| s.to_str()).map(str::to_owned);
+    let name = [
+        part(path.parent().and_then(|p| p.file_name())),
+        part(path.file_stem()),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>()
+    .join("-");
+    if let Err(e) = std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(dir)
+    {
+        usage(&format!("{dir}: {e}"));
+    }
+    for (i, play) in plays.iter().enumerate() {
+        let capture = replay::graphics_of(&play.confirm, &play.pdus, options);
+        let file = format!("{dir}/{name}.{i}.gfx");
+        let written = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&file)
+            .and_then(|mut f| std::io::Write::write_all(&mut f, &capture));
+        match written {
+            Ok(()) => println!("graphics {i} {file} {}", capture.len()),
+            Err(e) => usage(&format!("{file}: {e}")),
+        }
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() {
+    // `RUST_LOG` names what the first pass, core's own run of the recording
+    // that finds its holds, says of it: with
+    // `remo_core::protocol::rdpgfx=trace`, every graphics command it holds.
+    remo_log::init();
     let mut args = std::env::args().skip(1);
     let mut file = None;
     let mut listen = "127.0.0.1:3390".to_owned();
@@ -48,6 +99,7 @@ async fn main() {
         speed: Some(1.0),
         hold: true,
     };
+    let mut graphics_out = None;
     let mut rule = HoldRule::default();
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -69,6 +121,7 @@ async fn main() {
                 };
             }
             "--no-holds" => how.hold = false,
+            "--graphics-out" => graphics_out = Some(value("--graphics-out")),
             "--rest-ms" => {
                 rule.rest_ms = value("--rest-ms")
                     .parse()
@@ -117,6 +170,13 @@ async fn main() {
         .unwrap_or_else(|e| usage(&format!("{path}: {e}")));
     if plays.is_empty() {
         usage(&format!("{path}: no connection of it reached TLS"));
+    }
+    // Each connection's graphics channel as a capture, and nothing served:
+    // what `make gfx_oracle` and `make gfx_replay` hold core's decoders to
+    // FreeRDP's by, stream for stream.
+    if let Some(dir) = graphics_out {
+        write_graphics(&dir, &path, &plays, &options);
+        return;
     }
     for (i, play) in plays.iter().enumerate() {
         println!(
