@@ -717,9 +717,9 @@ core skips.
   which arms on the server's requests, so a dead connection waits for
   the browser's own close.
 
-  **Windows measures a round trip for FreeRDP and not for remo, and why
-  is not found** (the spike of 2026-11-17, the maintainer's ask; every
-  change reverted). Declaring `CONNECTION_TYPE_AUTODETECT` (0x07,
+  **Windows measured a round trip for FreeRDP and not for remo: remo
+  sent no Client Multitransport Channel Data** (the spike of 2026-11-17,
+  the maintainer's ask, and its sequel the same day; fixed, below). Declaring `CONNECTION_TYPE_AUTODETECT` (0x07,
   MS-RDPBCGR 2.2.1.3.2) where remo says LAN (0x06) made each Windows
   guest measure bandwidth more often and send more, and none asked for
   a round trip, one session of 50 s each at `?log=trace`:
@@ -759,11 +759,68 @@ core skips.
   FreeRDP's other early capability flags (strong asymmetric keys,
   monitor layout PDU, dynamic time zone, heartbeat). Read and found the
   same in both: the response's header, type and security flag, the MCS
-  request it goes in, and the message channel joined. Not compared:
-  Client Info, the Confirm Active's capability sets, and what FreeRDP
-  sends on its other channels. A round trip on Windows would light the
-  signal, let Automatic typing switch and arm the watch for a silent
-  connection there, so the lead is in `ideas.md`.
+  request it goes in, and the message channel joined.
+
+  The cause, from FreeRDP's own record of a session (`/dump:record`,
+  kept outside the tree and deleted, since it holds the sign-in): its
+  Client Info is followed by 12 bytes on the message channel, the answer
+  to an Initiate Multitransport Request (MS-RDPBCGR 2.2.15), and its GCC
+  client data always ends in Client Multitransport Channel Data
+  (2.2.1.3.8), with no flags when its multitransport is off, where core
+  sent none. With that block and no flags core's native client was
+  asked at once (20 s: 4 requests, 4 results), and so were the other
+  three guests (25 s: WS2019 2 and 2, WS2025 2 and 2, W10 7 and 5); no
+  Initiate Multitransport Request came, and both gnome-remote-desktop
+  guests and xrdp's sign-in window take the block unchanged. Core sends
+  it since (CLAUDE.md, Events, The round trip is the server's own).
+
+  What a Windows server then says needed three more things, each
+  measured on W11:
+
+  - **Its still desktop is silent, and it asks only as it paints.** An
+    idle native session of 127 s got 5 requests, 99.7 s between two of
+    them, and nothing at all for 60, 33 and 22 s; each request came
+    inside a bandwidth measurement, after its start and before its
+    pictures. The page's watch for a silent connection armed on any
+    server that had asked on three readings, so it would have greyed
+    such a desktop after 3 s and ended it as lost after 20. Core now
+    counts the requests a server sends straight after another
+    (`rtt_requests_unprompted`), as gnome-remote-desktop does on a still
+    desktop, and the watch and Monitor's climbing round trip go by those:
+    with the lab's proxy stopped for 6 s under a session, GRD-SW read
+    `Local (3 ms)`, `Not answering`, then `Bad (461 ms)`, and W11
+    `Local (11 ms)` throughout, its age growing.
+  - **Its first result is no measurement.** It comes before the first
+    request and says 5 ms and 10,000 kbit/s; through a relay adding
+    120 ms to the round trip it said the same and stood for 16 s. Core
+    keeps no result that comes before the login's first request.
+  - **Its average is not one.** Through the same relay the results after
+    it said a `baseRTT` of 133 and then 122 ms with an `averageRTT` of
+    11 and then 21. Core reads a result's round trip as its average, or
+    its lowest where the average is below that.
+
+  In the page after all of it, about 20 s of input and then a still
+  minute, each session `Connected` at its end and never greyed:
+
+  | | W11 | WS2019 | WS2025 | W10 |
+  |---|---|---|---|---|
+  | RTT Measure Requests | 3 | 2 | 2 | 6 |
+  | Network Characteristics Results, the opening one among them | 3 | 1 | 2 | 5 |
+  | Statistics' Connection, after the input | `Good (42 ms)` | `Not measured yet` | `Good (43 ms)` | `Good (41 ms)` |
+  | The same after the still minute | `Good (42 ms, 1 min ago)` | `Not measured yet` | `Good (43 ms, 1 min ago)` | `Good (41 ms, 1 min ago)` |
+
+  WS2019's one result was its opening word, so it read nothing yet: a
+  Windows server reports only after a few bandwidth measurements, and
+  again only as it paints. The 41 to 43 ms on a network whose
+  gnome-remote-desktop reads 3 are what the server timed while the page
+  was busiest, drawing the sign-in's first pictures, which is when it
+  asks; another run read `Local (11 ms)`. Left open: a Windows server
+  reports rarely on a quiet desktop, so the signal there is its last
+  word with its age; how its lowest moves in a stall was not measured,
+  so Typing's Automatic is not known to switch on Windows; and a dead
+  connection to Windows still waits for the browser's own close, which
+  the Heartbeat PDU (2.2.16.1) would tell sooner (`ideas.md`). xrdp
+  measures nothing, as before.
 
   **The count of pictures was the page's own gap, closed 2026-11-17.**
   Statistics' Pictures and Codec, Monitor's Pictures and the end note
