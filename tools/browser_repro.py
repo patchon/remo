@@ -917,6 +917,11 @@ def connect(page, args, password):
         page.evaluate(CARD_CLIPBOARD_JS % (
             json.dumps(share), json.dumps(args.clipboard if share else "both"),
             json.dumps(args.clipboard_controls), json.dumps(bool(args.clipboard_auto))))
+    # Play remote audio, the card's switch, for a session with sound.
+    if getattr(args, "audio", False):
+        page.evaluate(
+            "(() => { const el = document.getElementById('audio'); el.checked = true; "
+            "el.dispatchEvent(new Event('change')); })()")
     # The desktop size is a select of fixed choices, so --width/--height pick
     # an option rather than typing a number; a pair the page does not offer
     # leaves the default in place and says so. --display names any choice by
@@ -2042,6 +2047,7 @@ def main():
     ap.add_argument("--gui", action="store_true", help="macOS: launch a real Chrome window in the logged-in GUI session via `open` and drive it over a debug port (the only way to get VideoToolbox hardware decode)")
     ap.add_argument("--debug-port", type=int, default=0, help="remote debugging port for --gui; 0 (the default) lets Chrome pick a free one, read back from the profile's DevToolsActivePort, so no other local process can count on a known port while the password is in the page")
     ap.add_argument("--software-decode", action="store_true", help="force software H.264 decode (--disable-gpu); default lets Chrome use the hardware decoder")
+    ap.add_argument("--audio", action="store_true", help="turn the card's Play remote audio on, for a session with sound")
     ap.add_argument("--clipboard", choices=CLIPBOARD_DIRECTIONS,
                     help="share the clipboard this way from the card, and once Connected and the actions run, "
                          "check the clipboard's list; 'off' checks nothing but a session without it")
