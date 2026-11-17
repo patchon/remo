@@ -6,6 +6,7 @@ says it got (docs/design/2026-11-17-the-test-suite.md, layer 2).
     RDP_HOST=... RDP_PORT=3389 RDP_USER=... RDP_PASSWORD=... RDP_SERVER_PIN=sha256//... \\
     python3 tools/suite/live.py input --stage-listen ADDRESS:PORT \\
         --start 'COMMAND that shows {url} full screen in the guest' [--stop 'COMMAND']
+    python3 tools/suite/live.py sound --stage-listen ADDRESS:PORT --start ... [--stop ...]
 
 `input` signs in with headless Chrome, has the guest's own browser show the
 stage's `input` scene (tools/suite/stage/, served here on `--stage-listen`,
@@ -30,6 +31,17 @@ ones too, has to be reached. The scene counts in the screen's own pixels.
 `--shift 1` makes every press one pixel to the right of where it is held to
 be, and the check has to fail by it: a check is shown to see a fault before
 its passing is believed.
+
+`sound` signs in with sound asked for, has the guest's browser show the
+stage's `sound` scene, and presses once on it, at which the scene plays a
+tone of 440 Hz on the left and 880 Hz on the right for three seconds. What
+the page then plays is taken where it hands each block to the browser to be
+played (its `AudioBufferSourceNode`s' `start`, heard by a script the harness
+puts in the page before it loads): the samples and the moment each block is
+to sound. So **what plays is what was played**: each side its own tone and
+not the other's, for as long as it sounded there, with no gap in it.
+`--muted` leaves the page muted, as a connection never heard begins, and
+the check has to fail by it.
 
 The sign-in is the `RDP_*` variables', as `make live_login` reads them; how a
 browser is started in a guest is the caller's to know. What a run saw goes
@@ -78,9 +90,55 @@ A mark is a cross in its button's colour through a black pixel, on white:
     [((0, 0), 'centre'), ((8, 0), 'arm'), ((0, 8), 'arm'), ((8, 8), 'white')]
     >>> len(mark_samples(640, 400, 1280, 800))
     9
+
+A tone is heard by how much of a side's power lies at its frequency. One
+second of 440 Hz at 8 kHz, and of 440 and 880 Hz in equal parts:
+
+    >>> import math
+    >>> pure = [0.5 * math.sin(2 * math.pi * 440 * n / 8000) for n in range(8000)]
+    >>> round(share_at(pure, 8000, 440), 3), round(share_at(pure, 8000, 880), 3)
+    (1.0, 0.0)
+    >>> both = [a + 0.5 * math.sin(2 * math.pi * 880 * n / 8000) for n, a in enumerate(pure)]
+    >>> round(share_at(both, 8000, 440), 2), round(share_at(both, 8000, 880), 2)
+    (0.5, 0.5)
+    >>> share_at([0.0] * 100, 8000, 440)
+    0.0
+
+What sounded is from the first loud sample to the last, and a gap is a block
+that is to start later than the one before it ends:
+
+    >>> loud_span([0.0] * 10 + pure[:4000] + [0.0] * 20)
+    (11, 4010)
+    >>> loud_span([0.0] * 50) is None
+    True
+    >>> gaps([(1.0, 441, 44100), (1.01, 441, 44100), (1.05, 441, 44100), (1.06, 441, 44100)])
+    [30.0]
+    >>> gaps([(1.0, 441, 44100), (1.01, 441, 44100)])
+    []
+
+Three seconds of the scene's two tones, each on its own side, and the same
+with the sides the other way round, or with a gap, or silent:
+
+    >>> rate = 8000
+    >>> tone = lambda hz: [0.4 * math.sin(2 * math.pi * hz * n / rate) for n in range(3 * rate)]
+    >>> blocks = [(1.0 + i * 0.1, 800, rate) for i in range(30)]
+    >>> sound_faults(tone(440), tone(880), rate, blocks, 3.0, 440, 880)
+    []
+    >>> sound_faults(tone(880), tone(440), rate, blocks, 3.0, 440, 880)[0]
+    "the left side: 0 % of what sounded is at 440 Hz, and 100 % at 880 Hz, the right side's"
+    >>> late = [(when + (0.05 if i >= 10 else 0), n, r) for i, (when, n, r) in enumerate(blocks)]
+    >>> sound_faults(tone(440), tone(880), rate, late, 3.0, 440, 880)
+    ['1 gap in what was played, the longest 50.0 ms']
+    >>> sound_faults([0.0] * 100, [0.0] * 100, rate, [], 3.0, 440, 880)
+    ['nothing sounded: the page played 0 blocks']
+    >>> sound_faults(tone(440)[:rate], tone(880)[:rate], rate, blocks[:10], 3.0, 440, 880)
+    ['a tone of 3.0 s sounded for 1.0 s']
 """
 import argparse
+import array
+import base64
 import json
+import math
 import os
 import queue
 import shutil
@@ -216,6 +274,107 @@ def mark_faults(page, sent, width, height):
     return faults
 
 
+def share_at(samples, rate, hz):
+    """How much of `samples`' power is at `hz`, 0 to 1 (Goertzel's filter): 1
+    for a tone of that frequency alone, 0 for silence or another tone."""
+    n = len(samples)
+    total = sum(x * x for x in samples)
+    if not n or total <= 0:
+        return 0.0
+    w = 2 * math.pi * hz / rate
+    coeff = 2 * math.cos(w)
+    s1 = s2 = 0.0
+    for x in samples:
+        s1, s2 = x + coeff * s1 - s2, s1
+    power = s1 * s1 + s2 * s2 - coeff * s1 * s2
+    return min(1.0, 2 * power / (n * total))
+
+
+def loud_span(samples, floor=0.01):
+    """(first, one past the last) of the samples louder than `floor`, or
+    None where none is."""
+    loud = [i for i, x in enumerate(samples) if abs(x) > floor]
+    return (loud[0], loud[-1] + 1) if loud else None
+
+
+def gaps(blocks):
+    """The gaps in what was played, in milliseconds: `blocks` is (when it is
+    to start in seconds, its frames, its rate) in the order they were handed
+    over, and a gap is a block that starts more than a millisecond after the
+    one before it ends."""
+    out = []
+    for (when, frames, rate), (after, _, _) in zip(blocks, blocks[1:]):
+        gap = (after - (when + frames / rate)) * 1000
+        if gap > 1:
+            out.append(round(gap, 1))
+    return out
+
+
+def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz):
+    """What is wrong with what the page played, as samples a side and the
+    blocks they came in: `seconds` of `left_hz` on the left and `right_hz` on
+    the right, each side its own tone, with no gap."""
+    span = loud_span([max(abs(a), abs(b)) for a, b in zip(left, right)])
+    if not span:
+        return [f'nothing sounded: the page played {len(blocks)} blocks']
+    faults = []
+    sounded = (span[1] - span[0]) / rate
+    if abs(sounded - seconds) > 0.3:
+        faults.append(f'a tone of {seconds} s sounded for {round(sounded, 1)} s')
+    for name, samples, mine, other, whose in (('left', left, left_hz, right_hz, 'right'),
+                                                ('right', right, right_hz, left_hz, 'left')):
+        heard = samples[span[0]:span[1]]
+        own, cross = share_at(heard, rate, mine), share_at(heard, rate, other)
+        if own < 0.9 or cross > 0.05:
+            faults.append(f"the {name} side: {round(own * 100)} % of what sounded is at {mine} Hz, "
+                          f"and {round(cross * 100)} % at {other} Hz, the {whose} side's")
+    # The gaps while it sounded: a block that starts within the tone.
+    during = gaps(blocks)
+    if during and not faults:
+        faults.append('{} gap{} in what was played, the longest {} ms'.format(
+            len(during), '' if len(during) == 1 else 's', max(during)))
+    return faults
+
+
+# Put in the page before it loads: each block the page hands the browser to
+# be played is kept, with the moment it is to sound, as the page gave them.
+SOUND_TAP_JS = """
+(() => {
+  const heard = window.__remoSound = { blocks: [], rate: 0 };
+  const start = AudioBufferSourceNode.prototype.start;
+  AudioBufferSourceNode.prototype.start = function (when, ...rest) {
+    try {
+      const b = this.buffer;
+      if (b) {
+        heard.rate = b.sampleRate;
+        heard.blocks.push({ when: when || this.context.currentTime, rate: b.sampleRate,
+                            left: b.getChannelData(0).slice(), right: b.getChannelData(b.numberOfChannels > 1 ? 1 : 0).slice() });
+      }
+    } catch (_) { /* a block that cannot be read is played all the same */ }
+    return start.call(this, when, ...rest);
+  };
+})()
+"""
+# What was kept, as the harness takes it: each side's samples as 32-bit
+# floats in base64, and the blocks' moments and lengths.
+SOUND_TAKE_JS = """
+(() => {
+  const heard = window.__remoSound;
+  const frames = heard.blocks.reduce((n, b) => n + b.left.length, 0);
+  const side = (name) => {
+    const all = new Float32Array(frames);
+    let at = 0;
+    for (const b of heard.blocks) { all.set(b[name], at); at += b[name].length; }
+    const bytes = new Uint8Array(all.buffer);
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  };
+  return { rate: heard.rate, blocks: heard.blocks.map((b) => [b.when, b.left.length, b.rate]), left: side('left'), right: side('right') };
+})()
+"""
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(('127.0.0.1', 0))
@@ -263,30 +422,39 @@ def mouse(page, kind, x, y, button='none', buttons=0, clicks=0):
         'button': button, 'buttons': buttons, 'clickCount': clicks})
 
 
-def input_check(args, out):
-    """The `input` check: the report, with `passed`."""
-    os.makedirs(out, mode=0o700, exist_ok=True)
-    scratch = tempfile.mkdtemp(prefix='remo-suite-')
-    report = {'check': 'input', 'server': args.server, 'scale': args.scale, 'passed': False, 'faults': []}
-    stage = proxy = cdp = None
-    host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
-    try:
-        stage = Stage(args.stage_listen)
+class Live:
+    """A live check's set-up and its end: the stage served, a proxy of its
+    own, headless Chrome signed in through it, and the guest's browser on a
+    scene that has said it is ready."""
+
+    def __init__(self, args, out, report):
+        self.args, self.out, self.report = args, out, report
+        self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
+        self.stage = self.proxy = self.cdp = self.page = None
+
+    def open(self, scene, audio=False, before_load=None):
+        """Sign in and start `scene`; the scene's `ready` event."""
+        args, out = self.args, self.out
+        host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
+        self.stage = Stage(args.stage_listen)
         proxy_port = free_port()
         proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
-        proxy = subprocess.Popen(
+        self.proxy = subprocess.Popen(
             [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
              '--allow-cidr', f'{host}/32:{port}', '--server-pin', os.environ['RDP_SERVER_PIN']],
             stdout=proxy_log, stderr=proxy_log)
         width, height = args.width, args.height
         argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
-                '--user-data-dir=' + os.path.join(scratch, 'chrome-profile'),
+                '--user-data-dir=' + os.path.join(self.scratch, 'chrome-profile'),
                 f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
-                '--disable-renderer-backgrounding', '--headless=new', 'about:blank']
-        cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
-        page = br.Page(cdp, os.path.join(out, 'console.log'))
+                '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
+                '--headless=new', 'about:blank']
+        self.cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
+        page = self.page = br.Page(self.cdp, os.path.join(out, 'console.log'))
         if args.scale != 1:
             page.call('Emulation.setDeviceMetricsOverride', br.device_metrics(args.scale))
+        if before_load:
+            page.call('Page.addScriptToEvaluateOnNewDocument', {'source': before_load})
         deadline = time.monotonic() + 10
         while True:
             try:
@@ -298,18 +466,123 @@ def input_check(args, out):
                 time.sleep(0.2)
         ns = argparse.Namespace(user=os.environ['RDP_USER'], host=host, port=port, domain='', display=None,
                                 width=width, height=height, expect_refusal=False, clipboard=None,
-                                clipboard_controls=None, clipboard_auto=False, audio=False)
+                                clipboard_controls=None, clipboard_auto=False, audio=audio)
         if not br.connect(page, ns, os.environ['RDP_PASSWORD']):
             raise RuntimeError(f'the page did not sign in: {page.status()}')
         note('signed in; starting the scene')
-        url = record.stage_url(args.stage_listen, 'input')
+        url = record.stage_url(args.stage_listen, scene)
         subprocess.run(args.start.replace('{url}', url), shell=True, check=True)
-        if not stage.wait_for(lambda said: any(e.get('what') == 'ready' for e in said), 90):
+        if not self.stage.wait_for(lambda said: any(e.get('what') == 'ready' for e in said), 90):
             raise RuntimeError('the guest did not open the stage')
-        ready = next(e for e in stage.said if e.get('what') == 'ready')
+        ready = next(e for e in self.stage.said if e.get('what') == 'ready')
         size = page.canvas_size()
-        report['guest'] = {k: ready.get(k) for k in ('width', 'height', 'ratio', 'focus')}
-        report['canvas'] = size
+        self.report['guest'] = {k: ready.get(k) for k in ('width', 'height', 'ratio', 'focus')}
+        self.report['canvas'] = size
+        # The scene's page has drawn; let its first picture reach the canvas.
+        time.sleep(1.5)
+        return ready
+
+    def press(self, x, y, button='left', shift=0):
+        """One press and release at the desktop's pixel (x, y), the pointer
+        moved onto it first; with `shift`, made that far to its right."""
+        page = self.page
+        bit = BUTTONS[button][0]
+        near = x - 6 if x >= 6 else x + 6
+        at = min(max(x + shift, 0), page.canvas_size()['w'] - 1)
+        mouse(page, 'mouseMoved', near, y)
+        time.sleep(0.05)
+        mouse(page, 'mouseMoved', at, y)
+        time.sleep(0.05)
+        mouse(page, 'mousePressed', at, y, button, bit, 1)
+        time.sleep(0.06)
+        mouse(page, 'mouseReleased', at, y, button, 0, 1)
+
+    def close(self):
+        """Everything put back and the run's files written: the guest too."""
+        report, out = self.report, self.out
+        if self.cdp:
+            self.cdp.close()
+        if self.proxy:
+            self.proxy.terminate()
+            self.proxy.wait(5)
+        if self.args.stop:
+            subprocess.run(self.args.stop, shell=True, check=False)
+        if self.stage:
+            report['said'] = len(self.stage.take())
+            with open(os.path.join(out, 'said.json'), 'w') as f:
+                json.dump(self.stage.said, f, indent=1)
+            self.stage.close()
+        shutil.rmtree(self.scratch, ignore_errors=True)
+        with open(os.path.join(out, 'report.json'), 'w') as f:
+            json.dump(report, f, indent=1)
+        for dirpath, _, names in os.walk(out):
+            for name in names:
+                os.chmod(os.path.join(dirpath, name), 0o600)
+
+
+def sound_check(args, out):
+    """The `sound` check: the report, with `passed`."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'sound', 'server': args.server, 'passed': False, 'faults': []}
+    live = Live(args, out, report)
+    try:
+        live.open('sound', audio=True, before_load=SOUND_TAP_JS)
+        page, stage = live.page, live.stage
+        # A connection never heard begins muted: the speaker on the bar is opened and its Mute
+        # pressed, as a person would, unless the check is to be shown a fault.
+        page.evaluate("document.getElementById('audioMarker').click()")
+        time.sleep(0.3)
+        muted = page.evaluate("document.getElementById('barMute').getAttribute('aria-pressed') === 'true'")
+        if muted and not args.muted:
+            page.evaluate("document.getElementById('barMute').click()")
+            time.sleep(0.3)
+        page.evaluate("document.getElementById('audioMarker').click()")
+        report['began_muted'] = bool(muted)
+        size = page.canvas_size()
+        live.press(size['w'] // 2, size['h'] // 2)
+        if not stage.wait_for(lambda said: any(e.get('what') == 'playing' for e in said), SAID_WITHIN_S):
+            raise RuntimeError('the scene did not say it played: the press did not reach it')
+        playing = next(e for e in stage.said if e.get('what') == 'playing')
+        report['played'] = {k: playing.get(k) for k in ('seconds', 'left', 'right', 'rate')}
+        if not stage.wait_for(lambda said: any(e.get('what') == 'silent' for e in said), playing['seconds'] + 10):
+            raise RuntimeError('the scene did not say its tone ended')
+        # What is still on its way plays out.
+        time.sleep(2.0)
+        took = page.evaluate(SOUND_TAKE_JS)
+        left, right = (array.array('f', base64.b64decode(took[name])).tolist() for name in ('left', 'right'))
+        blocks = [tuple(b) for b in took['blocks']]
+        span = loud_span([max(abs(a), abs(b)) for a, b in zip(left, right)])
+        report['heard'] = {
+            'rate': took['rate'], 'blocks': len(blocks), 'seconds': round(len(left) / took['rate'], 2) if took['rate'] else 0,
+            'sounded_s': round((span[1] - span[0]) / took['rate'], 2) if span else 0,
+            'peak': round(max((abs(x) for x in left + right), default=0), 3), 'gaps_ms': gaps(blocks),
+        }
+        if span:
+            for name, samples in (('left', left), ('right', right)):
+                heard = samples[span[0]:span[1]]
+                report['heard'][name] = {str(hz): round(share_at(heard, took['rate'], hz), 3)
+                                         for hz in (playing['left'], playing['right'])}
+        report['statistics'] = [g for g in page.evaluate('window.remoStatistics()') if g.get('title') == 'Sound']
+        report['faults'] += sound_faults(left, right, took['rate'] or 1, blocks, playing['seconds'],
+                                         playing['left'], playing['right'])
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
+def input_check(args, out):
+    """The `input` check: the report, with `passed`."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'input', 'server': args.server, 'scale': args.scale, 'passed': False, 'faults': []}
+    live = Live(args, out, report)
+    try:
+        ready = live.open('input')
+        page, stage = live.page, live.stage
+        size = page.canvas_size()
         if (ready.get('width'), ready.get('height')) != (size['w'], size['h']):
             raise RuntimeError('the scene is {}x{} of the screen\'s pixels and the desktop {}x{}: a press could not '
                                'be held to its pixel'.format(ready.get('width'), ready.get('height'),
@@ -317,23 +590,12 @@ def input_check(args, out):
         if ready.get('ratio') != args.scale:
             raise RuntimeError('the guest shows the scene at a ratio of {}, and the page asked for {}'.format(
                 ready.get('ratio'), args.scale))
-        # The scene's page has drawn; let its first picture reach the canvas.
-        time.sleep(1.5)
 
         sent = presses(size['w'], size['h'])
         for i, (x, y, button) in enumerate(sent):
-            bit = BUTTONS[button][0]
-            near = x - 6 if x >= 6 else x + 6
             # `--shift` makes each press beside where it is said to be made:
             # the check's own check, which has to fail.
-            at = min(max(x + args.shift, 0), size['w'] - 1)
-            mouse(page, 'mouseMoved', near, y)
-            time.sleep(0.05)
-            mouse(page, 'mouseMoved', at, y)
-            time.sleep(0.05)
-            mouse(page, 'mousePressed', at, y, button, bit, 1)
-            time.sleep(0.06)
-            mouse(page, 'mouseReleased', at, y, button, 0, 1)
+            live.press(x, y, button, args.shift)
             want = (i + 1) * 2
             if not stage.wait_for(lambda said, want=want: len(
                     [e for e in said if e.get('what') == 'pointer' and e.get('type') != 'dblclick']) >= want,
@@ -392,24 +654,7 @@ def input_check(args, out):
         report['error'] = f'{type(e).__name__}: {e}'
         note(report['error'])
     finally:
-        if cdp:
-            cdp.close()
-        if proxy:
-            proxy.terminate()
-            proxy.wait(5)
-        if args.stop:
-            subprocess.run(args.stop, shell=True, check=False)
-        if stage:
-            report['said'] = len(stage.take())
-            with open(os.path.join(out, 'said.json'), 'w') as f:
-                json.dump(stage.said, f, indent=1)
-            stage.close()
-        shutil.rmtree(scratch, ignore_errors=True)
-    with open(os.path.join(out, 'report.json'), 'w') as f:
-        json.dump(report, f, indent=1)
-    for dirpath, _, names in os.walk(out):
-        for name in names:
-            os.chmod(os.path.join(dirpath, name), 0o600)
+        live.close()
     return report
 
 
@@ -417,20 +662,27 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='what', required=True)
     inp = sub.add_parser('input', help='presses, the wheel and keys through the page, held to what the guest got')
-    inp.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
-                     help='where the stage is served: an address of this machine the guest reaches')
-    inp.add_argument('--start', required=True, help="a command that shows {url} full screen in the guest's browser")
-    inp.add_argument('--stop', help='a command that puts the guest back, run when the check is over')
-    inp.add_argument('--server', default='', help='what is checked, for the report and the run\'s name')
-    inp.add_argument('--width', type=int, default=1280, help='the size asked for, as it looks (%(default)s)')
-    inp.add_argument('--height', type=int, default=800)
+    snd = sub.add_parser('sound', help='a tone the guest plays, held to what the page hands the browser to play')
+    for check in (inp, snd):
+        check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
+                           help='where the stage is served: an address of this machine the guest reaches')
+        check.add_argument('--start', required=True,
+                           help="a command that shows {url} full screen in the guest's browser")
+        check.add_argument('--stop', help='a command that puts the guest back, run when the check is over')
+        check.add_argument('--server', default='', help='what is checked, for the report and the run\'s name')
+        check.add_argument('--width', type=int, default=1280, help='the size asked for, as it looks (%(default)s)')
+        check.add_argument('--height', type=int, default=800)
+        check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     inp.add_argument('--scale', type=float, default=1,
                      help='show the page this devicePixelRatio, so that it asks for a desktop of that many '
                           'pixels to each of its own, and a pointer has to reach every one of them (1)')
     inp.add_argument('--shift', type=int, default=0, metavar='PIXELS',
                      help='press this far to the right of where each press is held to be: the check\'s own '
                           'check, which has to fail')
-    inp.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    snd.add_argument('--muted', action='store_true',
+                     help='leave the page muted, as a connection never heard begins: the check\'s own check, '
+                          'which has to fail')
+    snd.set_defaults(scale=1)
     ap.add_argument('--verbose', action='store_true')
     args = ap.parse_args()
     harness_log.setup(verbose=args.verbose)
@@ -438,13 +690,21 @@ def main():
         if not os.environ.get(name):
             ap.error(f'{name} is not set (the sign-in is the RDP_* variables\')')
     out = args.out or os.path.join(ROOT, 'recordings', 'runs', time.strftime('%Y%m%d-%H%M%S'))
-    report = input_check(args, os.path.join(out, f'live-{args.server or "server"}-input'))
+    where = os.path.join(out, f'live-{args.server or "server"}-{args.what}')
+    if args.what == 'sound':
+        report = sound_check(args, where)
+        heard = report.get('heard') or {}
+        summary = '{} s of sound in {} blocks at {} Hz, {} s of it loud; gaps {}; {} faults'.format(
+            heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
+            heard.get('gaps_ms'), len(report['faults']))
+    else:
+        report = input_check(args, where)
+        summary = '{} presses, {} keys, the wheel {}; {} faults'.format(
+            report.get('presses'), report.get('keys'), report.get('wheel'), len(report['faults']))
     for fault in report['faults']:
         print('  ' + fault)
-    print('{}  {} input: {}'.format(
-        'pass' if report['passed'] else 'FAIL', args.server or os.environ['RDP_HOST'],
-        report.get('error') or '{} presses, {} keys, the wheel {}; {} faults'.format(
-            report.get('presses'), report.get('keys'), report.get('wheel'), len(report['faults']))))
+    print('{}  {} {}: {}'.format('pass' if report['passed'] else 'FAIL', args.server or os.environ['RDP_HOST'],
+                                 args.what, report.get('error') or summary))
     print(f'the run is in {out}')
     return 0 if report['passed'] else 1
 
