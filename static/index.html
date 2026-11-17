@@ -3792,7 +3792,7 @@
     // exercise them outside a browser; this file keeps the DOM wiring.
     import { keyEvents, keyId, pressFlags, SEQUENCE_KEYS, MODIFIER_KEYS, LOCK_KEYS, toggleFlags,
              releaseHeldKeys, BUTTON_MAP, pointerChord, heldToStage, sessionTabTitle, faviconDataUrl, wheelRotations,
-             surfaceDecoders, clipToRects, keepLastKeyframe, wasmPanicked, decoderWatch, DECODER_SILENT_MS, workerVideo, wsUrlFor, proxyTarget, backlogText, audioMarkerText,
+             surfaceDecoders, clipToRects, framePixels, keepLastKeyframe, wasmPanicked, decoderWatch, DECODER_SILENT_MS, workerVideo, wsUrlFor, proxyTarget, backlogText, audioMarkerText,
              debounce, connectAttempts, companionFeatures, allScreensFlow, windowSchedule,
              layoutFollower, eitherClock,
              inputRecord, historyButton, metaGate, altGrGate, keyTapGate, isoKeys, isoLayoutSwapped, KEY_LATE_MS, windowsPlatform, TAP_GRACE_MS, SETTLE_QUIET_MS, macPlatform, TAB_WINDOW, TAB_FULLSCREEN,
@@ -11516,12 +11516,41 @@
         // a frame never reported is never acknowledged, and grd paces by
         // the acknowledgements (audit 2026-10-22, WASM-002). The attempt's
         // own reports wait for its live(); a new attempt starts empty.
-        reportsBeforeLive.push(frameId);
+        reportsBeforeLive.push((c) => c.frame_decoded(frameId));
         return;
       }
       try { controller.frame_decoded(frameId); } catch (_) { /* freed */ }
     }
+    /// What the page owes the session from before live() handed it the
+    /// controller, each as the call that says it.
     let reportsBeforeLive = [];
+    /// The pixels of a picture core asked back (onH264's `readback`), or
+    /// none: core put the rest of the remote desktop's drawing behind this
+    /// answer, so every such picture gets one
+    /// (docs/design/2026-11-17-a-video-among-the-desktop.md). Held for
+    /// live() as a frame's report is.
+    function reportPixels(ticket, bytes) {
+      if (!controller) {
+        reportsBeforeLive.push((c) => c.picture_pixels(ticket, bytes));
+        return;
+      }
+      try { controller.picture_pixels(ticket, bytes); } catch (_) { /* freed */ }
+    }
+    /// A rectangle of a decoded picture as the page draws it, read back off
+    /// a canvas: framePixels' way where the browser's copyTo gives no RGBA.
+    let readBackCanvas = null;
+    function readDrawn(frame, x, y, width, height) {
+      if (!readBackCanvas) readBackCanvas = document.createElement('canvas');
+      if (readBackCanvas.width < width) readBackCanvas.width = width;
+      if (readBackCanvas.height < height) readBackCanvas.height = height;
+      const ctx = readBackCanvas.getContext('2d', { willReadFrequently: true });
+      // Cleared first: where a picture does not reach, nothing of the one
+      // read before it is taken for its own.
+      ctx.clearRect(0, 0, width, height);
+      ctx.drawImage(frame, x, y, width, height, 0, 0, width, height);
+      const data = ctx.getImageData(0, 0, width, height).data;
+      return new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    }
 
     function h264Supported() {
       return typeof VideoDecoder !== 'undefined' && typeof EncodedVideoChunk !== 'undefined';
@@ -11802,7 +11831,10 @@
       // path at once, on the worker's by the messages sessionVideos still
       // routes to the old video); then a fresh one asked for, for the deltas
       // the old decoder swallowed.
-      for (const kept of lastKeyframes.values()) video.accept({ ...kept, data: kept.data.slice(), frameId: null });
+      // Nor is it asked back again: a picture core asked for was answered
+      // when its decoder went, and this one only gives the new decoder the
+      // picture the next ones build on.
+      for (const kept of lastKeyframes.values()) video.accept({ ...kept, data: kept.data.slice(), frameId: null, readback: undefined });
       try { controller.request_keyframe(); } catch (_) { /* freed */ }
     }
     /// The hooks of a video made under `hint`, its decoders' hardwareAcceleration.
@@ -11815,6 +11847,7 @@
       const given = () => hint !== h264Acceleration;
       return {
       report: reportDecoded,
+      pixels: reportPixels,
           configured(surfaceId, codec) {
             pageLog('info', 'H.264 decoder for surface ' + surfaceId + ' configured as ' + codec
                          + ' (AVCC, hardwareAcceleration=' + hint + ')');
@@ -11945,6 +11978,8 @@
         encodedChunk: (init) => new EncodedVideoChunk(init),
         config: { optimizeForLatency: true, hardwareAcceleration: h264Acceleration },
         report: hooks.report,
+        pixels: hooks.pixels,
+        copyPixels: (frame, rect) => framePixels(frame, rect, readDrawn),
         draw: inViews ? inViews.draw : drawPicture,
         closeFrame: (frame) => { try { frame.close(); } catch (_) {} },
         squareFrame: (frame, displayWidth, displayHeight) => new VideoFrame(frame, { displayWidth, displayHeight }),
@@ -12782,8 +12817,8 @@
       }, {
         live(c) {
           controller = c;
-          for (const frameId of reportsBeforeLive.splice(0)) {
-            try { c.frame_decoded(frameId); } catch (_) { /* freed */ }
+          for (const owed of reportsBeforeLive.splice(0)) {
+            try { owed(c); } catch (_) { /* freed */ }
           }
           connectBusy(false);
           resumeStream();

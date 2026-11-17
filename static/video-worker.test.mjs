@@ -19,13 +19,22 @@ function eq(actual, expected, what) {
 }
 
 // ── The fake global ──────────────────────────────────────────────────────
-const G = { posted: [], transfers: [], frames: [], decoders: [], clock: 0, raf: [] };
+const G = { posted: [], transfers: [], frames: [], decoders: [], clock: 0, raf: [], copies: [], noRgba: false, readCanvases: [] };
 class FakeFrame {
   constructor(width, height, timestamp) {
     Object.assign(this, { timestamp, visibleRect: { width, height }, displayWidth: width, displayHeight: height, codedWidth: width, codedHeight: height, closed: false });
     G.frames.push(this);
   }
   close() { this.closed = true; }
+  // VideoFrame.copyTo as the worker asks it: the destination filled, and
+  // one RGBA plane's layout, or the frame's own three where the test says
+  // this browser's copyTo knows no `format`.
+  copyTo(dest, options) {
+    G.copies.push(options);
+    if (G.noRgba) return Promise.resolve([{ offset: 0, stride: 1 }, { offset: 1, stride: 1 }, { offset: 2, stride: 1 }]);
+    dest.fill(5);
+    return Promise.resolve([{ offset: 0, stride: options.rect.width * 4 }]);
+  }
 }
 class FakeVideoDecoder {
   constructor(init) { this.init = init; this.state = 'unconfigured'; this.queue = []; G.decoders.push(this); }
@@ -43,6 +52,7 @@ class FakeContext {
   save() { this.ops.push('save'); }
   restore() { this.ops.push('restore'); }
   beginPath() {}
+  clearRect(x, y, w, h) { this.ops.push(['clearRect', x, y, w, h]); }
   rect(x, y, w, h) { this.ops.push(['rect', x, y, w, h]); }
   clip() {}
   drawImage(image, ...args) { this.ops.push(['drawImage', image instanceof FakeFrame ? 'frame' : 'canvas', ...args]); }
@@ -50,7 +60,7 @@ class FakeContext {
   getImageData(x, y, w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(9) }; }
 }
 class FakeOffscreenCanvas {
-  constructor(width, height) { this.width = width; this.height = height; this.ctx = new FakeContext(this); }
+  constructor(width, height) { this.width = width; this.height = height; this.ctx = new FakeContext(this); G.readCanvases.push(this); }
   getContext() { return this.ctx; }
   convertToBlob(options) { return Promise.resolve({ type: options.type, size: this.width * this.height }); }
 }
@@ -103,6 +113,7 @@ const chunk = (frameId, data, extra = {}) => ({
 /// a test reads its own answers alone.
 async function fresh() {
   G.posted.length = 0; G.transfers.length = 0; G.frames.length = 0; G.decoders.length = 0; G.raf.length = 0;
+  G.copies.length = 0; G.noRgba = false;
   const canvas = new FakeOffscreenCanvas(64, 64);
   send({ type: 'canvas', canvas });
   send({ type: 'start', generation: 7, config: { decoder: { optimizeForLatency: true, hardwareAcceleration: 'prefer-software' }, limit: 64, maxAgeMs: 1000 } });
@@ -137,6 +148,48 @@ test('a chunk of another generation is reported under its own and not decoded', 
   send({ type: 'chunk', generation: 6, chunk: chunk(2, KEYFRAME) });
   eq(await answers(), [{ type: 'decoded', frameId: 2, generation: 6 }]);
   eq(G.decoders.length, 0);
+});
+
+test("a picture core asked back is decoded, its rectangle copied as RGBA and sent with its buffer transferred, and nothing of it is drawn", async () => {
+  // docs/design/2026-11-17-a-video-among-the-desktop.md: core composes the
+  // surface and draws the picture itself, from these pixels.
+  const canvas = await fresh();
+  const readback = { ticket: 3, x: 16, y: 18, width: 4, height: 2 };
+  send({ type: 'chunk', generation: 7, chunk: chunk(11, KEYFRAME, { rects: [], readback }) });
+  await answers();
+  G.decoders[0].answer(64, 64);
+  await flush();
+  eq(G.copies, [{ rect: { x: 16, y: 18, width: 4, height: 2 }, format: 'RGBA' }]);
+  const transferred = G.transfers.flat();
+  const said = await answers();
+  eq(said.map((m) => m.type).sort(), ['decodeTime', 'pixels'], 'no frame report: the pixels are the answer');
+  const pixels = said.find((m) => m.type === 'pixels');
+  eq([pixels.ticket, pixels.generation, pixels.bytes.byteLength, new Uint8Array(pixels.bytes)[0]], [3, 7, 4 * 2 * 4, 5]);
+  if (transferred.length !== 1 || transferred[0] !== pixels.bytes) throw new Error("the pixels' buffer is not what is transferred");
+  refresh();
+  eq(canvas.ctx.ops, [], 'nothing drawn');
+  eq(G.frames.every((f) => f.closed), true, 'and its frame closed');
+
+  // Where copyTo gives the frame's own planes, the rectangle is drawn to a
+  // canvas of the worker's and read back from it.
+  G.noRgba = true;
+  send({ type: 'chunk', generation: 7, chunk: chunk(12, DELTA, { rects: [], readback: { ...readback, ticket: 4 } }) });
+  G.decoders[0].answer(64, 64);
+  const again = (await answers()).find((m) => m.type === 'pixels');
+  eq([again.ticket, again.bytes.byteLength, new Uint8Array(again.bytes)[0]], [4, 4 * 2 * 4, 9], "the canvas's pixels");
+  eq(canvas.ctx.ops, [], 'on a canvas of its own, never the picture\'s');
+  eq(G.readCanvases.at(-1).ctx.ops, [['clearRect', 0, 0, 4, 2], ['drawImage', 'frame', 16, 18, 4, 2, 0, 0, 4, 2]],
+     'cleared, then the rectangle asked drawn at its corner');
+});
+
+test('a picture asked back that no decoder takes, or of another generation, is answered with no pixels', async () => {
+  await fresh();
+  const readback = { ticket: 8, x: 0, y: 0, width: 2, height: 2 };
+  send({ type: 'chunk', generation: 7, chunk: chunk(1, DELTA, { rects: [], readback }) });
+  eq(await answers(), [{ type: 'pixels', ticket: 8, generation: 7 }], 'a delta before any keyframe');
+  send({ type: 'chunk', generation: 6, chunk: chunk(2, KEYFRAME, { rects: [], readback: { ...readback, ticket: 9 } }) });
+  eq(await answers(), [{ type: 'pixels', ticket: 9, generation: 6 }], "another generation's, under its own");
+  eq(G.decoders.length, 1, 'and not decoded');
 });
 
 test('dropAll reports what the decoders held; close reports and takes the decoders down; a chunk after close is still reported', async () => {

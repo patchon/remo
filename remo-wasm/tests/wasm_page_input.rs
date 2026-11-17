@@ -61,6 +61,12 @@ fn events() -> impl Strategy<Value = InputEvent> {
         1 => any::<i16>().prop_map(|delta| InputEvent::MouseWheel { delta }),
         1 => any::<i16>().prop_map(|delta| InputEvent::MouseHWheel { delta }),
         1 => Just(InputEvent::ForceRefresh),
+        1 => (any::<u32>(), prop::option::of(prop::collection::vec(any::<u8>(), 0..16))).prop_map(
+            |(ticket, pixels)| InputEvent::PicturePixels {
+                ticket,
+                pixels: pixels.map(remo_wasm::input::Pixels),
+            }
+        ),
         1 => (any::<u16>(), any::<u16>(), any::<u32>()).prop_map(
             |(width, height, scale)| InputEvent::DesktopSize { width, height, scale }
         ),
@@ -147,6 +153,9 @@ fn send(controller: &RdpController, event: &InputEvent) {
         InputEvent::MouseHWheel { delta } => controller.mouse_hwheel(delta),
         InputEvent::ForceRefresh => controller.request_keyframe(),
         InputEvent::FrameDecoded { frame_id } => controller.frame_decoded(frame_id),
+        InputEvent::PicturePixels { ticket, ref pixels } => {
+            controller.picture_pixels(ticket, pixels.as_ref().map(|p| p.0.clone()))
+        }
         InputEvent::DesktopSize {
             width,
             height,
@@ -293,13 +302,18 @@ proptest! {
 
     /// Decision 7 against an independent oracle: what a login leaves of the
     /// input queued during it is every event but a key or a button, pressed
-    /// or released, in order, and the count is of the rest.
+    /// or released, and a picture's pixels, which answer the session that
+    /// ended, in order, and the count is of the rest.
     #[test]
-    fn after_a_login_only_its_keys_and_buttons_are_dropped(
+    fn after_a_login_only_its_keys_buttons_and_pictures_pixels_are_dropped(
         batch in prop::collection::vec(events(), 0..64)
     ) {
         let (kept, dropped) = after_login(batch.clone());
-        let oracle: Vec<InputEvent> = batch.iter().filter(|e| !is_key_or_button(e)).cloned().collect();
+        let oracle: Vec<InputEvent> = batch
+            .iter()
+            .filter(|e| !is_key_or_button(e) && !matches!(e, InputEvent::PicturePixels { .. }))
+            .cloned()
+            .collect();
         prop_assert_eq!(dropped, batch.len() - oracle.len());
         prop_assert_eq!(kept, oracle);
     }

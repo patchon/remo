@@ -274,3 +274,34 @@ of ours on both sides, and nothing but graphics.
   frame carries a bitmap and a picture for one place, the page has lost
   which came first. The same design answers it.
 
+
+## 14. What it found next
+
+That design is `docs/design/2026-11-17-a-video-among-the-desktop.md`
+(SC-20 of the server compatibility audit), built against these recordings
+the same night:
+
+- **The scroll and the order inside a frame are mended**: a picture on a
+  surface core paints is read back into core, which composes the surface
+  alone. The three recordings pass, 68 holds, each equal to FreeRDP's
+  picture or within one level of luma and chroma.
+- **Four holds still failed with that done, all before any H.264 had
+  come**, and nothing in the picture said which part of remo was wrong.
+  So the suite got a step that does: **`make suite_decoders`** writes each
+  recording's graphics channel as a capture (`session_replay
+  --graphics-out`, under `recordings/gfx/`) and runs `make gfx_oracle` and
+  `make gfx_replay` over them, core's three decoders against FreeRDP's,
+  stream for stream. It named Progressive and the first stream that
+  differed, and from there the two decoders' surfaces after that stream,
+  compared tile by tile, and the stream's own regions and tiles, showed
+  the rule core had missed: the regions of one frame share their tiles
+  (MS-RDPEGFX 2.2.4.2.1.5). The captures made for the decoders' design had
+  no frame of two streams; a video on Windows has one every few frames.
+- **Chrome shifts a rectangle by a pixel without saying so**:
+  `VideoFrame.copyTo` asked for an odd corner of a 4:2:0 picture copies
+  from the even corner before it (measured; WebCodecs has it throw). Core
+  asks for even corners alone, and a test holds each pixel to its place.
+
+What that says of the suite itself: a recording finds what nobody thought
+to look for, and a picture that differs wants a second tool that says
+where. `make suite_decoders` goes with every new recording.

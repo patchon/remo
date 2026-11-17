@@ -235,6 +235,48 @@ fn an_h264_frame_reaches_the_page_as_one_object_length_delimited() {
     );
 }
 
+/// A picture core asks back carries `readback`, the ticket to answer
+/// `RdpController.picture_pixels` under and the rectangle of the decoded
+/// picture to copy, and an empty `rects`: nothing of it is the page's to
+/// paint.
+#[wasm_bindgen_test]
+fn an_h264_frame_core_asks_back_says_under_which_ticket_and_which_rectangle() {
+    let cb = recorder("d_h264_readback");
+    let mut nal = H264NalEvent::new(vec![0, 0, 0, 1, 0x65, 0x88]);
+    (nal.visible_width, nal.visible_height) = (1280, 800);
+    nal.regions = Some(Vec::new());
+    nal.readback = Some(remo_core::Readback {
+        ticket: 9,
+        left: 216,
+        top: 130,
+        width: 848,
+        height: 480,
+    });
+    let clip = PictureClip {
+        part: Some(0),
+        area: DesktopPart {
+            origin: (0, 0),
+            size: (1280, 800),
+        },
+    };
+    deliver_h264(&cb, nal, Some(clip));
+
+    let chunk = args("d_h264_readback", 0).get(0);
+    let asked = key(&chunk, "readback");
+    assert_eq!(key(&asked, "ticket").as_f64(), Some(9.0));
+    assert_eq!(key(&asked, "x").as_f64(), Some(216.0));
+    assert_eq!(key(&asked, "y").as_f64(), Some(130.0));
+    assert_eq!(key(&asked, "width").as_f64(), Some(848.0));
+    assert_eq!(key(&asked, "height").as_f64(), Some(480.0));
+    let rects = js_sys::Array::from(&key(&chunk, "rects"));
+    assert_eq!(rects.length(), 0, "nothing to paint");
+    assert_eq!(
+        js_sys::Object::keys(chunk.unchecked_ref::<js_sys::Object>()).length(),
+        12,
+        "the ten keys of every chunk, its rects and its readback"
+    );
+}
+
 /// A picture no part holds has `part: null` and is still painted; one with
 /// nothing to paint has `clip: null` as well, which the page draws nowhere.
 #[wasm_bindgen_test]

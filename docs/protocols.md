@@ -64,9 +64,13 @@ is the web client's, but for the WebSocket between the two.
 AVC444's auxiliary chroma view is not combined yet. A part of the screen a
 server sends in a codec not decoded yet stays as it was. An H.264 picture is
 painted in the rectangles its stream names (regionRects), as full-range
-BT.709 ([MS-RDPEGFX 3.3.8.3.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/954d7546-6873-4466-95c8-20a7569c43e5)),
-so a video a Windows server codes inside its desktop sits among the bitmaps
-drawn around it. ClearCodec, Planar
+BT.709 ([MS-RDPEGFX 3.3.8.3.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/954d7546-6873-4466-95c8-20a7569c43e5)).
+A video a Windows server codes inside its desktop is decoded by the browser
+and composed with the bitmaps around it, so a scroll or a cached piece of
+the desktop carries the video's pixels with it. The regions of one
+Progressive frame share their tiles
+([MS-RDPEGFX 2.2.4.2.1.5](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/ffa9dcfc-610c-4cc5-86ba-d9435cfb37aa)).
+ClearCodec, Planar
 and Progressive are held, stream for stream, to what FreeRDP decodes the
 same bytes to, on recordings of Windows 10 and 11, Windows Server 2019 and
 2025, gnome-remote-desktop 46 and 51 and xrdp 0.10 (`make gfx_replay`).

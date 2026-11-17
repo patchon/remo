@@ -935,6 +935,10 @@ async fn send_inputs<H: SessionHost>(
                 session.frame_decoded(frame_id);
                 Ok(())
             }
+            InputEvent::PicturePixels { ticket, pixels } => {
+                session.picture_pixels(ticket, pixels.as_ref().map(|p| p.0.as_slice()));
+                Ok(())
+            }
             InputEvent::DesktopSize {
                 width,
                 height,

@@ -779,6 +779,59 @@ core skips.
   Use all screens against Windows, and AVC444, which no server at hand
   sent with a part of a surface.
 
+- **SC-20. A page scrolled under a playing video on Windows was drawn
+  wrong.** The maintainer, 2026-11-17, on Windows Server 2025 after SC-19:
+  stale and misplaced blocks while a page with a video in it scrolled.
+  Recorded the same evening as a scene of the test suite
+  (`recordings/ws2025/scroll-video.rcap`, a page with a video that plays,
+  scrolls down, up and to its bottom, standing still between) and replayed
+  to the page against FreeRDP's whole client: 23 of its 43 holds failed.
+  Two causes, each a finding of its own:
+
+  1. **A copy out of a video's rectangle had nothing to copy** (19 holds,
+     325,000 to 600,000 pixels each). A scroll is SurfaceToSurface copies
+     and cache entries of the surface, and since SC-19 the video's
+     rectangle was the page's to draw and no part of core's buffer, so a
+     copy that took from it drew nothing and the page was not told to move
+     what it had painted. Now a picture on a surface core paints is asked
+     back: the page decodes it, copies the rectangle core names out of the
+     decoded frame (`VideoFrame.copyTo` as RGBA) and hands it over, core
+     puts it on the surface and draws it as a bitmap, and nothing more of
+     the graphics channel is dispatched until it has
+     (`docs/design/2026-11-17-a-video-among-the-desktop.md`). The same
+     ends SC-19's third cause for such a surface: a frame's bitmaps and
+     its picture are drawn in the server's order (2 holds of
+     `video.rcap`, up to 520 pixels). A surface that is H.264 alone, as
+     gnome-remote-desktop's all are, is drawn by the page as before.
+     Found on the way: Chrome 158 asked to copy from an odd corner of a
+     4:2:0 picture copies from the even one before it and says nothing,
+     where WebCodecs has it throw; core asks for even corners alone.
+  2. **Core's Progressive decoder painted a region from its own tiles
+     alone** (4 holds, 35,000 to 61,000 pixels, all before any H.264 had
+     come). MS-RDPEGFX 2.2.4.2.1.5: the regions of one frame "can share
+     the tiles defined in the tiles field of each entry. In this scenario,
+     tiles are not repeated in successive RFX_PROGRESSIVE_REGION entries",
+     and the frame is the graphics channel's, over as many streams as it
+     has. Windows sends a playing video as two streams a frame, in two
+     codec contexts: a row of tiles under rectangles that cover a corner
+     of them, then the rest of the video, whose rectangles reach into
+     those tiles and which carries none of them. That band kept the
+     picture before, until the next frame that sent it whole. `make
+     suite_decoders`, added for this, named the decoder and the stream:
+     43 of the recording's 58 Progressive streams decoded otherwise than
+     FreeRDP decodes them. Core now paints each region from its own tiles
+     and from those decoded earlier in the frame where its rectangles
+     reach them. The twelve captures of 2026-11-16 decode as before; none
+     of them had a frame of two streams.
+
+  After both: the three recordings at hand pass, 68 holds, each equal to
+  FreeRDP's picture or within one level of luma and chroma of it, and
+  every ClearCodec and Progressive stream of them decodes as FreeRDP's.
+  Not checked: a hardware decoder, which may hold a picture until the
+  next is fed (the design, 5); Use all screens against Windows; and the
+  cost at 4K, 15 ms a picture for the copy alone, which the suite's third
+  layer is to hold to the budget.
+
 - **SC-18. xrdp reports no round trip, and neither did Windows; what the
   page builds on it stays blank there.** The maintainer, 2026-11-17, on
   xrdp: no round trip and no count of pictures. The round trip is the

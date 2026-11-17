@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bf86c48c0bbdc206c3bb8ef20c4339e5cebfac0edebc80d65b3f298b00a0ab7e # shrinks to batch = [PicturePixels { ticket: 0, pixels: None }]

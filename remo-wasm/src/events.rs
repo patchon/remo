@@ -898,6 +898,25 @@ pub fn picture_rects(nal: &H264NalEvent, clip: Option<&PictureClip>) -> Option<V
     }))
 }
 
+/// The keys of an `onH264` chunk's `readback`, for a picture core asks back
+/// rather than the page drawing it (`H264NalEvent::readback`,
+/// `docs/design/2026-11-17-a-video-among-the-desktop.md`): the `ticket` the
+/// page answers `RdpController.picture_pixels` under, and the rectangle of
+/// the decoded picture to copy, `{ x, y, width, height }` in the picture's
+/// own pixels from its top-left corner. `None` for a picture the page
+/// draws, whose chunk has no such key. Listed here for the reason
+/// [`h264_fields`] is.
+pub fn readback_fields(nal: &H264NalEvent) -> Option<[(&'static str, JsScalar); 5]> {
+    let asked = nal.readback?;
+    Some([
+        ("ticket", JsScalar::Number(f64::from(asked.ticket))),
+        ("x", JsScalar::Number(f64::from(asked.left))),
+        ("y", JsScalar::Number(f64::from(asked.top))),
+        ("width", JsScalar::Number(f64::from(asked.width))),
+        ("height", JsScalar::Number(f64::from(asked.height))),
+    ])
+}
+
 /// Where an `onH264` chunk's picture is painted, the two keys the chunk
 /// carries beside [`h264_fields`]' (R11 of
 /// `docs/design/2026-10-02-page-geometry-onto-core.md`): `part`, the index
@@ -1011,8 +1030,8 @@ pub fn audio_codec_str(codec: AudioCodec) -> &'static str {
 mod tests {
     use super::{
         audio_args, audio_codec_str, bitmap_args, clip_fields, clipboard_fields, h264_fields,
-        outgoing, part_fields, redirect_route, resize_parts, ClipboardReport, JsScalar, Outgoing,
-        TaskEnd,
+        outgoing, part_fields, readback_fields, redirect_route, resize_parts, ClipboardReport,
+        JsScalar, Outgoing, TaskEnd,
     };
     use super::{EndKind, EndStatus, SERVER_ENDED_REASON, SERVER_FAILED_REASON};
     use crate::socket::{WsClose, CLOSED_BEFORE_OPEN, ERROR_BEFORE_OPEN};
@@ -1917,6 +1936,32 @@ mod tests {
                 ("visibleWidth", JsScalar::Number(1800.0)),
                 ("visibleHeight", JsScalar::Number(2098.0)),
             ]
+        );
+    }
+
+    /// A picture core asks back says under which ticket and which rectangle
+    /// of the decoded picture, each key from its own source; a picture the
+    /// page draws has no such keys.
+    #[test]
+    fn a_chunk_asked_back_names_its_ticket_and_the_rectangle_to_copy() {
+        let mut nal = H264NalEvent::new(vec![0, 0, 0, 1, 0x65, 0x88]);
+        assert_eq!(readback_fields(&nal), None);
+        nal.readback = Some(remo_core::Readback {
+            ticket: 9,
+            left: 216,
+            top: 131,
+            width: 848,
+            height: 480,
+        });
+        assert_eq!(
+            readback_fields(&nal),
+            Some([
+                ("ticket", JsScalar::Number(9.0)),
+                ("x", JsScalar::Number(216.0)),
+                ("y", JsScalar::Number(131.0)),
+                ("width", JsScalar::Number(848.0)),
+                ("height", JsScalar::Number(480.0)),
+            ])
         );
     }
 

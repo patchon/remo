@@ -438,14 +438,18 @@ export function avccNals(bytes) {
 // within `maxAgeMs` -- because the session acknowledges a frame only when all
 // its chunks are reported, and a frame never acknowledged stops the server
 // (docs/design/2026-09-23-frame-acks.md). A chunk the page never submits it
-// reports itself, straight away.
-export function decodeLedger({ report, limit = 64, maxAgeMs = 1000 }) {
+// reports itself, straight away. `report` is also handed the entry, for a
+// caller whose report depends on what the chunk was (surfaceDecoders' picture
+// asked back).
+/// How long a chunk may wait for its picture before it is reported without.
+export const DECODE_MAX_AGE_MS = 1000;
+export function decodeLedger({ report, limit = 64, maxAgeMs = DECODE_MAX_AGE_MS }) {
   const pending = new Map();
   const finish = (ts) => {
     const entry = pending.get(ts);
     if (entry === undefined) return undefined;
     pending.delete(ts);
-    report(entry.frameId);
+    report(entry.frameId, entry);
     return entry;
   };
   return {
@@ -458,6 +462,12 @@ export function decodeLedger({ report, limit = 64, maxAgeMs = 1000 }) {
     },
     // The decoder output the chunk decoded under `ts`: its entry, reported.
     take: finish,
+    // The same, taken out and not reported: the caller reports it, once.
+    claim(ts) {
+      const entry = pending.get(ts);
+      pending.delete(ts);
+      return entry;
+    },
     dropAll() {
       for (const ts of [...pending.keys()]) finish(ts);
     },
@@ -524,6 +534,45 @@ export function clipToRects(ctx, rects, dx, dy) {
   for (const r of rects) ctx.rect(r.x - dx, r.y - dy, r.width, r.height);
   ctx.clip();
   return true;
+}
+
+/// The pixels of `rect` ({ x, y, width, height }, the picture's own pixels
+/// from its top-left corner) of a decoded picture, red first, four bytes
+/// each: what core asks back of a picture on a surface it composes
+/// (docs/design/2026-11-17-a-video-among-the-desktop.md). By
+/// VideoFrame.copyTo with `format: 'RGBA'` (WebCodecs 9.4.5 and 9.6), which
+/// converts by the frame's own colour space; where the browser's copyTo
+/// gives another format, or refuses, by `readDrawn(frame, x, y, width,
+/// height)`, the page's drawing of the rectangle read back off a canvas,
+/// and where there is none the promise rejects.
+///
+/// The corner must be even: a 4:2:0 picture is copied from its chroma grid
+/// alone (WebCodecs' Verify Rect Offset Alignment), and Chrome 158 asked
+/// for an odd corner copies from the even one before it without a word
+/// (measured 2026-11-17), a picture one pixel out of place. Core asks for
+/// even corners only; one that is odd here is refused, never shifted.
+export async function framePixels(frame, rect, readDrawn) {
+  const visible = frame.visibleRect || {};
+  const x = (visible.x || 0) + rect.x, y = (visible.y || 0) + rect.y;
+  const { width, height } = rect;
+  if (!(width > 0 && height > 0) || x % 2 !== 0 || y % 2 !== 0) {
+    throw new RangeError('a rectangle that cannot be copied from a 4:2:0 picture');
+  }
+  const bytes = new Uint8Array(width * height * 4);
+  let copied = false;
+  try {
+    const layout = await frame.copyTo(bytes, { rect: { x, y, width, height }, format: 'RGBA' });
+    // One plane of four bytes a pixel is RGBA; anything else is the frame's
+    // own format, from a copyTo that does not know `format`.
+    copied = Array.isArray(layout) && layout.length === 1 && layout[0].stride === width * 4 && layout[0].offset === 0;
+  } catch (e) {
+    if (!readDrawn) throw e;
+  }
+  if (copied) return bytes;
+  if (!readDrawn) throw new TypeError('copyTo gave no RGBA');
+  const drawn = readDrawn(frame, x, y, width, height);
+  if (!drawn || drawn.length !== bytes.length) throw new TypeError('the picture could not be read back');
+  return drawn;
 }
 
 /// The most rectangles two pictures' lists make together before they are
@@ -837,17 +886,65 @@ export function keepLastKeyframe(kept, chunk) {
 // got, so the page says so again after a redirect's 'connected' has cleared
 // its status line.
 //
+// A chunk with `readback` ({ ticket, x, y, width, height }) is a picture
+// core asks back rather than the page drawing it
+// (docs/design/2026-11-17-a-video-among-the-desktop.md): it is decoded like
+// any other, and in place of `report` it is answered `pixels(ticket,
+// bytes)`, once, whatever became of it: with the rectangle's pixels as
+// `copyPixels(frame, readback)` resolves them (framePixels), or with none
+// where no picture came (dropped, refused, lost with its decoder, swept) or
+// the copy failed or took longer than a chunk may wait. Core draws nothing
+// more of the remote desktop until that answer, so it is never left out.
+// Such a picture is never offered to the presenter.
+//
 // It holds at most MAX_SURFACE_DECODERS surfaces, core's own bound: core
 // tells the page of no deleted surface, so a surface past it is one core
 // has deleted, and the surface fed longest ago is dropped, its ledger
 // reported and its `gone` said, and its Statistics row with it, before a
 // new one opens (Q2-02 in docs/audit/2026-11-06-release-review/).
 export function surfaceDecoders({
-  createDecoder, encodedChunk, config = {}, report, draw, closeFrame, squareFrame, schedule, now,
+  createDecoder, encodedChunk, config = {}, report, pixels, copyPixels, draw, closeFrame, squareFrame, schedule, now,
   limit, maxAgeMs, on = {},
 }) {
   const surfaces = new Map();
   let closed = false;
+  // A chunk the page is done with: its frame reported, or, for a picture
+  // asked back, answered with no pixels.
+  const done = (frameId, readback) => {
+    if (readback) { if (pixels) pixels(readback.ticket, undefined); } else report(frameId);
+  };
+  // The pictures being copied out of their frames, each answered once: by
+  // its copy, or by the sweep when the copy takes longer than a chunk may.
+  const copies = new Set();
+  const copyMaxMs = maxAgeMs === undefined ? DECODE_MAX_AGE_MS : maxAgeMs;
+  let copyFailedSaid = false;
+  function readBack(asked, frame) {
+    const copy = { t: now(), giveUp: null };
+    const answer = (bytes) => {
+      if (!copies.delete(copy)) return;
+      if (pixels) pixels(asked.ticket, bytes);
+    };
+    copy.giveUp = () => answer(undefined);
+    copies.add(copy);
+    const failed = (e) => {
+      closeFrame(frame);
+      if (!copyFailedSaid) {
+        copyFailedSaid = true;
+        hook('warn', 'H.264 picture could not be read back, so its place stays as it was (said once)', e);
+      }
+      answer(undefined);
+    };
+    let copying;
+    try {
+      copying = copyPixels(frame, { x: asked.x, y: asked.y, width: asked.width, height: asked.height });
+    } catch (e) {
+      failed(e);
+      return;
+    }
+    // The frame stays open until its pixels are out (copyTo rejects on a
+    // closed frame, WebCodecs 9.4.5).
+    Promise.resolve(copying).then((bytes) => { closeFrame(frame); answer(bytes); }, failed);
+  }
   // Whether a frame that could not be given square pixels was said, once a
   // session: it is drawn as it came, sharp everywhere but Chrome on Windows.
   let unsquareSaid = false;
@@ -904,7 +1001,7 @@ export function surfaceDecoders({
     const s = {
       fed: 0,
       surfaceId, decoder: null, timestamp: 0, codec: null, configKey: null,
-      ledger: decodeLedger({ report, limit, maxAgeMs }),
+      ledger: decodeLedger({ report: (frameId, entry) => done(frameId, entry && entry.readback), limit, maxAgeMs }),
       presenter: framePresenter({
         draw(picture) {
           const painted = draw(picture) === true;
@@ -928,8 +1025,13 @@ export function surfaceDecoders({
       decoder = createDecoder({
         output(frame) {
           if (!current()) { closeFrame(frame); return; }
-          const entry = s.ledger.take(frame.timestamp);
+          const entry = s.ledger.claim(frame.timestamp);
+          const asked = entry ? entry.readback : null;
+          if (entry && !asked) report(entry.frameId);
           if (entry) hook('decoded', surfaceId, now() - entry.t);
+          // A picture core asks back is copied out and handed over, never
+          // drawn here: core draws it, in its place among the bitmaps.
+          if (asked) { readBack(asked, frame); return; }
           const where = entry || s.at;
           // Drawn at the decoded picture's own size, not its display size:
           // the server's SPS carries a non-1:1 sample aspect ratio, and the
@@ -1025,8 +1127,9 @@ export function surfaceDecoders({
     },
     accept(chunk) {
       const { surfaceId, isKey, data, frameId } = chunk;
+      const readback = chunk.readback || null;
       const s = closed ? null : (surfaces.get(surfaceId) || open(surfaceId));
-      if (!s) { report(frameId); return; }
+      if (!s) { done(frameId, readback); return; }
       s.fed = ++fed;
       s.at = {
         x: chunk.x, y: chunk.y, visibleWidth: chunk.visibleWidth, visibleHeight: chunk.visibleHeight,
@@ -1040,16 +1143,16 @@ export function surfaceDecoders({
         // avcC description, and there is no Annex B fallback: the frames
         // that cross from wasm are length-prefixed (WASM-07), so a keyframe
         // without both is reported and the next one waited for.
-        if (!isKey) { report(frameId); return; }
+        if (!isKey) { done(frameId, readback); return; }
         const avc = h264AvcConfig(data);
         if (!avc) {
           hook('warn', 'H.264 keyframe without an SPS and PPS; waiting for one that has both');
-          report(frameId);
+          done(frameId, readback);
           return;
         }
         const key = configKey(avc);
         if (unsupported.has(key)) {
-          report(frameId);
+          done(frameId, readback);
           hook('failed', surfaceId, unsupported.get(key), { unsupported: true, codec: avc.codec });
           return;
         }
@@ -1057,7 +1160,7 @@ export function surfaceDecoders({
           decoder.configure({ ...config, codec: avc.codec, description: avc.description });
         } catch (e) {
           hook('warn', 'H.264 decoder refused its configuration', e);
-          report(frameId);
+          done(frameId, readback);
           return;
         }
         s.codec = avc.codec;
@@ -1068,7 +1171,7 @@ export function surfaceDecoders({
       const timestamp = s.timestamp;
       // A chunk the decoder drops never reaches output(); the ledger stays
       // bounded and reports it when it is pushed out or grows too old.
-      s.ledger.add(timestamp, { ...s.at, t: now(), frameId });
+      s.ledger.add(timestamp, { ...s.at, t: now(), frameId, readback });
       try {
         decoder.decode(encodedChunk({ type: isKey ? 'key' : 'delta', timestamp, data }));
       } catch (e) {
@@ -1092,6 +1195,7 @@ export function surfaceDecoders({
     // to run it, however busy another surface is.
     sweep(t) {
       for (const s of surfaces.values()) s.ledger.sweep(t);
+      for (const copy of [...copies]) if (t - copy.t > copyMaxMs) copy.giveUp();
     },
     // The end of the session: everything dropped, and every chunk after
     // reported at once rather than opening a decoder.
@@ -1200,9 +1304,10 @@ export function videoChunkMessage(chunk, generation) {
 // keys as `decoder`, `limit`, `maxAgeMs`); `generation` names this video,
 // so that the reports the worker still sends for a session that has ended
 // never reach the next one; `events` are the page's hooks, `report(frameId)`
-// (the session's frame_decoded), `configured`, `decoded`, `failed`, `gone`
-// and `warn`, each reached by the worker's message of that name through
-// `receive`. `gone` is said once for each surface the worker said was
+// (the session's frame_decoded), `pixels(ticket, bytes)` (its
+// picture_pixels, for a picture core asked back), `configured`, `decoded`,
+// `failed`, `gone` and `warn`, each reached by the worker's message of that
+// name through `receive`. `gone` is said once for each surface the worker said was
 // configured, by the worker's word in order after it, or at close for every
 // one still configured, at once, since the page stops hearing a closed
 // session's generation (R1-41, docs/audit/2026-11-06-release-review/). The
@@ -1223,7 +1328,10 @@ export function workerVideo({ post, config = {}, generation, events }) {
     accept(chunk) {
       // After close every chunk is reported at once, as surfaceDecoders
       // reports it, rather than opening a decoder nobody will close.
-      if (closed) { events.report(chunk.frameId); return; }
+      if (closed) {
+        if (chunk.readback) { if (events.pixels) events.pixels(chunk.readback.ticket, undefined); } else events.report(chunk.frameId);
+        return;
+      }
       const { message, transfer } = videoChunkMessage(chunk, generation);
       post(message, transfer);
     },
@@ -1246,6 +1354,9 @@ export function workerVideo({ post, config = {}, generation, events }) {
       if (!m || m.generation !== generation) return false;
       switch (m.type) {
         case 'decoded': events.report(m.frameId); return true;
+        // A picture core asked back: its pixels as the worker copied them,
+        // their buffer transferred, or none.
+        case 'pixels': if (events.pixels) events.pixels(m.ticket, m.bytes ? new Uint8Array(m.bytes) : undefined); return true;
         case 'decodeTime': if (events.decoded) events.decoded(m.surfaceId, m.ms); return true;
         case 'configured':
           configured.add(m.surfaceId);
