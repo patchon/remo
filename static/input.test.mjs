@@ -5177,6 +5177,58 @@ test('linkWatch judges only a server that has asked unprompted: a Windows deskto
   eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, 'two ticks: not armed');
 });
 
+test("linkWatch takes a server's heartbeats for its cadence, and its own counts for when to warn and to reconnect", () => {
+  // MS-RDPBCGR 1.3.10 and 2.2.16.1: a server sends a Heartbeat PDU whenever
+  // it has sent nothing else for its period, and says after how many
+  // missed ones a client is to warn and then to reconnect. A Windows 11
+  // server: every second, 8 and then 12 more (SC-18 of
+  // docs/audit/2026-11-16-server-compatibility.md), where its round-trip
+  // requests come only as it paints and arm nothing.
+  let s = null;
+  let at = 1000;
+  let bytes = 0, asked = 0, beats = 0;
+  let beat = { warnMs: 8000, lostMs: 20000 };
+  const tick = () => {
+    at += 500;
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, unprompted: 0, heartbeats: beats, ...beat, watching: true });
+    s = r.state;
+    return r;
+  };
+  const ticks = (n, step) => Array.from({ length: n }, (_, i) => { step(i); return tick(); });
+  const nothing = () => {};
+  const still = (i) => { if (i % 2) { beats += 1; bytes += 8; } };
+  tick();
+  eq(ticks(240, still).some((r) => r.quiet || r.lost), false, 'two minutes of a still desktop, a heartbeat a second: never quiet');
+  let dead = ticks(40, nothing);
+  eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [15, 39], "quiet at the server's 8 s, lost at its 20 s");
+  // Pictures for a long while, a request among them now and then and no
+  // heartbeat, since something else is always sent; then the connection
+  // dies. The heartbeats heard before still say this server keeps one.
+  s = null;
+  tick();
+  ticks(8, still);
+  ticks(60, (i) => { bytes += 3216; if (i % 9 === 0) asked += 1; });
+  dead = ticks(40, nothing);
+  eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [15, 39], 'armed for the login, whenever the last heartbeat was');
+  // A server's counts can lengthen the two waits, never shorten them
+  // under the page's own 3 s and 20 s; counts of nothing are the page's.
+  for (const [counts, expected] of [[{ warnMs: 1000, lostMs: 2000 }, [5, 39]], [{ warnMs: 0, lostMs: 0 }, [5, 39]],
+                                    [{ warnMs: undefined, lostMs: undefined }, [5, 39]], [{ warnMs: 10000, lostMs: 30000 }, [19, 59]]]) {
+    s = null;
+    beat = counts;
+    tick();
+    ticks(8, still);
+    dead = ticks(70, nothing);
+    eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], expected, JSON.stringify(counts));
+  }
+  // Heartbeats on two readings alone are no cadence yet.
+  s = null;
+  beat = { warnMs: 8000, lostMs: 20000 };
+  tick();
+  ticks(4, still);
+  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, 'two readings: not armed');
+});
+
 test('linkWatch says a connection is quiet after 3 s of the same silence, until anything is heard', () => {
   // docs/design/2026-11-11-quiet-connection-and-rating.md: the picture greys
   // long before the connection is taken for lost.
@@ -23562,6 +23614,30 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   const off = await live({ reconnect: false });
   await silent(off, 60000);
   eq(off.controller.freed, 0, 'Reconnect automatically off: kept');
+});
+
+pageRun("a Windows server's heartbeats arm the watch: missed for its 8 s the picture greys, for its 20 s the session is rejoined (SC-18)", async (text) => {
+  // MS-RDPBCGR 2.2.16.1: a heartbeat a second while nothing else is sent,
+  // a warning after 8 missed and a reconnect after 12 more.
+  const run = await oneWindowLive(text, '1280 × 800');
+  const wire = { bytes: 0n, beats: 0 };
+  Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => 0, round_trip_requests_unprompted: () => 0,
+    heartbeats: () => wire.beats, heartbeat_warn_ms: () => 8000, heartbeat_reconnect_ms: () => 20000 });
+  run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+  for (let i = 0; i < 20; i++) {
+    if (i % 2) { wire.beats += 1; wire.bytes += 8n; }
+    await waitOut(run, 500);
+  }
+  const silent = async (ms) => { for (let t = 0; t < ms; t += 500) await waitOut(run, 500); };
+  await silent(7500);
+  eq([run.el('canvasWrapper').dataset.quiet, run.el('connState').textContent], [undefined, 'Connected'], '7.5 s without one: nothing yet');
+  await silent(500);
+  eq([run.el('canvasWrapper').dataset.quiet, run.el('connState').textContent], ['true', input.QUIET_LINE], "the server's 8 s: grey");
+  await silent(11500);
+  eq(run.controller.freed, 0, '19.5 s: still the session');
+  await silent(500);
+  eq([run.controller.freed, run.el('sessionStatus').textContent], [1, 'Connection lost. Reconnecting in 1 s, attempt 1 of 8'], "its 20 s: lost, and reconnecting");
+  eq(detailLines(run.el).some(([level, , line]) => level === 'warn' && line === input.linkSilentLine(20000)), true, 'Logs say why');
 });
 
 pageRun("a Windows server's still desktop is neither greyed nor ended: its requests come only as it paints, none unprompted (SC-18)", async (text) => {

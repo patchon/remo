@@ -1836,6 +1836,22 @@ async fn answer_message_channel<T: Transport>(
     channel: u16,
     data: &[u8],
 ) -> Result<(), RdpError> {
+    if autodetect::is_heartbeat(data) {
+        // A Heartbeat PDU (MS-RDPBCGR 2.2.16.1): counted for a frontend
+        // that takes missed ones for a lost connection, and told as the
+        // requests are. One a second from a still Windows desktop, so
+        // per-PDU detail.
+        match autodetect.heartbeat(data) {
+            Ok(beat) => {
+                log::trace!("[client] heartbeat {beat:?}");
+                if let Some(sink) = network_sink {
+                    sink(autodetect.seen());
+                }
+            }
+            Err(e) => log::debug!("[client] heartbeat not understood: {e}"),
+        }
+        return Ok(());
+    }
     if !autodetect::is_request(data) {
         autodetect.received(data.len().saturating_sub(autodetect::SECURITY_HEADER_LEN));
         log::debug!(
@@ -3437,13 +3453,15 @@ mod tests {
                         latest: None,
                         results: 0,
                         rtt_requests: 1,
-                        rtt_requests_unprompted: 0
+                        rtt_requests_unprompted: 0,
+                        ..Default::default()
                     },
                     NetworkSeen {
                         latest,
                         results: 1,
                         rtt_requests: 1,
-                        rtt_requests_unprompted: 0
+                        rtt_requests_unprompted: 0,
+                        ..Default::default()
                     }
                 ],
                 "each heard once"
@@ -3458,7 +3476,8 @@ mod tests {
                     latest,
                     results: 1,
                     rtt_requests: 2,
-                    rtt_requests_unprompted: 1
+                    rtt_requests_unprompted: 1,
+                    ..Default::default()
                 }),
                 "and a request straight after the last, its result aside"
             );
@@ -3469,6 +3488,48 @@ mod tests {
                     bandwidth_kbps: Some(121_320),
                     average_rtt_ms: 950,
                 })
+            );
+        }
+
+        /// A Heartbeat PDU on the message channel (MS-RDPBCGR 2.2.16.1) is
+        /// counted and told to the network sink as it comes, with no event
+        /// and no answer: a still desktop sends nothing else.
+        #[test]
+        fn a_heartbeat_on_the_message_channel_is_told_to_the_network_sink() {
+            use crate::protocol::autodetect::{Heartbeat, NetworkSeen};
+            use std::cell::RefCell;
+            use std::rc::Rc;
+            let (mut session, inbox, sent) = session();
+            session.msg_channel = Some(MSG_CHANNEL);
+            let heard: Rc<RefCell<Vec<NetworkSeen>>> = Rc::default();
+            session.network_sink = Some(Rc::new({
+                let heard = heard.clone();
+                move |seen| heard.borrow_mut().push(seen)
+            }));
+            let beat = [0x00, 0x40, 0x00, 0x00, 0x00, 0x01, 0x08, 0x0c];
+            for _ in 0..2 {
+                inbox
+                    .borrow_mut()
+                    .extend(mcs_indication(MSG_CHANNEL, &beat));
+            }
+            // One cut short is none, and ends nothing.
+            inbox
+                .borrow_mut()
+                .extend(mcs_indication(MSG_CHANNEL, &beat[..6]));
+            recv_event_pends(&mut session);
+            assert!(sent.borrow().is_empty(), "a heartbeat needs no answer");
+            let latest = Some(Heartbeat {
+                period_s: 1,
+                warn_after: 8,
+                reconnect_after: 12,
+            });
+            assert_eq!(
+                heard
+                    .borrow()
+                    .iter()
+                    .map(|seen| (seen.heartbeats, seen.heartbeat))
+                    .collect::<Vec<_>>(),
+                [(1, latest), (2, latest)]
             );
         }
 

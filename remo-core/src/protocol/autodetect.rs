@@ -25,6 +25,10 @@ pub const SEC_AUTODETECT_REQ: u16 = 0x1000;
 /// Security header flag this client sets on the responses it sends back.
 pub const SEC_AUTODETECT_RSP: u16 = 0x2000;
 
+/// Security header flag of a Heartbeat PDU (MS-RDPBCGR 2.2.16.1,
+/// 2.2.8.1.1.2.1).
+pub const SEC_HEARTBEAT: u16 = 0x4000;
+
 const TYPE_ID_REQUEST: u8 = 0x00;
 const TYPE_ID_RESPONSE: u8 = 0x01;
 
@@ -80,6 +84,81 @@ pub struct NetworkSeen {
     /// silent for up to a minute). A frontend that takes silence for a lost
     /// connection judges only a server that has asked this way.
     pub rtt_requests_unprompted: u64,
+    /// How many Heartbeat PDUs (2.2.16.1) the server has sent since the
+    /// login began, and what the latest said. A server sends them "at a
+    /// regular cadence when no other data is sent" (1.3.10) to a client
+    /// that set `RNS_UD_CS_SUPPORT_HEARTBEAT_PDU`, as this one does: a
+    /// Windows server every one to two seconds of a still desktop
+    /// (measured 2026-11-17, SC-18). gnome-remote-desktop sends none.
+    pub heartbeats: u64,
+    /// The latest heartbeat, `None` before the login's first.
+    pub heartbeat: Option<Heartbeat>,
+}
+
+/// What a Heartbeat PDU says (MS-RDPBCGR 2.2.16.1): how often the server
+/// sends one while it sends nothing else, and after how many missed ones a
+/// client is to warn and then to reconnect. "The client MAY ignore" both
+/// counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Heartbeat {
+    /// `period`: "the time (in seconds) between Heartbeat PDUs".
+    pub period_s: u8,
+    /// `count1`: "how many missed heartbeats SHOULD trigger a client-side
+    /// warning".
+    pub warn_after: u8,
+    /// `count2`: "how many missed heartbeats after the warning SHOULD
+    /// trigger a client-side reconnection attempt".
+    pub reconnect_after: u8,
+}
+
+impl Heartbeat {
+    /// The silence, in milliseconds, after which the server would have a
+    /// client warn: `count1` periods.
+    #[must_use]
+    pub fn warn_ms(&self) -> u32 {
+        u32::from(self.period_s) * u32::from(self.warn_after) * 1000
+    }
+
+    /// The silence, in milliseconds, after which the server would have a
+    /// client reconnect: `count2` periods after the warning.
+    #[must_use]
+    pub fn reconnect_ms(&self) -> u32 {
+        u32::from(self.period_s)
+            * (u32::from(self.warn_after) + u32::from(self.reconnect_after))
+            * 1000
+    }
+}
+
+/// True when `data` (a message channel PDU from its security header on) is
+/// a Heartbeat PDU: its security header carries [`SEC_HEARTBEAT`].
+pub fn is_heartbeat(data: &[u8]) -> bool {
+    data.len() >= 4 && u16::from_le_bytes([data[0], data[1]]) & SEC_HEARTBEAT != 0
+}
+
+/// Parse a Heartbeat PDU (MS-RDPBCGR 2.2.16.1), `data` starting at the
+/// security header: reserved, period, count1, count2, a byte each.
+///
+/// # Errors
+///
+/// [`RdpError::Protocol`] when the security header lacks [`SEC_HEARTBEAT`]
+/// or the four bytes after it are not all there.
+pub fn parse_heartbeat(data: &[u8]) -> Result<Heartbeat, RdpError> {
+    if !is_heartbeat(data) {
+        return Err(RdpError::Protocol(
+            "Heartbeat PDU without SEC_HEARTBEAT flag".into(),
+        ));
+    }
+    match data.get(SECURITY_HEADER_LEN..SECURITY_HEADER_LEN + 4) {
+        Some(&[_reserved, period_s, warn_after, reconnect_after]) => Ok(Heartbeat {
+            period_s,
+            warn_after,
+            reconnect_after,
+        }),
+        _ => Err(RdpError::Protocol(format!(
+            "Heartbeat PDU cut short: {} bytes",
+            data.len()
+        ))),
+    }
 }
 
 /// What the server concluded of the network in its latest Network
@@ -371,6 +450,9 @@ pub struct AutoDetect {
     /// Whether the last thing the server sent, its Network Characteristics
     /// Results aside, was an RTT Measure Request.
     after_rtt_request: bool,
+    /// How many Heartbeat PDUs the server has sent, and the latest.
+    heartbeats: u64,
+    heartbeat: Option<Heartbeat>,
 }
 
 impl AutoDetect {
@@ -404,6 +486,8 @@ impl AutoDetect {
             results: self.network_results,
             rtt_requests: self.rtt_requests,
             rtt_requests_unprompted: self.rtt_requests_unprompted,
+            heartbeats: self.heartbeats,
+            heartbeat: self.heartbeat,
         }
     }
 
@@ -428,6 +512,22 @@ impl AutoDetect {
         // request does not follow the last unprompted.
         self.after_rtt_request = false;
         self.count(bytes);
+    }
+
+    /// Take a Heartbeat PDU (MS-RDPBCGR 2.2.16.1), `data` from its security
+    /// header on: counted and kept as the latest, and, as anything else the
+    /// server sends, counted toward a continuous bandwidth measurement.
+    ///
+    /// # Errors
+    ///
+    /// [`parse_heartbeat`]'s, for a PDU that is none or is cut short, which
+    /// counts as no heartbeat.
+    pub fn heartbeat(&mut self, data: &[u8]) -> Result<Heartbeat, RdpError> {
+        self.received(data.len().saturating_sub(SECURITY_HEADER_LEN));
+        let beat = parse_heartbeat(data)?;
+        self.heartbeats = self.heartbeats.saturating_add(1);
+        self.heartbeat = Some(beat);
+        Ok(beat)
     }
 
     /// Count `bytes` toward a continuous measurement, if one is running.
@@ -958,6 +1058,63 @@ mod tests {
         assert_eq!(unprompted(&ad), 3);
     }
 
+    /// A Heartbeat PDU as a Windows 11 server sends it (captured 2026-11-17
+    /// off the lab's guest): SEC_HEARTBEAT, then reserved, a period of 1 s,
+    /// a warning after 8 missed and a reconnect after 12 more.
+    const HEARTBEAT_PDU: [u8; 8] = [0x00, 0x40, 0x00, 0x00, 0x00, 0x01, 0x08, 0x0c];
+
+    #[test]
+    fn a_heartbeat_is_read_with_its_period_and_counts() {
+        assert!(is_heartbeat(&HEARTBEAT_PDU));
+        assert!(!is_request(&HEARTBEAT_PDU));
+        assert!(!is_heartbeat(&BW_START_PDU));
+        assert!(!is_heartbeat(&HEARTBEAT_PDU[..3]), "no security header");
+        let beat = parse_heartbeat(&HEARTBEAT_PDU).unwrap();
+        assert_eq!(
+            beat,
+            Heartbeat {
+                period_s: 1,
+                warn_after: 8,
+                reconnect_after: 12
+            }
+        );
+        // A warning after 8 missed, a reconnect after 12 more (2.2.16.1).
+        assert_eq!((beat.warn_ms(), beat.reconnect_ms()), (8_000, 20_000));
+        let slowest = Heartbeat {
+            period_s: 255,
+            warn_after: 255,
+            reconnect_after: 255,
+        };
+        assert_eq!(slowest.reconnect_ms(), 255 * 510 * 1000);
+        for cut in 4..8 {
+            let err = parse_heartbeat(&HEARTBEAT_PDU[..cut]).unwrap_err();
+            assert!(err.to_string().contains("Heartbeat PDU"), "{err}");
+        }
+        let err = parse_heartbeat(&BW_START_PDU).unwrap_err();
+        assert!(err.to_string().contains("SEC_HEARTBEAT"), "{err}");
+    }
+
+    /// The heartbeats a session has heard are counted and the latest kept,
+    /// for a frontend that takes missed ones for a lost connection; and a
+    /// heartbeat between two requests is something else from the server.
+    #[test]
+    fn heartbeats_are_counted_and_the_latest_kept() {
+        let mut ad = AutoDetect::new();
+        assert_eq!((ad.seen().heartbeats, ad.seen().heartbeat), (0, None));
+        ad.heartbeat(&HEARTBEAT_PDU).unwrap();
+        let mut slower = HEARTBEAT_PDU;
+        slower[5] = 5;
+        ad.heartbeat(&slower).unwrap();
+        assert_eq!(ad.seen().heartbeats, 2);
+        assert_eq!(ad.seen().heartbeat.map(|b| b.period_s), Some(5));
+        assert!(ad.heartbeat(&HEARTBEAT_PDU[..6]).is_err());
+        assert_eq!(ad.seen().heartbeats, 2, "a cut one is none");
+        ad.handle(&rtt_request(1, RTT_REQUEST_CONTINUOUS)).unwrap();
+        ad.heartbeat(&HEARTBEAT_PDU).unwrap();
+        ad.handle(&rtt_request(2, RTT_REQUEST_CONTINUOUS)).unwrap();
+        assert_eq!(ad.seen().rtt_requests_unprompted, 0);
+    }
+
     #[test]
     fn every_result_is_counted_so_a_fresh_one_is_told_from_the_last() {
         // docs/design/2026-11-04-typing-modes.md: the same round trip twice is
@@ -1312,6 +1469,21 @@ mod tests {
     }
 
     proptest! {
+        /// Arbitrary bytes are a heartbeat or an error, never a panic, and
+        /// a heartbeat built from any three bytes reads back as them.
+        #[test]
+        fn heartbeats_parse_or_are_refused(
+            bytes in proptest::collection::vec(any::<u8>(), 0..16),
+            fields in any::<[u8; 3]>(),
+        ) {
+            let _ = parse_heartbeat(&bytes);
+            let pdu = [0x00, 0x40, 0, 0, 0, fields[0], fields[1], fields[2]];
+            prop_assert_eq!(
+                parse_heartbeat(&pdu).unwrap(),
+                Heartbeat { period_s: fields[0], warn_after: fields[1], reconnect_after: fields[2] }
+            );
+        }
+
         #[test]
         fn requests_round_trip_through_encode_and_parse(request in request_strategy()) {
             let pdu = encode(&request);

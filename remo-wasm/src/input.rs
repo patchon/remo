@@ -986,6 +986,29 @@ impl RdpController {
         u32::try_from(self.link.rtt_requests_unprompted()).unwrap_or(u32::MAX)
     }
 
+    /// How many Heartbeat PDUs (MS-RDPBCGR 2.2.16.1) the current login has
+    /// had: a server that has them sends one whenever it has sent nothing
+    /// else for its period, a Windows server every one to two seconds of a
+    /// still desktop, so missed ones are a connection gone silent, which
+    /// the page's watch judges by. Held to `u32::MAX`.
+    pub fn heartbeats(&self) -> u32 {
+        u32::try_from(self.link.heartbeats()).unwrap_or(u32::MAX)
+    }
+
+    /// The silence, in milliseconds, after which the latest heartbeat would
+    /// have a client warn (its period times `count1`), or `undefined`
+    /// before the login's first heartbeat.
+    pub fn heartbeat_warn_ms(&self) -> Option<u32> {
+        self.link.heartbeat().map(|beat| beat.warn_ms())
+    }
+
+    /// The silence, in milliseconds, after which the latest heartbeat would
+    /// have a client reconnect (`count2` periods after the warning), or
+    /// `undefined` before the login's first heartbeat.
+    pub fn heartbeat_reconnect_ms(&self) -> Option<u32> {
+        self.link.heartbeat().map(|beat| beat.reconnect_ms())
+    }
+
     /// The routing token of the session's last login, which `connect()`
     /// takes back as `rejoin` to put the person back into that session after
     /// a drop (docs/design/2026-10-21-rejoin-after-a-drop.md, D4): after a
