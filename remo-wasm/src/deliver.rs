@@ -5,7 +5,7 @@ use crate::avc::annexb_to_avcc;
 use crate::events::EndStatus;
 use crate::events::{
     audio_args, audio_codec_str, bitmap_args, clip_fields, clipboard_fields, h264_fields,
-    part_fields, ClipboardReport, JsScalar,
+    part_fields, picture_rects, ClipboardReport, JsScalar,
 };
 use js_sys::{Array, Object, Reflect, Uint8Array, Uint8ClampedArray};
 use remo_core::bitmap::Bitmap;
@@ -247,6 +247,18 @@ pub fn deliver_h264(callback: &js_sys::Function, nal: H264NalEvent, clip: Option
     set(&chunk, "part", &scalar(part));
     let area = area.map_or(JsValue::NULL, |area| object(&area).into());
     set(&chunk, "clip", &area);
+    // The rectangles the stream names as the picture's (`rects`, desktop
+    // pixels, `{ x, y, width, height }` each): core's
+    // `PictureClip::painted` of the event's regions. The page paints those
+    // alone; with no list the key is left out, and the whole clip is the
+    // picture.
+    if let Some(rects) = picture_rects(&nal, clip.as_ref()) {
+        let list = Array::new();
+        for rect in &rects {
+            list.push(&object(&part_fields(rect)));
+        }
+        set(&chunk, "rects", &list);
+    }
     let avcc = annexb_to_avcc(nal.data);
     set(&chunk, "data", &Uint8Array::from(avcc.as_slice()).into());
     let _ = callback.call1(&JsValue::NULL, &chunk);

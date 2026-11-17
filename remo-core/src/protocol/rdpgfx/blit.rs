@@ -31,6 +31,15 @@ pub(super) fn blit_into_surface(s: &mut Surface, x: i32, y: i32, w: usize, h: us
     let n = w.min(surface_w - x) * 4;
     let src_stride = w * 4;
     let dst_stride = surface_w * 4;
+    // What core paints is the buffer's again, whatever picture of the
+    // frontend's was there (`Surface::frontend`).
+    let left = i32::try_from(x).unwrap_or(i32::MAX);
+    s.frontend.subtract((
+        left,
+        y,
+        left.saturating_add(i32::try_from(w).unwrap_or(i32::MAX)),
+        y.saturating_add(i32::try_from(h).unwrap_or(i32::MAX)),
+    ));
     // Past the early returns: a blit that paints nothing allocates nothing.
     let data = s.pixels_mut();
     for row in 0..h {
@@ -145,6 +154,8 @@ pub(super) fn fill_surface(s: &mut Surface, x: i32, y: i32, w: usize, h: usize, 
         return;
     };
     let stride = usize::from(s.width) * 4;
+    // A fill is core's paint, as a blit is (`Surface::frontend`).
+    s.frontend.subtract(super::surface_rect(x, y, w, h));
     let data = s.pixels_mut();
     for row in y..y + h {
         let start = row * stride + x * 4;
@@ -251,6 +262,7 @@ pub(super) mod tests {
             shown_at: None,
             shown_on: None,
             frontend_pictures: false,
+            frontend: Default::default(),
         }
     }
 

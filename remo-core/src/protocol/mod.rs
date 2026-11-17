@@ -21,6 +21,7 @@ pub mod drdynvc;
 pub mod lic;
 pub mod nla;
 pub mod pdu;
+pub mod rdpdr;
 pub mod rdpedisp;
 pub mod rdpgfx;
 pub mod rdpsnd;

@@ -401,6 +401,36 @@ pub struct PictureClip {
     pub area: DesktopPart,
 }
 
+impl PictureClip {
+    /// What of the picture is painted when its stream names the rectangles
+    /// to paint (MS-RDPEGFX 2.2.4.4's regionRects, `H264NalEvent::regions`):
+    /// each rectangle, `(left, top, right, bottom)` in the picture's own
+    /// pixels with the right and bottom exclusive, placed at the picture's
+    /// `origin` on the desktop and cut to this clip's area. One that holds
+    /// no pixel, or none in the area, is left out, so the answer can be
+    /// empty: a picture that paints nothing.
+    pub fn painted(
+        &self,
+        origin: (i32, i32),
+        regions: impl IntoIterator<Item = (u16, u16, u16, u16)>,
+    ) -> Vec<DesktopPart> {
+        regions
+            .into_iter()
+            .filter_map(|(left, top, right, bottom)| {
+                let at = (
+                    origin.0.checked_add(i32::from(left))?,
+                    origin.1.checked_add(i32::from(top))?,
+                );
+                let size = (
+                    u32::from(right.checked_sub(left)?),
+                    u32::from(bottom.checked_sub(top)?),
+                );
+                self.area.clip(at, size)
+            })
+            .collect()
+    }
+}
+
 /// The first served part whose half-open rectangle holds the picture's
 /// origin (MS-RDPEGFX 2.2.2.15 places a surface's output there, 2.2.2.5 an
 /// unmapped one's copy), and the picture's [`clip`](DesktopPart::clip) to
@@ -758,6 +788,48 @@ mod tests {
             window: (0, 39, 1800, 1130),
             ratio: PixelRatio::measure(1800, 3600),
         }
+    }
+
+    /// A picture's named rectangles, placed at its origin and cut to what
+    /// the picture may paint: a Windows server's video rectangle on a
+    /// desktop it draws the rest of in other codecs (SC-19).
+    #[test]
+    fn a_pictures_regions_are_placed_at_its_origin_and_cut_to_its_clip() {
+        let clip = picture_clip(&[], (1280, 800), (0, 0), (1280, 800)).unwrap();
+        let part = |x, y, width, height| DesktopPart {
+            origin: (x, y),
+            size: (width, height),
+        };
+        assert_eq!(
+            clip.painted((0, 0), [(96, 160, 1056, 736), (0, 0, 64, 16)]),
+            [part(96, 160, 960, 576), part(0, 0, 64, 16)]
+        );
+        // Past the clip's edge it is cut; outside it, or holding no pixel,
+        // or turned inside out, it is left out.
+        assert_eq!(
+            clip.painted(
+                (0, 0),
+                [
+                    (1200, 700, 1400, 900),
+                    (1280, 0, 1300, 10),
+                    (5, 5, 5, 9),
+                    (9, 9, 4, 4)
+                ]
+            ),
+            [part(1200, 700, 80, 100)]
+        );
+        assert!(clip.painted((0, 0), []).is_empty());
+        // A picture of a monitor's surface at 1800 across: the rectangle
+        // moves with the picture, and the part bounds it.
+        let parts = [
+            Some(part(0, 0, 1800, 1000)),
+            Some(part(1800, 0, 1800, 1000)),
+        ];
+        let clip = picture_clip(&parts, (3600, 1000), (1800, 0), (1800, 1024)).unwrap();
+        assert_eq!(
+            clip.painted((1800, 0), [(10, 990, 30, 1024)]),
+            [part(1810, 990, 20, 10)]
+        );
     }
 
     #[test]

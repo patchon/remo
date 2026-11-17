@@ -485,6 +485,49 @@ test('framePresenter draws only the newest frame per refresh and closes the rest
   eq(drawn, ['b', 'c']);
 });
 
+test("a picture is painted in the rectangles its stream names, and one overtaken leaves its own to the next (SC-19)", () => {
+  // SC-19 of docs/audit/2026-11-16-server-compatibility.md: a Windows
+  // server codes a video's rectangle alone, and the rest of each decoded
+  // picture is green.
+  const video = { x: 96, y: 160, width: 960, height: 576 };
+  const fake = () => { const calls = []; return { calls, beginPath() { calls.push(['beginPath']); }, rect(...a) { calls.push(['rect', ...a]); }, clip() { calls.push(['clip']); } }; };
+  let ctx = fake();
+  eq([input.clipToRects(ctx, undefined, 0, 0), ctx.calls], [true, []], 'no list: the whole of its clip, nothing narrowed');
+  ctx = fake();
+  eq([input.clipToRects(ctx, [video, { x: 0, y: 0, width: 64, height: 16 }], 0, 0), ctx.calls],
+     [true, [['beginPath'], ['rect', 96, 160, 960, 576], ['rect', 0, 0, 64, 16], ['clip']]], 'one path of them all');
+  ctx = fake();
+  eq([input.clipToRects(ctx, [video], 1800, 0), ctx.calls[1]], [true, ['rect', -1704, 160, 960, 576]], "less a view's corner");
+  ctx = fake();
+  eq([input.clipToRects(ctx, [], 0, 0), ctx.calls], [false, []], 'a list of none paints nothing');
+  // A picture overtaken before it was painted: the next decoded picture
+  // holds what it coded too, so the two lists go together.
+  const strip = { x: 0, y: 0, width: 64, height: 16 };
+  eq(input.mergedRects([video], [strip]), [video, strip]);
+  eq(input.mergedRects(undefined, [strip]), undefined, 'either the whole picture: the whole');
+  eq(input.mergedRects([video], undefined), undefined);
+  eq(input.mergedRects([], [strip]), [strip]);
+  const many = Array.from({ length: 300 }, (_, i) => ({ x: i, y: 2 * i, width: 4, height: 6 }));
+  eq(input.mergedRects(many, [strip]), [{ x: 0, y: 0, width: 303, height: 604 }], 'past 256 of them, the one that bounds them');
+  // The presenter hands the overtaken picture to the next before it closes it.
+  const drawn = [];
+  let scheduled = null;
+  const p = input.framePresenter({
+    draw: (f) => { drawn.push(f.rects); return true; },
+    close: () => {},
+    schedule: (fn) => { scheduled = fn; },
+    inherit: (old, next) => { next.rects = input.mergedRects(old.rects, next.rects); },
+  });
+  p.offer({ rects: [video] });
+  p.offer({ rects: [strip] });
+  p.offer({ rects: [] });
+  scheduled();
+  eq(drawn, [[video, strip]], "the one drawn paints all three's");
+  p.offer({ rects: [strip] });
+  scheduled();
+  eq(drawn[1], [strip], 'a picture after a painted one paints its own alone');
+});
+
 test('framePresenter drops what it holds when the session does', () => {
   const drawn = [], closed = [];
   let scheduled = null;
@@ -8390,8 +8433,75 @@ test('surfaceDecoders offers only what the page calls', () => {
   // `dropSurface` sat here as "what a decoder error runs" while the error
   // callback dropped its surface itself. accept is onH264; dropAll is a
   // resize and a redirect; sweep is the 500 ms timer; close is the end of
-  // a session; codecs and counts are Statistics'.
-  eq(Object.keys(surfaces().v).sort(), ['accept', 'close', 'codecs', 'counts', 'dropAll', 'sweep']);
+  // a session; codecs and counts are Statistics'; painted is onBitmap,
+  // what core painted after a picture still on its way.
+  eq(Object.keys(surfaces().v).sort(), ['accept', 'close', 'codecs', 'counts', 'dropAll', 'painted', 'sweep']);
+});
+
+test('a picture still on its way does not paint where a later bitmap landed (SC-19)', () => {
+  // A bitmap is painted as it comes and an H.264 picture a decode and an
+  // animation frame later, so a picture the server sent before a bitmap
+  // would paint over it: a video's last picture over the page drawn where
+  // the video was. What a bitmap covers is cut out of every picture still
+  // on its way.
+  const video = { x: 96, y: 160, width: 960, height: 576 };
+  eq(input.rectsLess(undefined, video), undefined, 'no list stays the whole picture');
+  eq(input.rectsLess([video], { x: 0, y: 0, width: 96, height: 800 }), [video], 'beside it');
+  eq(input.rectsLess([video], { x: 0, y: 0, width: 1280, height: 800 }), [], 'over it whole');
+  eq(input.rectsLess([video], { x: 1000, y: 700, width: 100, height: 100 }),
+     [{ x: 96, y: 160, width: 960, height: 540 }, { x: 96, y: 700, width: 904, height: 36 }], 'its corner');
+  eq(input.rectsLess([video], { x: 500, y: 300, width: 10, height: 20 }), [
+    { x: 96, y: 160, width: 960, height: 140 }, { x: 96, y: 320, width: 960, height: 416 },
+    { x: 96, y: 300, width: 404, height: 20 }, { x: 510, y: 300, width: 546, height: 20 },
+  ], 'a hole in it: the bands above and below, then the two beside');
+  eq(input.rectsLess([video], { x: 500, y: 300, width: 0, height: 20 }), [video], 'an empty bitmap cuts nothing');
+  // Against a grid of pixels: what is left is exactly the list's pixels
+  // less the cut's, each once.
+  let seed = 7;
+  const next = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const some = () => ({ x: next(12), y: next(12), width: next(8), height: next(8) });
+  for (let round = 0; round < 200; round++) {
+    const list = [some(), some()].filter((r) => r.width && r.height), cut = some();
+    const cover = (rects, x, y) => rects.filter((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height).length;
+    const left = input.rectsLess(list, cut);
+    for (let y = 0; y < 20; y++) {
+      for (let x = 0; x < 20; x++) {
+        const want = cover([cut], x, y) ? 0 : cover(list, x, y);
+        if (cover(left, x, y) !== want) throw new Error(`round ${round}: (${x}, ${y}) of ${JSON.stringify([list, cut, left])}`);
+      }
+    }
+  }
+  // A list that cutting would take past the bound loses what the bitmap
+  // touched whole: it never grows, and never paints over the bitmap.
+  const strips = Array.from({ length: 200 }, (_, i) => ({ x: i * 4, y: 0, width: 2, height: 10 }));
+  eq(input.rectsLess(strips, { x: 0, y: 4, width: 400, height: 2 }).length, 100, 'the half it would split are dropped');
+  eq(input.rectsLess(strips, { x: 0, y: 4, width: 8, height: 2 }).length, 202, 'under the bound each is split');
+
+  // Through the decoders: a picture being decoded, and one decoded and
+  // waiting for its animation frame.
+  const h = surfaces();
+  const strip = { x: 0, y: 0, width: 64, height: 16 };
+  h.send(1, KEYFRAME, { rects: [video] });
+  h.v.painted({ x: 0, y: 0, width: 1280, height: 300 });
+  h.of(1)[0].answer();
+  h.refresh();
+  eq(h.drawn[0].rects, [{ x: 96, y: 300, width: 960, height: 436 }], 'cut while it was decoded');
+  h.send(1, DELTA, { rects: [video, strip] });
+  h.of(1)[0].answer();
+  h.v.painted({ x: 0, y: 0, width: 1280, height: 400 });
+  h.refresh();
+  eq(h.drawn[1].rects, [{ x: 96, y: 400, width: 960, height: 336 }], 'cut while it waited for its frame');
+  // A picture that comes after the bitmap paints its own rectangles whole.
+  h.send(1, DELTA, { rects: [video] });
+  h.of(1)[0].answer();
+  h.refresh();
+  eq(h.drawn[2].rects, [video]);
+  // One with no list is the whole picture, as before.
+  h.send(1, DELTA);
+  h.v.painted({ x: 0, y: 0, width: 1280, height: 400 });
+  h.of(1)[0].answer();
+  h.refresh();
+  eq(h.drawn[3].rects, undefined);
 });
 
 test("surfaceDecoders holds no more surfaces than core does, forgetting the one fed longest ago", () => {
@@ -8442,6 +8552,14 @@ test('surfaceDecoders gives each surface a decoder of its own, configured from i
   eq(Array.from(two.configs[0].description), Array.from(h264AvcConfig(KEYFRAME_MAIN).description));
   eq([two.configs[0].optimizeForLatency, two.configs[0].hardwareAcceleration],
      [true, 'prefer-software'], "the page's own configure() keys go along");
+  // MS-RDPEGFX 3.3.8.3.1: every picture is full-range BT.709, whatever its
+  // stream says or leaves out (WebCodecs 7.6: the configuration's colour
+  // space overrides the stream's). A Windows server's names no matrix, and
+  // Chrome read BT.601 for it: a video's colours beside the same colours
+  // drawn as bitmaps were visibly off (SC-19).
+  for (const d of [one, two]) {
+    eq(d.configs[0].colorSpace, { primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'bt709', fullRange: true });
+  }
   eq(one.queue.map((c) => c.type), ['key', 'delta']);
   eq(two.queue.map((c) => c.type), ['key', 'delta', 'delta']);
   if (one.queue[0].data !== KEYFRAME) throw new Error('the chunk was copied');
@@ -19240,6 +19358,43 @@ pageRun("a one-window session, run: Statistics and Monitor count the frames core
   run.controller.pictures_painted = () => { throw new Error('null pointer passed to rust'); };
   overlayText(run);
   eq(video()[0], '1 shown', 'not measured this tick');
+});
+
+pageRun("a one-window session, run: a picture is painted only in the rectangles its stream named (SC-19)", async (text) => {
+  // SC-19 of docs/audit/2026-11-16-server-compatibility.md: a Windows
+  // server's H.264 picture is its video's rectangle and green around it.
+  const run = await oneWindowLive(text, '1280 × 800');
+  const canvas = run.el('rdp-canvas');
+  const calls = (from) => run.doc.drawn.slice(from).filter(([on, call]) => on === canvas && ['rect', 'clip', 'drawImage'].includes(call))
+    .map(([, call, ...args]) => [call, ...args.filter((a) => typeof a === 'number')]);
+  const chunk = (frameId, rects) => ({
+    ...corePictureClip({ ...lgChunk(frameId, frameId === 1), surfaceId: 1, x: 0, y: 0, visibleWidth: 2560, visibleHeight: 1600 },
+                       [{ x: 0, y: 0, width: 2560, height: 1600 }], [2560, 1600]),
+    rects,
+  });
+  let from = run.doc.drawn.length;
+  run.o.onH264(chunk(1, [{ x: 96, y: 160, width: 960, height: 576 }, { x: 0, y: 0, width: 64, height: 16 }]));
+  run.tab.runFrames();
+  eq(calls(from), [['rect', 0, 0, 2560, 1600], ['clip'], ['rect', 96, 160, 960, 576], ['rect', 0, 0, 64, 16], ['clip'], ['drawImage', 0, 0, 64, 64]],
+     'its clip, then within it the two rectangles');
+  // A picture that names no rectangle paints nothing and is no picture shown.
+  from = run.doc.drawn.length;
+  run.o.onH264(chunk(2, []));
+  run.tab.runFrames();
+  eq([calls(from).some(([call]) => call === 'drawImage'), (overlayText(run).match(/Pictures\d+ shown/) || [''])[0]], [false, 'Pictures1 shown']);
+  // Two pictures before a refresh: the one drawn paints both's rectangles.
+  from = run.doc.drawn.length;
+  run.o.onH264(chunk(3, [{ x: 10, y: 10, width: 20, height: 20 }]));
+  run.o.onH264(chunk(4, [{ x: 50, y: 50, width: 8, height: 8 }]));
+  run.tab.runFrames();
+  eq(calls(from).filter(([call]) => call === 'rect').slice(1), [['rect', 10, 10, 20, 20], ['rect', 50, 50, 8, 8]]);
+  // A bitmap that comes after a picture not yet painted is the newer of
+  // the two: the picture leaves what the bitmap covers alone.
+  from = run.doc.drawn.length;
+  run.o.onH264(chunk(5, [{ x: 0, y: 0, width: 100, height: 100 }]));
+  run.o.onBitmap(0, 0, { width: 100, height: 60, data: new Uint8ClampedArray(100 * 60 * 4) });
+  run.tab.runFrames();
+  eq(calls(from).filter(([call]) => call === 'rect').slice(1), [['rect', 0, 60, 100, 40]]);
 });
 
 pageRun("one window and two monitors in it, run: a picture is clipped to the clip the wasm made, and one with none is not drawn", async (text) => {

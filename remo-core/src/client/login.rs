@@ -32,6 +32,7 @@ use crate::protocol::pdu::{
     PDUTYPE2_SYNCHRONIZE, PDUTYPE_CONFIRMACTIVEPDU, PDUTYPE_DATAPDU, PDUTYPE_DEACTIVATEALLPDU,
     PDUTYPE_DEMANDACTIVEPDU, PDUTYPE_SERVER_REDIR_PKT,
 };
+use crate::protocol::rdpdr::{RdpdrHandler, MAX_RDPDR_MESSAGE_LEN, RDPDR, RDPDR_OPTIONS};
 use crate::protocol::rdpsnd::RdpsndHandler;
 use crate::protocol::rdstls::{
     build_authentication_request, AuthResponse, Capabilities, CAPABILITIES_LEN, RESPONSE_LEN,
@@ -325,6 +326,17 @@ impl<T: Transport> RdpSession<T> {
                 options: CLIPRDR_OPTIONS,
             });
         }
+        if options.audio {
+            // Device redirection, of no device: a Windows server sets sound
+            // up only for a client whose `rdpdr` initialization has run
+            // (`protocol::rdpdr`, SC-19), so it is named with the sound and
+            // read by the session. Last, so the channels before it keep
+            // the ids they had.
+            client_data.channels.push(Channel {
+                name: RDPDR.into(),
+                options: RDPDR_OPTIONS,
+            });
+        }
         let gcc_data = create_gcc_data(&client_data)?;
         options.stage(Stage::Connecting);
         let mut mcs = McsClient::new(x224);
@@ -542,6 +554,16 @@ impl<T: Transport> RdpSession<T> {
             "the session has no dynamic virtual channels and so no RDPGFX",
         );
         in_use.push((drdynvc_channel, "drdynvc"));
+        // A server that assigns it none, or an id another channel has,
+        // leaves the session without it: sound from a Windows server is
+        // what goes with it, said by the speaker that never turns on.
+        let rdpdr_channel = distinct_channel(
+            RDPDR,
+            server_data.static_channel_id(&client_data.channels, RDPDR),
+            &in_use,
+            "a Windows server sets no sound up",
+        );
+        in_use.push((rdpdr_channel, RDPDR));
         let clipboard = options.clipboard.and_then(|direction| {
             let id = server_data.static_channel_id(&client_data.channels, CLIPRDR);
             let Some(id) = id else {
@@ -581,6 +603,9 @@ impl<T: Transport> RdpSession<T> {
                 h
             },
             rdpsnd_reassembly: Reassembly::new("rdpsnd", MAX_CHANNEL_MESSAGE_LEN),
+            rdpdr_channel,
+            rdpdr_handler: RdpdrHandler::new(),
+            rdpdr_reassembly: Reassembly::new(RDPDR, MAX_RDPDR_MESSAGE_LEN),
             drdynvc_channel,
             msg_channel,
             autodetect,
@@ -2283,6 +2308,11 @@ mod tests {
         );
         let sent = server.sent().concat();
         assert!(!names(&sent, b"rdpsnd"), "the request still names rdpsnd");
+        assert!(
+            !names(&sent, b"rdpdr"),
+            "nor rdpdr, which goes with the sound"
+        );
+        assert_eq!(session.rdpdr_channel, None);
         assert!(names(&sent, b"drdynvc"), "the other channels still go out");
     }
 
@@ -2293,6 +2323,25 @@ mod tests {
         let session = login_ready(transport, &options());
         assert_eq!(session.rdpsnd_channel, Some(CHANNELS[0]));
         assert!(names(&server.sent().concat(), b"rdpsnd"));
+        // With the sound goes `rdpdr`, named last: a Windows server sets no
+        // sound up before its initialization (SC-19). This server assigned
+        // ids to two channels, so the session runs without it, unsaid: a
+        // server that takes two is no Windows server's refusal.
+        assert!(names(&server.sent().concat(), b"rdpdr"));
+        assert_eq!(session.rdpdr_channel, None);
+    }
+
+    #[test]
+    fn rdpdr_takes_the_id_the_server_gives_the_last_channel_asked_for() {
+        const RDPDR_CHANNEL: u16 = 1007;
+        let script = Script {
+            channels: vec![CHANNELS[0], CHANNELS[1], RDPDR_CHANNEL],
+            ..Script::default()
+        };
+        let (_server, transport) = Harness::new(&script.complete());
+        let session = login_ready(transport, &options());
+        assert_eq!(session.rdpdr_channel, Some(RDPDR_CHANNEL));
+        assert_eq!(session.rdpsnd_channel, Some(CHANNELS[0]));
     }
 
     /// Does any frame the client sent carry this channel name?

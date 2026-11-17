@@ -690,6 +690,86 @@ core skips.
   files copied on such a desktop coming here, and whether another client
   fares the same, which the server's log gives no reason to doubt.
 
+- **SC-19. A video on Windows turned the desktop green around it, and a
+  Windows server set no sound up.** The maintainer, 2026-11-17, signed in
+  to Windows Server 2025 and playing a video in its browser: the picture
+  green everywhere but the video's rectangle and a few white blocks, and
+  the bar's speaker never set up. Reproduced the same day in a headless
+  session on the lab's Server 2025 with a 960 x 720 video in Edge; a canvas
+  animation and a test pattern stayed in ClearCodec, a natural-looking
+  picture was what Windows coded as video. Five causes, each measured:
+
+  1. **Each H.264 picture was painted whole.** Windows sends a video as
+     AVC420 (MS-RDPEGFX 2.2.4.4) on the surface it draws the desktop on,
+     and codes the video's rectangle alone: the stream's regionRects name
+     it, and the rest of each decoded picture is the decoder's green. Core
+     handed every picture on to be drawn at its surface's size, which is
+     exact for gnome-remote-desktop, whose pictures are the surface. Now
+     each `H264NalEvent` carries its regions, core's
+     `PictureClip::painted` places them and cuts them to the picture's
+     clip, and the page paints only those (`clipToRects`); a picture
+     overtaken before it was painted leaves its rectangles to the one that
+     overtook it (`mergedRects`), since the newer decoded picture holds
+     what the older coded too.
+  2. **The first H.264 picture took the whole surface from core.** Around
+     the video Windows goes on drawing in ClearCodec, Progressive and
+     uncompressed pixels, with SolidFill, SurfaceToSurface and
+     SurfaceToCache / CacheToSurface of that same surface. Core counted the
+     surface as one whose pixels it did not hold from its first H.264
+     picture on, so after a video had played, every cache entry taken from
+     the surface was empty and File Explorer opened as black holes. What
+     core does not hold is now a region of the surface
+     (`rdpgfx/regions.rs`): each picture's rectangles, less whatever core
+     paints over them; a copy or a cache entry is taken from the buffer
+     wherever it does not meet that region, and a picture that names the
+     whole surface, as gnome-remote-desktop's first does, loses the whole
+     as before.
+  3. **A bitmap could be painted before a picture sent ahead of it.** A
+     bitmap is painted as it comes and an H.264 picture a decode and an
+     animation frame later (21 ms a picture in the headless run, the
+     server's frames 33 ms apart), so a video's last picture could land on
+     what the server drew in its place. What a bitmap covers is now cut
+     out of every picture still on its way (`rectsLess`, the decoders'
+     `painted`). Within one message core hands bitmaps and pictures on as
+     two lists, so their order inside a message is not kept; a frame is a
+     consistent picture and Windows was not seen to overlap the two inside
+     one.
+  4. **The video's colours were BT.601's.** MS-RDPEGFX 3.3.8.3.1: the
+     conversion "is based on full-range BT.709". Windows' stream says full
+     range and names no matrix; Chrome 158 gave its pictures
+     `matrix: smpte170m` (read off `VideoFrame.colorSpace`), and a green
+     the server drew as (12, 182, 1) in a bitmap was (26, 214, 9) in the
+     video beside it, a seam down the picture where the two met. Every
+     decoder is now configured with full-range BT.709 (WebCodecs 7.6: a
+     configuration's `colorSpace` overrides the stream's); the seam is
+     gone, and gnome-remote-desktop's pictures, whose stream names BT.709
+     itself, read the same before and after ((32, 34, 38) and (51, 53, 57)
+     on its greeter). Measured with the software decoder alone; a
+     hardware decoder's reading of the configuration was not.
+  5. **Windows sets sound up only for a client that takes part in device
+     redirection.** With `rdpsnd` named and the audio dynamic channels
+     opened, no Server Audio Formats came, whatever played. FreeRDP names
+     `rdpdr` whenever it names `rdpsnd` ("rdpsnd requires rdpdr to be
+     registered", `client/common/cmdline.c`). Core now names `rdpdr` with
+     sound and answers its initialization (MS-RDPEFS 1.3.1 and 3.2.5.1:
+     the announce, the client's name, which is the fixed `remo`, the
+     capabilities, and a device list of no devices), nothing more
+     (`protocol/rdpdr.rs`). Then, on Windows 10, 11, Server 2019 and 2025,
+     the formats come **once something plays**, and not before: a session
+     on a silent desktop reads `Waiting for the remote desktop to set up
+     sound` until the first sound, then PCM at 44.1 kHz. xrdp (its device
+     redirection at version 1.12) and gnome-remote-desktop take the
+     channel and play as before. FreeRDP is sent AAC there; remo offers
+     PCM and Opus, so Windows picks PCM.
+
+  Checked after: the video playing, the browser closed, the Start menu
+  and File Explorer opened, each drawn whole; testhost's own
+  gnome-remote-desktop through `tools/perf_session.py`'s scroll and
+  typing; sound played on four Windows guests, on xrdp as a temporary
+  account, and on both lab GNOME guests. Not checked: a hardware decoder,
+  Use all screens against Windows, and AVC444, which no server at hand
+  sent with a part of a surface.
+
 - **SC-18. xrdp reports no round trip, and neither did Windows; what the
   page builds on it stays blank there.** The maintainer, 2026-11-17, on
   xrdp: no round trip and no count of pictures. The round trip is the

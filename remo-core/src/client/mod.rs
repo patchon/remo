@@ -127,6 +127,13 @@ pub struct RdpSession<T: Transport> {
     kbd_layout: u32,
     /// The fast-path fragment chain being reassembled across PDUs
     frag_buf: fastpath::FragmentChain,
+    /// The `rdpdr` channel's id, in a session that asked for sound and whose
+    /// server assigned one: device redirection's initialization, with no
+    /// device, which a Windows server waits for before it sets sound up
+    /// (`protocol::rdpdr`).
+    rdpdr_channel: Option<u16>,
+    rdpdr_handler: crate::protocol::rdpdr::RdpdrHandler,
+    rdpdr_reassembly: Reassembly,
     /// Channel ID assigned to the "rdpsnd" static virtual channel
     rdpsnd_channel: Option<u16>,
     /// RDPSND protocol state machine
@@ -692,6 +699,12 @@ impl<T: Transport> RdpSession<T> {
                 continue;
             }
 
+            // Device redirection's initialization, answered as it comes.
+            if Some(ch) == self.rdpdr_channel {
+                self.handle_rdpdr_data(&data).await?;
+                continue;
+            }
+
             if self.clipboard.as_ref().is_some_and(|c| c.id == ch) {
                 self.handle_cliprdr_data(&data).await?;
                 continue;
@@ -1021,6 +1034,24 @@ impl<T: Transport> RdpSession<T> {
         }
 
         Ok(event)
+    }
+
+    /// A chunk of the `rdpdr` channel: reassembled, handed to the
+    /// initialization (`protocol::rdpdr`), and its answers sent in order. A
+    /// message lost in reassembly is dropped with its warning; a transport
+    /// error sending an answer ends the session, as on every channel.
+    async fn handle_rdpdr_data(&mut self, data: &[u8]) -> Result<(), RdpError> {
+        let pushed = self.rdpdr_reassembly.push(data);
+        let Some(assembled) = message_or_drop(crate::protocol::rdpdr::RDPDR, pushed) else {
+            return Ok(());
+        };
+        for reply in self.rdpdr_handler.process(&assembled) {
+            let chunks = virtual_channel_chunks(&reply, CHANNEL_CHUNK_LENGTH, false);
+            if let (Some(chunks), Some(ch)) = (chunks, self.rdpdr_channel) {
+                self.send_chunks(ch, &chunks).await?;
+            }
+        }
+        Ok(())
     }
 
     /// Handle data arriving on the drdynvc virtual channel.
@@ -1937,6 +1968,12 @@ mod tests {
             rdpsnd_channel: None,
             rdpsnd_handler: RdpsndHandler::new(),
             rdpsnd_reassembly: Reassembly::new("rdpsnd", channel::MAX_CHANNEL_MESSAGE_LEN),
+            rdpdr_channel: None,
+            rdpdr_handler: crate::protocol::rdpdr::RdpdrHandler::new(),
+            rdpdr_reassembly: Reassembly::new(
+                crate::protocol::rdpdr::RDPDR,
+                crate::protocol::rdpdr::MAX_RDPDR_MESSAGE_LEN,
+            ),
             drdynvc_channel: None,
             msg_channel: None,
             autodetect: AutoDetect::new(),
@@ -3589,6 +3626,56 @@ mod tests {
             pdu.extend_from_slice(&(body.len() as u16).to_le_bytes());
             pdu.extend_from_slice(&body);
             pdu
+        }
+
+        /// Device redirection's initialization on its own channel
+        /// (`protocol::rdpdr`): the server's announce is answered with the
+        /// reply and the client's name, in order, as one static channel
+        /// message each, and no event comes of it.
+        #[test]
+        fn the_rdpdr_initialization_is_answered_on_its_channel() {
+            const RDPDR_CHANNEL: u16 = 1011;
+            let (mut session, inbox, sent) = session();
+            session.rdpdr_channel = Some(RDPDR_CHANNEL);
+            let announce = [0x72, 0x44, 0x6e, 0x49, 0x01, 0x00, 0x0c, 0x00, 7, 0, 0, 0];
+            let logged_on = [0x72, 0x44, 0x4c, 0x55];
+            let mut inbox_mut = inbox.borrow_mut();
+            inbox_mut.extend(mcs_indication(
+                RDPDR_CHANNEL,
+                &vchan(
+                    announce.len() as u32,
+                    CHANNEL_FLAG_FIRST | CHANNEL_FLAG_LAST,
+                    &announce,
+                ),
+            ));
+            inbox_mut.extend(mcs_indication(
+                RDPDR_CHANNEL,
+                &vchan(
+                    logged_on.len() as u32,
+                    CHANNEL_FLAG_FIRST | CHANNEL_FLAG_LAST,
+                    &logged_on,
+                ),
+            ));
+            drop(inbox_mut);
+            recv_event_pends(&mut session);
+            let sent = sent.borrow();
+            let packets: Vec<(u16, Vec<u8>)> = sent
+                .iter()
+                .map(|frame| {
+                    let (channel, payload) = mcs_request(frame);
+                    // Past the channel PDU header: length and flags.
+                    (channel, payload[8..12].to_vec())
+                })
+                .collect();
+            assert_eq!(
+                packets,
+                [
+                    (RDPDR_CHANNEL, vec![0x72, 0x44, 0x43, 0x43]),
+                    (RDPDR_CHANNEL, vec![0x72, 0x44, 0x4e, 0x43]),
+                    (RDPDR_CHANNEL, vec![0x72, 0x44, 0x41, 0x44]),
+                ],
+                "the announce reply, the name, and the device list at the logged-on packet"
+            );
         }
 
         #[test]

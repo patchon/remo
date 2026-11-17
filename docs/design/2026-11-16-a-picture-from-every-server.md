@@ -139,6 +139,13 @@ has to compose a decoded H.264 rectangle with core's bitmaps by their
 region rectangles; that is a design of its own and is not part of steps 1
 to 5.
 
+Windows does (2026-11-17, SC-19 of
+`docs/audit/2026-11-16-server-compatibility.md`): a playing video is
+AVC420 on the desktop's own surface. Built the same day: the page paints
+each picture in its region rectangles alone, and core counts only those
+rectangles as pixels it does not hold (`rdpgfx/regions.rs`), so fills,
+copies and cache entries beside a video are drawn as on any surface.
+
 ## 4. The tests
 
 Three layers. The first two are in the tree and in `make check`; the third

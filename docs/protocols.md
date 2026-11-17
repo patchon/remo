@@ -25,6 +25,7 @@ is the web client's, but for the WebSocket between the two.
 | [MS-RDPEDISP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpedisp/) | Resolution, scale and monitor layout during a session |
 | [MS-RDPECLIP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeclip/) | The clipboard: text, images and files |
 | [MS-RDPEA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpea/) | Sound from the remote computer |
+| [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | Device redirection's initialization alone, with no device announced: a Windows server sets sound up only for a client that answers it |
 | [MS-RDPEGDI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/) | The planar bitmap codec |
 | [MS-RDPNSC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/) | The NSCodec bitmap codec |
 | [ITU-T X.224](https://www.itu.int/rec/T-REC-X.224) | The connection request and confirm |
@@ -61,7 +62,11 @@ is the web client's, but for the WebSocket between the two.
 | [RemoteFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdprfx/) | [Graphics pipeline](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | Not decoded yet |
 
 AVC444's auxiliary chroma view is not combined yet. A part of the screen a
-server sends in a codec not decoded yet stays as it was. ClearCodec, Planar
+server sends in a codec not decoded yet stays as it was. An H.264 picture is
+painted in the rectangles its stream names (regionRects), as full-range
+BT.709 ([MS-RDPEGFX 3.3.8.3.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/954d7546-6873-4466-95c8-20a7569c43e5)),
+so a video a Windows server codes inside its desktop sits among the bitmaps
+drawn around it. ClearCodec, Planar
 and Progressive are held, stream for stream, to what FreeRDP decodes the
 same bytes to, on recordings of Windows 10 and 11, Windows Server 2019 and
 2025, gnome-remote-desktop 46 and 51 and xrdp 0.10 (`make gfx_replay`).
@@ -78,7 +83,12 @@ offered.
 | [Opus](https://datatracker.ietf.org/doc/html/rfc6716) | Also offered when the browser's [`AudioDecoder`](https://www.w3.org/TR/webcodecs/#audiodecoder-interface) can decode it |
 | Microphone | Not supported |
 
-The server picks the format from those offered.
+The server picks the format from those offered. A Windows server sets
+sound up only for a client that answers
+[device redirection](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/)'s
+initialization, which the web client does, announcing no device, and only
+once something plays there: until then the speaker on the session bar
+waits.
 
 ## Clipboard
 
