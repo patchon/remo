@@ -1,0 +1,246 @@
+# The test suite
+
+2026-11-17. The maintainer's ask, after a video on Windows Server 2025 left
+blocks of an earlier picture on screen while a page was scrolled: before
+that is fixed, a suite that tests everything that can be tested without a
+person, on every platform, "efficient and reliable": sound, the pointer,
+video, and the picture above all. "No side artifacts, the screen should be
+crystal clear, and no observable lag": the one or two pixels gnome-remote-
+desktop's pictures were off by, and the colours that looked a bit off, are
+what it has to catch by itself, since no person can.
+
+## 0. Status
+
+Steps 1 to 3 of section 12 are built (2026-11-17): the recording format and
+the recording transport in core, the recorder, the replay server with its
+holds and the picture comparison in `remo-live`, FreeRDP's client as the
+oracle, and `tools/suite/replay.py`, which runs them together. Ten seconds
+of a Windows 11 desktop at rest replay to the page as it ships in 17 s,
+four holds, each equal to FreeRDP's desktop pixel for pixel
+(`make suite_replay`). Step 4 is next. This file is the rule the building
+is held to, and is brought up to date as each step lands.
+
+## 1. What decides
+
+Every check compares remo with something that knows the answer. Nothing
+passes because it looks right.
+
+| What | What knows the answer | Passes when |
+|---|---|---|
+| The picture, any content | The same bytes from the server, drawn by FreeRDP's whole client (section 4) | remo's canvas is FreeRDP's desktop at every hold: pixel for pixel where no H.264 is, and within section 5's bound where it is |
+| The picture at rest, live | A screenshot taken inside the guest, and for a drawn pattern its own arithmetic | the canvas is that picture, by the same rule |
+| Sharpness and colour | Patterns of the stage (section 7): 1-pixel grids, lines at every offset, patches of known sRGB values, at pixel ratios 1, 1.25, 1.5 and 2 | every edge where it was drawn; the page's own screenshot is the canvas, so nothing scaled it; each colour exact, or within the H.264 bound |
+| Lag | A counter the stage draws as pixels each frame, and our own input as the stimulus | a key or a click to its changed pixel within 100 ms at the 95th percentile on the LAN; no gap between pictures over 100 ms while a scene scrolls or plays; nothing queued |
+| Sound | A signal the stage plays: tones, a sweep, clicks | its frequencies and level; no gap, no block dropped; its start, and its distance from the picture, within a budget |
+| Pointer and keys | The stage, which reports every event it got | each coordinate exact at a grid of points and at every scale; every key, modifier, wheel step and typing mode as sent |
+| Clipboard, size, reconnect | The guest's own clipboard and screen, read inside the guest | text, images and files the same both ways; every size and scale 1:1; a dropped connection back at the same picture |
+
+The budgets are the maintainer's of 2026-11-17 (100 ms and 100 ms). They
+are numbers in one place, section 6, and a change to one is a decision.
+
+## 2. Three layers
+
+1. **Replay.** A session recorded once is played back, byte for byte, to
+   the page as it ships and to FreeRDP, and the two pictures are compared
+   hold by hold. No server, no guest, seconds a recording, the same result
+   every run: a defect found once is a test from then on. Built first.
+2. **Live.** Each lab guest in turn (in parallel): one sign-in, then the
+   stage's scenes, each checked against what the guest itself says. Every
+   live session is recorded, so a failure there becomes a replay.
+3. **Budgets.** The same scenes through `tools/netem_relay.py` (the LAN,
+   40 ms, a stall), holding section 6's numbers.
+
+## 3. A recording, and its replay
+
+**A recording is everything the server sent, as core's transport read it:**
+each `recv_exact`'s bytes with the millisecond it returned, and the moment
+TLS began, a connection after another where a redirect made a second. It is
+taken by a wrapper round the transport (`session_capture::Recording`),
+which reads nothing and changes nothing. One format, `remo-session-capture
+1`, in core behind the `testing` feature beside `gfx_capture`, which stays
+what it is (a graphics channel's messages, for the decoders' own oracle).
+
+**The replay server needs to know almost nothing of RDP.** It answers the
+Connection Request with the recorded Connection Confirm, its selected
+protocol turned to plain TLS (CredSSP cannot be played back: its proof
+binds the keys of the day); does a TLS handshake with a fixture key, which
+the client is given as a pin; skips the recorded CredSSP messages, which
+are DER and so tell themselves apart from the TPKT that follows; and writes
+the rest as it was read, at the recorded pace. What the client sends it
+reads and drops. A session is consistent with this for as long as the
+client asks for what the recording's client asked for: **the same static
+channels in the same order** (channel ids go by position), so a recording
+names its options and a replay connects with them.
+
+It is an example of `remo-live` (`session_replay`), as the recorder is
+(`session_record`): the harness crate, never a build that ships. Its TLS is
+rustls's server on aws-lc-rs with `remo-live`'s fixture certificate, both
+dev-dependencies there already.
+
+**Holds.** The server stops at chosen points and waits to be told to go
+on, and both clients are read while it waits, so each has drawn exactly
+the same bytes. A hold is at the end of a PDU with no graphics frame open:
+a frame is drawn whole or not at all (MS-RDPEGFX 3.3.5.12), FreeRDP
+presents at END_FRAME, and a picture compared mid-frame would differ for
+no fault. The server finds those points by running the recording through
+core itself before it serves it (a session over the scripted transport,
+fed a PDU at a time), which is used for where to stop, never for what is
+right. Of them it takes each that is followed by 200 ms of silence (the
+picture at rest), one a second of recorded time while a scene moves, and
+the end.
+
+**Viewing one.** `make suite_view CAPTURE=…` plays a recording with no
+holds behind a proxy on loopback: the maintainer connects their own
+browser and watches it in remo itself.
+
+## 4. The second opinion
+
+FreeRDP's whole client, not its decoders alone: the surfaces, the cache,
+the fills and the copies between them are where the defect that started
+this was. `tools/suite/oracle/` is a small client on libfreerdp, after
+FreeRDP's own sample client: software decoding into its GDI buffer, every
+channel in the main thread, and on a line of standard input it writes its
+desktop once nothing has come from the server for a while. It connects to
+the replay server as the page does, so it has the same bytes.
+
+Two things it is made to do, both found by the spike: it names the
+dynamic-channel static channel alone (FreeRDP's own loader adds `rdpdr`
+and `rdpsnd` for a client that takes auto-detect requests or heartbeats,
+and the recording has neither channel), and it still takes those requests,
+which a recording of Windows is full of.
+
+So **a recording made for the picture is made without sound and without
+the clipboard**: one static channel, the one both clients name. A
+recording with sound is for the sound's own checks, where FreeRDP is not
+the oracle.
+
+Its pictures are kept beside the recording (`NAME.oracle/hold-0007.png`)
+and made again only when the recording, the hold rule or the oracle
+changes.
+
+## 5. Comparing two pictures
+
+- **Without H.264 in the recording, equality.** ClearCodec, Planar,
+  Progressive at its last pass and uncompressed pixels are exact, and so
+  are fills, copies and cache entries of them.
+- **With H.264, a bound, and only from where it is needed.** A decoder's
+  output is exact by ITU-T H.264; what differs between two clients is the
+  conversion to RGB and how chroma, coded at half resolution, is brought
+  up to full. So from the first hold with an H.264 picture before it, a
+  pixel that is not equal passes only if its luma is within 3 levels of
+  FreeRDP's and its chroma lies within 3 levels of what FreeRDP's own
+  pixels around it span. Luma is held at every pixel, since it is coded at
+  every pixel: a picture one pixel out of place fails at each of its
+  edges, whatever its neighbours span (a rule that let a pixel pass by its
+  neighbours' red, green and blue was written first and taken out for
+  exactly that). The numbers are a start, to be set from the first
+  recordings with video and written here with what they were measured on.
+- **A failure is evidence.** The two pictures and a third that marks every
+  pixel that failed are written under `recordings/runs/`, with the hold's
+  place in the recording, so it can be looked at and replayed to that
+  point.
+
+Not yet in this design: holding every picture *in motion* to a frame's
+state, so that a picture torn between two frames is caught as it is shown
+and not only what is left at rest. It needs FreeRDP's desktop at every
+frame and a way to read the canvas at every animation frame; it comes with
+layer 3, where the same reading measures lag.
+
+## 6. The numbers
+
+| Budget | Value | Where |
+|---|---|---|
+| A key or a click to its picture, 95th percentile, LAN | 100 ms | live, and replay for the page's share of it |
+| The longest gap between two pictures while a scene scrolls or plays | 100 ms | live and replay |
+| A picture at rest after the server went quiet | settles within 500 ms | replay holds |
+
+## 7. The stage
+
+One page the guests' own browser shows full screen, served from testhost to
+the lab's network, with the scenes in it and a way back to the harness for
+what it saw: the events it got, the frame it is drawing, what it played.
+A scene is a short script with places where it stands still. The first
+scenes: a long page scrolled by itself with a video in it (the defect that
+started this), text, gradients and 1-pixel patterns, a window dragged, the
+Start menu or the overview, sound, the pointer's grid, every key.
+
+Where a guest's own screenshot is the truth (layer 2): PowerShell in the
+session on Windows, the X server on xrdp. GNOME on Wayland gives no
+screenshot to a script without changing the desktop under test, so there
+the drawn patterns and layer 1 carry the picture.
+
+## 8. Who signs in, and what a recording holds
+
+- **The suite signs in as its own test account, never as the maintainer**. On Windows 10 and 11, where one person at a time has the
+  desktop, a guest someone else is signed in to is left alone and said so.
+- **A recording holds everything the server sent**: the screen, sound, a
+  redirect's one-time credential, a clipboard if it was shared. It holds
+  nothing the client sent, so no password. It lives under `recordings/`,
+  which git ignores, written for its owner alone, and is never committed
+  (the maintainer's word of 2026-11-17: in the checkout, ignored, so they
+  can look at them too). FreeRDP's pictures and a run's are the same kind
+  of thing and live there as well.
+
+## 9. The question this stood on, and its answer
+
+*Does a client accept a session played back byte for byte by something
+that is no RDP server?* Spiked 2026-11-17, with ten seconds of Windows 11
+recorded by the native harness:
+
+- remo's native client logged in to the replay and reached "the session is
+  ready"; the page as shipped, through the proxy with the fixture pinned,
+  drew the recorded desktop.
+- A recording made with sound could not be replayed to a page without it:
+  `MCS recv_data: unexpected type 15`, one Channel Join Confirm too many.
+  Hence "the same static channels".
+- Stock `xfreerdp` asks for three static channels whatever it is told, and
+  took the one id it got for the wrong one. A client of our own on
+  libfreerdp, naming one, played the recording to its end.
+- **The page's canvas and FreeRDP's desktop for that recording differ in 0
+  of 1,024,000 pixels.**
+
+Had the answer been no, the fallback was the graphics channel alone fed to
+FreeRDP's `rdpgfx` plugin through hand-made channel interfaces, and to the
+page through a build of the wasm with a replay transport in it: more code
+of ours on both sides, and nothing but graphics.
+
+## 10. Not chosen
+
+- **Test hooks in the wasm that ships.** The page under test is the page
+  that ships, through the proxy that ships.
+- **A fake server that speaks RDP** (its own Connect Response, licence and
+  Demand Active). The recorded ones are real and cost nothing.
+- **FreeRDP's decoders alone** (`make gfx_oracle`): it stays for the
+  decoders, and sees no surface, cache or copy.
+- **A person's eye.** A screenshot in a report is for understanding a
+  failure, never for passing a test.
+
+## 11. Limits, said plainly
+
+- A browser's hardware decoder and a real screen are not on testhost. The
+  suite can drive a browser elsewhere over its debugging port, as
+  `tools/perf_session.py` drives the phone's; that run is started by a
+  person.
+- FreeRDP is the practical reference, not Microsoft's client. Where it is
+  wrong, layer 2's screenshot from the guest says so.
+- Chrome first, Firefox next; Safari has no such automation and comes
+  last.
+
+## 12. The order of work
+
+1. This file, the rule in `CLAUDE.md` for where recordings live, and
+   `.gitignore`.
+2. `session_capture` in core: the format, its reader and writer, the
+   recording transport. `session_record` and `session_replay` in
+   `remo-live`.
+3. The oracle client and its container. `tools/suite/replay.py`: the
+   server, a proxy, the page and the oracle run together, the pictures
+   compared, a report written.
+4. The stage's first scene, the scrolled page with a video, recorded on
+   Windows Server 2025: the first failing test. Then the fix, against it.
+5. Recordings of every guest that signs in, at rest and in each scene:
+   layer 1's base.
+6. Layer 2: the stage's way back, the guests' screenshots, input, sound,
+   clipboard, sizes, reconnect.
+7. Layer 3: the budgets under the relay, and pictures held in motion.
+8. Other browsers and other machines.

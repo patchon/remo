@@ -5,3 +5,6 @@
 __pycache__/
 /.env
 /.claude/worktrees/
+# What a server sent, recorded for the test suite, and the pictures made from it: the
+# remote screen, never committed (docs/design/2026-11-17-the-test-suite.md, 8).
+/recordings/
