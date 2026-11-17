@@ -17,8 +17,10 @@ holds and the picture comparison in `remo-live`, FreeRDP's client as the
 oracle, and `tools/suite/replay.py`, which runs them together. Ten seconds
 of a Windows 11 desktop at rest replay to the page as it ships in 17 s,
 four holds, each equal to FreeRDP's desktop pixel for pixel
-(`make suite_replay`). Step 4 is next. This file is the rule the building
-is held to, and is brought up to date as each step lands.
+(`make suite_replay`). Step 4's scenes are recorded on Windows Server 2025
+and fail, as they should: section 13 has what the suite found in its
+first evening. This file is the rule the building is held to, and is
+brought up to date as each step lands.
 
 ## 1. What decides
 
@@ -244,3 +246,31 @@ of ours on both sides, and nothing but graphics.
    clipboard, sizes, reconnect.
 7. Layer 3: the budgets under the relay, and pictures held in motion.
 8. Other browsers and other machines.
+
+## 13. What it found, its first evening
+
+2026-11-17, on recordings of Windows Server 2025 made with the stage:
+
+- **FreeRDP against itself.** The scrolled page with no H.264 in it failed
+  22 of 23 holds by one level in up to 17,000 pixels: the oracle was using
+  FreeRDP's vector colour conversion, which rounds differently from its
+  portable one. With the portable arithmetic all 23 holds are equal. The
+  suite sees one level.
+- **Every colour of a Windows video was wrong**, and the fix made that
+  afternoon had done nothing (`CLAUDE.md`, H.264 / AVC; SC-19 of the
+  server compatibility audit). After the fix in core the page is FreeRDP's
+  picture to within one level of luma and chroma: 75,000 to 90,000 pixels
+  of the video differ at a hold, none by more. The bound of 3 and 3 has
+  room, and stays until more servers are recorded.
+- **A page scrolled while Windows codes its video as H.264 is drawn
+  wrong**, the defect that started this: 340,000 to 600,000 pixels fail
+  at each hold from the first scroll to the jump back to the top, where
+  the whole page is repainted and the two agree again. The commands that
+  move pixels of a surface (a scroll's copies, the cache) take from a
+  surface whose video the frontend painted and core never held. Its fix
+  is its own design.
+- **Left after the colour fix on the video scene:** two holds with 520 and
+  11 pixels out of bound, a block and a line at the video's edge. Where a
+  frame carries a bitmap and a picture for one place, the page has lost
+  which came first. The same design answers it.
+

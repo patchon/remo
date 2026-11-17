@@ -735,17 +735,26 @@ core skips.
      consistent picture and Windows was not seen to overlap the two inside
      one.
   4. **The video's colours were BT.601's.** MS-RDPEGFX 3.3.8.3.1: the
-     conversion "is based on full-range BT.709". Windows' stream says full
-     range and names no matrix; Chrome 158 gave its pictures
-     `matrix: smpte170m` (read off `VideoFrame.colorSpace`), and a green
-     the server drew as (12, 182, 1) in a bitmap was (26, 214, 9) in the
-     video beside it, a seam down the picture where the two met. Every
-     decoder is now configured with full-range BT.709 (WebCodecs 7.6: a
-     configuration's `colorSpace` overrides the stream's); the seam is
-     gone, and gnome-remote-desktop's pictures, whose stream names BT.709
-     itself, read the same before and after ((32, 34, 38) and (51, 53, 57)
-     on its greeter). Measured with the software decoder alone; a
-     hardware decoder's reading of the configuration was not.
+     conversion "is based on full-range BT.709". Windows' sequence
+     parameter set says full range and names no matrix
+     (`colour_description_present_flag` 0), and Chrome 158 then takes
+     JPEG's, BT.601: a green the server drew as (12, 182, 1) in a bitmap
+     was (26, 214, 9) in the video beside it. **The first fix did nothing,
+     and its check was wrong.** A `colorSpace` in the decoder's
+     configuration (WebCodecs 7.6 says it overrides the stream's) was
+     added and "verified" by a seam that had gone, which had gone because
+     the whole area was video in that run: two video regions were compared
+     with each other. The test suite, built the same evening
+     (`docs/design/2026-11-17-the-test-suite.md`), held the page to
+     FreeRDP's picture of a recording and still measured BT.601, exactly:
+     FreeRDP's (252, 125, 238) drawn as (243, 105, 235). Chrome's software
+     decoder keeps its own guess for a full-range stream over the
+     configuration's. The fix that works is in core (`avc::sps`): the
+     colour description is written into the stream's own parameter set.
+     With it the page is FreeRDP's picture to within one level of luma
+     and chroma over that recording's video. A hardware decoder was not
+     measured.
+
   5. **Windows sets sound up only for a client that takes part in device
      redirection.** With `rdpsnd` named and the audio dynamic channels
      opened, no Server Audio Formats came, whatever played. FreeRDP names
