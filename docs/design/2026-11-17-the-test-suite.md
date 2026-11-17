@@ -371,3 +371,48 @@ stage that answers a key); the picture in motion held to a frame's state;
 and a surface the server codes whole as H.264, gnome-remote-desktop's,
 where core's run of the recording decodes no picture and so reads no
 strip. Those are layer 3's next steps.
+
+## 16. Layer 2 begins: what reaches the guest of a mouse and a keyboard
+
+The first live check (`tools/suite/live.py input`, 2026-11-18): the page
+as it ships, in headless Chrome, signs in to a guest through a proxy of
+its own; the guest's browser shows the stage's `input` scene, a white
+page that says every pointer press and release, wheel step and key as it
+gets it, with where; and the harness presses, turns the wheel and types
+through the page's canvas, as a person's mouse and keyboard reach it.
+
+- **A press lands on the pixel it was made on.** Ten presses, the
+  desktop's four corners among them, with the left, middle and right
+  buttons: the guest's own word for each has to be that pixel and that
+  button, a press and a release, and nothing more.
+- **The page shows it there.** The scene marks each press with a cross
+  one pixel wide in its button's colour, its own pixel black, and the
+  page's canvas is read at that pixel, on the cross's arms and beside
+  them. So the same pixel is held twice, once going in and once coming
+  back, which is where a picture one pixel out of place would show.
+- **The wheel turns the way it was turned**, and **each key is the key
+  pressed**: fifteen keys by their code, letters, digits, the keys that
+  edit and move, two with Shift held, each pressed and released.
+
+The scene is laid out only once the guest's browser window has its full
+size: Edge in its kiosk mode on Windows 10 was 1026 x 648 when its page
+first ran. A scene whose size is not the desktop's, or whose ratio is
+not 1, is refused, since no press could be held to its pixel then.
+
+**Shown to see a fault**: `--shift 1` makes every press one pixel to the
+right of where it is held to be, and the check fails at each press that
+has a pixel to its right, by the guest's word and by the mark alike
+(16 faults for 8 such presses).
+
+Passing 2026-11-18 on Windows 10, Windows 11 and Windows Server 2025.
+The sign-in is the caller's (`RDP_*`, as `make live_login`), and how a
+guest's browser is started is too; for the lab both are the lab's own `scripts/lab_suite.sh input GUEST`.
+
+Synthetic input through the DevTools protocol is what a harness has. It
+holds the page's arithmetic and the wire; it is no person's hand, and
+what a real pointer feels like stays a desk check.
+
+Next in this layer, in the order they are wanted: the same at a ratio of
+2, where the page maps a pointer to twice the pixels; sound, by a signal
+whose frequencies say what was played; the clipboard both ways; the sizes;
+a reconnect.

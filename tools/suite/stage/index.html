@@ -56,8 +56,10 @@ const sceneName = params.get('scene') || 'scroll-video';
 const t0 = performance.now();
 
 // What the scene did, told to the harness that serves this page. A scene never waits on it.
+// Each is numbered, since two said close together can arrive the other way round.
+let saidSoFar = 0;
 function say(what, data) {
-  const body = JSON.stringify({ scene: sceneName, what, ms: Math.round(performance.now() - t0), ...data });
+  const body = JSON.stringify({ scene: sceneName, what, n: ++saidSoFar, ms: Math.round(performance.now() - t0), ...data });
   fetch('/said', { method: 'POST', body, keepalive: true }).catch(() => {});
 }
 
@@ -227,6 +229,51 @@ const SCENES = {
     await wait(1600);
   },
 
+  // What reaches the guest of a pointer and a keyboard: every press, release, wheel step and key
+  // is said as the page got it, with where, and a press is marked on the page where it landed: a
+  // cross one pixel wide in the button's colour, its own pixel black. So a client's pointer is
+  // held to the pixel twice over, by what the guest says it got and by where the client then
+  // shows the mark. It runs for `seconds` of the address (60), and whoever drives it ends it.
+  async input(root) {
+    document.documentElement.style.overflow = 'hidden';
+    const canvas = el('canvas', { width: innerWidth, height: innerHeight });
+    canvas.style.cssText = 'position: fixed; left: 0; top: 0; display: block; border-radius: 0;';
+    root.append(canvas);
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    const colours = ['#e00000', '#00a000', '#0000e0'];
+    const mark = (x, y, button) => {
+      g.fillStyle = colours[button] || '#808080';
+      g.fillRect(x - 15, y, 31, 1);
+      g.fillRect(x, y - 15, 1, 31);
+      g.fillStyle = '#000';
+      g.fillRect(x, y, 1, 1);
+    };
+    const pointer = (e) => {
+      e.preventDefault();
+      if (e.type === 'pointerdown') mark(e.clientX, e.clientY, e.button);
+      say('pointer', { type: e.type, x: e.clientX, y: e.clientY, button: e.button, buttons: e.buttons });
+    };
+    addEventListener('pointerdown', pointer);
+    addEventListener('pointerup', pointer);
+    addEventListener('dblclick', (e) => say('pointer', { type: 'dblclick', x: e.clientX, y: e.clientY, button: e.button, buttons: e.buttons }));
+    addEventListener('contextmenu', (e) => e.preventDefault());
+    addEventListener('wheel', (e) => {
+      e.preventDefault();
+      say('wheel', { x: e.clientX, y: e.clientY, dx: Math.sign(e.deltaX), dy: Math.sign(e.deltaY) });
+    }, { passive: false });
+    const key = (e) => {
+      e.preventDefault();
+      say('key', { type: e.type, code: e.code, key: e.key, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, repeat: e.repeat });
+    };
+    addEventListener('keydown', key);
+    addEventListener('keyup', key);
+    say('ready', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio, focus: document.hasFocus(),
+                   screen: [screen.width, screen.height] });
+    await wait(Number(params.get('seconds') || 60) * 1000);
+  },
+
   // The defect that started the suite: a page scrolled while a video plays in it. The video
   // plays in a page that does not move for long enough that a server which codes video apart has
   // begun to (Windows Server 2025 took five seconds, 2026-11-17); then the page moves under it
@@ -265,6 +312,22 @@ const SCENES = {
   },
 };
 
+// The window as it will stay: a browser started full screen opens smaller and grows (Edge in
+// its kiosk mode on Windows 10 was 1026 x 648 when its page first ran), and a scene laid out
+// before that is laid out for another window. Waits until the window is the screen's size, or has
+// not changed for a second, ten seconds at most.
+async function windowSettled() {
+  const start = performance.now();
+  let last = [innerWidth, innerHeight], since = start;
+  while (performance.now() - start < 10000) {
+    if (innerWidth === screen.width && innerHeight === screen.height) return;
+    await wait(100);
+    const now = [innerWidth, innerHeight];
+    if (now[0] !== last[0] || now[1] !== last[1]) { last = now; since = performance.now(); }
+    if (performance.now() - since >= 1000) return;
+  }
+}
+
 (async () => {
   const scene = SCENES[sceneName];
   const root = document.getElementById('root');
@@ -273,6 +336,7 @@ const SCENES = {
     say('unknown');
     return;
   }
+  await windowSettled();
   // The scene's first frame is laid out by the time it says where its clock is: a moment after
   // it began, with the page built.
   const running = scene(root);
