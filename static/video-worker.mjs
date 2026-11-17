@@ -146,6 +146,8 @@ self.onmessage = (e) => {
       resize(m.width, m.height, m.carry);
       break;
     case 'bitmap':
+      // No picture sent before it paints over it (surfaceDecoders' painted).
+      if (video) video.painted({ x: m.x, y: m.y, width: m.width, height: m.height });
       if (ctx) ctx.putImageData(new ImageData(new Uint8ClampedArray(m.data), m.width, m.height), m.x, m.y);
       break;
     case 'counts':

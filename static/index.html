@@ -9673,6 +9673,8 @@
         videoWorker.worker.postMessage({ type: 'bitmap', x, y, width: image.width, height: image.height, data: pixels.buffer }, [pixels.buffer]);
         return;
       }
+      // No picture sent before it paints over it (surfaceDecoders' painted).
+      if (video.painted) video.painted({ x, y, width: image.width, height: image.height });
       const ctx = canvasContext();
       ctx.putImageData(image, x, y);
     }
@@ -16782,6 +16784,8 @@
     /// and detach (WASM-04). Web IDL checks an argument's interface, not its
     /// realm, so this tab's ImageData goes into the companion's canvas too.
     function allScreensBitmap(x, y, image) {
+      // No picture sent before it paints over it (surfaceDecoders' painted).
+      if (video.painted) video.painted({ x, y, width: image.width, height: image.height });
       views.forEach((view, i) => {
         const part = desktopParts[i];
         if (view && part) view.ctx.putImageData(image, x - part.x, y - part.y);

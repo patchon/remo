@@ -442,6 +442,10 @@ export function decodeLedger({ report, limit = 64, maxAgeMs = 1000 }) {
         if (now - entry.t > maxAgeMs) finish(ts);
       }
     },
+    // `change(entry)` for each chunk still being decoded.
+    each(change) {
+      for (const entry of pending.values()) change(entry);
+    },
     get size() { return pending.size; },
   };
 }
@@ -514,6 +518,33 @@ export function mergedRects(overtaken, next) {
   return [{ x, y, width: Math.max(...all.map((r) => r.x + r.width)) - x, height: Math.max(...all.map((r) => r.y + r.height)) - y }];
 }
 
+/// `rects`, a picture's rectangles, less `cut`, a rectangle a bitmap was
+/// painted on after the picture was sent: a bitmap is painted as it comes
+/// and an H.264 picture a decode and an animation frame later, so without
+/// this a video's last picture painted over what the server drew in its
+/// place (SC-19). Each rectangle the cut meets leaves the bands above and
+/// below it and the pieces beside it. A list that would pass
+/// MAX_PICTURE_RECTS loses the rectangles the cut meets whole, so it never
+/// grows without bound and never paints over the bitmap. No list, the whole
+/// picture, stays none.
+export function rectsLess(rects, cut) {
+  if (!Array.isArray(rects)) return rects;
+  const right = cut.x + cut.width, bottom = cut.y + cut.height;
+  if (!(cut.width > 0 && cut.height > 0)) return rects;
+  const meets = (r) => r.x < right && cut.x < r.x + r.width && r.y < bottom && cut.y < r.y + r.height;
+  if (!rects.some(meets)) return rects;
+  const out = [];
+  for (const r of rects) {
+    if (!meets(r)) { out.push(r); continue; }
+    const top = Math.max(r.y, cut.y), low = Math.min(r.y + r.height, bottom);
+    if (r.y < top) out.push({ x: r.x, y: r.y, width: r.width, height: top - r.y });
+    if (low < r.y + r.height) out.push({ x: r.x, y: low, width: r.width, height: r.y + r.height - low });
+    if (r.x < cut.x) out.push({ x: r.x, y: top, width: cut.x - r.x, height: low - top });
+    if (right < r.x + r.width) out.push({ x: right, y: top, width: r.x + r.width - right, height: low - top });
+  }
+  return out.length <= MAX_PICTURE_RECTS ? out : rects.filter((r) => !meets(r));
+}
+
 export function framePresenter({ draw, close, schedule, inherit }) {
   let pending = null;
   let scheduled = false;
@@ -559,6 +590,11 @@ export function framePresenter({ draw, close, schedule, inherit }) {
       } else if (moveTo) {
         moveTo(frame);
       }
+    },
+    // `change(picture)` for the picture waiting for its refresh, if any:
+    // surfaceDecoders' way to what a later bitmap takes from it.
+    revise(change) {
+      if (pending) change(pending);
     },
     discard() {
       // Not a drop: the session threw the picture away (a resize, a
@@ -952,6 +988,17 @@ export function surfaceDecoders({
     // picture_clip when the chunk arrived (R11 of
     // docs/design/2026-10-02-page-geometry-onto-core.md), carried to the
     // picture as its origin is.
+    // A bitmap was painted on `rect` (desktop pixels): no picture sent
+    // before it paints there (rectsLess), whether it is still being
+    // decoded or waits for its refresh.
+    painted(rect) {
+      const cut = (p) => { if (Array.isArray(p.rects)) p.rects = rectsLess(p.rects, rect); };
+      for (const s of surfaces.values()) {
+        s.ledger.each(cut);
+        s.presenter.revise(cut);
+        cut(s.at);
+      }
+    },
     accept(chunk) {
       const { surfaceId, isKey, data, frameId } = chunk;
       const s = closed ? null : (surfaces.get(surfaceId) || open(surfaceId));
