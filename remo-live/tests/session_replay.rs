@@ -11,6 +11,7 @@ use remo_core::session_capture::{self, Record};
 use remo_core::testing::{self, Script};
 use remo_core::{RdpSession, CONNECT_TIMEOUT};
 use remo_live::{dial, LiveConfig};
+use replay::clock::{count_of, Line, Strip};
 use replay::{Hold, HoldKind, HoldRule, Said, Serve};
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,6 +51,273 @@ fn fill(shade: u8) -> (u16, Vec<u8>) {
         body.extend_from_slice(&edge.to_le_bytes());
     }
     (0x0004, body)
+}
+
+/// The stage's clock as the tests draw it: 8 bits in cells of 4 pixels, at
+/// (4, 8) of the key frame's 64 x 64 surface, and so on the desktop from
+/// where that surface is mapped.
+const STRIP_ON_SURFACE: Strip = Strip {
+    x: 4,
+    y: 8,
+    cell: 4,
+    bits: 8,
+};
+const STRIP: Strip = Strip {
+    x: STRIP_ON_SURFACE.x + testing::H264_FRAME_ORIGIN.0 as usize,
+    y: STRIP_ON_SURFACE.y + testing::H264_FRAME_ORIGIN.1 as usize,
+    ..STRIP_ON_SURFACE
+};
+
+/// Whether each cell of a strip showing `count` is white, left to right.
+fn strip_cells(strip: &Strip, count: u32) -> Vec<bool> {
+    let bits: Vec<bool> = (0..strip.bits)
+        .rev()
+        .map(|bit| count >> bit & 1 == 1)
+        .collect();
+    let odd = bits.iter().filter(|&&b| b).count() % 2 == 1;
+    [vec![true, false], bits, vec![odd, false, true]].concat()
+}
+
+/// Two SOLIDFILLs (2.2.2.4) that draw `strip` showing `count` on the key
+/// frame's surface: its white cells and its black ones.
+fn strip_fills(strip: &Strip, count: u32) -> Vec<(u16, Vec<u8>)> {
+    let cells = strip_cells(strip, count);
+    [true, false]
+        .into_iter()
+        .map(|white| {
+            let rects: Vec<usize> = (0..cells.len()).filter(|&i| cells[i] == white).collect();
+            let shade = if white { 0xFF } else { 0x00 };
+            let mut body = 1u16.to_le_bytes().to_vec();
+            body.extend_from_slice(&[shade, shade, shade, 0xFF]);
+            body.extend_from_slice(&u16::try_from(rects.len()).unwrap().to_le_bytes());
+            for i in rects {
+                let left = strip.x + i * strip.cell;
+                for edge in [left, strip.y, left + strip.cell, strip.y + strip.cell] {
+                    body.extend_from_slice(&u16::try_from(edge).unwrap().to_le_bytes());
+                }
+            }
+            (0x0004, body)
+        })
+        .collect()
+}
+
+/// A scene whose frames move the stage's clock: the login and the graphics
+/// channel, then a frame every 50 ms that draws the next of `counts`, the
+/// first of them split over two PDUs.
+fn clocked_scene(counts: &[u32]) -> Vec<(u32, Vec<u8>)> {
+    let mut pdus = scene();
+    pdus.truncate(pdus.iter().position(|(t, _)| *t == 1000).unwrap());
+    let mut at = 1000;
+    for (i, &count) in counts.iter().enumerate() {
+        let id = 100 + u32::try_from(i).unwrap();
+        let mut frame = vec![start_frame(id)];
+        frame.extend(strip_fills(&STRIP_ON_SURFACE, count));
+        if i == 0 {
+            pdus.push((at, gfx(&frame)));
+            pdus.push((at + 20, gfx(&[end_frame(id)])));
+        } else {
+            frame.push(end_frame(id));
+            pdus.push((at, gfx(&frame)));
+        }
+        at += 50;
+    }
+    pdus
+}
+
+#[test]
+fn a_strip_is_read_as_its_count_or_as_nothing() {
+    let luma =
+        |cells: &[bool]| -> Vec<u8> { cells.iter().map(|&w| if w { 235 } else { 16 }).collect() };
+    for count in [0u32, 1, 2, 0x5A, 0xFF] {
+        assert_eq!(count_of(&luma(&strip_cells(&STRIP, count))), Some(count));
+    }
+    // Sixteen bits, as the stage draws them.
+    let wide = Strip { bits: 16, ..STRIP };
+    assert_eq!(count_of(&luma(&strip_cells(&wide, 0xBEEF))), Some(0xBEEF));
+    // Anything that is not the strip is no count: an end that is not its
+    // own, a parity that does not hold, a cell neither white nor black,
+    // and a row too short to be one.
+    let good = luma(&strip_cells(&STRIP, 0x5A));
+    for (cell, value) in [(0, 16), (1, 235), (12, 235), (11, 16), (5, 128), (10, 235)] {
+        let mut bad = good.clone();
+        bad[cell] = if bad[cell] == value {
+            255 - value
+        } else {
+            value
+        };
+        assert_eq!(count_of(&bad), None, "cell {cell} as {value}");
+    }
+    assert_eq!(count_of(&good[..5]), None);
+    assert_eq!(count_of(&[]), None);
+
+    assert_eq!(Strip::parse("4, 8,4,8"), Ok(STRIP_ON_SURFACE));
+    let strip = STRIP_ON_SURFACE;
+    assert_eq!(
+        (strip.cells(), strip.middle(0), strip.middle(12)),
+        (13, (6, 10), (54, 10))
+    );
+    for bad in [
+        "",
+        "1,2,3",
+        "1,2,3,4,5",
+        "a,2,3,4",
+        "1,2,0,8",
+        "1,2,3,0",
+        "1,2,3,33",
+    ] {
+        assert!(Strip::parse(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_line_takes_from_each_bitmap_the_cells_it_paints() {
+    use remo_core::bitmap::Bitmap;
+    // A bitmap of one colour, 32 bits a pixel, blue first.
+    let bitmap = |left: i32, top: i32, width: i32, height: i32, shade: u8| Bitmap {
+        dest_left: left,
+        dest_top: top,
+        dest_right: left + width - 1,
+        dest_bottom: top + height - 1,
+        width,
+        height,
+        bits_per_pixel: 32,
+        data: [shade, shade, shade, 0xFF].repeat(usize::try_from(width * height).unwrap()),
+    };
+    let strip = STRIP_ON_SURFACE;
+    let mut line = Line::new(strip);
+    assert_eq!(line.count(), None, "nothing painted");
+    // The whole strip white, then each black cell of a count of 0x5A.
+    line.paint(&bitmap(0, 0, 200, 40, 0xFF));
+    assert_eq!(line.count(), None, "all white is no strip");
+    let cells = strip_cells(&strip, 0x5A);
+    for (i, _) in cells.iter().enumerate().filter(|(_, white)| !**white) {
+        let left = i32::try_from(strip.x + i * strip.cell).unwrap();
+        line.paint(&bitmap(left, 8, 4, 4, 0x00));
+    }
+    assert_eq!(line.count(), Some(0x5A));
+    // A bitmap beside the strip, above it, or off the desktop's corner
+    // changes nothing.
+    line.paint(&bitmap(0, 0, 4, 40, 0x00));
+    line.paint(&bitmap(0, 0, 200, 10, 0x00));
+    line.paint(&bitmap(-8, -8, 4, 4, 0x00));
+    assert_eq!(line.count(), Some(0x5A));
+    // One over its first cell does.
+    line.paint(&bitmap(4, 8, 4, 4, 0x00));
+    assert_eq!(line.count(), None);
+}
+
+/// Core's own run of a recording reads the stage's clock after each PDU,
+/// and a mark is where a count first showed.
+#[test]
+fn the_clocks_marks_are_the_pdus_that_first_showed_each_count() {
+    let pdus = clocked_scene(&[1, 2, 2, 3, 0x5A]);
+    let confirm =
+        session_capture::plain_tls_confirm(&testing::connection_confirm(Some(2))).unwrap();
+    let (steps, stopped) = replay::clocked_frames(&confirm, &pdus, &testing::options(), STRIP);
+    assert_eq!(stopped, None);
+    let first = pdus.iter().position(|(t, _)| *t == 1000).unwrap();
+    assert!(steps[..first].iter().all(|step| step.clock.is_none()));
+    // A frontend paints a bitmap as it comes, so a count is there from
+    // the PDU that brought its cells, before its frame has ended.
+    assert_eq!(steps[first].clock, Some(1), "with its frame still open");
+    assert_eq!(steps[first + 1].clock, Some(1));
+    assert_eq!(
+        replay::clock_marks(&steps),
+        [
+            (first, 1),
+            (first + 2, 2),
+            (first + 4, 3),
+            (first + 5, 0x5A)
+        ],
+        "a count that stands is marked once"
+    );
+    // Without a clock asked for, none is read.
+    let (steps, _) = replay::between_frames(&confirm, &pdus, &testing::options());
+    assert!(replay::clock_marks(&steps).is_empty());
+}
+
+/// A replay says each PDU that moved the clock as it goes out, with the
+/// moment, in order: what the page's showing of that count is timed from.
+#[tokio::test]
+async fn a_replay_times_each_pdu_that_moves_the_clock() {
+    let pdus = clocked_scene(&[1, 2, 3]);
+    let file = recording(&pdus, &[]);
+    let session = session_capture::session(&file).unwrap();
+    let plays = replay::prepare(
+        &session.connections,
+        &testing::options(),
+        &HoldRule::default(),
+        Some(STRIP),
+    )
+    .unwrap();
+    let marks = plays[0].marks.clone();
+    assert_eq!(marks.iter().map(|m| m.1).collect::<Vec<_>>(), [1, 2, 3]);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (said_tx, mut said) = mpsc::unbounded_channel();
+    let (_go, go_rx) = mpsc::unbounded_channel();
+    let how = Serve {
+        speed: Some(1.0),
+        hold: false,
+    };
+    let began = std::time::SystemTime::now();
+    let server = tokio::spawn(replay::serve(
+        listener,
+        Arc::new(plays),
+        how,
+        said_tx,
+        go_rx,
+    ));
+    let pin = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/server_cert.pem"
+    );
+    let config = LiveConfig::from_sources(|name| match name {
+        "RDP_HOST" => Ok("127.0.0.1".to_owned()),
+        "RDP_PORT" => Ok(port.to_string()),
+        "RDP_USER" | "RDP_PASSWORD" => Ok("replayed".to_owned()),
+        "RDP_SERVER_PIN" => Ok(pin.to_owned()),
+        _ => Err(std::env::VarError::NotPresent),
+    })
+    .unwrap();
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    let transport = dial(&config, None, deadline).await.unwrap();
+    let options = testing::options();
+    let mut client =
+        RdpSession::login_with_deadline(transport, &options, tokio::time::sleep_until(deadline))
+            .await
+            .expect("the replayed login");
+    let mut clocks = Vec::new();
+    loop {
+        tokio::select! {
+            event = said.recv() => match event {
+                Some(Said::Clock { play: 0, pdu, count, at }) => {
+                    clocks.push((pdu, count, at));
+                    if clocks.len() == marks.len() {
+                        break;
+                    }
+                }
+                Some(Said::Accepted { .. }) => {}
+                other => panic!("the replay said {other:?} before its last count"),
+            },
+            // The client reads on, as a client does.
+            event = client.recv_event() => { event.expect("the replayed session"); }
+        }
+    }
+    assert_eq!(
+        clocks.iter().map(|c| (c.0, c.1)).collect::<Vec<_>>(),
+        marks,
+        "each mark, as its PDU went out"
+    );
+    // In order, after the replay began, and at the recording's pace: the
+    // counts are 50 ms apart there.
+    assert!(clocks[0].2 >= began);
+    assert!(clocks.windows(2).all(|pair| pair[1].2 >= pair[0].2));
+    let apart = clocks[2].2.duration_since(clocks[1].2).unwrap();
+    assert!(apart >= Duration::from_millis(40), "{apart:?}");
+    drop(client);
+    server.abort();
 }
 
 /// What the scripted server sends after TLS, a PDU each with its time: the
@@ -274,10 +542,12 @@ async fn a_recording_replays_to_remos_own_client_and_stops_at_its_holds() {
         &session.connections,
         &testing::options(),
         &HoldRule::default(),
+        None,
     )
     .unwrap();
     assert_eq!(plays.len(), 1);
     assert_eq!((plays[0].credssp, plays[0].holds.len()), (304, 5));
+    assert!(plays[0].marks.is_empty(), "no clock is read unless asked");
     assert_eq!(plays[0].stopped, None);
 
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

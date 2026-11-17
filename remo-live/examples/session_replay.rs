@@ -4,7 +4,7 @@
 //!
 //!   cargo run -p remo-live --example session_replay -- FILE
 //!       [--listen 127.0.0.1:3390] [--speed 1|4|max] [--no-holds]
-//!       [--rest-ms 200] [--every-ms 1000]
+//!       [--rest-ms 200] [--every-ms 1000] [--clock X,Y,CELL,BITS]
 //!     session_replay FILE --graphics-out DIR
 //!
 //! With `--graphics-out` nothing is served: each connection's graphics
@@ -24,6 +24,13 @@
 //! `accepted N PEER`, `hold N INDEX KIND MILLIS` each time it stops, and
 //! `ended N SENT WHY`. A line `go` on standard input releases a hold; with
 //! `--no-holds` it plays through and stops nowhere.
+//!
+//! With `--clock X,Y,CELL,BITS`, where the recording's scene drew the
+//! stage's clock (`support/clock.rs`), each connection also has a
+//! `clock-at N PDU COUNT MILLIS` line for every PDU that brought the clock
+//! a new count, and as such a PDU goes out, `clock N PDU COUNT
+//! UNIX_MICROS`: the moment from which the page's showing of that count is
+//! timed.
 
 #[path = "support/replay.rs"]
 mod replay;
@@ -40,7 +47,7 @@ fn usage(why: &str) -> ! {
     eprintln!("session_replay: {why}");
     eprintln!(
         "usage: session_replay FILE [--listen ADDR] [--speed N|max] [--no-holds] \
-         [--rest-ms N] [--every-ms N]"
+         [--rest-ms N] [--every-ms N] [--clock X,Y,CELL,BITS] | FILE --graphics-out DIR"
     );
     std::process::exit(2);
 }
@@ -100,6 +107,7 @@ async fn main() {
         hold: true,
     };
     let mut graphics_out = None;
+    let mut strip = None;
     let mut rule = HoldRule::default();
     while let Some(arg) = args.next() {
         let mut value = |name: &str| {
@@ -122,6 +130,11 @@ async fn main() {
             }
             "--no-holds" => how.hold = false,
             "--graphics-out" => graphics_out = Some(value("--graphics-out")),
+            "--clock" => {
+                strip = Some(
+                    replay::clock::Strip::parse(&value("--clock")).unwrap_or_else(|e| usage(&e)),
+                );
+            }
             "--rest-ms" => {
                 rule.rest_ms = value("--rest-ms")
                     .parse()
@@ -166,7 +179,7 @@ async fn main() {
         .map(|(key, value)| format!("{key}={value}"))
         .collect();
     println!("recording {}", meta.join(" "));
-    let plays = replay::prepare(&session.connections, &options, &rule)
+    let plays = replay::prepare(&session.connections, &options, &rule, strip)
         .unwrap_or_else(|e| usage(&format!("{path}: {e}")));
     if plays.is_empty() {
         usage(&format!("{path}: no connection of it reached TLS"));
@@ -193,6 +206,9 @@ async fn main() {
                 hold.pdus,
                 if hold.h264 { "h264" } else { "exact" }
             );
+        }
+        for (pdu, count) in &play.marks {
+            println!("clock-at {i} {pdu} {count} {}", play.pdus[*pdu].0);
         }
         if let Some(why) = &play.stopped {
             println!("warning play {i}: core's own run of the recording ended early: {why}");
@@ -233,6 +249,17 @@ async fn main() {
             Said::Accepted { play, peer } => println!("accepted {play} {peer}"),
             Said::Hold { play, index, hold } => {
                 println!("hold {play} {index} {} {}", hold.kind.name(), hold.millis);
+            }
+            Said::Clock {
+                play,
+                pdu,
+                count,
+                at,
+            } => {
+                let micros = at
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |d| d.as_micros());
+                println!("clock {play} {pdu} {count} {micros}");
             }
             Said::Ended { play, sent, why } => {
                 println!("ended {play} {sent} {}", why.as_deref().unwrap_or("-"));

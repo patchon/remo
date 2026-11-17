@@ -7,6 +7,9 @@
     /?scene=NAME        runs one scene from its start, by its own clock
     POST /said          what the scene did, a line of JSON each: its way back to the harness
 
+  In the bar that stays at the top is the clock strip, a row of cells that counts the scene's
+  frames; its place on the screen is in what the scene says as it begins.
+
   A scene is a script with places where it stands still, since a picture is compared where it
   is at rest. What it draws is made here, from a seeded generator, so it is the same every run;
   the one thing fetched is the video, /media/natural.webm, which the harness makes.
@@ -25,6 +28,8 @@
   header .search { flex: 1; max-width: 640px; height: 36px; border: 1px solid #bbb; border-radius: 18px;
                    padding: 0 16px; display: flex; align-items: center; color: #777; }
   header .clock { font-variant-numeric: tabular-nums; color: #555; }
+  /* The clock strip: at a place of its own in the bar, whatever the bar's other things are. */
+  #strip { position: absolute; left: 150px; top: 46px; display: block; image-rendering: pixelated; }
   main { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 24px; padding: 24px; max-width: 1500px; margin: 0 auto; }
   video { display: block; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 10px; }
   h1 { font-size: 20px; margin: 14px 0 6px; }
@@ -54,6 +59,27 @@ const t0 = performance.now();
 function say(what, data) {
   const body = JSON.stringify({ scene: sceneName, what, ms: Math.round(performance.now() - t0), ...data });
   fetch('/said', { method: 'POST', body, keepalive: true }).catch(() => {});
+}
+
+// The clock strip (remo-live's examples/support/clock.rs reads it): a row of square cells, white
+// or black, that counts the frames a scene has drawn while it moves. Left to right: white, black,
+// the count's bits from the highest down, their parity (white when an odd number of them is
+// white), black, white. Whoever has the screen's pixels reads the count off the cells' middles: a
+// recording says which of the server's messages first carried each count, and a client's canvas
+// when that count was there to see. The time between the two is what the client took.
+const STRIP = { cell: 8, bits: 16 };
+function stripCells(count) {
+  const bits = [];
+  for (let bit = STRIP.bits - 1; bit >= 0; bit--) bits.push((count >>> bit) & 1);
+  const odd = bits.reduce((a, b) => a + b, 0) % 2;
+  return [1, 0, ...bits, odd, 0, 1];
+}
+function drawStrip(canvas, count) {
+  const g = canvas.getContext('2d');
+  stripCells(count).forEach((white, i) => {
+    g.fillStyle = white ? '#fff' : '#000';
+    g.fillRect(i * STRIP.cell, 0, STRIP.cell, STRIP.cell);
+  });
 }
 
 // The same numbers every run (mulberry32), so a scene's text and pictures are the same.
@@ -127,10 +153,12 @@ function thumbnail(next) {
 function videoPage(root) {
   const next = generator(20261117);
   const clock = el('span', { className: 'clock', textContent: '0.0 s' });
+  const strip = el('canvas', { id: 'strip', width: (STRIP.bits + 5) * STRIP.cell, height: STRIP.cell });
+  drawStrip(strip, 0);
   root.append(el('header', null,
     el('span', { className: 'logo', textContent: 'remo stage' }),
     el('span', { className: 'search', textContent: 'Search' }),
-    clock));
+    clock, strip));
   const video = el('video', { src: '/media/natural.webm', muted: true, loop: true, playsInline: true, preload: 'auto' });
   const column = el('div', null, video,
     el('h1', { textContent: words(next, 7) }),
@@ -154,7 +182,22 @@ function videoPage(root) {
   setInterval(() => {
     if (moving.on) clock.textContent = ((performance.now() - t0) / 1000).toFixed(1) + ' s';
   }, 100);
+  // The strip counts every frame the scene draws while it moves, and stands with it.
+  let count = 0;
+  const tick = () => {
+    if (moving.on) drawStrip(strip, ++count & 0xFFFF);
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
   return { video, moving };
+}
+
+// Where the strip is on the screen, in the screen's own pixels: what a reader of it is told.
+function stripPlace() {
+  const strip = document.getElementById('strip');
+  if (!strip) return undefined;
+  const r = strip.getBoundingClientRect(), ratio = devicePixelRatio;
+  return { x: Math.round(r.left * ratio), y: Math.round(r.top * ratio), cell: Math.round(STRIP.cell * ratio), bits: STRIP.bits };
 }
 
 const SCENES = {
@@ -230,8 +273,12 @@ const SCENES = {
     say('unknown');
     return;
   }
-  say('begun', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio });
-  await scene(root);
+  // The scene's first frame is laid out by the time it says where its clock is: a moment after
+  // it began, with the page built.
+  const running = scene(root);
+  await new Promise(requestAnimationFrame);
+  say('begun', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio, clock: stripPlace() });
+  await running;
   document.getElementById('done').style.display = 'block';
   say('done');
 })();

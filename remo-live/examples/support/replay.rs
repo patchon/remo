@@ -16,6 +16,9 @@
 //! no frame is open ([`between_frames`]). That session decides where a hold
 //! may be, never what a picture should be.
 
+#[path = "clock.rs"]
+pub mod clock;
+
 use remo_core::client::{LoginOptions, RdpEvent, RdpSession};
 use remo_core::gfx_capture;
 use remo_core::session_capture::{self, Connection};
@@ -25,7 +28,7 @@ use std::net::SocketAddr;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::task::Poll;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::mpsc;
@@ -111,6 +114,9 @@ pub struct Play {
     pub pdus: Vec<TimedPdu>,
     /// Where it stops.
     pub holds: Vec<Hold>,
+    /// The PDUs after which the stage's clock first showed each of its
+    /// counts ([`clock_marks`]); none where no clock is read.
+    pub marks: Vec<(usize, u32)>,
     /// Why core's own run of the recording ended before the recording did,
     /// if it did: no hold is placed after that point but the end's.
     pub stopped: Option<String>,
@@ -161,6 +167,10 @@ pub struct Step {
     /// It brought an H.264 picture, which two correct clients draw alike
     /// only to within a bound.
     pub h264: bool,
+    /// The count the stage's clock shows after it, where a clock is read
+    /// ([`clocked_frames`]) and shows one: with every bitmap the PDU
+    /// brought painted, as a frontend paints them, a frame open or not.
+    pub clock: Option<u32>,
 }
 
 /// For each of `pdus`, what core made of it ([`Step`]): `confirm` and then
@@ -173,7 +183,37 @@ pub fn between_frames(
     pdus: &[TimedPdu],
     options: &LoginOptions,
 ) -> (Vec<Step>, Option<String>) {
-    walk(confirm, pdus, options, None)
+    walk(confirm, pdus, options, None, None)
+}
+
+/// [`between_frames`], with the stage's clock read after each PDU
+/// ([`Step::clock`]): what core painted on `strip`'s cells so far, as a
+/// count.
+pub fn clocked_frames(
+    confirm: &[u8],
+    pdus: &[TimedPdu],
+    options: &LoginOptions,
+    strip: clock::Strip,
+) -> (Vec<Step>, Option<String>) {
+    walk(confirm, pdus, options, None, Some(strip))
+}
+
+/// The PDUs after which the stage's clock first showed each of its counts:
+/// (the PDU's index, the count), in order. A count that was there before
+/// and comes again, as when the desktop covered the strip for a while, is
+/// no new one.
+pub fn clock_marks(steps: &[Step]) -> Vec<(usize, u32)> {
+    let mut marks = Vec::new();
+    let mut last = None;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(count) = step.clock {
+            if last != Some(count) {
+                marks.push((i, count));
+                last = Some(count);
+            }
+        }
+    }
+    marks
 }
 
 /// The graphics channel of a connection as a capture
@@ -185,7 +225,7 @@ pub fn between_frames(
 pub fn graphics_of(confirm: &[u8], pdus: &[TimedPdu], options: &LoginOptions) -> Vec<u8> {
     let capture = Rc::new(RefCell::new(Vec::new()));
     gfx_capture::begin(&mut capture.borrow_mut());
-    walk(confirm, pdus, options, Some(&capture));
+    walk(confirm, pdus, options, Some(&capture), None);
     capture.take()
 }
 
@@ -196,7 +236,9 @@ fn walk(
     pdus: &[TimedPdu],
     options: &LoginOptions,
     graphics: Option<&Rc<RefCell<Vec<u8>>>>,
+    strip: Option<clock::Strip>,
 ) -> (Vec<Step>, Option<String>) {
+    let mut line = strip.map(clock::Line::new);
     let inbox: Inbox = Rc::new(RefCell::new(confirm.iter().copied().collect()));
     let transport = Scripted::over(Rc::clone(&inbox), Rc::default());
     let mut login = Some(Box::pin(RdpSession::login(transport, options)));
@@ -234,6 +276,11 @@ fn walk(
             match poll_once(&mut event) {
                 Poll::Pending => break,
                 Poll::Ready(Ok(event)) => {
+                    if let (Some(line), RdpEvent::Bitmap(bitmaps)) = (line.as_mut(), &event) {
+                        for bitmap in bitmaps {
+                            line.paint(bitmap);
+                        }
+                    }
                     h264 |= matches!(event, RdpEvent::H264Nal(_));
                     painted |= matches!(
                         event,
@@ -252,6 +299,10 @@ fn walk(
             between: !session.graphics_frame_open(),
             painted,
             h264,
+            // Read whether or not a frame is open: a frontend paints a
+            // bitmap as it comes, so a count is there to see from the PDU
+            // that brought its cells, not from its frame's end.
+            clock: line.as_ref().and_then(clock::Line::count),
         });
     }
     (between, None)
@@ -323,6 +374,7 @@ pub fn prepare(
     connections: &[Connection<'_>],
     options: &LoginOptions,
     rule: &HoldRule,
+    strip: Option<clock::Strip>,
 ) -> Result<Vec<Play>, String> {
     let mut plays = Vec::new();
     for (i, connection) in connections.iter().enumerate() {
@@ -332,13 +384,18 @@ pub fn prepare(
         let at = |e: String| format!("connection {i}: {e}");
         let confirm = session_capture::plain_tls_confirm(&connection.before_tls).map_err(at)?;
         let (credssp, pdus) = pdus_of(connection).map_err(at)?;
-        let (steps, stopped) = between_frames(&confirm, &pdus, options);
+        let (steps, stopped) = match strip {
+            Some(strip) => clocked_frames(&confirm, &pdus, options, strip),
+            None => between_frames(&confirm, &pdus, options),
+        };
         let holds = choose_holds(&pdus, &steps, rule);
+        let marks = clock_marks(&steps);
         plays.push(Play {
             confirm,
             credssp,
             pdus,
             holds,
+            marks,
             stopped,
         });
     }
@@ -375,6 +432,17 @@ pub enum Said {
         index: usize,
         /// Where.
         hold: Hold,
+    },
+    /// A PDU that brought the stage's clock a new count has gone out.
+    Clock {
+        /// Which connection.
+        play: usize,
+        /// The PDU's index.
+        pdu: usize,
+        /// The count the clock shows from it on.
+        count: u32,
+        /// When its last byte was handed to the socket.
+        at: SystemTime,
     },
     /// The connection is over.
     Ended {
@@ -477,6 +545,7 @@ async fn play_one(
         while matches!(reader.read(&mut sink).await, Ok(n) if n > 0) {}
     });
     let mut holds = play.holds.iter().enumerate().peekable();
+    let mut marks = play.marks.iter().peekable();
     let mut clock = play.pdus.first().map_or(0, |(millis, _)| *millis);
     let mut sent = 0usize;
     loop {
@@ -522,6 +591,22 @@ async fn play_one(
         clock = *millis;
         if writer.write_all(bytes).await.is_err() {
             return (sent, Some("the client left".to_owned()));
+        }
+        // A PDU the clock changed with goes out at once and is timed: when
+        // the page shows that count is measured from here.
+        if let Some(&(pdu, count)) = marks.next_if(|(pdu, _)| *pdu == sent) {
+            if writer.flush().await.is_err() {
+                return (sent, Some("the client left".to_owned()));
+            }
+            let at = Said::Clock {
+                play: index,
+                pdu,
+                count,
+                at: SystemTime::now(),
+            };
+            if said.send(at).is_err() {
+                return (sent, Some("nobody is listening to the replay".to_owned()));
+            }
         }
         sent += 1;
     }

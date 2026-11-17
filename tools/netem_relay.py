@@ -19,30 +19,63 @@ import harness_log  # beside this file, found through the path above
 
 log = logging.getLogger(__name__)
 
+# How many chunks may wait in one direction before the relay stops reading:
+# with a cap far below what the sender offers, the sender is held back rather
+# than everything it sends kept here.
+QUEUED_CHUNKS = 256
+
 
 async def pipe(reader, writer, delay, jitter, bps, stats, name):
-    # Each chunk leaves no earlier than its arrival plus the delay, and no
-    # faster than the cap lets bytes through (a token bucket that borrows).
-    send_at = time.monotonic()
-    try:
+    # A delay line: each chunk is stamped as it arrives and leaves when its
+    # time has come, in the order it came, and no faster than the cap lets
+    # bytes through (a token bucket that borrows). Reading goes on while a
+    # chunk waits: until 2026-11-17 the next was read only once the one
+    # before had been sent, so a steady stream was held for up to twice the
+    # delay asked (a replay timed through it read 298 ms at the median for
+    # 150 asked, where the page alone took 12).
+    waiting = asyncio.Queue(maxsize=QUEUED_CHUNKS)
+
+    async def take():
+        send_at = time.monotonic()
+        last = 0.0
+        try:
+            while True:
+                data = await reader.read(65536)
+                if not data:
+                    break
+                now = time.monotonic()
+                due = now + delay / 1000 + (random.uniform(-jitter, jitter) / 1000 if jitter else 0)
+                if bps:
+                    send_at = max(send_at, now) + len(data) * 8 / bps
+                    due = max(due, send_at)
+                # Jitter moves a chunk's time, never its place in the stream.
+                last = due = max(due, last)
+                await waiting.put((due, data))
+        except (ConnectionResetError, BrokenPipeError):
+            pass
+        finally:
+            await waiting.put(None)
+
+    async def give():
         while True:
-            data = await reader.read(65536)
-            if not data:
+            item = await waiting.get()
+            if item is None:
                 break
-            now = time.monotonic()
-            due = now + delay / 1000 + (random.uniform(-jitter, jitter) / 1000 if jitter else 0)
-            if bps:
-                send_at = max(send_at, now) + len(data) * 8 / bps
-                due = max(due, send_at)
+            due, data = item
             wait = due - time.monotonic()
             if wait > 0:
                 await asyncio.sleep(wait)
             writer.write(data)
             await writer.drain()
             stats[name] += len(data)
+
+    taking = asyncio.ensure_future(take())
+    try:
+        await give()
     except (ConnectionResetError, BrokenPipeError, asyncio.CancelledError):
         pass
     finally:
+        taking.cancel()
         with contextlib.suppress(OSError):
             writer.close()
 

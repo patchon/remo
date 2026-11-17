@@ -305,3 +305,69 @@ the same night:
 What that says of the suite itself: a recording finds what nobody thought
 to look for, and a picture that differs wants a second tool that says
 where. `make suite_decoders` goes with every new recording.
+
+## 15. What the page takes to show a picture
+
+A picture compared at rest says nothing of when it came, and "no
+observable lag" was half of what was asked. The first measure of it is
+built on the replay, so it times remo and nothing else.
+
+**The stage draws a clock.** In the bar that stays at the top of a scene's
+page is a strip of 21 square cells of 8 pixels, white or black: two that
+never change at each end, and between them a count of the frames the scene
+has drawn while it moves, 16 bits, and their parity. It stands while the
+scene stands. A scene says where its strip is on the screen as it begins,
+which the recorder keeps beside the recording (`NAME.scene.json`).
+
+**The recording says when each count was sent.** Core's own run of a
+recording, the one that finds the holds, reads the strip off the bitmaps
+each PDU brought (`examples/support/clock.rs`) and marks the PDU that first
+showed each count. A count is marked where its cells came, a frame open or
+not, since a frontend paints a bitmap as it comes: marked at the frame's
+end, a count the page had shown 40 ms before its mark read as two seconds
+late. As the replay server sends a marked PDU it flushes and says the
+moment (`session_replay --clock`).
+
+**The page says when each count was there to see.** The harness asks the
+page's canvas the strip's row at every animation frame, through the hook
+the page has for the tools (`window.remoPixels`), and keeps each new count
+with its moment. Nothing in the page knows of it.
+
+**The time between the two is what the page took**: the proxy, the TLS,
+core's decoding, the browser's decoder and the copy back where a picture
+is read back, and the drawing, to the animation frame that shows it, on
+loopback. A count the page skipped is on screen from the first moment the
+page shows one sent after it. `make suite_lag` (`tools/suite/replay.py
+lag`) holds 95 in 100 of them to the budget of section 6, 100 ms, and says
+the median and the longest.
+
+**It is shown to see a delay.** With 150 ms added between the replay
+server and the proxy (`SUITE_DELAY_MS=150`, `tools/netem_relay.py`) the
+same recording read 163.5 ms at the median for 12.6 without, 187.8 for
+35.1 at 95 in 100, and failed, every count over the budget. Getting there
+found the relay holding a steady stream for up to twice the delay asked
+(298 ms at the median for 150): it read the next chunk only once the one
+before had been sent. It is a delay line now.
+
+Measured 2026-11-18 on the test host, Chrome 158 headless, the scenes
+recorded on the lab's guests, 1280 x 800:
+
+| Recording | Counts | Median | 95 in 100 | Longest |
+|---|---|---|---|---|
+| Windows Server 2025, scroll under a video | 284 | 12.6 ms | 35.1 ms | 53.3 ms |
+| Windows Server 2025, a video | 281 | 12.8 ms | 31.4 ms | 56.4 ms |
+| Windows 10, scroll under a video | 310 | 12.8 ms | 30.5 ms | 50.1 ms |
+| Windows 11, scroll under a video | 323 | 12.8 ms | 34.8 ms | 50.4 ms |
+| Windows 11, a video | 176 | 13.2 ms | 33.8 ms | 47.2 ms |
+
+An animation frame is 16.7 ms, so the median is within one. The strip is
+outside the video and comes as ClearCodec; where a frame holds an H.264
+picture before it, core draws the strip only once that picture's pixels
+are back, so the times hold the reading back too.
+
+What it is not: the server's share and the network's, which a live
+measure has to take (the page's own Key to picture in Monitor, and a
+stage that answers a key); the picture in motion held to a frame's state;
+and a surface the server codes whole as H.264, gnome-remote-desktop's,
+where core's run of the recording decodes no picture and so reads no
+strip. Those are layer 3's next steps.
