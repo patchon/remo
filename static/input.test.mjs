@@ -23038,6 +23038,40 @@ pageRun("what the session changes is its connection's, so the card takes it on f
   eq([el('clipboardDirection').value, el('clipboardControls').value, el('density').checked], ['to-remote', 'strip', false]);
 });
 
+pageRun("the faint port stays off a field the browser filled until the page's first press or key", async (text) => {
+  // The maintainer's screenshots of 2026-11-17: Chrome shows a password
+  // manager's fill as a suggested value until the page's first user
+  // activation, in a font of its own that no page can style (its html.css:
+  // ::-internal-input-suggested, font: -webkit-small-control !important),
+  // so the :3389 the page places by its own font stood apart from the text.
+  const style = text.slice(text.indexOf('<style>'), text.indexOf('</style>')).replace(/\/\*[^]*?\*\//g, '');
+  const rule = style.match(/:root:not\(\[data-gestured\]\) \.fieldwrap:has\(input:is\(:autofill, :-webkit-autofill\)\) \.ghostport\s*\{([^}]*)\}/);
+  eq(Boolean(rule) && /visibility:\s*hidden/.test(rule[1]), true, 'hidden by the style, while the field is the browser\'s and nothing was pressed');
+  // The first press or key says so on the root, once; where the browser
+  // says whether it took it as an activation, only then (HTML 6.4.1).
+  let run = await runPage(text);
+  eq(run.doc.documentElement.dataset.gestured, undefined, 'nothing yet');
+  run.doc.dispatch('keydown', { key: 'a' });
+  eq(run.doc.documentElement.dataset.gestured, '', 'a key');
+  run = await runPage(text);
+  run.doc.dispatch('pointerdown');
+  eq(run.doc.documentElement.dataset.gestured, '', 'a press');
+  const said = (activation) => {
+    const heard = {}, root = { dataset: {} };
+    const doc = { documentElement: root, addEventListener: (type, fn) => { heard[type] = fn; }, removeEventListener: (type) => { delete heard[type]; } };
+    input.watchFirstGesture(doc, activation);
+    return { heard, root };
+  };
+  const activation = { hasBeenActive: false };
+  const held = said(activation);
+  eq(Object.keys(held.heard).sort(), ['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend'], 'the events that can activate');
+  held.heard.keydown();
+  eq(held.root.dataset.gestured, undefined, 'a key the browser took as no activation, Escape say, is none');
+  activation.hasBeenActive = true;
+  held.heard.pointerup();
+  eq([held.root.dataset.gestured, Object.keys(held.heard)], ['', []], 'said once, and nothing is listened for after');
+});
+
 pageRun('focus rings draw after a key, not after a pointer: the page records the last input', async (text) => {
   // Chrome draws :focus-visible on a select clicked with the mouse, since a
   // select takes typed letters, and on the element a closing dialog hands

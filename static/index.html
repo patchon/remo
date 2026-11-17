@@ -310,6 +310,11 @@
       white-space: pre;
     }
     .ghostport .m { visibility: hidden; }
+    /* Not over a field the browser filled, until the page's first press or
+       key: until then Chrome draws its password manager's fill in a font of
+       its own, smaller, which no page can style, and a port placed by the
+       page's font stands apart from the text (watchFirstGesture). */
+    :root:not([data-gestured]) .fieldwrap:has(input:is(:autofill, :-webkit-autofill)) .ghostport { visibility: hidden; }
     .ghostport .g { color: var(--muted); opacity: 0.7; }
     /* The password's eye over the field's end, the field leaving it room;
        an open eye shows the password, a crossed one hides it again, and
@@ -3802,7 +3807,7 @@
              BAR_HINT_SESSIONS, activityAdd, connState, connSince, activityTime,
              endNote, rejoinDropped,
             dropSends, dropHintText, dropClicks, dragOverStage, dropEntries, remoteClip, clipboardSummary,
-            dropPaste, dropPasteKeys, PASTE_FILES_UNSENDABLE, remoteAhead } from './input.mjs';
+            dropPaste, dropPasteKeys, PASTE_FILES_UNSENDABLE, remoteAhead, watchFirstGesture } from './input.mjs';
     // What the page remembers between visits, and the parsing that guards it.
     import { pageStorage, loadPrefs, savePrefs, normaliseTheme, normaliseLightDark, THEMES, allScreensTabHint, FILE_ARCHIVE_OPTIONS,
              DISPLAY_CHOICES, DEFAULT_DISPLAY, displaySize,
@@ -7663,6 +7668,9 @@
       }, true);
     }
     watchInput(document);
+    // The page's first press or key, for the faint port over a field the
+    // browser filled (the style's :root:not([data-gestured]) rule).
+    watchFirstGesture(document, navigator.userActivation);
 
     // ── The window the settings gear opens (the Island) ──────────────────────
     // docs/design/2026-10-26-island.md, Before connecting: the gear opens
