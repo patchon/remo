@@ -404,7 +404,15 @@ right of where it is held to be, and the check fails at each press that
 has a pixel to its right, by the guest's word and by the mark alike
 (16 faults for 8 such presses).
 
-Passing 2026-11-18 on Windows 10, Windows 11 and Windows Server 2025.
+**At two pixels to each of the page's own** (`--scale 2`): the page is
+shown a display of that ratio, asks for a desktop of 2560 x 1600 at
+200 %, and a pointer's place comes to it in halves of its own pixel. The
+scene counts in the screen's pixels, and every press lands on its own,
+the odd ones too: (2559, 1599), (1239, 767), (641, 1200), (77, 301). A
+client that read whole page pixels would reach every other one.
+
+Passing 2026-11-18, at a ratio of 1 and of 2, on Windows 10, Windows 11
+and Windows Server 2025.
 The sign-in is the caller's (`RDP_*`, as `make live_login`), and how a
 guest's browser is started is too; for the lab both are the lab's own `scripts/lab_suite.sh input GUEST`.
 
@@ -412,7 +420,6 @@ Synthetic input through the DevTools protocol is what a harness has. It
 holds the page's arithmetic and the wire; it is no person's hand, and
 what a real pointer feels like stays a desk check.
 
-Next in this layer, in the order they are wanted: the same at a ratio of
-2, where the page maps a pointer to twice the pixels; sound, by a signal
+Next in this layer, in the order they are wanted: sound, by a signal
 whose frequencies say what was played; the clipboard both ways; the sizes;
 a reconnect.
