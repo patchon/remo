@@ -941,6 +941,15 @@ impl RdpgfxHandler {
         self.wire_tap = Some(tap);
     }
 
+    /// Whether a frame is open: a START_FRAME came and its END_FRAME has
+    /// not (MS-RDPEGFX 2.2.2.11, 2.2.2.12). For a harness alone: the test
+    /// suite's replay holds a session only between frames, where a picture
+    /// is whole (`docs/design/2026-11-17-the-test-suite.md`, 3).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn frame_open(&self) -> bool {
+        self.frame_open
+    }
+
     #[cfg(any(test, feature = "testing"))]
     fn tap(&mut self, event: WireEvent<'_>) {
         if let Some(tap) = self.wire_tap.as_mut() {
@@ -3803,6 +3812,25 @@ pub(crate) mod tests {
         let (_, _, out) = gfx.dispatch_pdus(&pdu(CMDID_END_FRAME, &[1, 2, 3]));
         assert!(out.is_empty());
         assert_eq!(gfx.frames_decoded, 0);
+    }
+
+    /// What the test suite's replay stops a session by: a frame is open
+    /// from its START_FRAME to its END_FRAME, and a picture is whole only
+    /// outside one.
+    #[test]
+    fn a_frame_is_open_from_its_start_to_its_end() {
+        let mut gfx = RdpgfxHandler::new();
+        assert!(!gfx.frame_open());
+        gfx.dispatch_pdus(&start_frame(7));
+        assert!(gfx.frame_open());
+        gfx.dispatch_pdus(&end_frame(7));
+        assert!(!gfx.frame_open());
+        // Two frames in one message, the second left open.
+        let mut stream = start_frame(8);
+        stream.extend(end_frame(8));
+        stream.extend(start_frame(9));
+        gfx.dispatch_pdus(&stream);
+        assert!(gfx.frame_open());
     }
 
     #[test]

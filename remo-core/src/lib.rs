@@ -84,6 +84,10 @@ pub mod testing;
 // codecs' tests. Never in a build that ships: a capture is the remote screen.
 #[cfg(any(test, feature = "testing"))]
 pub mod gfx_capture;
+// Everything a server sent in a session, recorded by a harness for the test
+// suite's replays. Never in a build that ships, for the same reason.
+#[cfg(any(test, feature = "testing"))]
+pub mod session_capture;
 
 pub use client::{
     Clock, Credentials, FollowRedirect, LoginOptions, NetworkSink, PointerEvent, RdpEvent,

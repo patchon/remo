@@ -1405,6 +1405,15 @@ impl<T: Transport> RdpSession<T> {
         self.drdynvc_handler.set_graphics_tap(tap);
     }
 
+    /// Whether the graphics channel has a frame open: begun and not yet
+    /// ended (`RdpgfxHandler::frame_open`). A harness's, never a
+    /// frontend's: the test suite's replay stops a session only where
+    /// this is false, since a picture is whole only between frames.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn graphics_frame_open(&self) -> bool {
+        self.drdynvc_handler.graphics_frame_open()
+    }
+
     /// Whether this session has the clipboard channel: its login asked for
     /// it ([`LoginOptions::clipboard`]) and the server gave it an id login
     /// took (MS-RDPBCGR 2.2.1.4.4). Asking is not having: a server may
