@@ -284,6 +284,30 @@ export function pointerChord(e, captured) {
 // takes for its own history unless the page cancels the event reporting it:
 // a pointerup, or a chord's pointermove (docs/design/2026-10-20-history-buttons.md).
 // Going back leaves the session, which the back/forward cache does not keep.
+/// The events that can be a page's first user activation (HTML 6.4.1,
+/// activation triggering input events): a key, a mouse's press, a finger's
+/// or pen's release.
+const GESTURE_EVENTS = Object.freeze(['keydown', 'mousedown', 'pointerdown', 'pointerup', 'touchend']);
+
+/// Say on `doc`'s root, as `data-gestured`, that the page has had its first
+/// press or key, once. Until then Chrome shows what its password manager
+/// filled as a suggested value, drawn in the browser's own font, which no
+/// page can style (its html.css: `::-internal-input-suggested`,
+/// `font: -webkit-small-control !important`, so that a page's fonts cannot
+/// read the text), and the card's style keeps the faint :3389 off such a
+/// field: placed by the page's font, it stood apart from the smaller text
+/// (the maintainer's screenshots of 2026-11-17). `activation` is
+/// navigator.userActivation where the browser has one: an event it took as
+/// no activation, Escape say, is none, since the fill is still held then.
+export function watchFirstGesture(doc, activation) {
+  const seen = () => {
+    if (activation && activation.hasBeenActive === false) return;
+    doc.documentElement.dataset.gestured = '';
+    for (const type of GESTURE_EVENTS) doc.removeEventListener(type, seen, true);
+  };
+  for (const type of GESTURE_EVENTS) doc.addEventListener(type, seen, true);
+}
+
 export function historyButton(e) {
   return e.button === 3 || e.button === 4;
 }
