@@ -25,7 +25,8 @@
 mod transport;
 
 pub use transport::{
-    connect, login_options, server_tls, NativeTransport, ServerTls, INSECURE_SERVER_TLS_WARNING,
+    connect, dial, login_options, server_tls, NativeTransport, ServerTls,
+    INSECURE_SERVER_TLS_WARNING,
 };
 
 use remo_core::{ClipboardControls, ClipboardDirection};

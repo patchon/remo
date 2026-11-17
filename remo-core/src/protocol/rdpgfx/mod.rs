@@ -941,6 +941,15 @@ impl RdpgfxHandler {
         self.wire_tap = Some(tap);
     }
 
+    /// Whether a frame is open: a START_FRAME came and its END_FRAME has
+    /// not (MS-RDPEGFX 2.2.2.11, 2.2.2.12). For a harness alone: the test
+    /// suite's replay holds a session only between frames, where a picture
+    /// is whole (`docs/design/2026-11-17-the-test-suite.md`, 3).
+    #[cfg(any(test, feature = "testing"))]
+    pub fn frame_open(&self) -> bool {
+        self.frame_open
+    }
+
     #[cfg(any(test, feature = "testing"))]
     fn tap(&mut self, event: WireEvent<'_>) {
         if let Some(tap) = self.wire_tap.as_mut() {
@@ -1206,6 +1215,10 @@ impl RdpgfxHandler {
             }
             return;
         }
+        // The stream says what colour its pictures are in, as the graphics
+        // channel's all are (`avc::sps`): a key frame's parameter set alone
+        // changes, and nothing is copied for any other picture.
+        let data = crate::avc::sps::stream_with_rdp_colour(&data).unwrap_or(data);
         let mut nal = H264NalEvent::new(data);
         nal.surface_id = surf_id;
         (nal.dest_left, nal.dest_top) = (s.output_x, s.output_y);
@@ -2846,6 +2859,50 @@ pub(crate) mod tests {
     }
 
     /// A Windows server codes a video's rectangle and nothing else of the
+    /// A key frame goes on with its sequence parameter set saying what
+    /// colour the graphics channel's pictures are in, full-range BT.709
+    /// (MS-RDPEGFX 3.3.8.3.1), which a Windows server's leaves unsaid and a
+    /// browser then guesses wrong (`avc::sps`). The rest of the access
+    /// unit, and a picture with no parameter set, go on as they came.
+    #[test]
+    fn a_key_frames_parameter_set_goes_on_saying_the_channels_colour() {
+        // Windows Server 2025's parameter set, and the same saying BT.709
+        // (`avc::sps`'s fixtures), in front of an IDR slice.
+        let sent: Vec<u8> = [
+            &[0, 0, 0, 1][..],
+            &[
+                0x67, 0x4D, 0x40, 0x20, 0x95, 0xA0, 0x14, 0x01, 0x96, 0x9B, 0x20, 0x00, 0x00, 0x03,
+                0x00, 0x20, 0x00, 0x00, 0x07, 0x81, 0xB4, 0x11, 0x08, 0xD4,
+            ],
+            &IDR,
+        ]
+        .concat();
+        let handed_on: Vec<u8> = [
+            &[0, 0, 0, 1][..],
+            &[
+                0x67, 0x4D, 0x40, 0x20, 0x95, 0xA0, 0x14, 0x01, 0x96, 0x9B, 0x80, 0x86, 0x80, 0xA0,
+                0x00, 0x00, 0x03, 0x00, 0x20, 0x00, 0x00, 0x07, 0x81, 0xB4, 0x11, 0x08, 0xD4,
+            ],
+            &IDR,
+        ]
+        .concat();
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(0, 64, 64);
+        stream.extend(map_surface(0, 0, 0));
+        stream.extend(avc420_wts1_with(
+            0,
+            (0, 0, 64, 64),
+            &[(0, 0, 64, 64)],
+            &sent,
+        ));
+        stream.extend(avc420_wts1_with(0, (0, 0, 64, 64), &[(0, 0, 64, 64)], &IDR));
+        let (_, nals, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(nals.len(), 2);
+        assert_eq!(nals[0].data, handed_on);
+        assert!(nals[0].is_key);
+        assert_eq!(nals[1].data, IDR);
+    }
+
     /// picture, which the decoder leaves green, and names the rectangle in
     /// the stream's regionRects (MS-RDPEGFX 2.2.4.4): they go on with the
     /// access unit, for a frontend to paint those alone (SC-19).
@@ -3803,6 +3860,25 @@ pub(crate) mod tests {
         let (_, _, out) = gfx.dispatch_pdus(&pdu(CMDID_END_FRAME, &[1, 2, 3]));
         assert!(out.is_empty());
         assert_eq!(gfx.frames_decoded, 0);
+    }
+
+    /// What the test suite's replay stops a session by: a frame is open
+    /// from its START_FRAME to its END_FRAME, and a picture is whole only
+    /// outside one.
+    #[test]
+    fn a_frame_is_open_from_its_start_to_its_end() {
+        let mut gfx = RdpgfxHandler::new();
+        assert!(!gfx.frame_open());
+        gfx.dispatch_pdus(&start_frame(7));
+        assert!(gfx.frame_open());
+        gfx.dispatch_pdus(&end_frame(7));
+        assert!(!gfx.frame_open());
+        // Two frames in one message, the second left open.
+        let mut stream = start_frame(8);
+        stream.extend(end_frame(8));
+        stream.extend(start_frame(9));
+        gfx.dispatch_pdus(&stream);
+        assert!(gfx.frame_open());
     }
 
     #[test]

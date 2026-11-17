@@ -536,6 +536,31 @@ pub async fn connect(
     within: Duration,
 ) -> Result<RdpSession<NativeTransport>, Box<dyn Error>> {
     let deadline = tokio::time::Instant::now() + within;
+    let transport = dial(config, redirect, deadline).await?;
+    let session = RdpSession::login_with_deadline(
+        transport,
+        &login_options(config, redirect),
+        tokio::time::sleep_until(deadline),
+    )
+    .await?;
+    log::info!("session established");
+    Ok(session)
+}
+
+/// The transport [`connect`] logs in over, dialled and not yet spoken on:
+/// the server's certificate policy read, the connect line written, the TCP
+/// connection made by `deadline`. For a harness that logs in itself, over
+/// a transport of its own round this one: the test suite's recorder
+/// (`examples/session_record.rs`).
+///
+/// # Errors
+///
+/// As [`connect`]'s, less the login's.
+pub async fn dial(
+    config: &LiveConfig,
+    redirect: Option<&ServerRedirection>,
+    deadline: tokio::time::Instant,
+) -> Result<NativeTransport, Box<dyn Error>> {
     let server_tls = server_tls(config)?;
     if !server_tls.verifies() {
         log::warn!("[tls] {INSECURE_SERVER_TLS_WARNING}");
@@ -562,23 +587,10 @@ pub async fn connect(
 
     let stream = tokio::time::timeout_at(deadline, TcpStream::connect((host, config.port)))
         .await
-        .map_err(|_| {
-            io::Error::new(
-                io::ErrorKind::TimedOut,
-                format!("TCP connect timed out after {within:?}"),
-            )
-        })??;
+        .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "TCP connect timed out"))??;
     stream.set_nodelay(true)?;
 
-    let transport = NativeTransport::new(stream, host).with_server_tls(server_tls);
-    let session = RdpSession::login_with_deadline(
-        transport,
-        &login_options(config, redirect),
-        tokio::time::sleep_until(deadline),
-    )
-    .await?;
-    log::info!("session established");
-    Ok(session)
+    Ok(NativeTransport::new(stream, host).with_server_tls(server_tls))
 }
 
 /// How a connection begins: the session's own login, with the configured

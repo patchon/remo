@@ -10,8 +10,9 @@
 //!
 //! **A capture holds what was on the remote screen.** It is made only by a
 //! harness built with the `testing` feature (`make live_capture`), written
-//! only where the person running it says, and never kept in this tree: a
-//! test that wants one reads it from a directory outside it.
+//! only where the person running it says, and never committed: a test that
+//! wants one reads it from a directory it is told of, outside the tree or
+//! `recordings/` in it, which git ignores.
 //!
 //! The file: [`MAGIC`], then each message as its length, a `u32` in little
 //! endian, and its bytes.

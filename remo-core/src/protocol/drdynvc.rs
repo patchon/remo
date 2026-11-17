@@ -200,6 +200,16 @@ impl DrdynvcHandler {
         self.ack_frames_when_decoded = on;
     }
 
+    /// Whether the graphics channel has a frame open
+    /// (`RdpgfxHandler::frame_open`); false with no graphics channel. For a
+    /// harness alone.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn graphics_frame_open(&self) -> bool {
+        self.channels
+            .values()
+            .any(|channel| matches!(channel, DvcChannel::Gfx(gfx) if gfx.frame_open()))
+    }
+
     /// One H.264 event of frame `frame_id` is done with, as
     /// `RdpgfxHandler::frame_decoded`: the DYNVC_DATA PDUs of any
     /// acknowledgements that are now due, ready to go out on `drdynvc`.

@@ -1,0 +1,182 @@
+//! Play a session recording back to whoever connects, byte for byte: the
+//! test suite's replay server (`docs/design/2026-11-17-the-test-suite.md`,
+//! 3; the work is `support/replay.rs`).
+//!
+//!   cargo run -p remo-live --example session_replay -- FILE
+//!       [--listen 127.0.0.1:3390] [--speed 1|4|max] [--no-holds]
+//!       [--rest-ms 200] [--every-ms 1000]
+//!
+//! A client is given `remo-live/tests/fixtures/server_cert.pem` as its pin
+//! and has to ask for the static channels the recording's login asked for
+//! (`audio=1` in its meta: sound; a recording for the picture has none).
+//!
+//! Standard output, a line each: `recording` with the meta, `play N` and
+//! its `hold-at N INDEX KIND MILLIS PDUS h264|exact` lines for each
+//! connection (`h264` once an H.264 picture is among what was sent, from
+//! where two correct clients agree only to within a bound), `listening
+//! ADDRESS`, then
+//! `accepted N PEER`, `hold N INDEX KIND MILLIS` each time it stops, and
+//! `ended N SENT WHY`. A line `go` on standard input releases a hold; with
+//! `--no-holds` it plays through and stops nowhere.
+
+#[path = "support/replay.rs"]
+mod replay;
+
+use remo_core::session_capture;
+use remo_core::{Credentials, LoginOptions};
+use replay::{HoldRule, Said, Serve};
+use std::io::BufRead as _;
+use std::sync::Arc;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc;
+
+fn usage(why: &str) -> ! {
+    eprintln!("session_replay: {why}");
+    eprintln!(
+        "usage: session_replay FILE [--listen ADDR] [--speed N|max] [--no-holds] \
+         [--rest-ms N] [--every-ms N]"
+    );
+    std::process::exit(2);
+}
+
+#[tokio::main(flavor = "current_thread")]
+async fn main() {
+    let mut args = std::env::args().skip(1);
+    let mut file = None;
+    let mut listen = "127.0.0.1:3390".to_owned();
+    let mut how = Serve {
+        speed: Some(1.0),
+        hold: true,
+    };
+    let mut rule = HoldRule::default();
+    while let Some(arg) = args.next() {
+        let mut value = |name: &str| {
+            args.next()
+                .unwrap_or_else(|| usage(&format!("{name} needs a value")))
+        };
+        match arg.as_str() {
+            "--listen" => listen = value("--listen"),
+            "--speed" => {
+                let speed = value("--speed");
+                how.speed = match speed.as_str() {
+                    "max" => None,
+                    n => Some(
+                        n.parse::<f64>()
+                            .ok()
+                            .filter(|s| *s > 0.0)
+                            .unwrap_or_else(|| usage("--speed is a number over 0, or max")),
+                    ),
+                };
+            }
+            "--no-holds" => how.hold = false,
+            "--rest-ms" => {
+                rule.rest_ms = value("--rest-ms")
+                    .parse()
+                    .unwrap_or_else(|_| usage("--rest-ms is a number"));
+            }
+            "--every-ms" => {
+                rule.every_ms = value("--every-ms")
+                    .parse()
+                    .unwrap_or_else(|_| usage("--every-ms is a number"));
+            }
+            _ if file.is_none() && !arg.starts_with("--") => file = Some(arg),
+            _ => usage(&format!("{arg}: not an option")),
+        }
+    }
+    let path = file.unwrap_or_else(|| usage("no recording named"));
+    let bytes = std::fs::read(&path).unwrap_or_else(|e| usage(&format!("{path}: {e}")));
+    let session =
+        session_capture::session(&bytes).unwrap_or_else(|e| usage(&format!("{path}: {e}")));
+
+    // The login core's own run of the recording makes: the size and the
+    // static channels its meta names.
+    let number = |key: &str, otherwise: u16| {
+        session
+            .meta(key)
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(otherwise)
+    };
+    let mut options = LoginOptions::new(
+        Credentials {
+            domain: String::new(),
+            user: "replay".to_owned(),
+            password: String::new(),
+        },
+        number("width", 1280),
+        number("height", 800),
+    );
+    options.audio = session.meta("audio") == Some("1");
+
+    let meta: Vec<String> = session
+        .meta
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect();
+    println!("recording {}", meta.join(" "));
+    let plays = replay::prepare(&session.connections, &options, &rule)
+        .unwrap_or_else(|e| usage(&format!("{path}: {e}")));
+    if plays.is_empty() {
+        usage(&format!("{path}: no connection of it reached TLS"));
+    }
+    for (i, play) in plays.iter().enumerate() {
+        println!(
+            "play {i} pdus={} credssp={} holds={}",
+            play.pdus.len(),
+            play.credssp,
+            play.holds.len()
+        );
+        for (index, hold) in play.holds.iter().enumerate() {
+            println!(
+                "hold-at {i} {index} {} {} {} {}",
+                hold.kind.name(),
+                hold.millis,
+                hold.pdus,
+                if hold.h264 { "h264" } else { "exact" }
+            );
+        }
+        if let Some(why) = &play.stopped {
+            println!("warning play {i}: core's own run of the recording ended early: {why}");
+        }
+    }
+
+    let listener = TcpListener::bind(&listen)
+        .await
+        .unwrap_or_else(|e| usage(&format!("{listen}: {e}")));
+    println!(
+        "listening {}",
+        listener.local_addr().map_or(listen, |a| a.to_string())
+    );
+    let (said_tx, mut said) = mpsc::unbounded_channel();
+    let (go, go_rx) = mpsc::unbounded_channel();
+    std::thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            match line.as_deref().map(str::trim) {
+                Ok("go") => {
+                    if go.send(()).is_err() {
+                        break;
+                    }
+                }
+                Ok(_) => {}
+                Err(_) => break,
+            }
+        }
+    });
+    tokio::spawn(replay::serve(
+        listener,
+        Arc::new(plays),
+        how,
+        said_tx,
+        go_rx,
+    ));
+    while let Some(event) = said.recv().await {
+        match event {
+            Said::Accepted { play, peer } => println!("accepted {play} {peer}"),
+            Said::Hold { play, index, hold } => {
+                println!("hold {play} {index} {} {}", hold.kind.name(), hold.millis);
+            }
+            Said::Ended { play, sent, why } => {
+                println!("ended {play} {sent} {}", why.as_deref().unwrap_or("-"));
+            }
+        }
+    }
+}

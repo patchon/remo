@@ -1,0 +1,629 @@
+#!/usr/bin/env python3
+"""The test suite's replay: a recorded session played back to the page as it
+ships and to FreeRDP's whole client, and the two pictures compared at every
+hold (docs/design/2026-11-17-the-test-suite.md, 2 to 5).
+
+    python3 tools/suite/replay.py run RECORDING... [--speed N|max] [--bound LUMA,CHROMA]
+    python3 tools/suite/replay.py oracle RECORDING...
+    python3 tools/suite/replay.py view RECORDING [--port 9300]
+
+`run` plays each recording to headless Chrome through a proxy of its own,
+reads the canvas each time the replay stands still, and holds it to FreeRDP's
+picture of the same bytes: equal where no H.264 picture has come, within
+the bound where one has. FreeRDP's pictures are made once and kept beside the
+recording (`NAME.oracle/`); `oracle` makes them again. What a run saw goes
+under `recordings/runs/`: both pictures, a third marking each pixel that
+failed, the page's console and a report. Exit status 0 when every hold of
+every recording passes.
+
+`view` plays one without stopping, behind a proxy on loopback, for a person's
+own browser: remo itself as the viewer of a recording.
+
+Everything it writes is the remote screen, and goes under `recordings/`,
+which git ignores. It needs `make proxy` done, podman for FreeRDP, and Google
+Chrome.
+
+The pure parts are doctested (`make test_tools`):
+
+    >>> said('hold 0 3 rest 1234')
+    ('hold', {'play': 0, 'index': 3, 'kind': 'rest', 'millis': 1234})
+    >>> said('hold-at 0 2 moving 2500 77 h264')
+    ('hold-at', {'play': 0, 'index': 2, 'kind': 'moving', 'millis': 2500, 'pdus': 77, 'h264': True})
+    >>> said('recording server=w11 scene=rest width=1280 height=800 audio=0')[1]['width']
+    '1280'
+    >>> said('ended 0 85 the client left at a hold')
+    ('ended', {'play': 0, 'sent': 85, 'why': 'the client left at a hold'})
+    >>> said('ended 0 85 -')[1]['why'] is None
+    True
+    >>> said('listening 127.0.0.1:3390')
+    ('listening', {'address': '127.0.0.1:3390'})
+    >>> said('warning play 0: core stopped')[0]
+    'warning'
+"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+import queue
+import shutil
+import socket
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import zlib
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
+import browser_repro as br  # tools/browser_repro.py, found through the path above
+import harness_log
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+# The certificate the replay server presents: what a client pins.
+PIN = os.path.join(ROOT, 'remo-live', 'tests', 'fixtures', 'server_cert.pem')
+ORACLE_IMAGE = 'localhost/remo-suite-oracle'
+# The bound a picture with H.264 in it is held to, in levels of luma and of
+# chroma outside what the reference's neighbours span: the design's section 5.
+DEFAULT_BOUND = (3, 3)
+# A picture at rest is read once the canvas has been the same this many
+# times in a row, this far apart.
+STABLE_READS = 4
+STABLE_EVERY_S = 0.06
+# How long a hold may take to settle: the design's section 6.
+SETTLE_BUDGET_MS = 500
+SETTLE_GIVE_UP_S = 8
+
+
+def said(line):
+    """One line of the replay server's standard output as (word, fields)."""
+    word, _, rest = line.strip().partition(' ')
+    parts = rest.split()
+    if word == 'recording':
+        return word, dict(part.split('=', 1) for part in parts if '=' in part)
+    if word == 'play':
+        fields = dict(part.split('=', 1) for part in parts[1:])
+        return word, {'play': int(parts[0]), **{k: int(v) for k, v in fields.items()}}
+    if word == 'hold-at':
+        return word, {'play': int(parts[0]), 'index': int(parts[1]), 'kind': parts[2],
+                      'millis': int(parts[3]), 'pdus': int(parts[4]), 'h264': parts[5] == 'h264'}
+    if word == 'hold':
+        return word, {'play': int(parts[0]), 'index': int(parts[1]), 'kind': parts[2], 'millis': int(parts[3])}
+    if word == 'ended':
+        why = rest.split(' ', 2)[2] if len(parts) > 2 else '-'
+        return word, {'play': int(parts[0]), 'sent': int(parts[1]), 'why': None if why == '-' else why}
+    if word == 'listening':
+        return word, {'address': parts[0]}
+    if word == 'accepted':
+        return word, {'play': int(parts[0]), 'peer': parts[1]}
+    return word, {'text': rest}
+
+
+def png(width, height, rgb):
+    """A PNG of `rgb`, three bytes a pixel, every row unfiltered: small enough
+    code to hold here, and read back by `unpng` without a library.
+
+    >>> picture = bytes(range(24))
+    >>> unpng(png(4, 2, picture))
+    (4, 2, b'\\x00\\x01\\x02\\x03\\x04\\x05\\x06\\x07\\x08\\t\\n\\x0b\\x0c\\r\\x0e\\x0f\\x10\\x11\\x12\\x13\\x14\\x15\\x16\\x17')
+    >>> png(4, 2, picture)[:8]
+    b'\\x89PNG\\r\\n\\x1a\\n'
+    """
+    def chunk(kind, body):
+        return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+    stride = width * 3
+    rows = b''.join(b'\x00' + rgb[y * stride:(y + 1) * stride] for y in range(height))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows, 6)) + chunk(b'IEND', b''))
+
+
+def unpng(data):
+    """(width, height, rgb) of a PNG that `png` wrote; no other is read."""
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('not a PNG')
+    at, width, height, packed = 8, 0, 0, b''
+    while at < len(data):
+        length, kind = struct.unpack('>I4s', data[at:at + 8])
+        body = data[at + 8:at + 8 + length]
+        if kind == b'IHDR':
+            width, height, depth, colour = struct.unpack('>IIBB', body[:10])
+            if (depth, colour) != (8, 2):
+                raise ValueError('a PNG this tool did not write')
+        elif kind == b'IDAT':
+            packed += body
+        at += 12 + length
+    rows = zlib.decompress(packed)
+    stride = width * 3 + 1
+    if len(rows) != stride * height or any(rows[y * stride] for y in range(height)):
+        raise ValueError('a PNG this tool did not write')
+    return width, height, b''.join(rows[y * stride + 1:(y + 1) * stride] for y in range(height))
+
+
+def rgb_of(four, blue_first=False):
+    """Three bytes a pixel from four: a canvas's (red first) or FreeRDP's
+    (blue first), the fourth byte left out.
+
+    >>> rgb_of(bytes([1, 2, 3, 255, 4, 5, 6, 0]))
+    b'\\x01\\x02\\x03\\x04\\x05\\x06'
+    >>> rgb_of(bytes([1, 2, 3, 255, 4, 5, 6, 0]), blue_first=True)
+    b'\\x03\\x02\\x01\\x06\\x05\\x04'
+    """
+    out = bytearray(len(four) // 4 * 3)
+    first, last = (2, 0) if blue_first else (0, 2)
+    out[0::3] = four[first::4]
+    out[1::3] = four[1::4]
+    out[2::3] = four[last::4]
+    return bytes(out)
+
+
+def rgba_of(rgb):
+    """Four bytes a pixel from three, the fourth 255, as the comparison reads.
+
+    >>> rgba_of(b'\\x01\\x02\\x03')
+    b'\\x01\\x02\\x03\\xff'
+    """
+    out = bytearray(b'\xff') * (len(rgb) // 3 * 4)
+    out[0::4] = rgb[0::3]
+    out[1::4] = rgb[1::3]
+    out[2::4] = rgb[2::3]
+    return bytes(out)
+
+
+def marked(width, height, ours, marks):
+    """`ours`, three bytes a pixel, dimmed, with each pixel that failed red
+    and each that differs within the bound yellow: the third picture of a
+    failure.
+
+    >>> marked(3, 1, bytes([100] * 9), bytes([0, 1, 2]))
+    b'222\\xff\\xd0\\x00\\xff\\x00\\x00'
+    """
+    out = bytearray(b // 2 for b in ours)
+    for i in range(width * height):
+        mark = marks[i]
+        if mark == 2:
+            out[i * 3:i * 3 + 3] = b'\xff\x00\x00'
+        elif mark == 1:
+            out[i * 3:i * 3 + 3] = b'\xff\xd0\x00'
+    return bytes(out)
+
+
+def side_by_side(width, height, pictures):
+    """Pictures of one size, three bytes a pixel, in a row with a gap of
+    eight grey pixels between them: (width, rgb).
+
+    >>> side_by_side(1, 1, [b'abc', b'def'])[0]
+    10
+    """
+    gap = b'\x40\x40\x40' * 8
+    stride = width * 3
+    rows = []
+    for y in range(height):
+        rows.append(gap.join(p[y * stride:(y + 1) * stride] for p in pictures))
+    return width * len(pictures) + 8 * (len(pictures) - 1), b''.join(rows)
+
+
+def verdict_of(line):
+    """The comparison program's one line as a dict.
+
+    >>> verdict_of('differ=3 failed=0 differ_in=1,2,3,4 failed_in=- worst_luma=2 worst_chroma=0')
+    {'differ': 3, 'failed': 0, 'differ_in': [1, 2, 3, 4], 'failed_in': None, 'worst_luma': 2, 'worst_chroma': 0}
+    """
+    out = {}
+    for part in line.split():
+        key, _, value = part.partition('=')
+        if key.endswith('_in'):
+            out[key] = None if value == '-' else [int(n) for n in value.split(',')]
+        else:
+            out[key] = int(value)
+    return out
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
+def note(text):
+    harness_log.logging.info(text)
+
+
+class Replay:
+    """The replay server (remo-live's `session_replay` example) on a recording,
+    its standard output read a line at a time."""
+
+    def __init__(self, recording, log_path, speed='1', holds=True, port=0):
+        binary = os.path.join(ROOT, 'target', 'debug', 'examples', 'session_replay')
+        argv = [binary, recording, '--listen', f'127.0.0.1:{port}', '--speed', str(speed)]
+        if not holds:
+            argv.append('--no-holds')
+        self.log = open(log_path, 'w', buffering=1)  # noqa: SIM115  # closed with the process
+        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                     stderr=self.log, text=True, bufsize=1)
+        self.lines = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+        self.meta, self.plays, self.holds, self.warnings = {}, {}, [], []
+        while True:
+            word, fields = self.next(15)
+            if word == 'recording':
+                self.meta = fields
+            elif word == 'play':
+                self.plays[fields['play']] = fields
+            elif word == 'hold-at':
+                self.holds.append(fields)
+            elif word == 'warning':
+                self.warnings.append(fields['text'])
+            elif word == 'listening':
+                self.address = fields['address']
+                break
+        self.port = int(self.address.rsplit(':', 1)[1])
+
+    def _read(self):
+        for line in self.proc.stdout:
+            self.log.write(line)
+            self.lines.put(line)
+        self.lines.put(None)
+
+    def next(self, timeout):
+        """The next thing the server said; raises if it says nothing in time
+        or has ended."""
+        try:
+            line = self.lines.get(timeout=timeout)
+        except queue.Empty:
+            raise TimeoutError(f'the replay server said nothing for {timeout} s') from None
+        if line is None:
+            raise RuntimeError('the replay server ended (see its log)')
+        return said(line)
+
+    def go(self):
+        self.proc.stdin.write('go\n')
+        self.proc.stdin.flush()
+
+    def close(self):
+        self.proc.terminate()
+        try:
+            self.proc.wait(5)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+        self.log.close()
+
+
+def build():
+    """The harness's programs, built once a run."""
+    subprocess.run(['cargo', 'build', '-q', '-p', 'remo-live', '--example', 'session_replay',
+                    '--example', 'picture_compare'], cwd=ROOT, check=True)
+
+
+def oracle_dir(recording):
+    return recording + '.oracle'
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for block in iter(lambda: f.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def oracle_current(recording, holds):
+    """Whether FreeRDP's pictures beside `recording` are of this recording
+    and these holds."""
+    try:
+        with open(os.path.join(oracle_dir(recording), 'oracle.json')) as f:
+            kept = json.load(f)
+    except (OSError, ValueError):
+        return False
+    return kept.get('recording') == sha256(recording) and kept.get('holds') == holds
+
+
+def make_oracle(recording, scratch):
+    """FreeRDP's desktop at each hold of `recording`, as PNGs beside it."""
+    out = oracle_dir(recording)
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out, mode=0o700)
+    raw = os.path.join(scratch, 'oracle-raw')
+    os.makedirs(raw, exist_ok=True)
+    os.chmod(raw, 0o777)  # the container's user writes here
+    subprocess.run(['podman', 'build', '-q', '-t', ORACLE_IMAGE, os.path.join(ROOT, 'tools', 'suite', 'oracle')],
+                   check=True, stdout=subprocess.DEVNULL)
+    replay = Replay(recording, os.path.join(out, 'replay.log'), speed='max')
+    size = f"{replay.meta.get('width', '1280')}x{replay.meta.get('height', '800')}"
+    client_log = open(os.path.join(out, 'freerdp.log'), 'w')  # noqa: SIM115
+    client = subprocess.Popen(
+        ['podman', 'run', '--rm', '-i', '--network', 'host', '-v', f'{raw}:/out:Z', ORACLE_IMAGE, '/out',
+         f'/v:127.0.0.1:{replay.port}', '/u:replay', '/p:replay', '/sec:tls', '/cert:ignore',
+         f'/size:{size}', '/gfx:AVC444', '/log-level:WARN'],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=client_log, text=True, bufsize=1)
+    answers = queue.Queue()
+
+    def read():
+        for line in client.stdout:
+            client_log.write(line)
+            answers.put(line.strip())
+        answers.put(None)
+    threading.Thread(target=read, daemon=True).start()
+
+    def answer(want, timeout=60):
+        while True:
+            try:
+                line = answers.get(timeout=timeout)
+            except queue.Empty:
+                raise TimeoutError(f'FreeRDP did not say "{want}" in {timeout} s') from None
+            if line is None:
+                raise RuntimeError(f'FreeRDP ended before "{want}" (see {client_log.name})')
+            if line.startswith(want):
+                return line
+    try:
+        answer('connected')
+        done = []
+        while True:
+            word, fields = replay.next(120)
+            if word == 'ended':
+                raise RuntimeError(f"the replay ended before its last hold: {fields['why']}")
+            if word != 'hold':
+                continue
+            name = f"hold-{fields['index']:04d}"
+            client.stdin.write(f'dump {name}\n')
+            client.stdin.flush()
+            _, _, width, height = answer(f'dumped {name}').split()
+            with open(os.path.join(raw, f'{name}-{width}x{height}.bgrx'), 'rb') as f:
+                picture = rgb_of(f.read(), blue_first=True)
+            with open(os.path.join(out, name + '.png'), 'wb') as f:
+                f.write(png(int(width), int(height), picture))
+            done.append(name)
+            replay.go()
+            if fields['kind'] == 'end':
+                break
+        client.stdin.write('quit\n')
+        client.stdin.flush()
+    finally:
+        try:
+            client.wait(15)
+        except subprocess.TimeoutExpired:
+            client.kill()
+        client_log.close()
+        replay.close()
+    with open(os.path.join(out, 'oracle.json'), 'w') as f:
+        json.dump({'recording': sha256(recording), 'holds': replay.holds, 'pictures': done,
+                   'made': int(time.time())}, f, indent=1)
+    for name in os.listdir(out):
+        os.chmod(os.path.join(out, name), 0o600)
+    note(f'FreeRDP drew {len(done)} holds of {recording}')
+    return replay.holds
+
+
+# The canvas's pixels, read through the page's own hook wherever the picture
+# is drawn (docs/design/2026-10-29-video-worker.md): a hash to see it settle
+# by, then the pixels themselves.
+HASH_JS = """
+(async () => {
+  const c = document.getElementById('rdp-canvas');
+  const d = await window.remoPixels(0, 0, c.width, c.height);
+  let h = 2166136261;
+  for (let i = 0; i < d.length; i += 4) {
+    h = Math.imul(h ^ (d[i] | (d[i + 1] << 8) | (d[i + 2] << 16)), 16777619);
+  }
+  return [c.width, c.height, h >>> 0];
+})()
+"""
+PIXELS_JS = """
+(async () => {
+  const c = document.getElementById('rdp-canvas');
+  const d = await window.remoPixels(0, 0, c.width, c.height);
+  const u = new Uint8Array(d.buffer, d.byteOffset, d.byteLength);
+  let s = '';
+  for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000));
+  return [c.width, c.height, btoa(s)];
+})()
+"""
+
+
+def settled(page):
+    """Wait for the canvas to stand still; (seconds it took, whether it did)."""
+    start = time.monotonic()
+    last, same, since = None, 0, start
+    while time.monotonic() - start < SETTLE_GIVE_UP_S:
+        now = page.evaluate(HASH_JS, await_promise=True)
+        if now == last:
+            same += 1
+            if same >= STABLE_READS - 1:
+                return since - start, True
+        else:
+            last, same, since = now, 0, time.monotonic()
+        time.sleep(STABLE_EVERY_S)
+    return time.monotonic() - start, False
+
+
+def run_one(recording, out, speed, bound):
+    """Replay `recording` to the page and hold each picture to FreeRDP's."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix='remo-suite-')
+    report = {'recording': recording, 'holds': [], 'passed': False}
+    replay = proxy = cdp = None
+    try:
+        probe = Replay(recording, os.path.join(out, 'replay-plan.log'), holds=False)
+        holds, meta, warnings = probe.holds, probe.meta, probe.warnings
+        probe.close()
+        report['meta'] = meta
+        report['warnings'] = warnings
+        for warning in warnings:
+            note(f'{recording}: {warning}')
+        if not oracle_current(recording, holds):
+            make_oracle(recording, scratch)
+        if meta.get('audio') == '1':
+            raise RuntimeError('a recording with sound has no FreeRDP picture to be held to (the design, 4)')
+
+        replay = Replay(recording, os.path.join(out, 'replay.log'), speed=speed)
+        proxy_port = free_port()
+        proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
+        proxy = subprocess.Popen(
+            [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
+             '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN], stdout=proxy_log, stderr=proxy_log)
+        width, height = int(meta.get('width', 1280)), int(meta.get('height', 800))
+        argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
+                '--user-data-dir=' + os.path.join(scratch, 'chrome-profile'),
+                f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
+                '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
+                '--headless=new', 'about:blank']
+        cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
+        page = br.Page(cdp, os.path.join(out, 'console.log'))
+        deadline = time.monotonic() + 10
+        while True:
+            try:
+                page.navigate(f'http://localhost:{proxy_port}/?log=debug')
+                break
+            except (RuntimeError, TimeoutError):
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
+        ns = argparse.Namespace(user='replay', host='127.0.0.1', port=replay.port, domain='', display=None,
+                                width=width, height=height, expect_refusal=False, clipboard=None,
+                                clipboard_controls=None, clipboard_auto=False, audio=False)
+        if not br.connect(page, ns, 'replay'):
+            raise RuntimeError(f'the page did not connect to the replay: {page.status()}')
+
+        kept = oracle_dir(recording)
+        compare = os.path.join(ROOT, 'target', 'debug', 'examples', 'picture_compare')
+        plan = {h['index']: h for h in holds}
+        while True:
+            word, fields = replay.next(180)
+            if word == 'ended':
+                raise RuntimeError(f"the replay ended before its last hold: {fields['why']}")
+            if word != 'hold':
+                continue
+            index = fields['index']
+            name = f'hold-{index:04d}'
+            took, still = settled(page)
+            w, h, data = page.evaluate(PIXELS_JS, await_promise=True)
+            ours = rgb_of(base64.b64decode(data))
+            with open(os.path.join(out, name + '.ours.png'), 'wb') as f:
+                f.write(png(w, h, ours))
+            with open(os.path.join(kept, name + '.png'), 'rb') as f:
+                rw, rh, reference = unpng(f.read())
+            hold = {'index': index, 'kind': fields['kind'], 'millis': fields['millis'],
+                    'h264': plan[index]['h264'], 'settled_ms': round(took * 1000), 'still': still}
+            if (w, h) != (rw, rh):
+                hold.update(differ=None, failed=None, why=f'a canvas of {w}x{h} against a desktop of {rw}x{rh}')
+            else:
+                a, b, m = (os.path.join(scratch, n) for n in ('ours.rgba', 'reference.rgba', 'marks'))
+                with open(a, 'wb') as f:
+                    f.write(rgba_of(ours))
+                with open(b, 'wb') as f:
+                    f.write(rgba_of(reference))
+                argv = [compare, a, b, str(w), str(h), '--marks', m]
+                if hold['h264'] and bound:
+                    argv += ['--bound', f'{bound[0]},{bound[1]}']
+                done = subprocess.run(argv, capture_output=True, text=True, check=False)
+                if done.returncode not in (0, 1):
+                    raise RuntimeError(f'the comparison failed: {done.stderr.strip()}')
+                hold.update(verdict_of(done.stdout.strip()))
+                if hold['differ']:
+                    with open(m, 'rb') as f:
+                        marks = f.read()
+                    wide, rows = side_by_side(w, h, [reference, ours, marked(w, h, ours, marks)])
+                    with open(os.path.join(out, name + '.diff.png'), 'wb') as f:
+                        f.write(png(wide, h, rows))
+            hold['passed'] = hold.get('failed') == 0 and still
+            report['holds'].append(hold)
+            note('{} {} at {} ms: {}'.format(
+                name, hold['kind'], hold['millis'],
+                'equal' if hold.get('differ') == 0 else
+                hold.get('why') or '{} pixels differ, {} fail{}'.format(
+                    hold['differ'], hold['failed'], '' if still else ', and the canvas never stood still')))
+            replay.go()
+            if fields['kind'] == 'end':
+                break
+        report['passed'] = all(h['passed'] for h in report['holds'])
+        report['slow_holds'] = [h['index'] for h in report['holds'] if h['settled_ms'] > SETTLE_BUDGET_MS]
+    except Exception as e:  # noqa: BLE001  # said in the report, and the run goes on to the next recording
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(f'{recording}: {report["error"]}')
+    finally:
+        if cdp:
+            cdp.close()
+        if proxy:
+            proxy.terminate()
+            proxy.wait(5)
+        if replay:
+            replay.close()
+        shutil.rmtree(scratch, ignore_errors=True)
+    with open(os.path.join(out, 'report.json'), 'w') as f:
+        json.dump(report, f, indent=1)
+    for dirpath, _, names in os.walk(out):
+        for name in names:
+            os.chmod(os.path.join(dirpath, name), 0o600)
+    return report
+
+
+def view(recording, port):
+    build()
+    replay = Replay(recording, os.devnull, holds=False)
+    proxy = subprocess.Popen([os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{port}',
+                              '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN])
+    sound = 'on' if replay.meta.get('audio') == '1' else 'off'
+    print(f'\n{recording}: {replay.meta}')
+    print(f'Open http://localhost:{port}/ (from another machine: ssh -L {port}:localhost:{port} <this host>),')
+    print(f'Connect to replay@127.0.0.1:{replay.port} with any password, Play remote audio {sound}.')
+    print('Each connection plays the recording from its start. Ctrl-C ends.\n')
+    try:
+        while True:
+            word, fields = replay.next(3600 * 24)
+            print(word, fields)
+    except (KeyboardInterrupt, RuntimeError, TimeoutError):
+        pass
+    finally:
+        proxy.terminate()
+        replay.close()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    sub = ap.add_subparsers(dest='what', required=True)
+    run = sub.add_parser('run', help='replay recordings to the page and hold its pictures to FreeRDP\'s')
+    run.add_argument('recordings', nargs='+')
+    run.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    run.add_argument('--speed', default='1', help='the recorded pace times this, or max (1)')
+    run.add_argument('--bound', default='{},{}'.format(*DEFAULT_BOUND),
+                     help='LUMA,CHROMA a picture with H.264 may differ by, or none (%(default)s)')
+    ora = sub.add_parser('oracle', help="make FreeRDP's pictures of recordings again")
+    ora.add_argument('recordings', nargs='+')
+    vw = sub.add_parser('view', help='play a recording for a person\'s own browser')
+    vw.add_argument('recording')
+    vw.add_argument('--port', type=int, default=9300)
+    ap.add_argument('--verbose', action='store_true')
+    args = ap.parse_args()
+    harness_log.setup(verbose=args.verbose)
+    if args.what == 'view':
+        view(args.recording, args.port)
+        return 0
+    build()
+    if args.what == 'oracle':
+        for recording in args.recordings:
+            scratch = tempfile.mkdtemp(prefix='remo-suite-')
+            try:
+                make_oracle(recording, scratch)
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+        return 0
+    bound = None if args.bound == 'none' else tuple(int(n) for n in args.bound.split(','))
+    out = args.out or os.path.join(ROOT, 'recordings', 'runs', time.strftime('%Y%m%d-%H%M%S'))
+    failed = 0
+    for recording in args.recordings:
+        name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
+        report = run_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.speed, bound)
+        holds = report['holds']
+        bad = [h for h in holds if not h['passed']]
+        if report.get('error') or bad:
+            failed += 1
+        print('{}  {}: {} holds, {} failed{}{}'.format(
+            'FAIL' if report.get('error') or bad else 'pass', recording, len(holds), len(bad),
+            ', slow to settle at ' + ','.join(map(str, report['slow_holds'])) if report.get('slow_holds') else '',
+            ' (' + report['error'] + ')' if report.get('error') else ''))
+    print(f'{len(args.recordings) - failed} of {len(args.recordings)} recordings passed; the run is in {out}')
+    return 1 if failed else 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
