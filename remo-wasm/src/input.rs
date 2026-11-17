@@ -948,13 +948,15 @@ impl RdpController {
             .join(", ")
     }
 
-    /// The average round trip, in milliseconds, of the server's latest
-    /// Network Characteristics Result (MS-RDPBCGR 2.2.14.1.5), or
-    /// `undefined` before the current login's first and from a server that
+    /// The round trip, in milliseconds, the server's latest Network
+    /// Characteristics Result says (MS-RDPBCGR 2.2.14.1.5): its average, or
+    /// its lowest where the server's average is below that, as a Windows
+    /// server's is (`NetworkCharacteristics::round_trip_ms`); `undefined`
+    /// before the current login's first measurement and from a server that
     /// sends none. The page's Automatic typing sends whole key presses from
     /// the first of 300 ms or more (docs/design/2026-11-04-typing-modes.md).
     pub fn round_trip_ms(&self) -> Option<u32> {
-        self.link.network().map(|n| n.average_rtt_ms)
+        self.link.network().map(|n| n.round_trip_ms())
     }
 
     /// How many Network Characteristics Results the current login has had,
@@ -970,6 +972,18 @@ impl RdpController {
     /// is long now (Monitor's Round trip). Held to `u32::MAX`.
     pub fn round_trip_requests(&self) -> u32 {
         u32::try_from(self.link.rtt_requests()).unwrap_or(u32::MAX)
+    }
+
+    /// How many of those requests the server sent unprompted, one straight
+    /// after another with nothing between them but its reports
+    /// (`NetworkSeen::rtt_requests_unprompted`): a server that asks on a
+    /// clock of its own, as gnome-remote-desktop does on a still desktop,
+    /// where a Windows server asks only as it paints. The page's watch for
+    /// a silent connection judges only a server it has seen ask this way,
+    /// and Monitor's Round trip climbs only while it does. Held to
+    /// `u32::MAX`.
+    pub fn round_trip_requests_unprompted(&self) -> u32 {
+        u32::try_from(self.link.rtt_requests_unprompted()).unwrap_or(u32::MAX)
     }
 
     /// The routing token of the session's last login, which `connect()`

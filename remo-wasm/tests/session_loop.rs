@@ -490,14 +490,7 @@ fn the_servers_network_result_reaches_the_page() {
     script.msg_channel = Some(remo_core::testing::MSG_CHANNEL);
     let mut bytes = script.complete();
     // A round-trip request first (MS-RDPBCGR 2.2.14.1.1), then the result.
-    let mut request = SEC_AUTODETECT_REQ.to_le_bytes().to_vec();
-    request.extend_from_slice(&[0, 0, 0x06, 0x00]);
-    request.extend_from_slice(&6u16.to_le_bytes());
-    request.extend_from_slice(&0x0001u16.to_le_bytes());
-    bytes.extend(remo_core::testing::mcs_indication(
-        remo_core::testing::MSG_CHANNEL,
-        &request,
-    ));
+    bytes.extend(round_trip_request());
     bytes.extend(network_result(950));
     // Nothing after them, and the connection kept open: a still desktop
     // sends no picture and no event comes, and what the server said of the
@@ -531,6 +524,17 @@ fn the_servers_network_result_reaches_the_page() {
     drop(controller);
 }
 
+/// An RTT Measure Request on the message channel (MS-RDPBCGR 2.2.14.1.1),
+/// the continuous one. A result is a measurement only after one (SC-18 of
+/// docs/audit/2026-11-16-server-compatibility.md).
+fn round_trip_request() -> Vec<u8> {
+    let mut request = SEC_AUTODETECT_REQ.to_le_bytes().to_vec();
+    request.extend_from_slice(&[0, 0, 0x06, 0x00]);
+    request.extend_from_slice(&6u16.to_le_bytes());
+    request.extend_from_slice(&0x0001u16.to_le_bytes());
+    remo_core::testing::mcs_indication(remo_core::testing::MSG_CHANNEL, &request)
+}
+
 /// A Network Characteristics Result on the message channel (MS-RDPBCGR
 /// 2.2.14.1.5), requestType 0x08C0: baseRTT, bandwidth and averageRTT, the
 /// last `average_rtt_ms`.
@@ -559,6 +563,7 @@ fn a_redirected_login_tells_the_page_its_server_has_measured_nothing_yet() {
     let mut script = Script::with_nla();
     script.msg_channel = Some(remo_core::testing::MSG_CHANNEL);
     let mut first = script.complete();
+    first.extend(round_trip_request());
     first.extend(network_result(950));
     first.extend(same_credentials_redirect());
     let (_first, transport) = Harness::new(&first);
@@ -583,7 +588,7 @@ fn a_redirected_login_tells_the_page_its_server_has_measured_nothing_yet() {
     assert_eq!(page.reconnects.get(), 1, "the redirect was followed");
     let networks = page.networks.borrow();
     assert!(
-        networks.contains(&(Some(950), 1, 0)),
+        networks.contains(&(Some(950), 1, 1)),
         "the first server's result reached the page: {networks:?}"
     );
     assert_eq!(

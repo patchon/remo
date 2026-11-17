@@ -51,6 +51,10 @@ struct LinkState {
     /// How many round-trip requests the current login has had: requests
     /// with no new result are a round trip long now.
     rtt_requests: Cell<u64>,
+    /// How many of them the server sent unprompted, one straight after
+    /// another (`NetworkSeen::rtt_requests_unprompted`): the cadence the
+    /// page's watch for a silent connection needs to have seen.
+    rtt_requests_unprompted: Cell<u64>,
     /// The pictures core painted itself and handed to the page as bitmaps,
     /// for the life of the controller and across any redirect, and the
     /// codecs they came in (`RdpEvent::Painted`): what the page's
@@ -81,6 +85,9 @@ impl Link {
         self.0.network.set(seen.latest);
         self.0.network_results.set(seen.results);
         self.0.rtt_requests.set(seen.rtt_requests);
+        self.0
+            .rtt_requests_unprompted
+            .set(seen.rtt_requests_unprompted);
     }
 
     /// Add the pictures core says it painted, as `SessionHost::painted` is
@@ -113,6 +120,12 @@ impl Link {
     #[must_use]
     pub fn rtt_requests(&self) -> u64 {
         self.0.rtt_requests.get()
+    }
+
+    /// How many of them the server sent unprompted.
+    #[must_use]
+    pub fn rtt_requests_unprompted(&self) -> u64 {
+        self.0.rtt_requests_unprompted.get()
     }
 
     /// How many Network Characteristics Results the current login has had.
@@ -254,17 +267,23 @@ mod tests {
             latest: Some(result),
             results: 7,
             rtt_requests: 12,
+            rtt_requests_unprompted: 9,
         });
         assert_eq!(
             (page.network(), page.network_results(), page.rtt_requests()),
             (Some(result), 7, 12)
         );
+        assert_eq!(page.rtt_requests_unprompted(), 9);
         // A redirected login starts its own detection, none until its server
         // says: core's login tells its network sink so before it reads
         // anything (R1-01), and `BrowserHost::network` brings it here.
         link.set_network(NetworkSeen::default());
         assert_eq!(
-            (page.network(), page.network_results(), page.rtt_requests()),
+            (
+                page.network(),
+                page.network_results(),
+                page.rtt_requests() + page.rtt_requests_unprompted()
+            ),
             (None, 0, 0)
         );
     }

@@ -2896,10 +2896,12 @@ export const LINK_QUIET_MS = 3000;
 /// What the bar says as the connection goes quiet, and as it is heard again.
 export const QUIET_LINE = 'The remote desktop is not answering';
 export const ANSWERING_LINE = 'The remote desktop is answering again';
-/// The readings that must each see a new request this login before the
-/// watch counts a silence at all: a server that asked only while connecting
-/// (2.2.14 leaves the session's measuring to the server) never arms it, so
-/// its still desktop is never taken for a dead connection.
+/// The readings that must each see a new request the server sent unprompted
+/// this login before the watch counts a silence at all: a server that asked
+/// only while connecting (2.2.14 leaves the session's measuring to the
+/// server) never arms it, nor one that asks only as it paints, as a Windows
+/// server does, so their still desktops are never taken for a dead
+/// connection.
 export const LINK_ASKED_TICKS = 3;
 /// How near its last byte the server's last request must be: one that had
 /// stopped asking well before it went quiet was not keeping a cadence.
@@ -2908,29 +2910,36 @@ export const LINK_ASKING_MS = 2000;
 export const LINK_SILENT_LINE = `the connection went silent: nothing heard from the server for ${LINK_SILENT_MS / 1000} s`;
 
 /// The silence watch over one reading of the page's tick: `reading` is `{
-/// at, bytesIn, requests, watching }`, `at` the tick's time in ms, `bytesIn`
-/// the session's inbound byte total (a bigint, as the wasm counts it, or a
-/// number), `requests` the round-trip requests its login has counted, and
-/// `watching` whether a silence counts now (a visible page, a live session
-/// the reconnect would mend, no redirect under way). Answers `{ state, lost
-/// }`, `state` the next reading's: lost once LINK_SILENT_MS of on-time
-/// watched readings in a row have heard nothing, a new request or a new
-/// byte, from a server that asked on LINK_ASKED_TICKS readings this login,
-/// the last within LINK_ASKING_MS of the last thing heard, and `quiet`
-/// once LINK_QUIET_MS of them have, until anything is heard. A login's
-/// count below the last read is a new login's, watched afresh.
+/// at, bytesIn, requests, unprompted, watching }`, `at` the tick's time in
+/// ms, `bytesIn` the session's inbound byte total (a bigint, as the wasm
+/// counts it, or a number), `requests` the round-trip requests its login
+/// has counted, `unprompted` how many of them the server sent on a clock of
+/// its own, one straight after another (core's count,
+/// round_trip_requests_unprompted()), and `watching` whether a silence
+/// counts now (a visible page, a live session the reconnect would mend, no
+/// redirect under way). Answers `{ state, lost }`, `state` the next
+/// reading's: lost once LINK_SILENT_MS of on-time watched readings in a
+/// row have heard nothing, a new request or a new byte, from a server that
+/// asked unprompted on LINK_ASKED_TICKS readings this login and whose last
+/// request of any kind was within LINK_ASKING_MS of the last thing heard,
+/// and `quiet` once LINK_QUIET_MS of them have, until anything is heard.
+/// A server that asks only as it paints never asks unprompted, and a
+/// silence of its still desktop is none (SC-18 of
+/// docs/audit/2026-11-16-server-compatibility.md: a Windows server's is
+/// silent for up to a minute). A login's count below the last read is a
+/// new login's, watched afresh.
 export function linkWatch(state, reading) {
   const r = reading && typeof reading === 'object' ? reading : {};
   const bytes = typeof r.bytesIn === 'bigint' || typeof r.bytesIn === 'number' ? Number(r.bytesIn) : NaN;
-  if (!Number.isFinite(r.at) || !Number.isFinite(bytes) || !Number.isInteger(r.requests)) return { state, lost: false, quiet: false };
+  if (!Number.isFinite(r.at) || !Number.isFinite(bytes) || !Number.isInteger(r.requests) || !Number.isInteger(r.unprompted)) return { state, lost: false, quiet: false };
   if (!state || r.requests < state.requests) {
-    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, asked: 0, askedAt: null, heardAt: r.at, silent: 0 }, lost: false, quiet: false };
+    return { state: { at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, asked: 0, askedAt: null, heardAt: r.at, silent: 0 }, lost: false, quiet: false };
   }
   const asked = r.requests > state.requests;
   const heard = asked || bytes > state.bytesIn;
   const next = {
-    at: r.at, bytesIn: bytes, requests: r.requests,
-    asked: state.asked + (asked ? 1 : 0),
+    at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted,
+    asked: state.asked + (r.unprompted > state.unprompted ? 1 : 0),
     askedAt: asked ? r.at : state.askedAt,
     heardAt: heard ? r.at : state.heardAt,
     silent: 0,

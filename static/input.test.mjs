@@ -5082,7 +5082,7 @@ test('linkWatch takes a connection for lost after 20 s of silence on a visible p
   let asked = 4;
   const tick = (watching = true, gap = 500) => {
     at += gap;
-    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, watching });
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, unprompted: asked, watching });
     s = r.state;
     return r.lost;
   };
@@ -5131,8 +5131,50 @@ test('linkWatch takes a connection for lost after 20 s of silence on a visible p
   eq(ticks(40, nothing).indexOf(true), 39, 'it asked on three ticks: watched');
   // A reading with nothing read changes nothing.
   const kept = s;
-  eq(input.linkWatch(kept, { at: at + 500, bytesIn: undefined, requests: 3, watching: true }), { state: kept, lost: false, quiet: false });
+  eq(input.linkWatch(kept, { at: at + 500, bytesIn: undefined, requests: 3, unprompted: 3, watching: true }), { state: kept, lost: false, quiet: false });
+  eq(input.linkWatch(kept, { at: at + 500, bytesIn: 1n, requests: 3, watching: true }), { state: kept, lost: false, quiet: false }, 'nor one with no count of the unprompted');
   eq(input.linkWatch(kept, null), { state: kept, lost: false, quiet: false });
+});
+
+test('linkWatch judges only a server that has asked unprompted: a Windows desktop that is still is no dead connection', () => {
+  // SC-18 of docs/audit/2026-11-16-server-compatibility.md: a Windows server
+  // asks for a round trip only as it paints, each request among a picture's
+  // bytes, and sends nothing for up to a minute of a still desktop (measured
+  // 2026-11-17: five requests in 127 s, silences of 60, 33 and 22 s). Its
+  // requests are none the server sent unprompted (core's count), so its
+  // silence is neither quiet nor lost, however often it asked.
+  let s = null;
+  let at = 1000;
+  let bytes = 0, asked = 0, unprompted = 0;
+  const tick = () => {
+    at += 500;
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, unprompted, watching: true });
+    s = r.state;
+    return r;
+  };
+  const ticks = (n, step) => Array.from({ length: n }, (_, i) => { step(i); return tick(); });
+  const nothing = () => {};
+  const painting = () => { bytes += 3216; asked += 1; };
+  ticks(60, painting);
+  const idle = ticks(200, nothing);
+  eq([idle.some((r) => r.quiet), idle.some((r) => r.lost)], [false, false], 'thirty seconds of pictures with a request each, then 100 s still');
+  // gnome-remote-desktop asked unprompted on three ticks of a still
+  // desktop, which arms the watch for the login; then a video, its requests
+  // each among pictures and none unprompted, and the connection dies: the
+  // requests it kept sending are what the silence is judged against.
+  s = null;
+  tick();
+  ticks(3, () => { bytes += 35; asked += 1; unprompted += 1; });
+  ticks(60, painting);
+  const dead = ticks(40, nothing);
+  eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [5, 39], 'quiet at 3 s and lost at 20 s');
+  // Unprompted on two ticks alone is no cadence.
+  s = null;
+  asked = 0; unprompted = 0;
+  tick();
+  ticks(2, () => { bytes += 35; asked += 1; unprompted += 1; });
+  ticks(60, painting);
+  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, 'two ticks: not armed');
 });
 
 test('linkWatch says a connection is quiet after 3 s of the same silence, until anything is heard', () => {
@@ -5145,7 +5187,7 @@ test('linkWatch says a connection is quiet after 3 s of the same silence, until 
   let asked = 4;
   const tick = (watching = true, gap = 500) => {
     at += gap;
-    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, watching });
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, unprompted: asked, watching });
     s = r.state;
     return r;
   };
@@ -23451,6 +23493,7 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
     const wire = { bytes: 0n, requests: 4 };
     run.controller.bytes_in = () => wire.bytes;
     run.controller.round_trip_requests = () => wire.requests;
+    run.controller.round_trip_requests_unprompted = () => wire.requests;
     run.controller.token = new Uint8Array([67, 111, 111, 107]);
     run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
     // Five seconds of a still desktop grd keeps asking about.
@@ -23495,6 +23538,7 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   const asked = await runPage(text);
   await oneWindowLive(text, '1280 × 800', asked);
   asked.controller.round_trip_requests = () => 4;
+  asked.controller.round_trip_requests_unprompted = () => 4;
   await silent(asked, 60000);
   eq(asked.controller.freed, 0, 'no requests after go-live: kept');
   // Nor after a redirect whose login asked while it connected: the
@@ -23502,6 +23546,7 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   // is from go-live (T1-18 of docs/audit/2026-11-06-release-review/).
   let requests = 4;
   asked.controller.round_trip_requests = () => requests;
+  asked.controller.round_trip_requests_unprompted = () => requests;
   asked.o.onStatus('redirecting', 'testhost');
   requests = 0;
   for (let i = 0; i < 4; i++) {
@@ -23519,6 +23564,28 @@ pageRun("a connection gone silent on a visible page is taken for lost after 20 s
   eq(off.controller.freed, 0, 'Reconnect automatically off: kept');
 });
 
+pageRun("a Windows server's still desktop is neither greyed nor ended: its requests come only as it paints, none unprompted (SC-18)", async (text) => {
+  // SC-18 of docs/audit/2026-11-16-server-compatibility.md: with a round
+  // trip from Windows the watch would have taken every still minute of its
+  // desktop for a dead connection.
+  const run = await oneWindowLive(text, '1280 × 800');
+  const wire = { bytes: 0n, requests: 0, roundTrip: 4, reports: 0 };
+  Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => wire.requests,
+    round_trip_requests_unprompted: () => 0, round_trip_ms: () => wire.roundTrip, round_trip_reports: () => wire.reports });
+  run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+  // Ten seconds of pictures, a report and a request with each.
+  for (let i = 0; i < 20; i++) {
+    wire.bytes += 3216n; wire.requests += 1; wire.reports += 1;
+    await waitOut(run, 500);
+  }
+  // Then a still desktop for a minute: nothing at all.
+  for (let t = 0; t < 60000; t += 500) await waitOut(run, 500);
+  eq([run.el('canvasWrapper').dataset.quiet, run.el('connState').textContent, run.controller.freed],
+     [undefined, 'Connected', 0], 'the session as it was');
+  const connection = run.tab.remoStatistics().find((g) => g.title === 'Network').rows[0];
+  eq([connection.value, connection.warn], ['Local (4 ms, 1 min ago)', false], 'its last round trip, with its age');
+});
+
 pageRun('a quiet connection greys the picture after 3 s, says so on the bar, and comes back when anything is heard', async (text) => {
   // docs/design/2026-11-11-quiet-connection-and-rating.md.
   const live = async (how = {}) => {
@@ -23526,6 +23593,7 @@ pageRun('a quiet connection greys the picture after 3 s, says so on the bar, and
     const wire = { bytes: 0n, requests: 4 };
     run.controller.bytes_in = () => wire.bytes;
     run.controller.round_trip_requests = () => wire.requests;
+    run.controller.round_trip_requests_unprompted = () => wire.requests;
     run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
     for (let i = 0; i < 10; i++) {
       wire.bytes += 35n;
@@ -24715,7 +24783,7 @@ pageRun("Settings opens the window at Details while a notice is unread, and the 
   const run = await oneWindowLive(text, '1280 × 800', await runPage(text));
   const { el } = run;
   const wire = { bytes: 0n, requests: 4, rtt: 0, reports: 0 };
-  Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => wire.requests,
+  Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => wire.requests, round_trip_requests_unprompted: () => wire.requests,
     round_trip_ms: () => wire.rtt, round_trip_reports: () => wire.reports });
   run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
   const signal = () => [el('dot').dataset.bars, el('dot').dataset.tone, el('dot').getAttribute('aria-label')];
@@ -25456,6 +25524,7 @@ pageRun("Monitor's Round trip goes on to now: held while its last report is fres
   run.controller.round_trip_ms = () => roundTrip;
   run.controller.round_trip_reports = () => reports;
   run.controller.round_trip_requests = () => requests;
+  run.controller.round_trip_requests_unprompted = () => requests;
   // A report a second and two requests, as grd measures while what it
   // measures comes back.
   for (let i = 0; i < 4; i++) { roundTrip = 40; reports += 1; requests += 2; await waitOut(run, 500); await waitOut(run, 500); }

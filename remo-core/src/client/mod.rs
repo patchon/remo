@@ -3406,6 +3406,13 @@ mod tests {
                 let heard = heard.clone();
                 move |seen| heard.borrow_mut().push(seen)
             }));
+            // A result is a measurement once the server has asked for a
+            // round trip (SC-18), so the request comes first.
+            inbox
+                .borrow_mut()
+                .extend(mcs_indication(MSG_CHANNEL, &rtt_request(6)));
+            recv_event_pends(&mut session);
+            assert_eq!(sent.borrow().len(), 1, "the request's answer");
             let mut pdu = SEC_AUTODETECT_REQ.to_le_bytes().to_vec();
             pdu.extend_from_slice(&[0, 0, 0x12, 0x00]);
             pdu.extend_from_slice(&7u16.to_le_bytes());
@@ -3415,9 +3422,9 @@ mod tests {
             }
             inbox.borrow_mut().extend(mcs_indication(MSG_CHANNEL, &pdu));
             recv_event_pends(&mut session);
-            assert!(sent.borrow().is_empty(), "a result needs no answer");
+            assert_eq!(sent.borrow().len(), 1, "a result needs no answer");
             assert_eq!(session.network_results(), 1);
-            assert_eq!(session.rtt_requests(), 0, "no request yet");
+            assert_eq!(session.rtt_requests(), 1);
             let latest = Some(NetworkCharacteristics {
                 base_rtt_ms: Some(3),
                 bandwidth_kbps: Some(121_320),
@@ -3425,12 +3432,21 @@ mod tests {
             });
             assert_eq!(
                 *heard.borrow(),
-                vec![NetworkSeen {
-                    latest,
-                    results: 1,
-                    rtt_requests: 0
-                }],
-                "heard once"
+                vec![
+                    NetworkSeen {
+                        latest: None,
+                        results: 0,
+                        rtt_requests: 1,
+                        rtt_requests_unprompted: 0
+                    },
+                    NetworkSeen {
+                        latest,
+                        results: 1,
+                        rtt_requests: 1,
+                        rtt_requests_unprompted: 0
+                    }
+                ],
+                "each heard once"
             );
             inbox
                 .borrow_mut()
@@ -3441,9 +3457,10 @@ mod tests {
                 Some(&NetworkSeen {
                     latest,
                     results: 1,
-                    rtt_requests: 1
+                    rtt_requests: 2,
+                    rtt_requests_unprompted: 1
                 }),
-                "and a request"
+                "and a request straight after the last, its result aside"
             );
             assert_eq!(
                 session.network(),
