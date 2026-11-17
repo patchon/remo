@@ -762,6 +762,18 @@ export function keepLastKeyframe(kept, chunk) {
   }
 }
 
+/// The colour space of every H.264 picture of the graphics channel, given
+/// to each decoder (WebCodecs 7.6: a `colorSpace` in the configuration
+/// overrides "any in-band values from the bitstream"): MS-RDPEGFX
+/// 3.3.8.3.1's conversion is "based on full-range BT.709", of the desktop's
+/// own sRGB pixels. A Windows server's stream says full range and names no
+/// matrix, which Chrome reads as BT.601's, so a video's green came out
+/// brighter than the same green drawn beside it as a bitmap, (26, 214, 9)
+/// for (12, 182, 1) on Windows Server 2025 (SC-19 of
+/// docs/audit/2026-11-16-server-compatibility.md); gnome-remote-desktop's
+/// names BT.709 itself.
+export const RDP_COLOUR_SPACE = Object.freeze({ primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'bt709', fullRange: true });
+
 // The page's H.264 decoding, one stream per RDPGFX surface.
 //
 // gnome-remote-desktop encodes one H.264 stream per surface and makes one
@@ -1030,7 +1042,7 @@ export function surfaceDecoders({
           return;
         }
         try {
-          decoder.configure({ ...config, codec: avc.codec, description: avc.description });
+          decoder.configure({ ...config, colorSpace: RDP_COLOUR_SPACE, codec: avc.codec, description: avc.description });
         } catch (e) {
           hook('warn', 'H.264 decoder refused its configuration', e);
           report(frameId);

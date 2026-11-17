@@ -8552,6 +8552,14 @@ test('surfaceDecoders gives each surface a decoder of its own, configured from i
   eq(Array.from(two.configs[0].description), Array.from(h264AvcConfig(KEYFRAME_MAIN).description));
   eq([two.configs[0].optimizeForLatency, two.configs[0].hardwareAcceleration],
      [true, 'prefer-software'], "the page's own configure() keys go along");
+  // MS-RDPEGFX 3.3.8.3.1: every picture is full-range BT.709, whatever its
+  // stream says or leaves out (WebCodecs 7.6: the configuration's colour
+  // space overrides the stream's). A Windows server's names no matrix, and
+  // Chrome read BT.601 for it: a video's colours beside the same colours
+  // drawn as bitmaps were visibly off (SC-19).
+  for (const d of [one, two]) {
+    eq(d.configs[0].colorSpace, { primaries: 'bt709', transfer: 'iec61966-2-1', matrix: 'bt709', fullRange: true });
+  }
   eq(one.queue.map((c) => c.type), ['key', 'delta']);
   eq(two.queue.map((c) => c.type), ['key', 'delta', 'delta']);
   if (one.queue[0].data !== KEYFRAME) throw new Error('the chunk was copied');
