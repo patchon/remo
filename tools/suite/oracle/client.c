@@ -227,6 +227,9 @@ int main(int argc, char* argv[])
 		return 2;
 	}
 	out_dir = argv[1];
+	/* FreeRDP's portable arithmetic, which core's decoders are written to: its vector colour
+	 * conversion rounds differently, by a level here and there (tools/gfx_oracle does the same). */
+	primitives_set_hints(PRIMITIVES_PURE_SOFT);
 	entry.Version = RDP_CLIENT_INTERFACE_VERSION;
 	entry.Size = sizeof(RDP_CLIENT_ENTRY_POINTS_V1);
 	entry.ContextSize = sizeof(oracleContext);

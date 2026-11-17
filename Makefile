@@ -754,6 +754,7 @@ test_tools:
 	$(STEP) python3 -m doctest tools/page_load.py
 	$(STEP) python3 -m doctest tools/third_party_notices.py
 	$(STEP) python3 -m doctest tools/suite/replay.py
+	$(STEP) python3 -m doctest tools/suite/record.py
 	$(STEP) python3 tools/makefile_test.py
 	$(STEP) python3 tools/container_test.py
 

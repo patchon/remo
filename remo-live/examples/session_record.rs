@@ -11,13 +11,16 @@
 //!   one-time credential. It is written for its owner alone, and the place
 //!   for it in this checkout is `recordings/`, which git ignores.
 //! - `SESSION_RECORD_SECONDS`: how long the session is recorded for, from
-//!   its last login (12).
+//!   its last login (12). A line `stop` on standard input ends it sooner.
 //! - `SESSION_RECORD_AUDIO`: `1` names the sound channels at the login. Off
 //!   by default: a recording made for the picture names the dynamic-channel
 //!   static channel alone, so that FreeRDP's client can be played the same
 //!   bytes, and a replay has to connect as its recording did.
 //! - `SESSION_RECORD_SERVER`, `SESSION_RECORD_SCENE`: what it is a
 //!   recording of, for its meta.
+//!
+//! It says `ready` on standard output once the session it records is logged
+//! in, which is when a scene may begin.
 //!
 //! A redirect is followed, each connection recorded after the one before.
 //! The harness acknowledges each frame at its END_FRAME and sends no input:
@@ -28,9 +31,12 @@ use remo_core::session_capture::{self, Record, Recording};
 use remo_core::{Clock, RdpSession, CONNECT_TIMEOUT};
 use remo_live::{dial, login_options, LiveConfig};
 use std::cell::RefCell;
+use std::io::BufRead as _;
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt as _, OpenOptionsExt as _};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// Redirects followed before the recorder gives up: grd does exactly one.
@@ -80,6 +86,21 @@ async fn main() {
     let origin = Instant::now();
     let clock: Clock = Rc::new(move || origin.elapsed());
 
+    // `stop` on standard input ends the recording before its seconds are
+    // over: whoever runs the scene knows when it is done.
+    let stopped = Arc::new(AtomicBool::new(false));
+    {
+        let stopped = Arc::clone(&stopped);
+        std::thread::spawn(move || {
+            for line in std::io::stdin().lock().lines() {
+                if line.is_ok_and(|l| l.trim() == "stop") {
+                    stopped.store(true, Ordering::Relaxed);
+                    break;
+                }
+            }
+        });
+    }
+
     let mut redirect = None;
     let mut events = 0usize;
     let mut ended = None;
@@ -100,7 +121,14 @@ async fn main() {
         .unwrap_or_else(|e| fail(&format!("login {attempt}: {e}")));
         let start = Instant::now();
         let mut redirected = false;
-        while start.elapsed() < Duration::from_secs(seconds) {
+        let mut said_ready = false;
+        while start.elapsed() < Duration::from_secs(seconds) && !stopped.load(Ordering::Relaxed) {
+            // Said once the first wait has passed with no redirect: the
+            // session a redirect ends is not the one a scene plays in.
+            if !said_ready && start.elapsed() > Duration::from_millis(1500) {
+                said_ready = true;
+                println!("ready");
+            }
             // A still desktop sends nothing: wake to look at the time.
             match tokio::time::timeout(Duration::from_millis(250), session.recv_event()).await {
                 Err(_) => {}
