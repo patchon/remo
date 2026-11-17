@@ -234,10 +234,15 @@ const SCENES = {
   // cross one pixel wide in the button's colour, its own pixel black. So a client's pointer is
   // held to the pixel twice over, by what the guest says it got and by where the client then
   // shows the mark. It runs for `seconds` of the address (60), and whoever drives it ends it.
+  //
+  // Everything is in the screen's own pixels: on a desktop scaled to 200 % the page's pixel is two
+  // of them, a pointer's place comes in halves of it, and the mark is still one pixel of the screen.
   async input(root) {
     document.documentElement.style.overflow = 'hidden';
-    const canvas = el('canvas', { width: innerWidth, height: innerHeight });
-    canvas.style.cssText = 'position: fixed; left: 0; top: 0; display: block; border-radius: 0;';
+    const ratio = devicePixelRatio;
+    const screenPx = (css) => Math.floor(css * ratio + 1e-6);
+    const canvas = el('canvas', { width: Math.round(innerWidth * ratio), height: Math.round(innerHeight * ratio) });
+    canvas.style.cssText = `position: fixed; left: 0; top: 0; display: block; border-radius: 0; width: ${innerWidth}px; height: ${innerHeight}px;`;
     root.append(canvas);
     const g = canvas.getContext('2d');
     g.fillStyle = '#fff';
@@ -252,16 +257,17 @@ const SCENES = {
     };
     const pointer = (e) => {
       e.preventDefault();
-      if (e.type === 'pointerdown') mark(e.clientX, e.clientY, e.button);
-      say('pointer', { type: e.type, x: e.clientX, y: e.clientY, button: e.button, buttons: e.buttons });
+      const x = screenPx(e.clientX), y = screenPx(e.clientY);
+      if (e.type === 'pointerdown') mark(x, y, e.button);
+      say('pointer', { type: e.type, x, y, button: e.button, buttons: e.buttons });
     };
     addEventListener('pointerdown', pointer);
     addEventListener('pointerup', pointer);
-    addEventListener('dblclick', (e) => say('pointer', { type: 'dblclick', x: e.clientX, y: e.clientY, button: e.button, buttons: e.buttons }));
+    addEventListener('dblclick', (e) => say('pointer', { type: 'dblclick', x: screenPx(e.clientX), y: screenPx(e.clientY), button: e.button, buttons: e.buttons }));
     addEventListener('contextmenu', (e) => e.preventDefault());
     addEventListener('wheel', (e) => {
       e.preventDefault();
-      say('wheel', { x: e.clientX, y: e.clientY, dx: Math.sign(e.deltaX), dy: Math.sign(e.deltaY) });
+      say('wheel', { x: screenPx(e.clientX), y: screenPx(e.clientY), dx: Math.sign(e.deltaX), dy: Math.sign(e.deltaY) });
     }, { passive: false });
     const key = (e) => {
       e.preventDefault();
@@ -269,7 +275,7 @@ const SCENES = {
     };
     addEventListener('keydown', key);
     addEventListener('keyup', key);
-    say('ready', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio, focus: document.hasFocus(),
+    say('ready', { width: canvas.width, height: canvas.height, ratio, focus: document.hasFocus(),
                    screen: [screen.width, screen.height] });
     await wait(Number(params.get('seconds') || 60) * 1000);
   },

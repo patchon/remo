@@ -22,6 +22,11 @@ scene says each event it got, with where. So:
   key that was pressed**, by its code, pressed and released, with Shift
   where Shift was held.
 
+With `--scale 2` the page is shown a display of two pixels to each of its
+own: it asks for a desktop of twice the pixels at 200 %, a pointer's place
+comes in halves of the page's pixel, and every pixel of the desktop, the odd
+ones too, has to be reached. The scene counts in the screen's own pixels.
+
 `--shift 1` makes every press one pixel to the right of where it is held to
 be, and the check has to fail by it: a check is shown to see a fault before
 its passing is believed.
@@ -262,7 +267,7 @@ def input_check(args, out):
     """The `input` check: the report, with `passed`."""
     os.makedirs(out, mode=0o700, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix='remo-suite-')
-    report = {'check': 'input', 'server': args.server, 'passed': False, 'faults': []}
+    report = {'check': 'input', 'server': args.server, 'scale': args.scale, 'passed': False, 'faults': []}
     stage = proxy = cdp = None
     host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
     try:
@@ -280,6 +285,8 @@ def input_check(args, out):
                 '--disable-renderer-backgrounding', '--headless=new', 'about:blank']
         cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
         page = br.Page(cdp, os.path.join(out, 'console.log'))
+        if args.scale != 1:
+            page.call('Emulation.setDeviceMetricsOverride', br.device_metrics(args.scale))
         deadline = time.monotonic() + 10
         while True:
             try:
@@ -303,10 +310,13 @@ def input_check(args, out):
         size = page.canvas_size()
         report['guest'] = {k: ready.get(k) for k in ('width', 'height', 'ratio', 'focus')}
         report['canvas'] = size
-        if (ready.get('width'), ready.get('height'), ready.get('ratio')) != (size['w'], size['h'], 1):
-            raise RuntimeError('the scene is {}x{} at a ratio of {} and the desktop {}x{}: a press could not be '
-                               'held to its pixel'.format(ready.get('width'), ready.get('height'),
-                                                          ready.get('ratio'), size['w'], size['h']))
+        if (ready.get('width'), ready.get('height')) != (size['w'], size['h']):
+            raise RuntimeError('the scene is {}x{} of the screen\'s pixels and the desktop {}x{}: a press could not '
+                               'be held to its pixel'.format(ready.get('width'), ready.get('height'),
+                                                             size['w'], size['h']))
+        if ready.get('ratio') != args.scale:
+            raise RuntimeError('the guest shows the scene at a ratio of {}, and the page asked for {}'.format(
+                ready.get('ratio'), args.scale))
         # The scene's page has drawn; let its first picture reach the canvas.
         time.sleep(1.5)
 
@@ -412,8 +422,11 @@ def main():
     inp.add_argument('--start', required=True, help="a command that shows {url} full screen in the guest's browser")
     inp.add_argument('--stop', help='a command that puts the guest back, run when the check is over')
     inp.add_argument('--server', default='', help='what is checked, for the report and the run\'s name')
-    inp.add_argument('--width', type=int, default=1280)
+    inp.add_argument('--width', type=int, default=1280, help='the size asked for, as it looks (%(default)s)')
     inp.add_argument('--height', type=int, default=800)
+    inp.add_argument('--scale', type=float, default=1,
+                     help='show the page this devicePixelRatio, so that it asks for a desktop of that many '
+                          'pixels to each of its own, and a pointer has to reach every one of them (1)')
     inp.add_argument('--shift', type=int, default=0, metavar='PIXELS',
                      help='press this far to the right of where each press is held to be: the check\'s own '
                           'check, which has to fail')
