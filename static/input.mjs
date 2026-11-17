@@ -471,13 +471,50 @@ export function decodeLedger({ report, limit = 64, maxAgeMs = 1000 }) {
 // window; requestAnimationFrame returns a number, so the one-window page
 // is scheduled once per refresh as before.
 //
+// `inherit(overtaken, frame)`, where given, is called as a frame overtakes
+// one never drawn, for what the overtaken one alone was to paint.
+//
 // `draw(frame)` answers true when it painted the frame, and only such a
 // frame counts as drawn. Use all screens paints a picture only in the view
 // whose part holds its origin, and one it closed unpainted showed in the
 // debug overlay as a monitor's frame that no view had shown (item 7's desk
 // check). Anything but true is nothing painted, so a draw that does not
 // answer claims nothing.
-export function framePresenter({ draw, close, schedule }) {
+/// Narrow `ctx`'s clip to the rectangles a decoded picture's stream named
+/// as the server's (`rects`, desktop pixels, the wasm's from core's
+/// PictureClip::painted, MS-RDPEGFX 2.2.4.4's regionRects), each moved by
+/// (`-dx`, `-dy`) for a view that starts there; with no list nothing is
+/// narrowed and the whole of the picture's clip is painted. False when the
+/// list is empty: nothing of the picture is to be painted. A Windows server
+/// codes a video's rectangle alone, and the rest of each decoded picture is
+/// the decoder's green, while it draws the desktop around it in other
+/// codecs (SC-19 of docs/audit/2026-11-16-server-compatibility.md).
+export function clipToRects(ctx, rects, dx, dy) {
+  if (!Array.isArray(rects)) return true;
+  if (!rects.length) return false;
+  ctx.beginPath();
+  for (const r of rects) ctx.rect(r.x - dx, r.y - dy, r.width, r.height);
+  ctx.clip();
+  return true;
+}
+
+/// The most rectangles two pictures' lists make together before they are
+/// taken as the one that bounds them.
+const MAX_PICTURE_RECTS = 256;
+
+/// The rectangles of a picture that overtook one never painted: both
+/// lists, since the newer decoded picture holds what the older coded too;
+/// undefined, the whole picture, when either had no list; past
+/// MAX_PICTURE_RECTS, the one rectangle that bounds them.
+export function mergedRects(overtaken, next) {
+  if (!Array.isArray(overtaken) || !Array.isArray(next)) return undefined;
+  const all = overtaken.concat(next);
+  if (all.length <= MAX_PICTURE_RECTS) return all;
+  const x = Math.min(...all.map((r) => r.x)), y = Math.min(...all.map((r) => r.y));
+  return [{ x, y, width: Math.max(...all.map((r) => r.x + r.width)) - x, height: Math.max(...all.map((r) => r.y + r.height)) - y }];
+}
+
+export function framePresenter({ draw, close, schedule, inherit }) {
   let pending = null;
   let scheduled = false;
   let moveTo = null;
@@ -506,7 +543,14 @@ export function framePresenter({ draw, close, schedule }) {
   };
   return {
     offer(frame) {
-      if (pending) { close(pending); dropped++; }
+      if (pending) {
+        // What the overtaken picture alone was to paint goes to the one
+        // that overtakes it (`inherit`, the rectangles its stream named),
+        // before it is closed.
+        if (inherit) inherit(pending, frame);
+        close(pending);
+        dropped++;
+      }
       pending = frame;
       if (!scheduled) {
         scheduled = true;
@@ -809,11 +853,14 @@ export function surfaceDecoders({
         },
         close: (p) => closeFrame(p.frame),
         schedule,
+        // A picture overtaken leaves the rectangles it was to paint to the
+        // one that overtook it (SC-19).
+        inherit(overtaken, next) { next.rects = mergedRects(overtaken.rects, next.rects); },
       }),
       // Where the surface's latest chunk said it is, and its part and clip,
       // for a picture whose own chunk was already reported (swept, or pushed
       // out) when it came.
-      at: { x: 0, y: 0, visibleWidth: 0, visibleHeight: 0, part: null, clip: null },
+      at: { x: 0, y: 0, visibleWidth: 0, visibleHeight: 0, part: null, clip: null, rects: undefined },
     };
     const current = () => surfaces.get(surfaceId) === s;
     let decoder = null;
@@ -834,7 +881,7 @@ export function surfaceDecoders({
             width: vr ? vr.width : (frame.codedWidth || frame.displayWidth),
             height: vr ? vr.height : (frame.codedHeight || frame.displayHeight),
             visibleWidth: where.visibleWidth, visibleHeight: where.visibleHeight,
-            part: where.part, clip: where.clip,
+            part: where.part, clip: where.clip, rects: where.rects,
           });
         },
         error(e) {
@@ -900,7 +947,7 @@ export function surfaceDecoders({
 
   return {
     // One chunk as `onH264` gets it: { x, y, isKey, data, frameId,
-    // surfaceId, visibleWidth, visibleHeight, part, clip }. `part` and
+    // surfaceId, visibleWidth, visibleHeight, part, clip, rects }. `part` and
     // `clip` are where its picture is painted, made by the wasm with core's
     // picture_clip when the chunk arrived (R11 of
     // docs/design/2026-10-02-page-geometry-onto-core.md), carried to the
@@ -913,6 +960,8 @@ export function surfaceDecoders({
       s.at = {
         x: chunk.x, y: chunk.y, visibleWidth: chunk.visibleWidth, visibleHeight: chunk.visibleHeight,
         part: chunk.part === undefined ? null : chunk.part, clip: chunk.clip || null,
+        // The rectangles the stream names as the picture's, or none given.
+        rects: Array.isArray(chunk.rects) ? chunk.rects : undefined,
       };
       const decoder = s.decoder;
       if (decoder.state === 'unconfigured') {

@@ -14,7 +14,7 @@
 // reach the session after it (the page drops another generation's). Tested
 // under node against a fake of this global in video-worker.test.mjs; the
 // browser runs the real one.
-import { surfaceDecoders } from './input.mjs';
+import { surfaceDecoders, clipToRects } from './input.mjs';
 
 let canvas = null;
 let ctx = null;
@@ -55,6 +55,8 @@ function drawPicture(p) {
   ctx.beginPath();
   ctx.rect(clip.x, clip.y, clip.width, clip.height);
   ctx.clip();
+  // Within its clip, only the rectangles its stream named (SC-19).
+  if (!clipToRects(ctx, p.rects, 0, 0)) { ctx.restore(); return false; }
   ctx.drawImage(p.frame, p.x, p.y, p.width, p.height);
   ctx.restore();
   return true;

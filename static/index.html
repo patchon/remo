@@ -3787,7 +3787,7 @@
     // exercise them outside a browser; this file keeps the DOM wiring.
     import { keyEvents, keyId, pressFlags, SEQUENCE_KEYS, MODIFIER_KEYS, LOCK_KEYS, toggleFlags,
              releaseHeldKeys, BUTTON_MAP, pointerChord, heldToStage, sessionTabTitle, faviconDataUrl, wheelRotations,
-             surfaceDecoders, keepLastKeyframe, wasmPanicked, decoderWatch, DECODER_SILENT_MS, workerVideo, wsUrlFor, proxyTarget, backlogText, audioMarkerText,
+             surfaceDecoders, clipToRects, keepLastKeyframe, wasmPanicked, decoderWatch, DECODER_SILENT_MS, workerVideo, wsUrlFor, proxyTarget, backlogText, audioMarkerText,
              debounce, connectAttempts, companionFeatures, allScreensFlow, windowSchedule,
              layoutFollower, eitherClock,
              inputRecord, historyButton, metaGate, altGrGate, keyTapGate, isoKeys, isoLayoutSwapped, KEY_LATE_MS, windowsPlatform, TAP_GRACE_MS, SETTLE_QUIET_MS, macPlatform, TAB_WINDOW, TAB_FULLSCREEN,
@@ -11599,6 +11599,11 @@
       ctx.beginPath();
       ctx.rect(clip.x, clip.y, clip.width, clip.height);
       ctx.clip();
+      // Within its clip, only the rectangles its stream named as the
+      // server's (clipToRects): a Windows server codes a video's rectangle
+      // alone and the rest of the picture decodes to green (SC-19 of
+      // docs/audit/2026-11-16-server-compatibility.md).
+      if (!clipToRects(ctx, p.rects, 0, 0)) { ctx.restore(); return false; }
       ctx.drawImage(p.frame, p.x, p.y, p.width, p.height);
       ctx.restore();
       return true;
@@ -16760,6 +16765,8 @@
       c.beginPath();
       c.rect(clip.x - part.x, clip.y - part.y, clip.width, clip.height);
       c.clip();
+      // Within it, only the rectangles its stream named (SC-19).
+      if (!clipToRects(c, p.rects, part.x, part.y)) { c.restore(); return false; }
       c.drawImage(p.frame, p.x - part.x, p.y - part.y, p.width, p.height);
       c.restore();
       view.pictures++;
