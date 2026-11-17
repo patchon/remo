@@ -45,6 +45,11 @@ Actions (canvas pixel coordinates):
   password          type the run's password into the remote desktop, for a
                     server that takes none at the login and shows its own
                     sign-in screen (xrdp); never printed
+  drop:PATH[,X,Y]   drop the local file PATH on the desktop at X,Y (its
+                    middle without them), as a drag from a file manager
+                    ends: the page offers it to the remote clipboard and
+                    pastes it there (needs --clipboard); a PATH with a
+                    comma cannot be named
 
 With --perf DIR the whole decode pipeline is timed (decode->present latency,
 queue depth, black frames, first paint) and a PERF SUMMARY is printed. Run it on
@@ -1455,6 +1460,17 @@ def run_actions(page, args, actions, password=""):
             except ValueError:
                 raise ValueError("the password has a character type_text cannot type") from None
             page.note(f"typed the password, {len(password)} characters")
+        elif name == "drop":
+            # A drag's three events, as Chrome makes them for files dragged
+            # in from outside: the page's drop handler gets real File objects.
+            size = page.canvas_size()
+            x, y = (int(parts[1]), int(parts[2])) if len(parts) > 2 else (size["w"] // 2, size["h"] // 2)
+            cx, cy = css(x, y)
+            data = {"items": [], "files": [os.path.abspath(parts[0])], "dragOperationsMask": 1}
+            for kind in ("dragEnter", "dragOver", "drop"):
+                page.call("Input.dispatchDragEvent", {"type": kind, "x": cx, "y": cy, "data": data})
+                time.sleep(0.1)
+            page.note(f"dropped a file of {os.path.getsize(parts[0])} bytes at {x},{y}")
         elif name == "shot":
             data = page.evaluate("window.remoScreenshot()", await_promise=True)
             path = os.path.join(args.out, parts[0] + ".png")
