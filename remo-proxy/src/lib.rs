@@ -3009,6 +3009,11 @@ pub(crate) async fn relay<R, W>(
     // the reason `last_activity` is one.
     let target_is_rdp = AtomicBool::new(false);
 
+    // The page's ping, for the arm that owns `ws_sink` to answer
+    // (docs/design/2026-11-17-a-round-trip-of-our-own.md): room for one, so
+    // a ping that comes while one waits is dropped and nothing queues.
+    let (ping_tx, mut ping_rx) = tokio::sync::mpsc::channel::<String>(1);
+
     let ws_to_server = async {
         let mut first = true;
         let mut notes = 0;
@@ -3081,6 +3086,18 @@ pub(crate) async fn relay<R, W>(
                         client_text(&text, DEBUG_PREFIX)
                     );
                 }
+                // The page timing the path to here, once the relay runs: its
+                // number goes to the other arm, which answers it in order
+                // with what it relays. Not activity, and nothing of it is
+                // relayed, counted or logged; a ping while one waits is
+                // dropped (`try_send` on room for one).
+                Ok(Message::Text(text))
+                    if target_is_rdp.load(Ordering::Relaxed) && ping_number(&text).is_some() =>
+                {
+                    if let Some(number) = ping_number(&text) {
+                        let _ = ping_tx.try_send(format!("{PONG_PREFIX}{number}"));
+                    }
+                }
                 // A text or a ping is nothing the session carries; the
                 // websocket layer answers the ping. Named by kind and length
                 // alone (PRX-13).
@@ -3128,6 +3145,18 @@ pub(crate) async fn relay<R, W>(
             };
             let frame = tokio::select! {
                 frame = read_frame(&mut server_rx) => frame,
+                // The answer to the page's ping, behind whatever this arm
+                // was sending: a connection that stalls holds it as it
+                // holds the picture, which is what the page times. `recv`
+                // is cancel-safe, and the other arm holds the sender for as
+                // long as the relay runs.
+                Some(pong) = ping_rx.recv() => {
+                    if let Err(e) = ws_sink.send(Message::Text(pong.into())).await {
+                        log::debug!("[{session}] answer to the browser's ping failed: {e}");
+                        return SessionEnd::BROWSER_GONE;
+                    }
+                    continue;
+                }
                 () = ping_due => {
                     if let Err(e) = ws_sink.send(Message::Ping(Vec::<u8>::new().into())).await {
                         log::debug!("[{session}] keepalive ping to browser failed: {e}");
@@ -3361,6 +3390,24 @@ async fn end_before_the_relay(
 
 /// What starts a browser note, a Text message the relay logs.
 const NOTE_PREFIX: &str = "NOTE: ";
+/// What the page's ping starts with, a websocket Text message `PING: <n>`,
+/// and what its answer does, `PONG: <n>`: the page times the path to the
+/// proxy by the pair (docs/design/2026-11-17-a-round-trip-of-our-own.md).
+const PING_PREFIX: &str = "PING: ";
+const PONG_PREFIX: &str = "PONG: ";
+/// The most digits of a ping's number: a `u32`'s.
+const PING_MAX_DIGITS: usize = 10;
+
+/// The number of a ping, `PING: <n>` with `n` one to [`PING_MAX_DIGITS`]
+/// decimal digits and nothing else, as its digits; `None` for any other
+/// text, which is answered with nothing.
+fn ping_number(text: &str) -> Option<&str> {
+    let number = text.strip_prefix(PING_PREFIX)?;
+    let digits = !number.is_empty()
+        && number.len() <= PING_MAX_DIGITS
+        && number.bytes().all(|b| b.is_ascii_digit());
+    digits.then_some(number)
+}
 /// How many notes a session's log takes; past it they are ignored as any
 /// other Text message is.
 const MAX_NOTES: u32 = 4;
