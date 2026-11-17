@@ -1,4 +1,4 @@
-.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
+.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
 
 # cargo installs into $CARGO_HOME/bin; wasm-pack usually lives there too but
 # that directory is often not on PATH, which is the one manual step this
@@ -387,6 +387,31 @@ gfx_replay:
 live_capture:
 	RUST_LOG=$${RUST_LOG:-info} cargo test -p remo-live --test live_capture -- --ignored --nocapture
 
+# The test suite's replay (docs/design/2026-11-17-the-test-suite.md): every session recording
+# under recordings/ played back to the page as it ships, through the proxy as it ships, and its
+# canvas held to FreeRDP's desktop of the same bytes at every hold (tools/suite/replay.py, with
+# remo-live's session_replay and picture_compare and, in podman, tools/suite/oracle). Not part of
+# check: a recording is the remote screen, and none is in the tree. SUITE_RECORDINGS names the
+# ones to run where not all of them.
+SUITE_RECORDINGS ?=
+suite_replay: proxy
+	@set -e; list="$(SUITE_RECORDINGS)"; \
+	[ -n "$$list" ] || list=$$(find recordings -name '*.rcap' 2>/dev/null | sort); \
+	[ -n "$$list" ] || { echo 'suite_replay: no recording under recordings/ (make suite_record)' >&2; exit 1; }; \
+	python3 tools/suite/replay.py run $$list
+
+# Record a real server's whole session for the suite (remo-live/examples/session_record.rs):
+# live_login's variables, and SESSION_RECORD_OUT, a file under recordings/, which git ignores,
+# since it holds everything the server sent. A recording for the picture is made without sound.
+suite_record:
+	cargo build -q -p remo-live --example session_record
+	RUST_LOG=$${RUST_LOG:-warn} ./target/debug/examples/session_record
+
+# Play one recording for a person's own browser, in remo itself: CAPTURE names it.
+suite_view: proxy
+	@[ -n "$(CAPTURE)" ] || { echo 'suite_view: CAPTURE=<a recording under recordings/>' >&2; exit 1; }
+	python3 tools/suite/replay.py view "$(CAPTURE)"
+
 # Clipboard sharing against a real server, the automated desk check of
 # docs/design/2026-09-28-clipboard.md. It takes live_login's variables and
 # RDP_TEST_USER, RDP_TEST_PASSWORD and LIVE_CLIPBOARD_NOT_LISTED
@@ -728,6 +753,7 @@ test_tools:
 	$(STEP) python3 -m doctest tools/perf_session.py
 	$(STEP) python3 -m doctest tools/page_load.py
 	$(STEP) python3 -m doctest tools/third_party_notices.py
+	$(STEP) python3 -m doctest tools/suite/replay.py
 	$(STEP) python3 tools/makefile_test.py
 	$(STEP) python3 tools/container_test.py
 
