@@ -69,6 +69,17 @@ pub struct NetworkSeen {
     /// How many RTT Measure Requests the server has sent since the login
     /// began.
     pub rtt_requests: u64,
+    /// How many of them came straight after another, with nothing from the
+    /// server between the two but its Network Characteristics Results: the
+    /// server asking unprompted, on a clock of its own, as
+    /// gnome-remote-desktop does every 70 or 700 ms on a still desktop. A
+    /// Windows server asks only as it paints, each request inside a
+    /// bandwidth measurement ahead of that measurement's pictures, so none
+    /// of its requests is one (measured 2026-11-17, SC-18 of
+    /// docs/audit/2026-11-16-server-compatibility.md: its idle desktop is
+    /// silent for up to a minute). A frontend that takes silence for a lost
+    /// connection judges only a server that has asked this way.
+    pub rtt_requests_unprompted: u64,
 }
 
 /// What the server concluded of the network in its latest Network
@@ -86,6 +97,25 @@ pub struct NetworkCharacteristics {
     pub bandwidth_kbps: Option<u32>,
     /// `averageRTT`: the mean round trip of the period.
     pub average_rtt_ms: u32,
+}
+
+impl NetworkCharacteristics {
+    /// The round trip the result says, in milliseconds: its average, or its
+    /// lowest where the server's average is below that. 2.2.14.1.5 gives
+    /// `baseRTT` as "the lowest detected round-trip time" and `averageRTT`
+    /// as "the current average round-trip time", so an average under the
+    /// lowest is no average of what was measured: a Windows server's
+    /// starts from 5 ms and moves a fraction with each measurement (11 and
+    /// then 21 ms over a link whose lowest it said was 133 and 122,
+    /// measured 2026-11-17, SC-18 of
+    /// docs/audit/2026-11-16-server-compatibility.md).
+    /// gnome-remote-desktop's average, its last half second's, is at or
+    /// above its lowest and is what this answers.
+    #[must_use]
+    pub fn round_trip_ms(&self) -> u32 {
+        self.base_rtt_ms
+            .map_or(self.average_rtt_ms, |base| base.max(self.average_rtt_ms))
+    }
 }
 
 /// A parsed Auto-Detect Request PDU.
@@ -335,6 +365,12 @@ pub struct AutoDetect {
     network_results: u64,
     /// How many RTT Measure Requests the server has sent.
     rtt_requests: u64,
+    /// How many of them followed another unprompted
+    /// (`NetworkSeen::rtt_requests_unprompted`).
+    rtt_requests_unprompted: u64,
+    /// Whether the last thing the server sent, its Network Characteristics
+    /// Results aside, was an RTT Measure Request.
+    after_rtt_request: bool,
 }
 
 impl AutoDetect {
@@ -367,6 +403,7 @@ impl AutoDetect {
             latest: self.network,
             results: self.network_results,
             rtt_requests: self.rtt_requests,
+            rtt_requests_unprompted: self.rtt_requests_unprompted,
         }
     }
 
@@ -387,6 +424,14 @@ impl AutoDetect {
     /// The session hands over every PDU it reads but the message channel's,
     /// which [`handle`](Self::handle) counts itself.
     pub fn received(&mut self, bytes: usize) {
+        // Something other than a round trip's request or result: the next
+        // request does not follow the last unprompted.
+        self.after_rtt_request = false;
+        self.count(bytes);
+    }
+
+    /// Count `bytes` toward a continuous measurement, if one is running.
+    fn count(&mut self, bytes: usize) {
         if self.bw_continuous {
             self.bw_bytes = self
                 .bw_bytes
@@ -417,11 +462,22 @@ impl AutoDetect {
         // server like any other, counted behind its security header; the
         // start and the stop themselves bound the measurement.
         if !matches!(request, Request::BwStart { .. } | Request::BwStop { .. }) {
-            self.received(data.len().saturating_sub(SECURITY_HEADER_LEN));
+            self.count(data.len().saturating_sub(SECURITY_HEADER_LEN));
         }
+        // A request straight after another, results aside, is the server
+        // asking unprompted (`NetworkSeen::rtt_requests_unprompted`).
+        let after_rtt_request = self.after_rtt_request;
+        self.after_rtt_request = match request {
+            Request::RttMeasure { .. } => true,
+            Request::NetCharResult { .. } => after_rtt_request,
+            _ => false,
+        };
         Ok(match request {
             Request::RttMeasure { seq, .. } => {
                 self.rtt_requests = self.rtt_requests.saturating_add(1);
+                if after_rtt_request {
+                    self.rtt_requests_unprompted = self.rtt_requests_unprompted.saturating_add(1);
+                }
                 Some(build_rtt_response(seq))
             }
             Request::BwStart { continuous, .. } => {
@@ -485,8 +541,21 @@ impl AutoDetect {
                 Some(build_bw_results(seq, connect_time, time_delta, byte_count))
             }
             Request::NetCharResult { network, .. } => {
-                self.network = Some(network);
-                self.network_results = self.network_results.saturating_add(1);
+                if self.rtt_requests == 0 {
+                    // Nothing has been timed with this client yet, so what
+                    // it says is no measurement of this connection: a
+                    // Windows server's first result says 5 ms and 10,000
+                    // kbit/s on any link (SC-18).
+                    log::debug!(
+                        "[autodetect] a Network Characteristics Result before this login's \
+                         first RTT Measure Request is no measurement and is not kept \
+                         (averageRTT {} ms)",
+                        network.average_rtt_ms
+                    );
+                } else {
+                    self.network = Some(network);
+                    self.network_results = self.network_results.saturating_add(1);
+                }
                 None
             }
             Request::Unknown { request_type, .. } => {
@@ -744,7 +813,7 @@ mod tests {
             ),
         ];
         for (request_type, fields, expected) in cases {
-            let mut ad = AutoDetect::new();
+            let mut ad = asked_once();
             assert_eq!(ad.network(), None, "nothing before a result");
             assert_eq!(ad.network_results(), 0);
             assert_eq!(
@@ -755,6 +824,68 @@ mod tests {
             assert_eq!(ad.network(), Some(expected));
             assert_eq!(ad.network_results(), 1, "one result counted");
         }
+    }
+
+    /// A detector whose server has asked for one round trip, so that its
+    /// results are measurements.
+    fn asked_once() -> AutoDetect {
+        let mut ad = AutoDetect::new();
+        ad.handle(&rtt_request(0, RTT_REQUEST_CONNECT_TIME))
+            .unwrap();
+        ad
+    }
+
+    /// A Windows server's first result comes before its first request and
+    /// says a round trip of 5 ms and 10,000 kbit/s whatever the link is:
+    /// over one with 120 ms added it said so and stood for 16 s, until the
+    /// first result after a request, whose lowest was 133 ms (measured
+    /// 2026-11-17, SC-18 of docs/audit/2026-11-16-server-compatibility.md).
+    /// The server has timed nothing with this client by then, so it is no
+    /// measurement and is not kept.
+    #[test]
+    fn a_result_before_the_logins_first_request_is_no_measurement() {
+        let mut ad = AutoDetect::new();
+        assert_eq!(
+            ad.handle(&netchar_request(0, NETCHAR_RESULT_ALL, &[5, 10_000, 5]))
+                .unwrap(),
+            None
+        );
+        assert_eq!((ad.network(), ad.network_results()), (None, 0));
+        assert_eq!(
+            ad.seen(),
+            NetworkSeen::default(),
+            "nothing to tell a frontend"
+        );
+        ad.handle(&rtt_request(1, RTT_REQUEST_CONTINUOUS)).unwrap();
+        ad.handle(&netchar_request(
+            2,
+            NETCHAR_RESULT_BASE_RTT_AVG_RTT,
+            &[133, 11],
+        ))
+        .unwrap();
+        assert_eq!(ad.network_results(), 1, "the first after a request");
+        assert_eq!(ad.network().map(|n| n.round_trip_ms()), Some(133));
+    }
+
+    /// The round trip a result says: its average, or its lowest where the
+    /// server's average is below that, which by 2.2.14.1.5's own meanings
+    /// (the lowest detected, the current average) no average of the
+    /// measurements is. A Windows server's starts from 5 ms and moves a
+    /// fraction a measurement: 11 and then 21 where its lowest said 133 and
+    /// 122 (the same measurement). gnome-remote-desktop's average is its
+    /// last half second's, at or above its lowest.
+    #[test]
+    fn a_results_round_trip_is_its_average_or_its_lowest_where_that_is_more() {
+        let result = |base_rtt_ms, average_rtt_ms| NetworkCharacteristics {
+            base_rtt_ms,
+            bandwidth_kbps: None,
+            average_rtt_ms,
+        };
+        assert_eq!(result(Some(3), 41).round_trip_ms(), 41);
+        assert_eq!(result(Some(950), 950).round_trip_ms(), 950);
+        assert_eq!(result(None, 41).round_trip_ms(), 41, "no lowest sent");
+        assert_eq!(result(Some(133), 11).round_trip_ms(), 133);
+        assert_eq!(result(Some(122), 21).round_trip_ms(), 122);
     }
 
     #[test]
@@ -774,11 +905,64 @@ mod tests {
         assert_eq!(ad.rtt_requests(), 2, "no other request counts");
     }
 
+    /// gnome-remote-desktop asks on a clock of its own, every 70 or 700 ms
+    /// whether or not anything else is sent, so on a still desktop request
+    /// follows request. A Windows server asks only as it paints: each
+    /// request inside a bandwidth measurement, after that measurement's
+    /// start and before its pictures, so between two of its requests there
+    /// is always something else (measured 2026-11-17, SC-18 of
+    /// docs/audit/2026-11-16-server-compatibility.md: five requests in 127 s
+    /// of an idle desktop, 99.7 s between two of them). Only the first is a
+    /// cadence a silence can be judged against.
+    #[test]
+    fn a_request_straight_after_another_is_counted_as_asked_unprompted() {
+        let unprompted = |ad: &AutoDetect| ad.seen().rtt_requests_unprompted;
+        let rtt = |ad: &mut AutoDetect, seq| {
+            ad.handle(&rtt_request(seq, RTT_REQUEST_CONTINUOUS))
+                .unwrap();
+        };
+        let result = |ad: &mut AutoDetect, seq| {
+            ad.handle(&netchar_request(seq, NETCHAR_RESULT_ALL, &[1, 2, 3]))
+                .unwrap();
+        };
+        let mut ad = AutoDetect::new();
+        rtt(&mut ad, 1);
+        assert_eq!(unprompted(&ad), 0, "the first follows nothing");
+        rtt(&mut ad, 2);
+        assert_eq!(unprompted(&ad), 1);
+        // A result between two requests is the measuring's own word.
+        result(&mut ad, 3);
+        rtt(&mut ad, 4);
+        assert_eq!(unprompted(&ad), 2);
+        // A picture between them, on another channel: not counted, and the
+        // next after it is.
+        ad.received(1608);
+        rtt(&mut ad, 5);
+        assert_eq!(unprompted(&ad), 2);
+        rtt(&mut ad, 6);
+        assert_eq!(unprompted(&ad), 3);
+        // Windows: start, result, request, pictures, stop, over and over.
+        for seq in 7..12 {
+            ad.handle(&BW_START_PDU).unwrap();
+            result(&mut ad, seq);
+            rtt(&mut ad, seq);
+            ad.received(3216);
+            ad.handle(&bw_stop_pdu()).unwrap();
+        }
+        assert_eq!(unprompted(&ad), 3, "none of a painting server's");
+        assert_eq!(ad.rtt_requests(), 10, "each still a request");
+        // A message channel PDU that is no request is something else too.
+        rtt(&mut ad, 12);
+        ad.received(8);
+        rtt(&mut ad, 13);
+        assert_eq!(unprompted(&ad), 3);
+    }
+
     #[test]
     fn every_result_is_counted_so_a_fresh_one_is_told_from_the_last() {
         // docs/design/2026-11-04-typing-modes.md: the same round trip twice is
         // two reports, which the page's Automatic counts toward a calm network.
-        let mut ad = AutoDetect::new();
+        let mut ad = asked_once();
         for n in 1..=3 {
             ad.handle(&netchar_request(n, NETCHAR_RESULT_ALL, &[1, 2, 3]))
                 .unwrap();
@@ -792,7 +976,7 @@ mod tests {
 
     #[test]
     fn a_netchar_result_cut_short_is_an_error_and_the_last_one_stands() {
-        let mut ad = AutoDetect::new();
+        let mut ad = asked_once();
         ad.handle(&netchar_request(1, NETCHAR_RESULT_ALL, &[1, 2, 3]))
             .unwrap();
         let mut one_byte_short = netchar_request(2, NETCHAR_RESULT_BASE_RTT_AVG_RTT, &[4, 5]);

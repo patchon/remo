@@ -4295,7 +4295,11 @@
       try {
         roundTrip = controller.round_trip_ms();
         reports = controller.round_trip_reports();
-        requests = controller.round_trip_requests();
+        // The requests the server sent on a clock of its own: a Windows
+        // server's, each among a picture's bytes, say nothing of a round
+        // trip still awaited (SC-18 of
+        // docs/audit/2026-11-16-server-compatibility.md).
+        requests = controller.round_trip_requests_unprompted();
       } catch (_) { return; }
       // Each login counts from 0, a redirect's and a reconnect's too: a
       // count under the last read is a new login's, counted from 0.
@@ -4426,9 +4430,12 @@
     /// does is end the session as lost for the reconnect to rejoin.
     function watchLink(now, bytesIn) {
       if (!controller) return;
-      let requests;
-      try { requests = controller.round_trip_requests(); } catch (_) { return; }
-      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, watching: linkWatched() });
+      let requests, unprompted;
+      try {
+        requests = controller.round_trip_requests();
+        unprompted = controller.round_trip_requests_unprompted();
+      } catch (_) { return; }
+      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, watching: linkWatched() });
       linkState = state;
       if (lost && sessionSettings.reconnect === true) { linkLost(); return; }
       // Quiet until something is heard: a hidden page's reading that does

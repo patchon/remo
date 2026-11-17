@@ -38,6 +38,10 @@ const RNS_UD_CS_VALID_CONNECTION_TYPE: u16 = 0x0020;
 const RNS_UD_CS_SUPPORT_NETCHAR_AUTODETECT: u16 = 0x0080;
 const RNS_UD_CS_SUPPORT_DYNVC_GFX_PROTOCOL: u16 = 0x0100;
 
+/// The User Data Header type of Client Multitransport Channel Data
+/// (MS-RDPBCGR 2.2.1.3.8).
+const CS_MULTITRANSPORT: u16 = 0xC00A;
+
 /// What this client puts in the GCC Conference Create Request: the Core,
 /// Security, Network and Cluster data blocks of MS-RDPBCGR 2.2.1.3.
 pub(crate) struct ClientData {
@@ -77,8 +81,9 @@ pub(crate) struct ClientData {
     pub monitors: Option<MonitorLayout>,
     /// Whether the server's RDP_NEG_RSP advertised Extended Client Data
     /// Blocks (MS-RDPBCGR 2.2.1.2.1), without which none of them is sent:
-    /// Client Message Channel Data (TS_UD_CS_MCS_MSGCHANNEL) and the monitor blocks
-    /// each "MUST NOT be sent to a server which does not advertise" it.
+    /// Client Message Channel Data (TS_UD_CS_MCS_MSGCHANNEL), Client
+    /// Multitransport Channel Data (TS_UD_CS_MULTITRANSPORT) and the monitor
+    /// blocks each "MUST NOT be sent to a server which does not advertise" it.
     /// `false` by default, as nothing has been negotiated.
     pub extended_client_data: bool,
 }
@@ -499,6 +504,18 @@ fn build_user_data(client_data: &ClientData) -> Vec<u8> {
     }
     // CS_MCS_MSGCHANNEL: request message channel from server
     write_user_data_block(&mut data, 0xC006, &0u32.to_le_bytes());
+    // CS_MULTITRANSPORT (2.2.1.3.8): its flags are the "protocols supported
+    // by the client-side multitransport layer", and this client names none,
+    // having no UDP transport. It is sent all the same because a Windows
+    // server measures the session's round trip (2.2.14's RTT Measure
+    // Request and Network Characteristics Result) only for a client that
+    // sent the block, which the specification does not say: measured
+    // 2026-11-17 on Windows 10, 11, Server 2019 and 2025, which asked a
+    // client without it for bandwidth alone and sent one with it, flags 0,
+    // no Initiate Multitransport Request (2.2.15.1); FreeRDP sends the same
+    // with its multitransport off (SC-18 of
+    // docs/audit/2026-11-16-server-compatibility.md).
+    write_user_data_block(&mut data, CS_MULTITRANSPORT, &0u32.to_le_bytes());
     if let Some(layout) = &client_data.monitors {
         write_user_data_block(&mut data, 0xC005, &build_monitor_data(layout));
         if let Some(ex) = build_monitor_ex_data(layout) {
@@ -835,7 +852,7 @@ mod tests {
         };
         assert_eq!(
             types(&negotiated()),
-            [0xC001, 0xC003, 0xC002, 0xC004, 0xC006]
+            [0xC001, 0xC003, 0xC002, 0xC004, 0xC006, 0xC00A]
         );
         let with_monitors = ClientData {
             monitors: Some(spike_layout()),
@@ -914,7 +931,10 @@ mod tests {
         };
         let user_data = build_user_data(&cd);
         let types: Vec<u16> = blocks(&user_data).iter().map(|(t, _)| *t).collect();
-        assert_eq!(types, vec![0xC001, 0xC003, 0xC002, 0xC004, 0xC006, 0xC005]);
+        assert_eq!(
+            types,
+            vec![0xC001, 0xC003, 0xC002, 0xC004, 0xC006, 0xC00A, 0xC005]
+        );
         assert_eq!(
             block(&user_data, 0xC005),
             le32s(&[
@@ -982,7 +1002,7 @@ mod tests {
         });
         let types: Vec<u16> = blocks(&user_data).iter().map(|(t, _)| *t).collect();
         assert_eq!(
-            &types[5..],
+            &types[6..],
             &[0xC005, 0xC008],
             "after the monitors it extends"
         );
@@ -1148,15 +1168,16 @@ mod tests {
         let gcc = create_gcc_data(&negotiated()).unwrap();
         let user_data = user_data_of(&gcc);
         assert_eq!(user_data, build_user_data(&negotiated()));
-        // 234 + 32 + 12 + 12 + 8 bytes of blocks, both PER lengths in the
-        // two-byte form. The network block lost 24 bytes when rdpdr and
+        // 234 + 32 + 12 + 12 + 8 + 8 bytes of blocks, both PER lengths in
+        // the two-byte form. The network block lost 24 bytes when rdpdr and
         // cliprdr left the default request: 12 per channel entry; the core
         // block gained 18 when its optional tail began to go on every login
-        // (docs/design/2026-10-30-client-core-data-tail.md).
-        assert_eq!(user_data.len(), 298);
-        assert_eq!(&gcc[7..9], &[0x81, 0x38]);
-        assert_eq!(&gcc[21..23], &[0x81, 0x2a]);
-        assert_eq!(gcc.len(), 7 + 2 + 8 + 4 + 2 + 298);
+        // (docs/design/2026-10-30-client-core-data-tail.md); the last 8 are
+        // the multitransport block's (SC-18).
+        assert_eq!(user_data.len(), 306);
+        assert_eq!(&gcc[7..9], &[0x81, 0x40]);
+        assert_eq!(&gcc[21..23], &[0x81, 0x32]);
+        assert_eq!(gcc.len(), 7 + 2 + 8 + 4 + 2 + 306);
     }
 
     #[test]
@@ -1245,7 +1266,7 @@ mod tests {
         };
         let user_data = build_user_data(&cd);
         assert_eq!(block(&user_data, 0xC003), vec![0, 0, 0, 0]);
-        assert_eq!(user_data.len(), 322 - 48);
+        assert_eq!(user_data.len(), 330 - 48);
     }
 
     /// Client Network Data announces the first 31 channels (MS-RDPBCGR
@@ -1293,6 +1314,19 @@ mod tests {
         let user_data = build_user_data(&negotiated());
         assert_eq!(block(&user_data, 0xC002), vec![0x0b, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(block(&user_data, 0xC006), vec![0, 0, 0, 0]);
+    }
+
+    /// Client Multitransport Channel Data (MS-RDPBCGR 2.2.1.3.8) naming no
+    /// protocol: a Windows server sends the session's RTT Measure Requests
+    /// and Network Characteristics Results only to a client that sent the
+    /// block (SC-18 of docs/audit/2026-11-16-server-compatibility.md). An
+    /// Extended Client Data Block, so not for a server that advertised none.
+    #[test]
+    fn the_multitransport_block_names_no_protocol_and_goes_only_with_extended_client_data() {
+        let user_data = build_user_data(&negotiated());
+        assert_eq!(block(&user_data, 0xC00A), vec![0, 0, 0, 0]);
+        let plain = build_user_data(&ClientData::default());
+        assert!(blocks(&plain).iter().all(|(t, _)| *t != 0xC00A));
     }
 
     // ── parse_gcc_response
