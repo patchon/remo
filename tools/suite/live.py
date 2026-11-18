@@ -28,6 +28,10 @@ own: it asks for a desktop of twice the pixels at 200 %, a pointer's place
 comes in halves of the page's pixel, and every pixel of the desktop, the odd
 ones too, has to be reached. The scene counts in the screen's own pixels.
 
+`sizes --soften` blurs the page's canvas by a pixel on its way to the
+screen, which the page's own pixels do not show, and the check has to fail
+by what the browser shows.
+
 `--shift 1` makes every press one pixel to the right of where it is held to
 be, and the check has to fail by it: a check is shown to see a fault before
 its passing is believed.
@@ -42,6 +46,63 @@ to sound. So **what plays is what was played**: each side its own tone and
 not the other's, for as long as it sounded there, with no gap in it.
 `--muted` leaves the page muted, as a connection never heard begins, and
 the check has to fail by it.
+
+`sizes` signs in, has the guest's browser show the stage's `sizes` scene,
+and then asks for each desktop size the page offers, from its session
+window's Desktop size, as a person would. The scene draws, in the screen's
+own pixels, a band of 4 pixels along each edge in a colour of its own, each
+corner in its own, and cells of 16 pixels in two greys, and draws it again
+when its window changes. At each size:
+
+- **the desktop is the size asked for**, and **the guest's window, the
+  page's canvas and that size are one size**;
+- **every pixel of the remote screen is where the page holds it**: each
+  pixel of the page's canvas is the colour the scene drew there, so a
+  pixel cut off, a row or column shifted or a picture scaled fails;
+- **and where the browser shows it**: the browser's own screenshot of the
+  page, in its device pixels, is the same pattern where the canvas lies,
+  so a canvas drawn at a fraction of a pixel, or scaled on its way to the
+  screen, fails too.
+
+A pixel is the colour of the scene's it lies nearest:
+
+    >>> size_region(0, 0, 64, 48), size_region(63, 0, 64, 48), size_region(3, 47, 64, 48), size_region(60, 44, 64, 48)
+    ('top-left', 'top-right', 'bottom-left', 'bottom-right')
+    >>> size_region(4, 3, 64, 48), size_region(4, 44, 64, 48), size_region(3, 4, 64, 48), size_region(60, 4, 64, 48)
+    ('top', 'bottom', 'left', 'right')
+    >>> size_region(4, 4, 64, 48), size_region(16, 4, 64, 48), size_region(16, 16, 64, 48)
+    ('light', 'dark', 'light')
+    >>> nearest((210, 12, 8)), nearest((100, 92, 97)), nearest((250, 250, 245))
+    ('top', 'dark', 'bottom-right')
+
+The scene's own picture passes; the same one pixel to the right, or with a
+row lost, or with a column cut off, does not:
+
+    >>> w, h = 64, 48
+    >>> drawn = scene_pattern(w, h)
+    >>> pattern_faults(drawn, w, h, 'the page')
+    []
+    >>> shifted = b''.join(drawn[y * w * 3:(y * w + 1) * 3] + drawn[y * w * 3:((y + 1) * w - 1) * 3] for y in range(h))
+    >>> pattern_faults(shifted, w, h, 'the page')[0]
+    'the page: 216 of 3072 pixels are not what the scene drew there, between (4, 0) and (60, 47): 80 of light, 80 of dark, 40 of right, 4 of top, 4 of top-right, 4 of bottom, 4 of bottom-right'
+    >>> pattern_faults(shifted, w, h, 'the page', left_out=[(0, 0, w, h)])
+    []
+    >>> lost = drawn[w * 3:] + drawn[-w * 3:]
+    >>> len(pattern_faults(lost, w, h, 'the page')) == 1
+    True
+    >>> pattern_faults(drawn, w + 2, h, 'the page')
+    ['the page: 9216 bytes are no picture of 66 x 48']
+
+A canvas the browser shows at a fraction of a device pixel is drawn over two:
+
+    >>> device_offset(10.0, 2), device_offset(10.5, 2), device_offset(10.25, 2)
+    (20, 21, None)
+
+A choice of the Desktop size list is the size it asks for, in the screen's
+pixels:
+
+    >>> asked_size('1024 × 768', 1), asked_size('1440 × 900', 2), asked_size('Fit to browser window', 1)
+    ((1024, 768), (2880, 1800), None)
 
 A server that shows a window of its own before the desktop, as xrdp and
 gnome-remote-desktop do, is signed in to there by `--sign-in`, a script
@@ -185,6 +246,7 @@ import json
 import math
 import os
 import queue
+import shlex
 import shutil
 import socket
 import subprocess
@@ -333,6 +395,182 @@ def mark_faults(page, sent, width, height):
                               f'where the mark is {want}')
                 break
     return faults
+
+
+# The `sizes` scene's layout (tools/suite/stage/index.html, its `sizes`): a band along each
+# edge, each corner, and cells inside, each in a colour of its own.
+SIZE_BAND, SIZE_CELL = 4, 16
+SIZE_COLOURS = {
+    'top': (0xe0, 0x00, 0x00), 'bottom': (0x00, 0xb0, 0x00), 'left': (0x00, 0x00, 0xe0), 'right': (0xe0, 0xe0, 0x00),
+    'top-left': (0xe0, 0x00, 0xe0), 'top-right': (0x00, 0xe0, 0xe0),
+    'bottom-left': (0x00, 0x00, 0x00), 'bottom-right': (0xff, 0xff, 0xff),
+    'light': (0xc0, 0xc0, 0xc0), 'dark': (0x60, 0x60, 0x60),
+}
+# The sizes the check asks for, in the order it asks, from the session window's Desktop size list
+# (static/store.mjs, FIXED_CHOICES and FIT_TO_WINDOW): smaller, larger than the browser window,
+# the window's own, and back to where the page signs in.
+SIZE_STEPS = ['1024 \u00d7 768', '1440 \u00d7 900', '1920 \u00d7 1080', 'Fit to browser window', '1280 \u00d7 800']
+# How long a server is given to take a size, and the guest's browser to be drawn again at it.
+SIZE_WITHIN_S = 30
+
+
+def size_region(x, y, width, height):
+    """Which of the `sizes` scene's colours it drew at (x, y) of a picture `width` x `height`."""
+    left, right = x < SIZE_BAND, x >= width - SIZE_BAND
+    top, bottom = y < SIZE_BAND, y >= height - SIZE_BAND
+    if (top or bottom) and (left or right):
+        return ('top' if top else 'bottom') + '-' + ('left' if left else 'right')
+    if top or bottom:
+        return 'top' if top else 'bottom'
+    if left or right:
+        return 'left' if left else 'right'
+    return 'light' if (x // SIZE_CELL + y // SIZE_CELL) % 2 == 0 else 'dark'
+
+
+def nearest(rgb):
+    """The scene's colour `rgb` lies nearest, by the distance between them."""
+    return min(SIZE_COLOURS, key=lambda name: sum((a - b) ** 2 for a, b in zip(rgb, SIZE_COLOURS[name])))
+
+
+def scene_pattern(width, height):
+    """The `sizes` scene's picture as it draws it, three bytes a pixel: what the checks are held to."""
+    return b''.join(bytes(SIZE_COLOURS[size_region(x, y, width, height)]) for y in range(height) for x in range(width))
+
+
+def pattern_faults(rgb, width, height, where, left_out=()):
+    """What is wrong with `rgb`, three bytes a pixel of a picture `width` x `height`, as the
+    `sizes` scene's picture, outside the rectangles `left_out` (x0, y0, x1, y1): at most one
+    fault, saying how many pixels are another colour, where, and of which of the scene's colours
+    they are."""
+    if len(rgb) != width * height * 3:
+        return [f'{where}: {len(rgb)} bytes are no picture of {width} x {height}']
+    # A row is one of four: the top band's, the bottom band's, or one of the cells' two.
+    rows = {}
+    seen = {}
+    wrong, counts = 0, {}
+    first = last = None
+    for y in range(height):
+        kind = 't' if y < SIZE_BAND else 'b' if y >= height - SIZE_BAND else (y // SIZE_CELL) % 2
+        want = rows.get(kind)
+        if want is None:
+            want = rows[kind] = [size_region(x, y, width, height) for x in range(width)]
+        row = rgb[y * width * 3:(y + 1) * width * 3]
+        skip = [(a, b) for a, c, b, d in left_out if c <= y < d]
+        for x in range(width):
+            if skip and any(a <= x < b for a, b in skip):
+                continue
+            pixel = row[x * 3:x * 3 + 3]
+            got = seen.get(pixel)
+            if got is None:
+                got = seen[pixel] = nearest(tuple(pixel))
+            if got != want[x]:
+                wrong += 1
+                counts[want[x]] = counts.get(want[x], 0) + 1
+                first = (min(first[0], x), min(first[1], y)) if first else (x, y)
+                last = (max(last[0], x), max(last[1], y)) if last else (x, y)
+    if not wrong:
+        return []
+    kinds = ', '.join(f'{n} of {name}' for name, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+    return [f'{where}: {wrong} of {width * height} pixels are not what the scene drew there, between '
+            f'{first} and {last}: {kinds}']
+
+
+def overlay_rect(spec, width, height):
+    """A guest's own overlay, `RIGHT,BOTTOM,WIDTH,HEIGHT` from the desktop's bottom-right corner,
+    as a rectangle (x0, y0, x1, y1) of a desktop `width` x `height`.
+
+    >>> overlay_rect('24,56,320,88', 1280, 800)
+    (936, 656, 1256, 744)
+    """
+    right, bottom, w, h = (int(n) for n in spec.split(','))
+    return (width - right - w, height - bottom - h, width - right, height - bottom)
+
+
+def device_offset(css, scale):
+    """Where a canvas at `css` pixels lies in the browser's device pixels, or None where that is a
+    fraction of one, and every pixel of it is drawn over two."""
+    device = css * scale
+    return round(device) if abs(device - round(device)) < 0.01 else None
+
+
+def asked_size(choice, scale):
+    """The desktop a choice of the Desktop size list asks for, in the screen's pixels: its
+    numbers at the page's ratio (Use full resolution, on by default), or None for one that names
+    no size."""
+    numbers = choice.replace('\u00d7', 'x').split('x')
+    if len(numbers) != 2 or not all(n.strip().isdigit() for n in numbers):
+        return None
+    return tuple(int(round(int(n) * scale)) for n in numbers)
+
+
+def png_pixels(data):
+    """(width, height, three bytes a pixel) of a PNG of 8 bits a sample, RGB or RGBA, not
+    interlaced: what Chrome's screenshots are (PNG, ISO/IEC 15948, 9: filters 0 to 4).
+
+    >>> import zlib, struct
+    >>> def chunk(kind, body):
+    ...     return struct.pack('>I', len(body)) + kind + body + struct.pack('>I', zlib.crc32(kind + body))
+    >>> rows = [bytes([10, 20, 30, 255, 40, 50, 60, 255]), bytes([70, 80, 90, 255, 100, 110, 120, 255])]
+    >>> # Row 0 filtered by Sub (1): each byte less the one four before it; row 1 by Up (2).
+    >>> sub = bytes([1]) + bytes(rows[0][:4]) + bytes((rows[0][i] - rows[0][i - 4]) % 256 for i in range(4, 8))
+    >>> up = bytes([2]) + bytes((rows[1][i] - rows[0][i]) % 256 for i in range(8))
+    >>> png = (b'\\x89PNG\\r\\n\\x1a\\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', 2, 2, 8, 6, 0, 0, 0))
+    ...        + chunk(b'IDAT', zlib.compress(sub + up)) + chunk(b'IEND', b''))
+    >>> png_pixels(png)
+    (2, 2, b'\\n\\x14\\x1e(2<FPZdnx')
+    >>> # Average (3) and Paeth (4), against the same rows.
+    >>> def paeth(a, b, c):
+    ...     p = a + b - c
+    ...     pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    ...     return a if pa <= pb and pa <= pc else b if pb <= pc else c
+    >>> avg = bytes([3]) + bytes((rows[0][i] - ((rows[0][i - 4] if i >= 4 else 0) // 2)) % 256 for i in range(8))
+    >>> pth = bytes([4]) + bytes((rows[1][i] - paeth(rows[1][i - 4] if i >= 4 else 0, rows[0][i], rows[0][i - 4] if i >= 4 else 0)) % 256 for i in range(8))
+    >>> png2 = png.replace(chunk(b'IDAT', zlib.compress(sub + up)), chunk(b'IDAT', zlib.compress(avg + pth)))
+    >>> png_pixels(png2) == png_pixels(png)
+    True
+    """
+    import struct
+    import zlib
+    if data[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ValueError('not a PNG')
+    at, idat, header = 8, b'', None
+    while at < len(data):
+        (length,), kind = struct.unpack('>I', data[at:at + 4]), data[at + 4:at + 8]
+        body = data[at + 8:at + 8 + length]
+        if kind == b'IHDR':
+            header = struct.unpack('>IIBBBBB', body)
+        elif kind == b'IDAT':
+            idat += body
+        at += 12 + length
+    width, height, depth, colour, _, _, interlace = header
+    if depth != 8 or colour not in (2, 6) or interlace:
+        raise ValueError('a PNG of another kind than a screenshot')
+    step = 3 if colour == 2 else 4
+    raw = zlib.decompress(idat)
+    stride = width * step
+    out = bytearray(height * width * 3)
+    prev = bytearray(stride)
+    for y in range(height):
+        kind, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for i in range(stride):
+            a = line[i - step] if i >= step else 0
+            b = prev[i]
+            c = prev[i - step] if i >= step else 0
+            if kind == 1:
+                line[i] = (line[i] + a) & 0xFF
+            elif kind == 2:
+                line[i] = (line[i] + b) & 0xFF
+            elif kind == 3:
+                line[i] = (line[i] + (a + b) // 2) & 0xFF
+            elif kind == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[i] = (line[i] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 0xFF
+        rgb = out[y * width * 3:(y + 1) * width * 3]
+        rgb[0::3], rgb[1::3], rgb[2::3] = line[0::step], line[1::step], line[2::step]
+        out[y * width * 3:(y + 1) * width * 3] = rgb
+        prev = line
+    return width, height, bytes(out)
 
 
 # A sign-in script's keys, as the page's keyboard events name them.
@@ -536,8 +774,9 @@ class Live:
         self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
         self.stage = self.proxy = self.cdp = self.page = None
 
-    def open(self, scene, audio=False, before_load=None):
-        """Sign in and start `scene`; the scene's `ready` event."""
+    def open(self, scene, audio=False, before_load=None, seconds=None):
+        """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
+        scene's `ready` event."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
         self.stage = Stage(args.stage_listen)
@@ -594,8 +833,8 @@ class Live:
                 except (KeyError, ValueError):
                     raise RuntimeError(f'{value} is not set, or has a character the harness cannot type') from None
         note('signed in; starting the scene')
-        url = record.stage_url(args.stage_listen, scene)
-        subprocess.run(args.start.replace('{url}', url), shell=True, check=True)
+        url = record.stage_url(args.stage_listen, scene) + (f'&seconds={seconds}' if seconds else '')
+        subprocess.run(args.start.replace('{url}', shlex.quote(url)), shell=True, check=True)
         if not self.stage.wait_for(lambda said: any(e.get('what') == 'ready' for e in said), 90):
             raise RuntimeError('the guest did not open the stage')
         ready = next(e for e in self.stage.said if e.get('what') == 'ready')
@@ -786,12 +1025,260 @@ def input_check(args, out):
     return report
 
 
+def screenshot(page):
+    """The browser's own picture of the page, in its device pixels: (width, height, rgb)."""
+    shot = page.call('Page.captureScreenshot', {'format': 'png'})
+    return png_pixels(base64.b64decode(shot['data']))
+
+
+# The session bar hidden and nothing shown where it hides (Appearance's Hide the session bar and
+# Show where it hides: None, and its hint seen), set before the page loads, so that once the bar
+# has tucked away nothing of the page's lies over the desktop and every pixel of it can be held.
+BAR_AWAY_JS = """
+try {
+  localStorage.setItem('remo.prefs', JSON.stringify({ v: 1, barHide: true, barMark: 'none', barHints: 3 }));
+} catch (_) {}
+"""
+# Whether the bar is out, which comes out for a notice and goes again by itself; and the part of
+# the page the desktop is seen through, inside the scrollbars a desktop larger than the window has.
+OVER_THE_DESKTOP_JS = """
+(() => {
+  const bar = document.getElementById('session');
+  const out = bar && bar.getClientRects().length > 0 && !bar.classList.contains('tucked');
+  const w = document.getElementById('canvasWrapper'), r = w.getBoundingClientRect();
+  return { out, seen: [r.left + w.clientLeft, r.top + w.clientTop,
+                       r.left + w.clientLeft + w.clientWidth, r.top + w.clientTop + w.clientHeight] };
+})()
+"""
+# How long the bar is given to tuck away: it goes 3 s after go-live and slides for a third of one.
+BAR_AWAY_WITHIN_S = 10
+
+
+def exact_faults(got, want, width, where, region):
+    """What differs between two pictures of `width` pixels a row, three bytes a pixel, inside
+    `region` (x0, y0, x1, y1) and outside the rectangles `region` leaves out: at most one fault,
+    with how many pixels differ, where, and by how much at most.
+
+    >>> a = bytes(range(48))
+    >>> exact_faults(a, a, 4, 'the screen', (0, 0, 4, 4, []))
+    []
+    >>> b = bytearray(a); b[3 * 5] += 9; b[3 * 6 + 1] += 1
+    >>> exact_faults(bytes(b), a, 4, 'the screen', (0, 0, 4, 4, []))
+    ["the screen: 2 of 16 pixels are not the page's own, between (1, 1) and (2, 1), by up to 9 levels"]
+    >>> exact_faults(bytes(b), a, 4, 'the screen', (0, 0, 4, 4, [(0, 0, 2, 2)]))
+    ["the screen: 1 of 12 pixels are not the page's own, between (2, 1) and (2, 1), by up to 1 levels"]
+    """
+    x0, y0, x1, y1, left_out = region
+    wrong = shown = most = 0
+    first = last = None
+    for y in range(y0, y1):
+        cuts = sorted((max(x0, a), min(x1, b)) for a, c, b, d in left_out if c <= y < d and max(x0, a) < min(x1, b))
+        spans, at = [], x0
+        for a, b in cuts:
+            if a > at:
+                spans.append((at, a))
+            at = max(at, b)
+        if at < x1:
+            spans.append((at, x1))
+        for a, b in spans:
+            shown += b - a
+            g, w = got[(y * width + a) * 3:(y * width + b) * 3], want[(y * width + a) * 3:(y * width + b) * 3]
+            if g == w:
+                continue
+            for x in range(a, b):
+                i = (x - a) * 3
+                d = max(abs(g[i + k] - w[i + k]) for k in range(3))
+                if d:
+                    wrong += 1
+                    most = max(most, d)
+                    first = (min(first[0], x), min(first[1], y)) if first else (x, y)
+                    last = (max(last[0], x), max(last[1], y)) if last else (x, y)
+    if not wrong:
+        return []
+    return [f"{where}: {wrong} of {shown} pixels are not the page's own, between {first} and {last}, "
+            f'by up to {most} levels']
+
+
+def deviation(rgb, width, height, left_out=()):
+    """The most any pixel of `rgb` differs from the `sizes` scene's colour there, and how many
+    differ at all, outside `left_out`: what a lossy codec did to the scene, which the nearest
+    colour forgives."""
+    want = scene_pattern(width, height)
+    most = differ = 0
+    for i in range(0, len(rgb), 3):
+        if rgb[i:i + 3] != want[i:i + 3]:
+            x, y = (i // 3) % width, (i // 3) // width
+            if any(a <= x < b and c <= y < d for a, c, b, d in left_out):
+                continue
+            differ += 1
+            most = max(most, max(abs(rgb[i + k] - want[i + k]) for k in range(3)))
+    return most, differ
+
+
+def shown_faults(page, held, width, height, scale, where, save=None, left_out=()):
+    """What is wrong with the canvas as the browser shows it: the part of it the desktop is seen
+    in, read off the browser's screenshot in device pixels, held to `held`, the page's own
+    pixels, pixel for pixel. The browser draws the
+    canvas one pixel to one, so any difference is the picture softened, moved or scaled on its way
+    to the screen. The session bar is hidden for the check (BAR_AWAY_JS) and is waited out where a
+    notice brings it out. `save`, a path, keeps the screenshot as a PNG."""
+    rect = page.canvas_rect()
+    left, top = device_offset(rect['x'], scale), device_offset(rect['y'], scale)
+    if left is None or top is None:
+        return [f'{where}: the canvas lies at ({rect["x"]}, {rect["y"]}) of the page, a fraction of a device pixel, '
+                'and every pixel of it is drawn over two']
+    if (round(rect['w'] * scale), round(rect['h'] * scale)) != (width, height):
+        return [f'{where}: the canvas is shown {rect["w"] * scale:g} x {rect["h"] * scale:g} device pixels for a '
+                f'desktop of {width} x {height}: scaled']
+    deadline = time.monotonic() + BAR_AWAY_WITHIN_S
+    while page.evaluate(OVER_THE_DESKTOP_JS)['out']:
+        if time.monotonic() > deadline:
+            return [f'{where}: the session bar did not tuck away within {BAR_AWAY_WITHIN_S} s']
+        time.sleep(0.2)
+    # Its slide away over, and the last frame of it drawn.
+    time.sleep(0.6)
+    shot_w, shot_h, shot = screenshot(page)
+    if save:
+        import replay
+        with open(save, 'wb') as f:
+            f.write(replay.png(shot_w, shot_h, shot))
+    seen = [int(v * scale) for v in page.evaluate(OVER_THE_DESKTOP_JS)['seen']]
+    # The part of the canvas the desktop is seen in, in the canvas's own pixels.
+    x0, y0 = max(0, seen[0] - left), max(0, seen[1] - top)
+    x1, y1 = min(width, shot_w - left, seen[2] - left), min(height, shot_h - top, seen[3] - top)
+    if x1 - x0 < 2 * SIZE_CELL or y1 - y0 < 2 * SIZE_CELL:
+        return [f'{where}: too little of the canvas is in the viewport to hold it to anything']
+    shown = bytearray(held)
+    for y in range(y0, y1):
+        at = ((top + y) * shot_w + left + x0) * 3
+        shown[(y * width + x0) * 3:(y * width + x1) * 3] = shot[at:at + (x1 - x0) * 3]
+    return exact_faults(bytes(shown), held, width, where, (x0, y0, x1, y1, list(left_out)))
+
+
+def held_pixels(page):
+    """The page's canvas as it holds it, once it has stood still: (width, height, rgb)."""
+    import replay  # beside this file: the replay's readers of the canvas
+    replay.settled(page)
+    width, height, data = page.evaluate(replay.PIXELS_JS, await_promise=True)
+    return width, height, replay.rgb_of(base64.b64decode(data))
+
+
+def sizes_check(args, out):
+    """The `sizes` check: the report, with `passed`."""
+    import browser_repro
+    import replay  # beside this file: the replay's readers of the canvas
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'sizes', 'server': args.server, 'scale': args.scale, 'passed': False, 'faults': [],
+              'steps': []}
+    live = Live(args, out, report)
+
+    def guest_size():
+        sizes = [e for e in live.stage.take() if e.get('what') == 'size']
+        return sizes[-1] if sizes else None
+
+    def hold(name, choice, want):
+        """Wait for the page to say `choice` runs (it moves its list only when a resize confirms
+        it) and for the guest's window and the page's canvas to be one size (`want` where the
+        choice names one), then hold both pictures to the scene's."""
+        page = live.page
+        step = {'step': name, 'asked': want}
+        deadline = time.monotonic() + SIZE_WITHIN_S
+        # The same answer twice running: the page's list, its canvas and the guest are read one
+        # after another, and a resize that lands between two reads pairs an old one with a new.
+        before = None
+        while True:
+            said, size = guest_size(), page.canvas_size()
+            got = (said['width'], said['height']) if said else None
+            running = [r.get('value') for r in page.evaluate(browser_repro.SIZES_JS) or [] if r.get('checked')]
+            ok = (got and got == (size['w'], size['h']) and (want is None or got == tuple(want))
+                  and running == [choice])
+            if ok and before == (got, said.get('n')):
+                break
+            before = (got, said.get('n')) if ok else None
+            if time.monotonic() > deadline:
+                kept = [r for r in page.evaluate(browser_repro.SIZES_JS) or [] if r.get('kind') == 'kept']
+                fault = (f'{name}: after {SIZE_WITHIN_S} s the guest\'s window is {got} and the page\'s canvas '
+                         f'{size["w"]}x{size["h"]}' + (f', asked {want[0]}x{want[1]}' if want else '')
+                         + f', the page saying {running or "no size"} runs'
+                         + ('; the page says the remote desktop kept its size' if kept else ''))
+                report['faults'].append(fault)
+                step['fault'] = fault
+                report['steps'].append(step)
+                return
+            time.sleep(0.3)
+        step['size'] = list(got)
+        step['guest_ratio'] = said.get('ratio')
+        # A press in the middle of the scene, which it ignores, as a person brings the window to the
+        # front after a change of size: Windows 10 draws its taskbar over a full-screen browser
+        # after one, until the browser is pressed (seen 2026-11-18).
+        live.press(got[0] // 2, got[1] // 2)
+        time.sleep(1)
+        for attempt in range(3):
+            faults = look(name, step)
+            if faults is not None:
+                break
+            note(f'{name}: the remote desktop changed while it was read; again')
+        else:
+            faults = [f'{name}: the remote desktop kept changing while it was read']
+        report['faults'] += faults
+        step['faults'] = faults
+        report['steps'].append(step)
+        note(f'{name}: {step.get("size")}, ' + ('as drawn' if not faults else f'{len(faults)} fault(s)')
+             + f'; the page\'s pixels differ from the scene\'s in {step.get("differ")}, by up to {step.get("deviation")}')
+
+    def look(name, step):
+        """The faults of the page's pixels and the browser's at this size, or None where the page's
+        pixels were not the same after the browser's screenshot as before it."""
+        page = live.page
+        width, height, held = held_pixels(page)
+        if [width, height] != step['size']:
+            return None
+        left_out = [overlay_rect(spec, width, height) for spec in args.guest_overlay or []]
+        if args.soften:
+            # The check's own check: the page's picture, softened by a pixel on its way to the
+            # screen, where the page holds it as it came. The screen's comparison has to fail. Set
+            # at every step, since the page lays its canvas's style out anew at each size. (Chrome
+            # 158 draws a blur of half a pixel as none at all: measured, it passed.)
+            page.evaluate("document.getElementById('rdp-canvas').style.filter = 'blur(1px)'")
+        faults = pattern_faults(held, width, height, f'{name}: the page\'s canvas', left_out)
+        step['deviation'], step['differ'] = deviation(held, width, height, left_out)
+        file = ''.join(c if c.isalnum() else '-' for c in name).strip('-')
+        faults += shown_faults(page, held, width, height, args.scale, f'{name}: the browser\'s screen',
+                               save=os.path.join(out, f'{file}.screen.png'), left_out=left_out)
+        again = page.evaluate(replay.PIXELS_JS, await_promise=True)
+        if (again[0], again[1]) != (width, height) or replay.rgb_of(base64.b64decode(again[2])) != held:
+            return None
+        return faults
+
+    try:
+        ready = live.open('sizes', before_load=BAR_AWAY_JS, seconds=900)
+        if ready.get('ratio') != args.scale:
+            note('the guest shows the scene at a ratio of {}, where the page asked for {}'.format(
+                ready.get('ratio'), args.scale))
+        first = f'{args.width} \u00d7 {args.height}'
+        hold('signed in', first, asked_size(first, args.scale))
+        for choice in SIZE_STEPS:
+            if not live.page.evaluate(browser_repro.pick_size_js(choice)):
+                report['faults'].append(f'{choice}: the session window offers no such size')
+                continue
+            hold(choice, choice, asked_size(choice, args.scale))
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='what', required=True)
     inp = sub.add_parser('input', help='presses, the wheel and keys through the page, held to what the guest got')
     snd = sub.add_parser('sound', help='a tone the guest plays, held to what the page hands the browser to play')
-    for check in (inp, snd):
+    siz = sub.add_parser('sizes', help='every desktop size the page offers, held to the guest\'s window and its '
+                                       'every pixel to where the page holds and shows it')
+    for check in (inp, snd, siz):
         check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
                            help='where the stage is served: an address of this machine the guest reaches')
         check.add_argument('--start', required=True,
@@ -804,6 +1291,15 @@ def main():
                            help="a sign-in typed through the page once it has connected, for a server that "
                                 "shows a window of its own first: wait:MS, key:NAME, type-env:NAME, redirect")
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    siz.add_argument('--guest-overlay', action='append', metavar='RIGHT,BOTTOM,WIDTH,HEIGHT',
+                     help='a rectangle the guest draws over every window itself, from the desktop\'s bottom-right '
+                          'corner, left out of the check (Windows not activated: its watermark)')
+    siz.add_argument('--soften', action='store_true',
+                     help='blur the page\'s canvas by a pixel on its way to the screen: the check\'s own '
+                          'check, which has to fail')
+    siz.add_argument('--scale', type=float, default=1,
+                     help='show the page this devicePixelRatio, so that each size is asked for at that many '
+                          'pixels to each of its own (1)')
     inp.add_argument('--scale', type=float, default=1,
                      help='show the page this devicePixelRatio, so that it asks for a desktop of that many '
                           'pixels to each of its own, and a pointer has to reach every one of them (1)')
@@ -835,6 +1331,11 @@ def main():
         summary = '{} s of sound in {} blocks at {} Hz, {} s of it loud; gaps {}; {} faults'.format(
             heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
             heard.get('gaps_ms'), len(report['faults']))
+    elif args.what == 'sizes':
+        report = sizes_check(args, where)
+        summary = '{}; {} faults'.format(', '.join(
+            '{} {}'.format(step['step'], 'x'.join(map(str, step['size'])) if step.get('size') else 'not reached')
+            for step in report.get('steps', [])), len(report['faults']))
     else:
         report = input_check(args, where)
         summary = '{} presses, {} keys, the wheel {}; {} faults'.format(

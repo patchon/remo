@@ -212,22 +212,43 @@ instead of the real one, and the real computer would refuse it.
 
 | Server | Status |
 |---|---|
-| [gnome-remote-desktop](https://gitlab.gnome.org/GNOME/gnome-remote-desktop) | Tested daily ([grd 51](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/tags/51.0), [Fedora](https://fedoraproject.org/) 45) |
-| [Windows](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds), others | Not yet tested; built to the [specifications](docs/protocols.md#specifications) |
+| [gnome-remote-desktop](https://gitlab.gnome.org/GNOME/gnome-remote-desktop) | Tested daily ([grd 51](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/tags/51.0), [Fedora](https://fedoraproject.org/) 45, H.264 through [NVENC](https://developer.nvidia.com/video-codec-sdk)); in the lab, grd 51 on Fedora 45 and grd 46 on [Ubuntu](https://ubuntu.com/) 24.04 without a hardware encoder |
+| [xrdp](https://github.com/neutrinolabs/xrdp) | Tested in the lab: xrdp 0.10.1 with xorgxrdp 0.10.2, [Debian](https://www.debian.org/) 13 |
+| [Windows](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds) | Tested in the lab: Windows 10 22H2, Windows 11 26H2, Windows Server 2016 with its updates, Windows Server 2019 and 2025 |
+| Windows without the May 2018 updates; Windows Server 2012 R2 and Windows 8.1 | Refused (below) |
 
-remo is measured against grd's [system mode](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/blob/main/docs/configuration.md#headless-multi-user-remote-login),
-with its [hand-over](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/df3d59e6-30a8-4a36-bd2d-9d11bcd96c3e)
-to the user's session and [H.264](https://www.itu.int/rec/T-REC-H.264) through
-[NVENC](https://developer.nvidia.com/video-codec-sdk). A server that sends part
-of the screen in a codec remo does not decode yet (in the graphics pipeline:
-ClearCodec, Planar, Alpha, Progressive and RemoteFX; see
-[Graphics](docs/protocols.md#graphics)) leaves that part of the picture as
-it was.
+In the lab each is held to remo's [test suite](docs/design/2026-11-17-the-test-suite.md):
+a recorded session's picture against [FreeRDP](https://www.freerdp.com/)'s at
+every point it rests, the time the page takes to show each picture, and, live,
+where each press and key lands, what plays, and every desktop size with every
+pixel of it. remo decodes every codec these servers send: H.264 in the
+browser's own video decoder, and ClearCodec, Planar and Progressive itself (see
+[Graphics](docs/protocols.md#graphics)). What each server does differently,
+and what was found, is [the compatibility round](docs/audit/2026-11-16-server-compatibility.md).
 
-### gnome-remote-desktop needs a hardware H.264 encoder
+- **xrdp shows its own sign-in window,** with the user filled in: remo sends
+  no password to a server that does not ask for it inside
+  [CredSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/),
+  so you type it there. Until then xrdp has no clipboard and takes no new
+  desktop size.
+- **A Windows server without the May 2018 updates is refused** before your
+  password is sent: its CredSSP is the one before
+  [CVE-2018-0886](https://msrc.microsoft.com/update-guide/vulnerability/CVE-2018-0886),
+  and the page says the remote desktop is missing a security update from
+  2018. Install Windows updates on it.
+- **Windows Server 2012 R2 and Windows 8.1 are refused** at the encryption:
+  they offer none of the ciphers remo takes, and the page says the remote
+  desktop ended the connection while agreeing on encryption, as one too old
+  for it does.
+- **On Ubuntu 24.04, gnome-remote-desktop's remote login can take no
+  sign-in after a boot,** from any client: it starts a second before the
+  sign-in screen and misses it. Restarting `gnome-remote-desktop` once the
+  computer is up mends it.
 
-remo shows grd's picture when grd sends it as H.264, and grd does that only
-when the computer it runs on can encode H.264 in hardware:
+### gnome-remote-desktop without a hardware H.264 encoder
+
+grd sends the picture as H.264 only when the computer it runs on can encode
+H.264 in hardware:
 
 - an NVIDIA graphics card (NVENC), or
 - from grd 50, an Intel or AMD graphics card whose VA-API driver encodes
@@ -235,9 +256,10 @@ when the computer it runs on can encode H.264 in hardware:
   `mesa-va-drivers-freeworld` does.
 
 Without one, in a virtual machine for example, grd sends the picture as
-RemoteFX Progressive, which remo does not decode yet: you sign in, and the
-loading screen stays up. On the computer that runs grd, this says which
-encoder grd found:
+RemoteFX Progressive, which remo decodes itself: the picture is the same, the
+remote computer sends more bytes, and the browser decodes it on its main
+thread instead of its video decoder. On the computer that runs grd, this says
+which encoder grd found:
 
 ```bash
 $ > sudo journalctl -b | grep -E 'HWAccel|Did not initialize VAAPI'
@@ -247,9 +269,7 @@ gnome-remote-desktop-daemon[1931521]: [HWAccel.CUDA] Initialization of CUDA was 
 ```
 
 `[HWAccel.CUDA]` or `[HWAccel.VAAPI] Successfully initialized` means H.264;
-`Did not initialize VAAPI`, or no line at all, means Progressive. This comes
-from reading grd 51's source; remo has only been tested on a computer with
-an NVIDIA card.
+`Did not initialize VAAPI`, or no line at all, means Progressive.
 
 ### Browsers
 
