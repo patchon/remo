@@ -173,8 +173,10 @@ the drawn patterns and layer 1 carry the picture.
 
 ## 8. Who signs in, and what a recording holds
 
-- **The suite signs in as its own test account, never as the maintainer**. On Windows 10 and 11, where one person at a time has the
+- **The suite's desktop is its own test account's, never the maintainer's**. On Windows 10 and 11, where one person at a time has the
   desktop, a guest someone else is signed in to is left alone and said so.
+  gnome-remote-desktop's own credential in the lab is used to
+  reach its sign-in window and for nothing else (section 18).
 - **A recording holds everything the server sent**: the screen, sound, a
   redirect's one-time credential, a clipboard if it was shared. It holds
   nothing the client sent, so no password. It lives under `recordings/`,
@@ -459,3 +461,132 @@ dropped.
 
 It holds what is played, not when: a delay between the guest's sound and
 the page's is a live measure of its own, as the picture's is.
+
+## 18. The Linux guests: a sign-in that is typed, and a session of several connections
+
+A Windows server signs a client in at the login. The two Linux servers
+show a window of their own first, and the suite reached neither until
+2026-11-18.
+
+- **xrdp** takes no password in the login without CredSSP, and shows its
+  own sign-in window with the user filled in and the cursor in Password.
+- **gnome-remote-desktop**, as a remote login, is three connections: the
+  login is the daemon's, with the daemon's own credential, and ends at
+  once with a redirect (MS-RDPBCGR 2.2.13.1) to GNOME's sign-in window;
+  there a person signs in, and a second redirect leads to their desktop.
+
+**The sign-in is typed from a script**, the same words for the recorder
+(`SESSION_RECORD_SIGN_IN`, `remo-live/examples/support/sign_in.rs`) and
+the live checks (`tools/suite/live.py --sign-in`), steps parted by spaces:
+`wait:MS`, `key:NAME` (enter, tab, escape, space, up, down),
+`type-env:NAME` and `redirect`.
+
+- What is typed is a password, so a step names the environment variable
+  and never its value, and a character the keyboard has no key for is
+  named by its place in the text, never itself. Keys go as scancodes, as
+  a US keyboard has them (2.2.8.1.1.3.1.1.1 carries a scancode; which
+  character it is, is the server's layout's to say).
+- **A redirect is said where it comes.** The recorder fails if one comes
+  while steps before the script's next `redirect` are still to do, or if
+  the script ends with a `redirect` that never came. The live check
+  types through the page, which follows a redirect by itself, and waits
+  at a `redirect` until the page's own count of them says it has
+  (`window.remoStatistics()`, Network's Redirects).
+- The recorder says `ready`, which is what starts a scene, only once
+  every step is done. A recording holds what a server sent and nothing a
+  client did, so nothing typed is in one.
+
+**Who signs in** (section 8, amended by the maintainer's word of
+2026-11-18): the desktop the suite uses is its own test account's,
+and the only sessions it ends are that account's. gnome-remote-desktop's
+own credential in the lab is used to reach its sign-in
+window and for nothing else. It was kept out because the suite logs its
+own account off before a run, and a sign-in as the account someone sits
+in takes their session over.
+
+**A recording of several connections is replayed as the logins it was.**
+
+- Each connection's bytes after TLS begin with its sign-in, which a
+  replay leaves out: CredSSP's TSRequests, or on a redirected login that
+  selected it RDSTLS's two PDUs of the server's (2.2.17.1 and 2.2.17.4),
+  read by core's own reading of them (`session_capture::sign_in_len`).
+  The three begin 0x30, 0x01 and, for the TPKT that follows either,
+  0x03, so none is taken for another.
+- Server Core Data says back the protocols a login asked for
+  (2.2.1.4.2), and core holds a server to that (3.2.5.3.4). A login
+  following gnome-remote-desktop's redirect asks for RDSTLS too, so
+  core's own run of a connection logs in with the redirect the
+  connection before it ended with (`Play::follows`, `Play::login`), for
+  the holds and for its graphics capture alike. Run without, the login
+  is refused at its first PDU, which is how this was found.
+- A client leaves a connection at its redirect, so only the last
+  connection, where the desktop is, is held. The page and FreeRDP's
+  client each follow the redirect themselves, to the same replay
+  server, which plays the next connection to whoever connects next.
+
+**The suite's tools are release builds.** A debug-build recorder
+throttled the server it recorded: core decodes as it records, and xrdp
+sent it 8 MB and 56 counts of the stage's clock for a scene it sent the
+release build 63 MB and 449 counts of. The replay's index of that
+recording took 28 s in a debug build and 0.9 s in a release one, and
+`make gfx_replay` had not read through 100 MB of tiles in a quarter of
+an hour. The Windows recordings were made by the debug recorder and are
+to be made again.
+
+**What a server's own side does is told to a check, not excused by it.**
+Each of these was read off the guest, and is the server's:
+
+- `--far-edge PIXELS`: xorgxrdp keeps the pointer off the desktop's last
+  column and row ("without the minus 2, strange things happen when
+  dragging past the width or height", `rdpMouse.c`: it bounds a move to
+  `width - 2` and `height - 2`). Presses at 1276, 1277 and 1278 of 1280
+  landed on their own pixel and one at 1279 on 1278. With `--far-edge 1`
+  a press past the bound has to land on the bound, and its mark to show
+  there.
+- `--key-names`: xrdp's X server numbers its keys as XFree86 did, and
+  Firefox in the guest reads the arrows' places off those numbers as
+  `Convert`, `NonConvert`, nothing and `NumpadEnter`, while it names the
+  keys right (`ArrowLeft` and so on). So each key is held by the name
+  the guest gives it, which is what an application there goes by.
+- The guest's own ratio is the server's choice: xrdp, and Ubuntu's
+  GNOME, show a desktop asked for at 200 % at a ratio of 1 with twice
+  the room, where Fedora's GNOME shows it at 2. The scene counts in the
+  screen's pixels either way, and the check says the ratio as a note.
+- A GNOME session begins in its overview on Fedora, where a window is a
+  thumbnail of itself and takes no input: whoever starts the guest's
+  browser closes the overview first. Found by the lag check reading no
+  clock off a recording, and the input check losing its first press.
+
+**What it found, 2026-11-18.** The picture is right on all three: every
+hold equal to FreeRDP's whole client, with no H.264 from any of them
+(the lab's guests have no hardware encoder; each sends Progressive's
+simple tiles).
+
+| | xrdp | GNOME, Fedora | GNOME, Ubuntu |
+|---|---|---|---|
+| Desktop at rest, holds | 6 of 6 | 2 of 2 | 4 of 4 |
+| A page with a video, scrolled, holds | 38 of 38 | 32 of 32 | 32 of 32 |
+| Input at 1 and at 2 | exact, the far edge and key names told | exact | exact |
+| Sound | each side its tone, 3.0 s, no gap | the same | the same |
+| Lag, median / 95 in 100 / most | 25.8 / 76.9 / 120.0 ms | 22.9 / 1,635.5 / 1,744.3 ms | 19.1 / 1,310.6 / 1,463.7 ms |
+| Counts over 100 ms | 8 of 449 | 353 of 828 | 282 of 813, 4 never shown |
+
+**The lag check fails on all three, and that is a finding** (SC-22 of
+`docs/audit/2026-11-16-server-compatibility.md`). While the video alone
+plays, GNOME's page is 17 to 19 ms behind at the median and never more
+than 62; once the whole page scrolls, every picture is the whole screen
+in tiles, 260 of them, and the page falls further behind with each, to
+1.7 s, and catches up only where the scene rests. Core's own run of
+Fedora's recording, natively, takes 11.0 s for a scene of 27.5 s:
+120,750 tiles at 91 µs each, 24 ms for a whole screen, which leaves
+little of the 33 ms a picture has at 30 a second before the same code
+runs as wasm in a browser.
+
+**A replay is open-loop, and that is the stricter test.** It plays what
+the server sent the recorder, at the pace it sent it, whatever the page
+acknowledges. gnome-remote-desktop paces by acknowledgements, so the
+live server sends a slower page fewer pictures, and the delay there is
+bounded by its window rather than growing; what a person sees live is
+not measured yet (a key to its picture on a live server, not built). What
+the replay does say is exact: the page does not keep up with what these
+servers send a client that does.

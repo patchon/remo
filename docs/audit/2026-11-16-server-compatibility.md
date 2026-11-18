@@ -832,6 +832,93 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-21. An xrdp desktop's last column and row take no pointer, and a
+  browser there reads the arrow keys' places wrong. Neither is remo's.**
+  The test suite's input check, 2026-11-18, its first run on xrdp
+  (`docs/design/2026-11-17-the-test-suite.md`, 18): of ten presses, the
+  three at the desktop's far edges landed one pixel short, and the four
+  arrow keys came with other keys' codes.
+
+  1. **The pointer.** Presses at x = 1276, 1277 and 1278 of a desktop
+     1280 wide landed on their own pixel, and one at 1279 on 1278; the
+     same at the bottom, 799 landing on 798. remo sends the position it
+     was pressed at (the same check is exact at every edge on Windows
+     10, 11, Server 2025 and both GNOME guests). xorgxrdp bounds every
+     move itself, `rdpInputMouse` in `xrdpmouse/rdpMouse.c`: "without
+     the minus 2, strange things happen when dragging past the width or
+     height", `l_bound_by(param1, 0, dev->width - 2)` and the same for
+     the height. So a click on the last column or row of an xrdp desktop
+     lands one pixel in, from any client. The check is told
+     (`--far-edge 1`) and holds a press there to the pixel xrdp gives.
+  2. **The keys.** For the four arrows the guest's Firefox said
+     `KeyboardEvent.code` `Convert`, `NonConvert`, an empty code and
+     `NumpadEnter`, and `key` `ArrowLeft`, `ArrowRight`, `ArrowUp` and
+     `ArrowDown`. xrdp's X server numbers its keys as XFree86 did
+     (`setxkbmap -query`: rules `base`, model `pc104`), where the arrows
+     are 100, 102, 98 and 104, and Firefox reads a key's place off the
+     number as evdev has it. The keys themselves arrive as pressed: an
+     application goes by the name, and the eleven other keys of the
+     check have the right code too. The check is told (`--key-names`)
+     and holds each key by its name there.
+
+  Nothing to change in remo. A page in the guest that goes by `code`
+  (a game, a remote desktop inside the remote desktop) gets the wrong
+  arrows from Firefox on xrdp, with any client.
+
+- **SC-22. The page does not keep up with a whole screen of Progressive
+  at 30 pictures a second, which is what xrdp and a gnome-remote-desktop
+  without a hardware encoder send while a page scrolls.** Open. The test
+  suite's lag check, 2026-11-18, on the scene of a page with a video
+  that plays and is scrolled, recorded on the lab's three Linux guests
+  (none sends H.264; each sends Progressive's simple tiles, MS-RDPEGFX
+  2.2.4.2.1.5.3):
+
+  | | xrdp | GNOME, Fedora | GNOME, Ubuntu |
+  |---|---|---|---|
+  | What the server sent | 63 MB | 105 MB, 978 frames, 120,750 tiles | 129 MB |
+  | Counts of the clock | 449 | 828 | 813 |
+  | Shown after, median | 25.8 ms | 22.9 ms | 19.1 ms |
+  | 95 in 100 | 76.9 ms | 1,635.5 ms | 1,310.6 ms |
+  | At most | 120.0 ms | 1,744.3 ms | 1,463.7 ms |
+  | Over the 100 ms budget | 8 | 353 | 282, and 4 never shown |
+
+  On GNOME the delay is 17 to 19 ms at the median, 62 at most, for the
+  ten seconds the video alone plays, and grows from the first scrolled
+  picture: every picture is then the whole screen, 260 tiles, the page
+  takes longer over each than the server took to send it, and the delay
+  reaches 1.7 s before the scene rests and the page catches up. The
+  picture itself is right throughout: all 32 holds of each recording
+  equal FreeRDP's.
+
+  Measured besides: core's own run of Fedora's recording, natively, in a
+  release build, takes 11.0 s for the scene's 27.5 s (xrdp's 6.8 s): 91
+  µs a tile, 24 ms for a whole screen, against the 33 ms a picture has
+  at 30 a second, before the same code runs as wasm and the page paints
+  what it decoded.
+
+  The benchmark there is for it (`cargo bench -p remo-core --bench
+  gfx_codecs`, a 1280 x 800 screen as 260 simple tiles through the
+  graphics handler) says where most of it goes: 17.2 ms with the bytes a
+  real tile has, and 15.5 ms with no coefficients at all, so nine tenths
+  is the inverse transform, the colour conversion and the painting, and
+  a tenth the entropy decoding.
+
+  Not measured: which of those three (the profiler is refused to a user
+  on testhost by its SELinux policy); the wasm's own time a tile, and the
+  page's for painting 260 bitmaps a picture; and what a person sees on
+  the live server. A replay sends what the server sent the recorder at
+  the pace it sent it, whatever the page acknowledges, where
+  gnome-remote-desktop paces by acknowledgements and sends a slower
+  client fewer pictures: there the delay is bounded by its window and
+  the cost is pictures not sent. Either is a page slower than it should
+  be. A gnome-remote-desktop with a hardware encoder sends H.264, which
+  the browser decodes, and is not affected: the maintainer's own is so.
+
+  Next: the decoder against that benchmark (the inverse transform, the
+  colour conversion, the painting, then RLGR) and what a decoded tile
+  passes through on its way to the canvas, held by `make suite_lag` on
+  these three recordings.
+
 - **SC-18. xrdp reports no round trip, and neither did Windows; what the
   page builds on it stays blank there.** The maintainer, 2026-11-17, on
   xrdp: no round trip and no count of pictures. The round trip is the
