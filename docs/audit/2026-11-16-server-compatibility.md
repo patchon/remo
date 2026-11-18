@@ -832,6 +832,23 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-25. A frame spread over several messages was shown in part.
+  remo's; fixed 2026-11-18.** The test suite's motion check (the suite's
+  design, 24) replays a recording at its own pace and reads the page's
+  whole canvas at every animation frame. On Windows Server 2016's scrolled
+  page, 273 of the 802 pictures the page showed were no frame's end of
+  FreeRDP's: each was, pixel for pixel, the frame before it or the frame
+  after it, a frame drawn in part, up a median 17 ms and at most 42 ms, so
+  half of them across a display refresh, part of the page at its new place
+  and part at its old. xrdp and both gnome-remote-desktops showed none
+  (why their frames reached the page whole was not measured). Core handed on what it painted as each
+  message was read, frame open or not, and the page drew it as it came;
+  MS-RDPEGFX 3.3.5.12 copies a frame's surfaces to "the end-user visible
+  output bitmap" (3.3.1.7) once its END_FRAME is decoded, which is what
+  FreeRDP does. Core now holds what an open frame paints and hands it on
+  with the frame's end (`docs/design/2026-11-18-a-frame-shown-whole.md`),
+  and Server 2016's scroll shows only whole frames, 0 of 521.
+
 - **SC-24. Text with characters beyond ASCII, pasted into GNOME from any
   RDP client, arrives as `\u` escapes. Not remo's.** The test suite's
   clipboard check, 2026-11-18, on both GNOME guests: `åäö ÅÄÖ ü ß € 漢字 🦀

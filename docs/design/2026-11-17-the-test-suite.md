@@ -337,11 +337,14 @@ which the recorder keeps beside the recording (`NAME.scene.json`).
 **The recording says when each count was sent.** Core's own run of a
 recording, the one that finds the holds, reads the strip off the bitmaps
 each PDU brought (`examples/support/clock.rs`) and marks the PDU that first
-showed each count. A count is marked where its cells came, a frame open or
-not, since a frontend paints a bitmap as it comes: marked at the frame's
-end, a count the page had shown 40 ms before its mark read as two seconds
-late. As the replay server sends a marked PDU it flushes and says the
-moment (`session_replay --clock`).
+showed each count. A count is marked where core hands its cells to a
+frontend: until 2026-11-18 where its cells came, a frame open or not,
+since core handed a bitmap on as it came (marked at the frame's end then,
+a count the page had shown 40 ms before its mark read as two seconds
+late); since SC-25, at the end of its frame, where core hands on what the
+frame painted (`docs/design/2026-11-18-a-frame-shown-whole.md`). As the
+replay server sends a marked PDU it flushes and says the moment
+(`session_replay --clock`).
 
 **The page says when each count was there to see.** The harness asks the
 page's canvas the strip's row at every animation frame, through the hook
