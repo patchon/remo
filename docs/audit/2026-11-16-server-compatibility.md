@@ -1187,6 +1187,13 @@ core skips.
   gains a row; the README's Compatibility says that a Windows server needs
   the May 2018 updates or later.
 
+  Both done (the page says `The remote desktop is missing a security
+  update from 2018` and that the password was not sent; the README says
+  it). The lab's guest took the November 2026 servicing stack and
+  cumulative update on 2026-11-18 (the lab's `scripts/lab_packages.py`) and signs in since: the test suite passes on
+  it, its picture against FreeRDP's, the time to a picture (24 ms at 95 in
+  100), input at both ratios, sound and every desktop size.
+
 - **SC-7. A Windows server's ordinary sign-in notice is logged as a logon
   error.** Server 2025 sends a Save Session Info of type
   `0xFFFFFFFE` with data 3 at every sign-in, Server 2019 and Windows 10

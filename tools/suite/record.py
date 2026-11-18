@@ -36,6 +36,7 @@ import http.server
 import json
 import os
 import queue
+import shlex
 import subprocess
 import sys
 import threading
@@ -155,7 +156,8 @@ def main():
         if line != 'ready':
             raise RuntimeError(f'the recorder did not log in: it said {line!r}')
         note('the session is ready; starting the scene')
-        subprocess.run(args.start.replace('{url}', stage_url(args.stage_listen, args.scene)), shell=True, check=True)
+        subprocess.run(args.start.replace('{url}', shlex.quote(stage_url(args.stage_listen, args.scene))), shell=True,
+                       check=True)
         deadline = time.monotonic() + args.seconds
         over = False
         while not over and time.monotonic() < deadline:

@@ -602,3 +602,96 @@ servers send a client that does.
 check's `--profile`, added for it, said where the page's main thread spent
 the time, and after the three changes it led to the same recordings pass,
 95 in 100 at 23.9, 24.6 and 31.9 ms and none over the budget.
+
+## 19. Every size, and every pixel of it where the page shows it
+
+`tools/suite/live.py sizes` (2026-11-18): the page signs in at 1280 × 800,
+the guest's browser shows the stage's `sizes` scene, and the page asks, as
+a person would from its session window's Desktop size, for 1024 × 768,
+1440 × 900, 1920 × 1080, Fit to browser window and 1280 × 800 again: one
+smaller, two larger than the browser's window (the page then scrolls),
+the window's own size, and back.
+
+The scene draws, in the screen's own pixels, a band of 4 pixels along
+each edge in a colour of its own, each corner in its own, and cells of 16
+pixels in two greys inside, and draws it again whenever its window
+changes, which is how a new desktop size lands in the guest; it says each
+drawing's size. Every edge lies on an even pixel, so no 2 x 2 block of a
+4:2:0 codec's chroma straddles two colours. At each size:
+
+- **One size.** The page says the size runs (its list moves only when a
+  resize confirms it), and the guest's window, the page's canvas and the
+  size asked for are one size, in the screen's pixels (the page's ratio
+  times the size's numbers, Use full resolution being on).
+- **The page's pixels.** Every pixel of the page's canvas is the colour
+  the scene drew there, the nearest of its ten. A pixel cut off, a row or
+  a column shifted, or a picture scaled moves an edge and fails; a lossy
+  codec's small errors do not. How far the page's pixels are from the
+  scene's, and in how many, is recorded at each size, to judge each
+  server's codec by.
+- **The browser's pixels.** Every pixel of the desktop the browser shows
+  is the page's own, exactly: the browser's screenshot in its device
+  pixels, where the canvas lies, inside the scroll area (a larger desktop
+  has scrollbars, which are the page's). A canvas placed at a fraction of
+  a device pixel, or shown at another size than its own, is said as such
+  before any pixel is read. The session bar is hidden for the check, as
+  Appearance's Hide the session bar and Show where it hides: None hide
+  it, set before the page loads, and the check waits for it to tuck away:
+  its shadow reaches some 85 pixels below it, too much to leave out.
+
+**Shown to see a fault**: `--soften` blurs the page's canvas by a pixel on
+its way to the screen. The page's own pixels stay as they came, and the
+browser's screen fails at every size, about 45 % of its pixels by up to
+142 levels. Half a pixel of blur passed: Chrome 158 draws it as none
+(the computed filter said 0.5 px, and the screenshot was the page's to the
+last pixel), which is a fact about Chrome and no fault of the check's. A
+first version that held the screen to the scene's nearest colour, as it
+holds the page's pixels, passed under both blurs; it holds the screen to
+the page's pixels exactly since.
+
+With `--scale 2` the page is shown a display of two pixels to each of its
+own, every size is asked for at twice its pixels and 200 %, and the
+browser's screenshot is in those device pixels: the desktop has to reach
+the screen one pixel to one there too.
+
+**What it found, 2026-11-18.** Every guest of the lab passes at every
+size: Windows 10, 11, Server 2016 (with its updates), 2019 and 2025,
+gnome-remote-desktop on Fedora and on Ubuntu, and xrdp, and Server 2025
+and Fedora's GNOME at two pixels to one as well (up to 3840 x 2160). On
+every one the browser shows every pixel of the desktop the page holds,
+exactly. The page's pixels against the scene's:
+
+| | Pixels that differ from the scene's | By at most |
+|---|---|---|
+| Windows Server 2016, 2019 and 2025, Windows 10 | none | 0 |
+| Windows 11 | none, but 63 at 1920 x 1080 | 57 |
+| gnome-remote-desktop, Fedora and Ubuntu (Progressive, no hardware encoder) | about 60 % | 22 |
+| xrdp (Progressive) | about 60 % | 24 |
+
+Every one of those is still the scene's colour: a lossy codec's error in
+a flat area, which the nearest colour forgives and an edge out of place
+would not.
+
+What lay over the scene was each guest's own, and each is now told to the
+check or kept off the guest's desktop, as section 18 has it:
+
+- Windows 10 is not activated in the lab, and draws "Activate Windows"
+  over every window at the desktop's bottom right: told to the check by
+  place (`--guest-overlay`, from the bottom-right corner, which the lab's
+  script passes for that guest).
+- Windows 10 draws its taskbar over a full-screen browser after a change
+  of size, until the browser is pressed: the check presses the scene once
+  after each size, as a person would, before it reads anything.
+- Ubuntu shows "Welcome to Ubuntu: Initial Setup is ready" over the first
+  desktop of an account: the lab's script marks the account's initial
+  setup done before the sign-in, and turns GNOME's banners off for it.
+- Server 2016 has the account's desktop some seconds after the RDP login,
+  and the browser started before it never ran: the lab's script waits for
+  the account's Explorer.
+
+And the check's own faults, found on the way: a wait that took a resize
+landing between two reads for done (now the same answer twice running,
+and the size read held to the size waited for); and the stage's address,
+whose `&seconds=` a shell took for a command's end, so that a slow run's
+scene ended under it (now quoted for the shell, in the tools and in the
+lab's script on its way to a guest over ssh).

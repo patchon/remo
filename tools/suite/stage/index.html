@@ -280,6 +280,56 @@ const SCENES = {
     await wait(Number(params.get('seconds') || 60) * 1000);
   },
 
+  // What size the desktop is, and every pixel of it where a client shows it: a canvas of the
+  // window's size in the screen's own pixels, drawn so that a pixel cut off, a row or a column
+  // shifted, or a picture scaled shows. Along each edge a band of 4 pixels in a colour of its own
+  // and each corner in its own; inside, cells of 16 pixels in two greys whose edges lie where
+  // (x / 16 + y / 16) changes. Every edge is on an even pixel, so no 2 x 2 block of a 4:2:0
+  // codec's chroma straddles two colours. Drawn again at every change of the window, which is how
+  // a client's new desktop size lands, and said each time as `size`, in the screen's pixels. The
+  // harness holds the same layout (tools/suite/live.py, SIZE_BAND and its neighbours).
+  async sizes(root) {
+    document.documentElement.style.overflow = 'hidden';
+    const canvas = el('canvas');
+    root.append(canvas);
+    const g = canvas.getContext('2d');
+    const band = 4, cell = 16;
+    let drawn = 0;
+    const draw = () => {
+      const ratio = devicePixelRatio;
+      const w = Math.round(innerWidth * ratio), h = Math.round(innerHeight * ratio);
+      canvas.width = w;
+      canvas.height = h;
+      canvas.style.cssText = `position: fixed; left: 0; top: 0; display: block; border-radius: 0; width: ${innerWidth}px; height: ${innerHeight}px;`;
+      for (let y = 0; y < h; y += cell) {
+        for (let x = 0; x < w; x += cell) {
+          g.fillStyle = ((x / cell + y / cell) % 2) === 0 ? '#c0c0c0' : '#606060';
+          g.fillRect(x, y, cell, cell);
+        }
+      }
+      const fill = (colour, x, y, fw, fh) => { g.fillStyle = colour; g.fillRect(x, y, fw, fh); };
+      fill('#e00000', 0, 0, w, band);
+      fill('#00b000', 0, h - band, w, band);
+      fill('#0000e0', 0, 0, band, h);
+      fill('#e0e000', w - band, 0, band, h);
+      fill('#e000e0', 0, 0, band, band);
+      fill('#00e0e0', w - band, 0, band, band);
+      fill('#000000', 0, h - band, band, band);
+      fill('#ffffff', w - band, h - band, band, band);
+      drawn += 1;
+      say('size', { n: drawn, width: w, height: h, ratio, css: [innerWidth, innerHeight] });
+    };
+    draw();
+    let pending = null;
+    addEventListener('resize', () => {
+      clearTimeout(pending);
+      pending = setTimeout(draw, 200);
+    });
+    say('ready', { width: canvas.width, height: canvas.height, ratio: devicePixelRatio, focus: document.hasFocus(),
+                   screen: [screen.width, screen.height] });
+    await wait(Number(params.get('seconds') || 120) * 1000);
+  },
+
   // A sound whose frequencies say what it is: at the first press on the page (a browser plays
   // nothing before one), three seconds of 440 Hz on the left and 880 Hz on the right. What a
   // client then plays is held to it: each side its own tone and not the other's, for as long.
