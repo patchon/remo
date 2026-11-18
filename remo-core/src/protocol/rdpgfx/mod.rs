@@ -2397,14 +2397,38 @@ impl RdpgfxHandler {
                 if self.pictures_cover(surf_id) {
                     self.unhonoured.say(Unhonoured::Uncompressed, surf_id);
                 }
-                for p in painted {
+                // Each tile's part into the surface, and then the stream's
+                // tiles together on to the frontend, as the rectangles they
+                // make and not a bitmap a tile: a whole screen in tiles 30
+                // times a second, which is what a server with no H.264 sends
+                // while a page scrolls, was 7,800 bitmaps a second, each
+                // with a copy and a message of its own on the way to the
+                // canvas (SC-22 of
+                // docs/audit/2026-11-16-server-compatibility.md).
+                let mut rects: Vec<regions::Rect> = Vec::with_capacity(painted.len());
+                for p in &painted {
                     // A rectangle inside a surface, whose sides are u16.
-                    let (Ok(x), Ok(y)) = (u16::try_from(p.x), u16::try_from(p.y)) else {
+                    let (Ok(x), Ok(y), Ok(w), Ok(h)) = (
+                        i32::try_from(p.x),
+                        i32::try_from(p.y),
+                        i32::try_from(p.width),
+                        i32::try_from(p.height),
+                    ) else {
                         continue;
                     };
                     self.frame_codecs.insert(BitmapCodecs::PROGRESSIVE);
-                    self.paint_decoded(surf_id, x, y, p.width, p.height, p.pixels, bitmaps);
+                    self.blit_to_surface(surf_id, x, y, p.width, p.height, &p.pixels);
+                    rects.push((x, y, x.saturating_add(w), y.saturating_add(h)));
                 }
+                let rects: Vec<SurfaceRect> = regions::merged(rects)
+                    .into_iter()
+                    .filter_map(|(left, top, right, bottom)| {
+                        let w = usize::try_from(right.checked_sub(left)?).ok()?;
+                        let h = usize::try_from(bottom.checked_sub(top)?).ok()?;
+                        Some((left, top, w, h))
+                    })
+                    .collect();
+                self.emit_painted(surf_id, &rects, None, bitmaps);
             }
             Err(why) => log_per_message!(
                 self.lines,
@@ -5896,12 +5920,9 @@ pub(crate) mod tests {
         let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
         assert_eq!(
             bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
-            [
-                (0, 0, 15, 63, 16, 64),
-                (64, 0, 127, 63, 64, 64),
-                (16, 0, 63, 63, 48, 64)
-            ],
-            "the first stream's corner; the second's own tile, and the first's under its rectangle"
+            [(0, 0, 15, 63, 16, 64), (16, 0, 127, 63, 112, 64)],
+            "the first stream's corner; then the second's rectangle whole, its own tile and \
+             the first's under it, the two handed on as the one rectangle they make"
         );
         assert_eq!(px(surface(&gfx, 1), 40, 10), [128, 128, 128, 0xFF]);
 
@@ -5916,6 +5937,90 @@ pub(crate) mod tests {
         );
         let (bitmaps, _, _) = gfx.dispatch_pdus(&wts2_progressive_grey_at(1, (16, 0, 112, 64), 1));
         assert_eq!(bitmaps.len(), 1, "nor is one shared outside any frame");
+    }
+
+    /// A Progressive stream of `across` x `down` simple tiles of no
+    /// coefficients, mid grey, under one rectangle `rect`.
+    fn wts2_progressive_tiles(
+        surface: u16,
+        rect: (u16, u16, u16, u16),
+        across: u8,
+        down: u8,
+    ) -> Vec<u8> {
+        let block = |kind: u16, body: &[u8]| {
+            let mut b = kind.to_le_bytes().to_vec();
+            b.extend_from_slice(&(body.len() as u32 + 6).to_le_bytes());
+            b.extend_from_slice(body);
+            b
+        };
+        let mut tiles = Vec::new();
+        for y in 0..down {
+            for x in 0..across {
+                // quantIdx x 3, xIdx, yIdx, flags, the three lengths and tailLen.
+                let mut tile = [0u8; 16];
+                (tile[3], tile[5]) = (x, y);
+                tiles.extend(block(0xCCC5, &tile));
+            }
+        }
+        let mut region = vec![0x40, 1, 0, 1, 0, 0];
+        region.extend_from_slice(&(u16::from(across) * u16::from(down)).to_le_bytes());
+        region.extend_from_slice(&(tiles.len() as u32).to_le_bytes());
+        region.extend(le16(&[rect.0, rect.1, rect.2, rect.3]));
+        region.extend_from_slice(&[0x66; 5]);
+        region.extend(tiles);
+        let stream = block(0xCCC4, &region);
+        let mut b = le16(&[surface, CODEC_CAPROGRESSIVE]);
+        b.extend_from_slice(&7u32.to_le_bytes()); // codecContextId
+        b.push(0x20);
+        b.extend_from_slice(&(stream.len() as u32).to_le_bytes());
+        b.extend_from_slice(&stream);
+        pdu(CMDID_WIRE_TO_SURFACE_2, &b)
+    }
+
+    /// A stream's tiles are handed on as the rectangles they make together,
+    /// not a bitmap a tile: a screen of tiles is one bitmap, where 260 of
+    /// them 30 times a second was 7,800 calls a second into the frontend,
+    /// each with its own copy and its own message to the thread that draws
+    /// (SC-22 of docs/audit/2026-11-16-server-compatibility.md). The pixels
+    /// are the surface's, which each tile was painted into.
+    #[test]
+    fn wts2_progressive_hands_on_the_rectangles_its_tiles_make_together() {
+        let mut gfx = RdpgfxHandler::new();
+        let mut stream = create_surface(1, 200, 150);
+        stream.extend(map_surface(1, 10, 20));
+        // Under the tiles, something the stream's rectangle leaves alone.
+        stream.extend(solid_fill(1, (9, 9, 9), &[(0, 0, 200, 150)]));
+        let (before, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(before.len(), 1);
+        // Twelve tiles over the surface's 200 x 150, the last column's and
+        // row's cut at its edges, under a rectangle that stops short of them.
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&wts2_progressive_tiles(1, (0, 0, 190, 140), 4, 3));
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [(10, 20, 199, 159, 190, 140)],
+            "one bitmap of the rectangle, at the surface's place on the desktop"
+        );
+        assert!(bitmaps[0]
+            .data
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| *p == [128, 128, 128, 0xFF]));
+        let s = surface(&gfx, 1);
+        assert_eq!(px(s, 189, 139), [128, 128, 128, 0xFF]);
+        assert_eq!(
+            px(s, 190, 139),
+            [9, 9, 9, 0xFF],
+            "past the rectangle, as it was"
+        );
+        // Two rectangles apart are two bitmaps, each its own tiles'.
+        let mut two = wts2_progressive_tiles(1, (0, 0, 64, 64), 1, 1);
+        two.extend(wts2_progressive_grey_at(1, (128, 0, 64, 64), 2));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&two);
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [(10, 20, 73, 83, 64, 64), (138, 20, 201, 83, 64, 64)]
+        );
     }
 
     #[test]

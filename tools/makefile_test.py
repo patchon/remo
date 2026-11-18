@@ -440,6 +440,12 @@ class VersionJson(unittest.TestCase):
 
 REMAP_VARIABLE = 'CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS'
 WASM_RUSTFLAGS_KEY = 'target.wasm32-unknown-unknown.rustflags'
+# The bundle is built with wasm's 128-bit vector instructions (CLAUDE.md,
+# Quality gates): the decoders of a screen of tiles are written for them,
+# and without them the page falls behind a server that sends no H.264
+# (SC-22 of docs/audit/2026-11-16-server-compatibility.md). Ahead of the
+# remaps, whose order is theirs.
+SIMD = '-Ctarget-feature=+simd128'
 
 
 def config_rustflags(value):
@@ -532,6 +538,7 @@ class WasmBuild(unittest.TestCase):
             result = self.build(s)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.reaching_rustc(s), [
+            SIMD,
             '--remap-path-prefix=%s=.' % os.path.realpath(s.tree),
             '--remap-path-prefix=%s/registry/src=/cargo/registry/src' % cargo_home,
         ])
@@ -549,6 +556,7 @@ class WasmBuild(unittest.TestCase):
             result = self.build(s)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.reaching_rustc(s), [
+            SIMD,
             '--remap-path-prefix=%s=.' % os.path.realpath(s.tree),
             '--remap-path-prefix=%s/registry/src=/cargo/registry/src' % cargo_home,
         ])
@@ -574,14 +582,15 @@ class WasmBuild(unittest.TestCase):
     def test_rustflags_of_ones_own_are_kept_and_said_to_leave_the_paths_in(self):
         """A person's own flags for the wasm target come first and are kept;
         a RUSTFLAGS is not dropped either, and since cargo takes it in place
-        of every target's rustflags, the remap with them, the build says
-        so rather than shipping the paths unseen."""
+        of every target's rustflags, the remap and the vector instructions
+        with them, the build says so rather than shipping the paths, and a
+        bundle that decodes a sample at a time, unseen."""
         s = Scratch(self)
         result = self.build(s, REMAP_VARIABLE + '=-Cdebug-assertions')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         reaching = self.reaching_rustc(s)
-        self.assertEqual(reaching[0], '-Cdebug-assertions')
-        self.assertEqual(len(reaching), 3, reaching)
+        self.assertEqual(reaching[:2], ['-Cdebug-assertions', SIMD])
+        self.assertEqual(len(reaching), 4, reaching)
         self.assertEqual(notes(result), [])
         s = Scratch(self)
         result = self.build(s, 'RUSTFLAGS=-Copt-level=2')
@@ -590,6 +599,8 @@ class WasmBuild(unittest.TestCase):
         self.assertEqual(len(said), 1, result.stdout)
         self.assertIn('RUSTFLAGS', said[0])
         self.assertIn('names the paths', said[0])
+        # The vector instructions go with the remap, and that is said too.
+        self.assertIn('vector instructions', said[0])
 
     def test_build_rustflags_of_ones_own_still_reach_the_bundle(self):
         """cargo uses build.rustflags only when no target's rustflags apply,
@@ -603,8 +614,8 @@ class WasmBuild(unittest.TestCase):
         result = self.build(s, 'CARGO_BUILD_RUSTFLAGS=--cfg person_flag')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         reaching = self.reaching_rustc(s)
-        self.assertEqual(reaching[:2], ['--cfg', 'person_flag'])
-        self.assertEqual(len(reaching), 4, reaching)
+        self.assertEqual(reaching[:3], ['--cfg', 'person_flag', SIMD])
+        self.assertEqual(len(reaching), 5, reaching)
         s = Scratch(self)
         result = self.build(s, 'CARGO_BUILD_RUSTFLAGS=--cfg person_flag', REMAP_VARIABLE + '=-Cdebug-assertions')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

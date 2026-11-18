@@ -865,9 +865,10 @@ core skips.
   (a game, a remote desktop inside the remote desktop) gets the wrong
   arrows from Firefox on xrdp, with any client.
 
-- **SC-22. The page does not keep up with a whole screen of Progressive
+- **SC-22. The page did not keep up with a whole screen of Progressive
   at 30 pictures a second, which is what xrdp and a gnome-remote-desktop
-  without a hardware encoder send while a page scrolls.** Open. The test
+  without a hardware encoder send while a page scrolls.** Fixed the same
+  day (below). The test
   suite's lag check, 2026-11-18, on the scene of a page with a video
   that plays and is scrolled, recorded on the lab's three Linux guests
   (none sends H.264; each sends Progressive's simple tiles, MS-RDPEGFX
@@ -914,10 +915,36 @@ core skips.
   be. A gnome-remote-desktop with a hardware encoder sends H.264, which
   the browser decodes, and is not affected: the maintainer's own is so.
 
-  Next: the decoder against that benchmark (the inverse transform, the
-  colour conversion, the painting, then RLGR) and what a decoded tile
-  passes through on its way to the canvas, held by `make suite_lag` on
-  these three recordings.
+  **Fixed** (`docs/design/2026-11-18-a-screen-of-tiles-in-time.md`).
+  The lag check's `--profile`, added for this, sampled the page's main
+  thread on Fedora's recording: 21 s busy in a scene of 27.5, 7.3 s of it
+  in the inverse transform, 7.9 s in the rest of a tile's decoding and
+  2.1 s in the page taking a bitmap a tile. Three changes: the two
+  inverse transforms go a row of the tile at a time in 16 bits, value
+  for value what they were; the bundle is built with wasm's 128-bit
+  vector instructions, without which the first change is nothing in a
+  browser (measured); and a stream's tiles are handed to the page as the
+  rectangles they make together, a scrolled screen one bitmap where it
+  was 260. After them, the same recordings, median / 95 in 100 / most:
+
+  | | xrdp | GNOME, Fedora | GNOME, Ubuntu |
+  |---|---|---|---|
+  | Shown after | 21.1 / 23.9 / 42.8 ms | 19.8 / 24.6 / 47.2 ms | 18.3 / 31.9 / 67.2 ms |
+  | Over the 100 ms budget | 0 of 449 | 0 of 828 | 0 of 813 |
+
+  The benchmark's scrolled screen: 25.8 ms to 18.5 natively. The three
+  Windows recordings pass as before, a little sooner (95 in 100 at 20 to
+  22 ms where it was 25 to 37). Every recorded stream still decodes as
+  FreeRDP decodes it, and every hold of every recording is still
+  FreeRDP's picture.
+
+  What it asks: a browser with wasm's vector instructions (Chrome 91,
+  Firefox 89, Safari 16.4), which every browser the page otherwise runs
+  in has. What is left: entropy decoding is now the largest part and
+  serial by nature, a whole screen of tiles still takes about 30 ms of
+  the 33 a thread has on the machine measured, so a slower machine falls
+  behind where the server does not pace; and the live server is still
+  not measured.
 
 - **SC-18. xrdp reports no round trip, and neither did Windows; what the
   page builds on it stays blank there.** The maintainer, 2026-11-17, on

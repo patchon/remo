@@ -461,7 +461,7 @@ impl Progressive {
                 inverse(extrapolated, &mut planes[c], &mut scratch);
             }
             paint(
-                &colours(&planes),
+                colours(&planes),
                 (left, top),
                 region.rects,
                 region.surface,
@@ -552,7 +552,7 @@ impl Progressive {
             region.inverse(&mut planes[c], &mut scratch);
         }
         paint(
-            &colours(&planes),
+            colours(&planes),
             place,
             region.rects,
             region.surface,
@@ -632,7 +632,7 @@ impl Progressive {
             region.inverse(&mut planes[c], &mut scratch);
         }
         paint(
-            &colours(&planes),
+            colours(&planes),
             place,
             region.rects,
             region.surface,
@@ -813,22 +813,38 @@ fn colours(planes: &[[i16; COEFFICIENTS]]) -> Vec<u8> {
 
 /// What of a decoded tile at (`left`, `top`) lies in each of the region's
 /// rectangles and on the surface: the region's rectangles are the area a
-/// stream updates (2.2.4.2.1.5), and a tile reaches past them.
+/// stream updates (2.2.4.2.1.5), and a tile reaches past them. A tile that
+/// lies whole in one rectangle, as nearly every tile of a screen does, is
+/// handed on as it is and not copied a row at a time.
 fn paint(
-    tile: &[u8],
+    tile: Vec<u8>,
     (left, top): (usize, usize),
     rects: &[Rect],
     (width, height): (usize, usize),
     painted: &mut Vec<Painted>,
 ) {
-    for rect in rects {
+    let part = |rect: &Rect| {
         let x0 = left.max(rect.x);
         let y0 = top.max(rect.y);
         let x1 = (left + TILE).min(rect.x + rect.width).min(width);
         let y1 = (top + TILE).min(rect.y + rect.height).min(height);
-        if x0 >= x1 || y0 >= y1 {
-            continue;
-        }
+        (x0 < x1 && y0 < y1).then_some((x0, y0, x1, y1))
+    };
+    let mut parts = rects.iter().filter_map(part);
+    let (Some(first), more) = (parts.next(), parts.next()) else {
+        return;
+    };
+    if more.is_none() && first == (left, top, left + TILE, top + TILE) {
+        painted.push(Painted {
+            x: left,
+            y: top,
+            width: TILE,
+            height: TILE,
+            pixels: tile,
+        });
+        return;
+    }
+    for (x0, y0, x1, y1) in rects.iter().filter_map(part) {
         let mut pixels = Vec::with_capacity((x1 - x0) * (y1 - y0) * 4);
         for y in y0..y1 {
             let row = ((y - top) * TILE + (x0 - left)) * 4;

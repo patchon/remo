@@ -8,8 +8,9 @@
 //!
 //! - Made here, so the bench runs anywhere: a first frame of a 1280 x 800
 //!   desktop as 260 simple Progressive tiles, with no coefficients (the floor:
-//!   the transforms, the colour conversion and the painting) and with about
-//!   the bytes a tile a real first frame has; and 300 rectangles of text in
+//!   the transforms, the colour conversion and the painting), with about
+//!   the bytes a tile a real first frame has, and with the bytes a tile of
+//!   a scrolled page has; and 300 rectangles of text in
 //!   ClearCodec, each the specification's own example.
 //! - Recordings of real servers (`make live_capture`), when
 //!   `REMO_GFX_CAPTURES` names their directory: each replayed whole into a
@@ -98,7 +99,14 @@ fn first_frame(flags: u8, component_bytes: usize) -> Vec<u8> {
     // Quantisation factors of 6 to 9, as MS-RDPRFX 4.2.3's example has them.
     region.extend_from_slice(&[0x66, 0x66, 0x77, 0x88, 0x98]);
     region.extend(tiles);
-    zgfx_raw(&wts2(1, PROGRESSIVE, &block(0xCCC4, &region)))
+    let message = wts2(1, PROGRESSIVE, &block(0xCCC4, &region));
+    // An uncompressed segment holds 65,535 bytes at most (MS-RDPEGFX
+    // 2.2.5.3), so a longer message goes as several.
+    if message.len() <= 65_535 {
+        zgfx_raw(&message)
+    } else {
+        zgfx_multipart(&message.chunks(65_535).collect::<Vec<_>>())
+    }
 }
 
 /// A handler with one `W` x `H` surface mapped at the origin.
@@ -114,18 +122,25 @@ fn desktop() -> RdpgfxHandler {
 /// gnome-remote-desktop with no hardware encoder, or xrdp, sends first.
 fn bench_progressive_first_frame(c: &mut Criterion) {
     // No coefficients at all; then 40 bytes a component, about the 100 bytes
-    // a tile of the recorded first frames (51,832 bytes for 520 tiles).
+    // a tile of the recorded first frames (51,832 bytes for 520 tiles); then
+    // 280 bytes a component, what a tile has while a page with a video in
+    // it scrolls on a gnome-remote-desktop with no hardware encoder
+    // (100,568,196 bytes for 120,750 tiles, recorded 2026-11-18: SC-22 of
+    // docs/audit/2026-11-16-server-compatibility.md), which is every tile of
+    // the screen 30 times a second.
     for (name, flags, bytes) in [
         ("progressive_1280x800_no_coefficients", 0u8, 0usize),
         ("progressive_1280x800_ordinary", 0, 40),
         ("progressive_1280x800_reduce_extrapolate", 1, 40),
+        ("progressive_1280x800_scrolled", 0, 280),
     ] {
         let message = first_frame(flags, bytes);
         let mut gfx = desktop();
         c.bench_function(name, |b| {
             b.iter(|| {
                 let (bitmaps, _, _, _) = gfx.process(&message).unwrap();
-                assert_eq!(bitmaps.len(), 260);
+                // The 260 tiles together: one rectangle, the screen.
+                assert_eq!(bitmaps.len(), 1);
             })
         });
     }
