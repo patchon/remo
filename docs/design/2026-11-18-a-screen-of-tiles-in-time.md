@@ -90,8 +90,26 @@ median / 95 in 100 / most, and counts over the 100 ms budget:
 | Windows 10 | 15.9 / 37.2 / 64.9 ms, 0 | 14.8 / 21.7 / 63.9 ms, 0 |
 
 The page's main thread on GNOME's recording: 21 s busy before, 15 s after.
-The bundle: 1,774,550 bytes to 1,811,915 (2.1 % more), 515,057 to 521,712
-in brotli (1.3 %).
+The bundle: 1,774,550 bytes to 1,811,915 (2.1 % more), 691,962 to 697,599
+in gzip (0.8 %), 515,057 to 521,712 in brotli (1.3 %).
+
+**Where the server sends H.264 nothing changed**, which is the working
+rules' benchmark for a change to the bundle as a whole:
+`tools/perf_session.py`'s scroll workload against testhost's
+gnome-remote-desktop, which has a hardware encoder, the bundle before and
+the bundle after served by two proxies and alternated, three runs of each,
+the wasm's main-thread time a websocket message:
+
+| | before | after |
+|---|---|---|
+| 1280 x 800 | 0.066, 0.070, 0.064 ms | 0.065, 0.070, 0.069 ms |
+| 3840 x 2160 | 0.058, 0.066, 0.072 ms | 0.074, 0.056, 0.063 ms |
+
+Each side's runs lie inside the other's, so it is no result either way:
+there the browser decodes the picture, and what core does to a message is
+too little for vector instructions to move. All twelve runs measured the
+terminal (5.4 to 5.6 MB at 1280 x 800, 14.7 to 15.4 MB at 4K) on the
+host's GPU.
 
 ## 5. What the vector instructions ask of a browser
 
