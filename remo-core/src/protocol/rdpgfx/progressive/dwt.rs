@@ -38,6 +38,18 @@ pub(super) fn store(value: i32) -> i16 {
     i16::from_le_bytes([bytes[0], bytes[1]])
 }
 
+/// Half the sum of two samples, rounded up: `(a + b + 1) >> 1` as 32 bits
+/// have it, in 16, where the sum itself does not fit.
+fn half_up(a: i16, b: i16) -> i16 {
+    (a | b).wrapping_sub((a ^ b) >> 1)
+}
+
+/// Half the sum of two samples, rounded down: `(a + b) >> 1` as 32 bits
+/// have it, in 16.
+fn half_down(a: i16, b: i16) -> i16 {
+    (a & b).wrapping_add((a ^ b) >> 1)
+}
+
 /// The ordinary inverse transform, in place: level 3 from the last 256
 /// coefficients, level 2 from the last 1,024, level 1 from them all
 /// (MS-RDPRFX 3.1.8.1.6 has the bands as HL1, LH1, HH1, HL2, LH2, HH2, HL3,
@@ -53,6 +65,14 @@ pub(super) fn inverse(buffer: &mut [i16; COEFFICIENTS], scratch: &mut [i16; COEF
 /// coefficients, HL, LH, HH and LL each `n` square, giving `2n` square in
 /// their place: along the rows first, then down the columns (MS-RDPRFX
 /// 4.2.4.3's order).
+///
+/// Down the columns it goes a row of the tile at a time, each sample of a
+/// row from the samples over and under it, and every sum in 16 bits
+/// ([`half_up`], [`half_down`]), so that a row is one loop over slices of
+/// one length with no sample depending on its neighbour: eight samples to
+/// an instruction where the target has them, and memory in the order it
+/// lies. A whole screen of tiles 30 times a second is this loop 3 million
+/// times a second (SC-22 of docs/audit/2026-11-16-server-compatibility.md).
 fn level(buffer: &mut [i16], scratch: &mut [i16], n: usize) {
     let (band, total) = (n * n, 2 * n);
     // LL with HL makes the low half's rows, LH with HH the high half's.
@@ -60,57 +80,80 @@ fn level(buffer: &mut [i16], scratch: &mut [i16], n: usize) {
     let (lh, rest) = rest.split_at(band);
     let (hh, ll) = rest.split_at(band);
     let (low, high) = scratch.split_at_mut(2 * band);
+    let high = &mut high[..2 * band];
     rows(ll, hl, low, n);
     rows(lh, hh, high, n);
-    for x in 0..total {
-        // Even rows: the low sample less half the two high samples beside
-        // it, rounded up, the first mirrored at the top.
-        for k in 0..n {
-            let l = i32::from(low[k * total + x]);
-            let h = i32::from(high[k * total + x]);
-            let above = if k > 0 {
-                i32::from(high[(k - 1) * total + x])
-            } else {
-                h
-            };
-            buffer[2 * k * total + x] = store(l - ((above + h + 1) >> 1));
+    let out = &mut buffer[..4 * band];
+    // Even rows: the low sample less half the two high samples over and
+    // under it, rounded up, the first mirrored at the top.
+    for (k, ((dst, l), h)) in out
+        .chunks_exact_mut(total)
+        .step_by(2)
+        .zip(low.chunks_exact(total))
+        .zip(high.chunks_exact(total))
+        .enumerate()
+    {
+        let above = if k > 0 {
+            &high[(k - 1) * total..k * total]
+        } else {
+            h
+        };
+        for (((d, &l), &h), &a) in dst.iter_mut().zip(l).zip(h).zip(above) {
+            *d = l.wrapping_sub(half_up(a, h));
         }
-        // Odd rows: twice the high sample and half the two even rows
-        // around it, rounded down, the last mirrored at the bottom.
-        for k in 0..n {
-            let h = i32::from(high[k * total + x]);
-            let here = i32::from(buffer[2 * k * total + x]);
-            let below = if k < n - 1 {
-                i32::from(buffer[(2 * k + 2) * total + x])
-            } else {
-                here
-            };
-            buffer[(2 * k + 1) * total + x] = store((h << 1) + ((here + below) >> 1));
+    }
+    // Odd rows: twice the high sample and half the two even rows around
+    // it, rounded down, the last mirrored at the bottom.
+    for (k, h) in high.chunks_exact(total).enumerate() {
+        let (before, after) = out.split_at_mut((2 * k + 1) * total);
+        let here = &before[2 * k * total..];
+        let (dst, rest) = after.split_at_mut(total);
+        let below = if k < n - 1 { &rest[..total] } else { here };
+        for (((d, &h), &a), &b) in dst.iter_mut().zip(h).zip(here).zip(below) {
+            *d = h.wrapping_shl(1).wrapping_add(half_down(a, b));
         }
     }
 }
 
+/// The widest band a level has: level 1's, half a tile.
+const WIDEST: usize = 32;
+
 /// The rows of one half of a level: `low` and `high`, each `n` square,
-/// into `n` rows of `2n`.
+/// into `n` rows of `2n`. A row's even samples first, each from its low
+/// coefficient and the high ones beside it, then its odd ones, each from
+/// its high coefficient and the even samples beside it, then the two laid
+/// in turn: three loops with no sample depending on its neighbour.
 fn rows(low: &[i16], high: &[i16], out: &mut [i16], n: usize) {
+    debug_assert!((1..=WIDEST).contains(&n));
+    let n = n.clamp(1, WIDEST);
     for ((l, h), dst) in low
         .chunks_exact(n)
         .zip(high.chunks_exact(n))
         .zip(out.chunks_exact_mut(2 * n))
     {
-        for k in 0..n {
-            let before = i32::from(h[k.saturating_sub(1)]);
-            dst[2 * k] = store(i32::from(l[k]) - ((before + i32::from(h[k]) + 1) >> 1));
+        // One more than there are: the last odd sample has one neighbour,
+        // taken whole, which is half of it twice.
+        let mut even = [0i16; WIDEST + 1];
+        let mut odd = [0i16; WIDEST];
+        let (even, odd) = (&mut even[..=n], &mut odd[..n]);
+        // The first has one high coefficient beside it, taken whole.
+        even[0] = l[0].wrapping_sub(h[0]);
+        for (((e, &l), &before), &h) in even[1..n].iter_mut().zip(&l[1..]).zip(h).zip(&h[1..]) {
+            *e = l.wrapping_sub(half_up(before, h));
         }
-        for k in 0..n {
-            let here = i32::from(dst[2 * k]);
-            let next = if k < n - 1 {
-                (here + i32::from(dst[2 * k + 2])) >> 1
-            } else {
-                // The last odd sample has one neighbour, taken whole.
-                here
-            };
-            dst[2 * k + 1] = store((i32::from(h[k]) << 1) + next);
+        even[n] = even[n - 1];
+        for (((o, &h), &here), &next) in odd.iter_mut().zip(h).zip(&even[..n]).zip(&even[1..]) {
+            *o = h.wrapping_shl(1).wrapping_add(half_down(here, next));
+        }
+        for ((pair, &e), &o) in dst
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(&even[..n])
+            .zip(&*odd)
+        {
+            pair[0] = e;
+            pair[1] = o;
         }
     }
 }
@@ -280,7 +323,138 @@ mod tests {
             .all(|&i| (30..=36).contains(&(i / 64)) && (30..=36).contains(&(i % 64))));
     }
 
+    /// One level of the ordinary inverse as it was first written, a sample
+    /// at a time in 32 bits, down each column in turn: FreeRDP's
+    /// `rfx_dwt.c` line for line, and what `make gfx_replay` held to
+    /// FreeRDP's decoder on recordings of real servers. The transform that
+    /// runs is held to it, value for value.
+    fn level_a_sample_at_a_time(buffer: &mut [i16], scratch: &mut [i16], n: usize) {
+        fn rows(low: &[i16], high: &[i16], out: &mut [i16], n: usize) {
+            for ((l, h), dst) in low
+                .chunks_exact(n)
+                .zip(high.chunks_exact(n))
+                .zip(out.chunks_exact_mut(2 * n))
+            {
+                for k in 0..n {
+                    let before = i32::from(h[k.saturating_sub(1)]);
+                    dst[2 * k] = store(i32::from(l[k]) - ((before + i32::from(h[k]) + 1) >> 1));
+                }
+                for k in 0..n {
+                    let here = i32::from(dst[2 * k]);
+                    let next = if k < n - 1 {
+                        (here + i32::from(dst[2 * k + 2])) >> 1
+                    } else {
+                        here
+                    };
+                    dst[2 * k + 1] = store((i32::from(h[k]) << 1) + next);
+                }
+            }
+        }
+        let (band, total) = (n * n, 2 * n);
+        let (hl, rest) = buffer.split_at(band);
+        let (lh, rest) = rest.split_at(band);
+        let (hh, ll) = rest.split_at(band);
+        let (low, high) = scratch.split_at_mut(2 * band);
+        rows(ll, hl, low, n);
+        rows(lh, hh, high, n);
+        for x in 0..total {
+            for k in 0..n {
+                let l = i32::from(low[k * total + x]);
+                let h = i32::from(high[k * total + x]);
+                let above = if k > 0 {
+                    i32::from(high[(k - 1) * total + x])
+                } else {
+                    h
+                };
+                buffer[2 * k * total + x] = store(l - ((above + h + 1) >> 1));
+            }
+            for k in 0..n {
+                let h = i32::from(high[k * total + x]);
+                let here = i32::from(buffer[2 * k * total + x]);
+                let below = if k < n - 1 {
+                    i32::from(buffer[(2 * k + 2) * total + x])
+                } else {
+                    here
+                };
+                buffer[(2 * k + 1) * total + x] = store((h << 1) + ((here + below) >> 1));
+            }
+        }
+    }
+
+    fn inverse_a_sample_at_a_time(
+        buffer: &mut [i16; COEFFICIENTS],
+        scratch: &mut [i16; COEFFICIENTS],
+    ) {
+        level_a_sample_at_a_time(&mut buffer[3840..], scratch, 8);
+        level_a_sample_at_a_time(&mut buffer[3072..], scratch, 16);
+        level_a_sample_at_a_time(&mut buffer[..], scratch, 32);
+    }
+
+    /// Coefficients from `seed`, each within `most` of zero.
+    fn coefficients(seed: u64, most: i16) -> Box<[i16; COEFFICIENTS]> {
+        let mut buffer = tile();
+        let mut state = seed | 1;
+        for v in buffer.iter_mut() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let any = state as i16;
+            *v = if most == i16::MAX {
+                any
+            } else {
+                any % (most + 1)
+            };
+        }
+        buffer
+    }
+
+    /// The two halvings in 16 bits are the 32-bit sums they stand for, for
+    /// every pair at the ends of the range and around zero: the sum of two
+    /// samples does not fit 16 bits, and its half does.
+    #[test]
+    fn a_half_in_16_bits_is_the_half_of_the_32_bit_sum() {
+        let edge = [
+            i16::MIN,
+            i16::MIN + 1,
+            -4097,
+            -3,
+            -2,
+            -1,
+            0,
+            1,
+            2,
+            3,
+            4096,
+            i16::MAX - 1,
+            i16::MAX,
+        ];
+        for a in edge {
+            for b in edge {
+                let sum = i32::from(a) + i32::from(b);
+                assert_eq!(i32::from(half_up(a, b)), (sum + 1) >> 1, "{a} {b}");
+                assert_eq!(i32::from(half_down(a, b)), sum >> 1, "{a} {b}");
+            }
+        }
+    }
+
     proptest! {
+        /// The transform that runs, a row at a time in 16 bits, gives what
+        /// the one written a sample at a time gives: for coefficients as
+        /// small as a quantised tile's and for any 16 bits at all, where
+        /// sums wrap.
+        #[test]
+        fn the_ordinary_transform_is_value_for_value_the_one_first_written(
+            seed in any::<u64>(),
+            most in prop_oneof![Just(3i16), Just(200), Just(4095), Just(i16::MAX)],
+        ) {
+            let mut scratch = tile();
+            let mut buffer = coefficients(seed, most);
+            let mut reference = buffer.clone();
+            inverse(&mut buffer, &mut scratch);
+            inverse_a_sample_at_a_time(&mut reference, &mut scratch);
+            prop_assert!(buffer == reference);
+        }
+
         #[test]
         fn any_coefficients_transform_without_a_panic(seed in any::<u64>()) {
             let (mut buffer, mut scratch) = (tile(), tile());
