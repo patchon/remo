@@ -44,6 +44,41 @@ fn meet(a: Rect, b: Rect) -> bool {
     a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
 }
 
+/// `rects` as fewer rectangles that hold the same pixels and no other:
+/// those of one top and bottom that touch or overlap are joined along
+/// their row, and then those of one left and right down their column. Top
+/// row first, then left to right.
+///
+/// A bitmap codec paints a tile at a time, and what it painted is handed
+/// to the frontend as these: a screen of 260 tiles is one rectangle. It
+/// joins what lies as tiles lie and does not look for the fewest
+/// rectangles of any shape.
+pub(super) fn merged(mut rects: Vec<Rect>) -> Vec<Rect> {
+    rects.retain(|&r| !is_empty(r));
+    rects.sort_unstable_by_key(|&(left, top, _, bottom)| (top, bottom, left));
+    let mut rows: Vec<Rect> = Vec::with_capacity(rects.len());
+    for r in rects {
+        match rows.last_mut() {
+            Some(last) if (last.1, last.3) == (r.1, r.3) && r.0 <= last.2 => {
+                last.2 = last.2.max(r.2);
+            }
+            _ => rows.push(r),
+        }
+    }
+    rows.sort_unstable_by_key(|&(left, top, right, _)| (left, right, top));
+    let mut out: Vec<Rect> = Vec::with_capacity(rows.len());
+    for r in rows {
+        match out.last_mut() {
+            Some(last) if (last.0, last.2) == (r.0, r.2) && r.1 <= last.3 => {
+                last.3 = last.3.max(r.3);
+            }
+            _ => out.push(r),
+        }
+    }
+    out.sort_unstable_by_key(|&(left, top, _, _)| (top, left));
+    out
+}
+
 impl Regions {
     /// Whether the set holds no pixel.
     #[cfg(test)]
@@ -166,6 +201,95 @@ mod tests {
 
     fn rect() -> impl Strategy<Value = Rect> {
         (0..SIDE, 0..SIDE, 0..=SIDE, 0..=SIDE).prop_map(|(a, b, c, d)| (a, b, c, d))
+    }
+
+    /// A whole screen painted a tile at a time is one rectangle to hand on:
+    /// 260 tiles of a 1280 x 800 desktop, the last row's cut at the
+    /// desktop's edge, in any order.
+    #[test]
+    fn a_screen_of_tiles_is_one_rectangle() {
+        let mut tiles: Vec<Rect> = Vec::new();
+        for y in (0..800).step_by(64) {
+            for x in (0..1280).step_by(64) {
+                tiles.push((x, y, x + 64, (y + 64).min(800)));
+            }
+        }
+        assert_eq!(tiles.len(), 260);
+        assert_eq!(merged(tiles.clone()), [(0, 0, 1280, 800)]);
+        tiles.reverse();
+        tiles.swap(3, 200);
+        assert_eq!(merged(tiles), [(0, 0, 1280, 800)]);
+    }
+
+    /// What is merged covers the pixels it was given and no other: an L of
+    /// three tiles stays two rectangles, tiles apart stay apart, one sent
+    /// twice or under another's edge is counted once, and nothing is
+    /// nothing. Top row first, then left to right.
+    #[test]
+    fn what_is_merged_is_the_same_pixels_in_fewer_rectangles() {
+        assert_eq!(
+            merged(vec![(0, 0, 64, 64), (64, 0, 128, 64), (0, 64, 64, 128)]),
+            [(0, 0, 128, 64), (0, 64, 64, 128)],
+            "an L"
+        );
+        assert_eq!(
+            merged(vec![(128, 0, 192, 64), (0, 0, 64, 64)]),
+            [(0, 0, 64, 64), (128, 0, 192, 64)],
+            "a gap between two"
+        );
+        assert_eq!(
+            merged(vec![(0, 0, 64, 64), (0, 0, 64, 64), (32, 0, 96, 64)]),
+            [(0, 0, 96, 64)],
+            "one twice, and one over its edge"
+        );
+        assert_eq!(
+            merged(vec![(0, 0, 64, 64), (0, 64, 64, 96), (0, 32, 64, 80)]),
+            [(0, 0, 64, 96)],
+            "down a column, one over the others' edges"
+        );
+        // A rectangle of another height beside them is not theirs to join.
+        assert_eq!(
+            merged(vec![(0, 0, 64, 64), (64, 0, 128, 32)]),
+            [(0, 0, 64, 64), (64, 0, 128, 32)]
+        );
+        assert_eq!(merged(vec![]), []);
+        assert_eq!(
+            merged(vec![(5, 5, 5, 9), (7, 3, 2, 8)]),
+            [],
+            "none holds a pixel"
+        );
+    }
+
+    proptest! {
+        /// Merged rectangles hold exactly the pixels they were made of, and
+        /// are no more than they were.
+        #[test]
+        fn merging_keeps_every_pixel_and_adds_none(
+            rects in proptest::collection::vec((0i32..12, 0i32..12, 1i32..6, 1i32..6), 0..24),
+            on_a_grid in any::<bool>(),
+        ) {
+            // On a grid of 4, as tiles lie, or anywhere.
+            let rects: Vec<Rect> = rects
+                .into_iter()
+                .map(|(x, y, w, h)| {
+                    if on_a_grid {
+                        (x / 4 * 4, y / 4 * 4, x / 4 * 4 + 4, y / 4 * 4 + 4)
+                    } else {
+                        (x, y, x + w, y + h)
+                    }
+                })
+                .collect();
+            let out = merged(rects.clone());
+            prop_assert!(out.len() <= rects.len());
+            let covers = |set: &[Rect], x: i32, y: i32| {
+                set.iter().any(|r| r.0 <= x && x < r.2 && r.1 <= y && y < r.3)
+            };
+            for y in 0..20 {
+                for x in 0..20 {
+                    prop_assert_eq!(covers(&out, x, y), covers(&rects, x, y), "({}, {})", x, y);
+                }
+            }
+        }
     }
 
     proptest! {

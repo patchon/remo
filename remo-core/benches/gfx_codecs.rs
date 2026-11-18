@@ -139,7 +139,8 @@ fn bench_progressive_first_frame(c: &mut Criterion) {
         c.bench_function(name, |b| {
             b.iter(|| {
                 let (bitmaps, _, _, _) = gfx.process(&message).unwrap();
-                assert_eq!(bitmaps.len(), 260);
+                // The 260 tiles together: one rectangle, the screen.
+                assert_eq!(bitmaps.len(), 1);
             })
         });
     }
