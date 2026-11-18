@@ -89,7 +89,10 @@ core itself before it serves it (a session over the scripted transport,
 fed a PDU at a time), which is used for where to stop, never for what is
 right. Of them it takes each that is followed by 200 ms of silence (the
 picture at rest), one a second of recorded time while a scene moves, and
-the end.
+the end; `--every-ms` sets that second, and 0 holds every frame
+(section 23). None stands until every pixel of the desktop has been
+painted since its size last changed (2026-11-18, section 23): a client's
+desktop before that is its own.
 
 **Viewing one.** `make suite_view CAPTURE=…` plays a recording with no
 holds behind a proxy on loopback: the maintainer connects their own
@@ -808,3 +811,52 @@ The page's own share of it is the lag check's (15 to 20 ms at the median
 on the same servers' recordings); the rest is the servers' and their
 guests'.
 
+
+## 23. The picture held at every frame
+
+`tools/suite/replay.py run --every-ms 0` (2026-11-18): a replay holds the
+picture at rest and one a second of recorded time while a scene moves
+(section 3), so a picture drawn wrong for less than a second between two
+holds was never compared. `--every-ms` sets that second, and 0 holds at
+every frame's end: every point where the picture is whole and has changed.
+FreeRDP's pictures are kept for each spacing beside the recording
+(`NAME.oracle-every-MS/`), so the default's are not made again.
+
+**What the first run found was the suite's own.** Its first hold on
+Windows Server 2025's scrolled page stood after the graphics reset and
+before the surface was created: FreeRDP's desktop was white and the
+page's black, every pixel apart. Neither is wrong. MS-RDPEGFX says
+nothing of a desktop no surface covers, FreeRDP fills a new desktop with
+white, and the page's canvas starts black. The hold had been taken because
+a new size counted as a change of picture. So no hold stands now until
+every pixel of the desktop has been painted since its size last changed,
+counting only the monitors the reset names (`Coverage` in
+`examples/support/replay.rs`), and `session_replay.rs` holds the rule
+(`no_hold_stands_on_a_new_desktop_before_every_pixel_of_it_was_painted`).
+At one hold a second this never came up, since the first hold came later.
+FreeRDP was suspected first of drawing a frame late, and was not: each
+hold releases one graphics message, and FreeRDP had drawn every message it
+was sent.
+
+**What it found, 2026-11-18.** Every server's scrolled page under a
+playing video, held at every frame: every hold passes. Equal is FreeRDP's desktop pixel for pixel;
+within the bound is section 5's, after the first H.264 picture. The worst
+pixel of any hold is one level of luma and one of chroma.
+
+| Server | Holds | Equal | Within the bound | With H.264 |
+|---|---|---|---|---|
+| gnome-remote-desktop, Fedora | 979 | 979 | 0 | 0 |
+| gnome-remote-desktop, Ubuntu | 945 | 945 | 0 | 0 |
+| xrdp | 550 | 550 | 0 | 0 |
+| Windows 11 | 672 | 381 | 291 | 479 |
+| Windows 10 | 622 | 563 | 59 | 427 |
+| Windows Server 2025 | 605 | 265 | 340 | 445 |
+| Windows Server 2019 | 596 | 165 | 431 | 459 |
+| Windows Server 2016 | 547 | 547 | 0 | 0 |
+
+The two gnome-remote-desktops send no H.264 in the lab (no hardware
+encoder), and Windows Server 2016 sends none either: their pictures are
+core's decoders' alone, and every one is FreeRDP's exactly. The seven
+runs after Windows Server 2025's took 77 minutes: 58 of them the page's
+replays, about 0.7 s a hold, and 18 FreeRDP's pictures, made once for this
+spacing and kept.

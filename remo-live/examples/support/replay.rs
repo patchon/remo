@@ -22,6 +22,7 @@ pub mod clock;
 
 use remo_core::client::{LoginOptions, RdpEvent, RdpSession};
 use remo_core::gfx_capture;
+use remo_core::protocol::rdpgfx::MonitorArea;
 use remo_core::protocol::redirection::ServerRedirection;
 use remo_core::session_capture::{self, Connection};
 use remo_core::testing::{poll_once, Inbox, Scripted};
@@ -187,6 +188,10 @@ pub struct Step {
     pub between: bool,
     /// It changed the picture: a bitmap, an H.264 picture, a new size.
     pub painted: bool,
+    /// Every pixel of the desktop has been painted since its size last
+    /// changed ([`Coverage`]): before that, what a client shows there is its
+    /// own, and two correct clients differ.
+    pub whole: bool,
     /// It brought an H.264 picture, which two correct clients draw alike
     /// only to within a bound.
     pub h264: bool,
@@ -194,6 +199,165 @@ pub struct Step {
     /// ([`clocked_frames`]) and shows one: with every bitmap the PDU
     /// brought painted, as a frontend paints them, a frame open or not.
     pub clock: Option<u32>,
+}
+
+/// What of the desktop has been painted since its size last changed: a
+/// hold stands only where all of it has (`Step::whole`). After an RDPGFX
+/// ResetGraphics no surface exists, and what a client shows before the
+/// server has painted every pixel of the new desktop is that client's own:
+/// FreeRDP's new desktop is white and the page's canvas black (seen
+/// 2026-11-18, a hold of every frame on Windows Server 2025, whose first
+/// stood between the reset and the surface's creation). MS-RDPEGFX says
+/// nothing of a desktop no surface covers. Only the monitors the reset
+/// names are counted, since the gaps between them are shown nowhere; a
+/// session that has had no new size, as one without the graphics channel
+/// has, is whole.
+#[derive(Debug, Default)]
+pub struct Coverage {
+    /// The desktop's width, the rows of what is still to be painted, a bit a
+    /// pixel, and how many: `None` once every pixel has been.
+    left: Option<(usize, Vec<u64>, u64)>,
+}
+
+impl Coverage {
+    /// A desktop of `width` x `height` with `monitors` on it, none of it
+    /// painted yet: all of it when no monitor is named.
+    pub fn resize(&mut self, width: u16, height: u16, monitors: &[MonitorArea]) {
+        let (w, h) = (usize::from(width), usize::from(height));
+        let words = w.div_ceil(64);
+        let mut rows = vec![0u64; words * h];
+        let whole = [(0i64, 0i64, i64::from(width), i64::from(height))];
+        let shown: Vec<(i64, i64, i64, i64)> = if monitors.is_empty() {
+            whole.to_vec()
+        } else {
+            monitors
+                .iter()
+                .map(|m| {
+                    (
+                        i64::from(m.left),
+                        i64::from(m.top),
+                        i64::from(m.width),
+                        i64::from(m.height),
+                    )
+                })
+                .collect()
+        };
+        let mut count = 0;
+        for (left, top, width, height) in shown {
+            count += set_bits(&mut rows, w, h, (left, top, width, height));
+        }
+        self.left = (count > 0).then_some((w, rows, count));
+    }
+
+    /// `width` x `height` pixels at (`left`, `top`) painted.
+    pub fn paint(&mut self, left: i64, top: i64, width: i64, height: i64) {
+        let Some((w, rows, count)) = self.left.as_mut() else {
+            return;
+        };
+        let h = rows.len() / w.div_ceil(64).max(1);
+        *count -= clear_bits(rows, *w, h, (left, top, width, height));
+        if *count == 0 {
+            self.left = None;
+        }
+    }
+
+    /// Whether every pixel to be painted has been.
+    pub fn whole(&self) -> bool {
+        self.left.is_none()
+    }
+}
+
+/// The columns and rows of `rect` on a `w` x `h` desktop, as half-open
+/// ranges, or `None` for none.
+fn on_desktop(
+    w: usize,
+    h: usize,
+    (left, top, width, height): (i64, i64, i64, i64),
+) -> Option<(usize, usize, usize, usize)> {
+    let clamp = |v: i64, max: usize| usize::try_from(v.max(0)).unwrap_or(0).min(max);
+    let (x0, x1) = (clamp(left, w), clamp(left.saturating_add(width), w));
+    let (y0, y1) = (clamp(top, h), clamp(top.saturating_add(height), h));
+    (x0 < x1 && y0 < y1).then_some((x0, x1, y0, y1))
+}
+
+/// The mask of the bits `from..to` of the 64-bit word holding bit `at`.
+fn word_mask(word: usize, from: usize, to: usize) -> u64 {
+    let start = from.saturating_sub(word * 64).min(64);
+    let end = to.saturating_sub(word * 64).min(64);
+    let upto = |n: usize| if n >= 64 { u64::MAX } else { (1u64 << n) - 1 };
+    upto(end) & !upto(start)
+}
+
+/// Sets the bits of `rect`, answering how many were not set.
+fn set_bits(rows: &mut [u64], w: usize, h: usize, rect: (i64, i64, i64, i64)) -> u64 {
+    change_bits(rows, w, h, rect, true)
+}
+
+/// Clears the bits of `rect`, answering how many were set.
+fn clear_bits(rows: &mut [u64], w: usize, h: usize, rect: (i64, i64, i64, i64)) -> u64 {
+    change_bits(rows, w, h, rect, false)
+}
+
+fn change_bits(rows: &mut [u64], w: usize, h: usize, rect: (i64, i64, i64, i64), set: bool) -> u64 {
+    let Some((x0, x1, y0, y1)) = on_desktop(w, h, rect) else {
+        return 0;
+    };
+    let words = w.div_ceil(64);
+    let mut changed = 0;
+    for y in y0..y1 {
+        for word in x0 / 64..x1.div_ceil(64) {
+            let mask = word_mask(word, x0, x1);
+            let Some(bits) = rows.get_mut(y * words + word) else {
+                continue;
+            };
+            let before = *bits;
+            *bits = if set { before | mask } else { before & !mask };
+            changed += u64::from((before ^ *bits).count_ones());
+        }
+    }
+    changed
+}
+
+/// What of the desktop `event` paints, as (left, top, width, height).
+fn painted_by(event: &RdpEvent) -> Vec<(i64, i64, i64, i64)> {
+    match event {
+        RdpEvent::Bitmap(bitmaps) => bitmaps
+            .iter()
+            .map(|b| {
+                let (left, top) = (i64::from(b.dest_left), i64::from(b.dest_top));
+                (
+                    left,
+                    top,
+                    i64::from(b.dest_right) - left + 1,
+                    i64::from(b.dest_bottom) - top + 1,
+                )
+            })
+            .collect(),
+        RdpEvent::H264Nal(pictures) => pictures
+            .iter()
+            .flat_map(|p| {
+                let (left, top) = (i64::from(p.dest_left), i64::from(p.dest_top));
+                let (width, height) = (i64::from(p.visible_width), i64::from(p.visible_height));
+                match &p.regions {
+                    None => vec![(left, top, width, height)],
+                    Some(regions) => regions
+                        .iter()
+                        .map(|r| {
+                            // Cut to the visible picture, then placed at its origin.
+                            let (x0, y0) =
+                                (i64::from(r.left).min(width), i64::from(r.top).min(height));
+                            let (x1, y1) = (
+                                i64::from(r.right).min(width),
+                                i64::from(r.bottom).min(height),
+                            );
+                            (left + x0, top + y0, x1 - x0, y1 - y0)
+                        })
+                        .collect(),
+                }
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
 }
 
 /// For each of `pdus`, what core made of it ([`Step`]): `confirm` and then
@@ -281,6 +445,7 @@ fn walk(
     let transport = Scripted::over(Rc::clone(&inbox), Rc::default());
     let mut login = Some(Box::pin(RdpSession::login(transport, options)));
     let mut session = None;
+    let mut coverage = Coverage::default();
     let mut between = Vec::with_capacity(pdus.len());
     for (i, (_, pdu)) in pdus.iter().enumerate() {
         inbox.borrow_mut().extend(pdu.iter().copied());
@@ -328,6 +493,17 @@ fn walk(
                             line.paint(bitmap);
                         }
                     }
+                    if let RdpEvent::Resize {
+                        width,
+                        height,
+                        monitors,
+                    } = &event
+                    {
+                        coverage.resize(*width, *height, monitors);
+                    }
+                    for (left, top, width, height) in painted_by(&event) {
+                        coverage.paint(left, top, width, height);
+                    }
                     h264 |= matches!(event, RdpEvent::H264Nal(_));
                     painted |= matches!(
                         event,
@@ -349,6 +525,7 @@ fn walk(
         between.push(Step {
             between: !session.graphics_frame_open(),
             painted,
+            whole: coverage.whole(),
             h264,
             // Read whether or not a frame is open: a frontend paints a
             // bitmap as it comes, so a count is there to see from the PDU
@@ -378,7 +555,7 @@ pub fn choose_holds(pdus: &[TimedPdu], steps: &[Step], rule: &HoldRule) -> Vec<H
             continue;
         }
         let since = *last.get_or_insert(*millis);
-        if !painted {
+        if !painted || !step.whole {
             continue;
         }
         let silence = pdus
