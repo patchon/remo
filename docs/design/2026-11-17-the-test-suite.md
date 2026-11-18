@@ -597,3 +597,8 @@ bounded by its window rather than growing; what a person sees live is
 not measured yet (a key to its picture on a live server, not built). What
 the replay does say is exact: the page does not keep up with what these
 servers send a client that does.
+
+**Fixed the same day** (`2026-11-18-a-screen-of-tiles-in-time.md`): the
+check's `--profile`, added for it, said where the page's main thread spent
+the time, and after the three changes it led to the same recordings pass,
+95 in 100 at 23.9, 24.6 and 31.9 ms and none over the budget.
