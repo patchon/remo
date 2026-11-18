@@ -776,14 +776,32 @@ class Live:
     def __init__(self, args, out, report):
         self.args, self.out, self.report = args, out, report
         self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
-        self.stage = self.proxy = self.cdp = self.page = None
+        self.stage = self.proxy = self.cdp = self.page = self.relay = None
 
-    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None):
+    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
         self.stage = Stage(args.stage_listen)
+        if delay_ms:
+            # A path's delay between the proxy and the server (tools/netem_relay.py, a delay line
+            # each way), which the page then reaches the server through.
+            relay_port = free_port()
+            self.relay = subprocess.Popen(
+                [sys.executable, os.path.join(ROOT, 'tools', 'netem_relay.py'), '--listen', f'127.0.0.1:{relay_port}',
+                 '--to', f'{host}:{port}', '--delay-ms', str(delay_ms)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            deadline = time.monotonic() + 5
+            while True:
+                try:
+                    socket.create_connection(('127.0.0.1', relay_port), timeout=0.2).close()
+                    break
+                except OSError:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError('the delaying relay did not start') from None
+                    time.sleep(0.05)
+            host, port = '127.0.0.1', relay_port
         proxy_port = free_port()
         proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
         self.proxy_argv = [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
@@ -891,6 +909,9 @@ class Live:
         if self.proxy:
             self.proxy.terminate()
             self.proxy.wait(5)
+        if self.relay:
+            self.relay.terminate()
+            self.relay.wait(5)
         if self.args.stop:
             subprocess.run(self.args.stop, shell=True, check=False)
         if self.stage:
@@ -1401,6 +1422,102 @@ def clipboard_check(args, out):
     return report
 
 
+# What a key or a press may cost to see, at 95 in 100 (the suite's design, 6), and how they are
+# spaced: far enough apart that each one's picture has come before the next.
+LATENCY_BUDGET_MS = 100
+LATENCY_KEYS, LATENCY_PRESSES, LATENCY_GAP_S = 30, 20, 0.4
+# When the page got each key and press, on the clock the clock strip's reader keeps (Date.now()),
+# heard first, in the capture phase of the page's window, where the page's own handlers come after.
+INPUTS_JS = """
+(() => {
+  const got = window.__remoInputs = [];
+  const heard = (e) => { if (e.isTrusted && !e.repeat) got.push([Date.now(), e.type]); };
+  addEventListener('keydown', heard, true);
+  addEventListener('pointerdown', heard, true);
+  return true;
+})()
+"""
+
+
+def input_lags(inputs, shown, first=0):
+    """The time from each input to the first time the page showed the count it made, in ms: the
+    k-th input makes count k + `first` (the count before it). `inputs` is when each came, in
+    order; `shown` is (when, count) as the page's canvas first showed each. None for one never
+    shown.
+
+    >>> input_lags([1000, 2000, 3000], [(990, 4), (1040, 5), (2055, 6), (3200, 8)], first=4)
+    [40, 55, 200]
+    >>> input_lags([1000], [(990, 0)], first=0)
+    [None]
+    """
+    lags = []
+    for k, at in enumerate(inputs, start=1):
+        want = first + k
+        seen = next((when for when, count in shown if when >= at and (count - want) % 65536 < 32768), None)
+        lags.append(None if seen is None else round(seen - at, 1))
+    return lags
+
+
+def latency_check(args, out):
+    """The `latency` check: the report, with `passed`."""
+    import replay  # beside this file: the clock strip's reader and the percentiles
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'latency', 'server': args.server, 'passed': False, 'faults': [], 'budget_ms': LATENCY_BUDGET_MS,
+              'delay_ms': args.delay_ms}
+    live = Live(args, out, report)
+    try:
+        ready = live.open('echo', seconds=600, delay_ms=args.delay_ms)
+        page = live.page
+        clock = ready.get('clock')
+        if not clock:
+            raise RuntimeError('the scene said no place for its clock')
+        width, height = ready['width'], ready['height']
+        page.evaluate(replay.CLOCK_JS % json.dumps(clock))
+        # A first press gives the scene the keyboard; its count is where the timing starts from.
+        live.press(width // 2, height // 2)
+        time.sleep(1.5)
+        samples = page.evaluate('window.__remoClock.samples') or []
+        if not samples:
+            raise RuntimeError('the page shows no clock strip where the scene said it is')
+        first = samples[-1][1]
+        page.evaluate(INPUTS_JS)
+        for _ in range(LATENCY_KEYS):
+            br.key_event(page, 'keyDown', 'KeyA', 'a', 65, 'a')
+            time.sleep(0.04)
+            br.key_event(page, 'keyUp', 'KeyA', 'a', 65)
+            time.sleep(LATENCY_GAP_S)
+        for i in range(LATENCY_PRESSES):
+            live.press(width // 3 + (i * 37) % (width // 3), height // 3 + (i * 53) % (height // 3))
+            time.sleep(LATENCY_GAP_S)
+        time.sleep(1)
+        seen = page.evaluate('(window.__remoClock.stop = true, window.__remoClock)')
+        inputs = [at for at, _ in page.evaluate('window.__remoInputs') or []]
+        lags = input_lags(inputs, [(when, count) for when, count in seen['samples']], first)
+        timed = [t for t in lags if t is not None]
+        keys, presses = lags[:LATENCY_KEYS], lags[LATENCY_KEYS:]
+        report.update({
+            'inputs': len(inputs), 'never_shown': len(lags) - len(timed),
+            'p50_ms': replay.percentile(timed, 50), 'p95_ms': replay.percentile(timed, 95), 'max_ms': max(timed, default=None),
+            'keys_p95_ms': replay.percentile([t for t in keys if t is not None], 95),
+            'presses_p95_ms': replay.percentile([t for t in presses if t is not None], 95),
+        })
+        with open(os.path.join(out, 'latency.json'), 'w') as f:
+            json.dump({'inputs': inputs, 'shown': seen['samples'], 'lags': lags, 'first': first}, f)
+        if len(inputs) != LATENCY_KEYS + LATENCY_PRESSES:
+            report['faults'].append(f'the page heard {len(inputs)} of the {LATENCY_KEYS + LATENCY_PRESSES} keys and presses')
+        if report['never_shown']:
+            report['faults'].append(f'{report["never_shown"]} keys and presses never showed their count')
+        if timed and report['p95_ms'] > LATENCY_BUDGET_MS:
+            report['faults'].append(f'95 in 100 shown after {report["p95_ms"]} ms, over the budget of {LATENCY_BUDGET_MS}')
+        report['passed'] = not report['faults'] and bool(timed)
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
 # How long the connection is cut, and how long the page is given to be back: its attempts come
 # 1, 2 and 5 s apart (static/input.mjs, RECONNECT_DELAYS_MS), and a Windows guest's session is
 # handed back a moment after its sign-in.
@@ -1493,11 +1610,13 @@ def main():
     snd = sub.add_parser('sound', help='a tone the guest plays, held to what the page hands the browser to play')
     clp = sub.add_parser('clipboard', help='texts pasted through the page into the guest and copied there back, '
                                             'held to what the guest got and copied')
+    lat = sub.add_parser('latency', help='each key and press to its picture on the page, on a live server, held '
+                                         'to the budget')
     rec = sub.add_parser('reconnect', help='the connection cut and the page back by itself, in the same '
                                            'session, its picture and input as before')
     siz = sub.add_parser('sizes', help='every desktop size the page offers, held to the guest\'s window and its '
                                        'every pixel to where the page holds and shows it')
-    for check in (inp, snd, siz, clp, rec):
+    for check in (inp, snd, siz, clp, rec, lat):
         check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
                            help='where the stage is served: an address of this machine the guest reaches')
         check.add_argument('--start', required=True,
@@ -1510,6 +1629,9 @@ def main():
                            help="a sign-in typed through the page once it has connected, for a server that "
                                 "shows a window of its own first: wait:MS, key:NAME, type-env:NAME, redirect")
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    lat.add_argument('--delay-ms', type=float, default=0,
+                     help='a delay each way between the proxy and the server (tools/netem_relay.py): the check\'s '
+                          'own check, which has to read twice that more and fail')
     rec.add_argument('--kill-scene', action='store_true',
                      help="close the guest's scene while the connection is down (--stop): the check's own "
                           'check, which has to fail')
@@ -1556,6 +1678,11 @@ def main():
         summary = '{} s of sound in {} blocks at {} Hz, {} s of it loud; gaps {}; {} faults'.format(
             heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
             heard.get('gaps_ms'), len(report['faults']))
+    elif args.what == 'latency':
+        report = latency_check(args, where)
+        summary = '{} keys and presses, shown after {} ms at the median, {} at 95 in 100 (keys {}, presses {}), {} at most; {} faults'.format(
+            report.get('inputs'), report.get('p50_ms'), report.get('p95_ms'), report.get('keys_p95_ms'),
+            report.get('presses_p95_ms'), report.get('max_ms'), len(report['faults']))
     elif args.what == 'reconnect':
         report = reconnect_check(args, where)
         summary = 'back {} s after the cut; {} faults'.format(report.get('back_s'), len(report['faults']))

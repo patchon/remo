@@ -768,3 +768,43 @@ having been down 3 s, or 8.2 to 8.3 s where its attempt at 3 s found the
 proxy not yet listening and the next comes 5 s later
 (`RECONNECT_DELAYS_MS`).
 
+## 22. A key or a press to its picture, on a live server
+
+`tools/suite/live.py latency` (2026-11-18): the lag check of section 15
+times the page's own share of a picture's delay on a recording; this one
+times the whole round on a live server, which the budget of section 6 is
+about (a key or a click to its picture within 100 ms at 95 in 100 on the
+LAN). The guest shows the stage's `echo` scene: the clock strip on white,
+counting every key and press the scene gets and drawn again at once for
+each. After a first press gives it the keyboard, the check types 30 keys
+and makes 20 presses through the page, 0.4 s apart; the page's canvas is
+read at every animation frame for the strip (the lag check's reader), and
+the page hears each key and press first, in its window's capture phase,
+both on the page's own clock. The time from each to the first frame
+showing its count is the client, the network, the server, the guest's
+browser drawing, the server's encoder, the way back and the page's own
+drawing, together.
+
+**Shown to see a fault**: `--delay-ms 75` puts 75 ms each way between the
+proxy and the server (`tools/netem_relay.py`), 150 ms a round. On Server
+2025 the median went from 29 to 164 ms and 95 in 100 from 32 to 197, and
+the check failed: 135 ms more at the median for 150 added, a difference
+not looked into.
+
+**What it found, 2026-11-18.** Every guest is within the budget:
+
+| | Median | 95 in 100 | At most |
+|---|---|---|---|
+| Windows Server 2025 | 29 ms | 32 ms | 33 ms |
+| Windows 11 | 30 ms | 46 ms | 47 ms |
+| gnome-remote-desktop, Fedora | 46 ms | 63 ms | 69 ms |
+| gnome-remote-desktop, Ubuntu | 46 ms | 63 ms | 72 ms |
+| Windows Server 2016 | 46 ms | 72 ms | 81 ms |
+| xrdp | 47 ms | 74 ms | 74 ms |
+| Windows Server 2019 | 47 ms | 80 ms | 97 ms |
+| Windows 10 | 61 ms | 83 ms | 97 ms |
+
+The page's own share of it is the lag check's (15 to 20 ms at the median
+on the same servers' recordings); the rest is the servers' and their
+guests'.
+

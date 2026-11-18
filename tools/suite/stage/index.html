@@ -333,6 +333,34 @@ const SCENES = {
     await wait(Number(params.get('seconds') || 120) * 1000);
   },
 
+  // What a key or a press costs to see: the clock strip, at a place of its own on white, counting
+  // every key and press the scene gets and drawn again at once for each, so the time from a
+  // client's key to the new count on its own screen is the whole round: the client, the network,
+  // the server, the guest's browser drawing, the server's encoder, and back. The strip's place is
+  // said in `ready` as a scene's clock is.
+  async echo(root) {
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.background = '#fff';
+    const strip = el('canvas', { id: 'strip', width: (STRIP.bits + 5) * STRIP.cell, height: STRIP.cell });
+    strip.style.cssText = `position: fixed; left: 160px; top: 160px; width: ${strip.width}px; height: ${strip.height}px;`;
+    root.append(strip);
+    let count = 0;
+    drawStrip(strip, count);
+    const counted = (e) => {
+      if (e.repeat) return;
+      e.preventDefault();
+      count = (count + 1) & 0xFFFF;
+      drawStrip(strip, count);
+    };
+    addEventListener('keydown', counted);
+    addEventListener('pointerdown', counted);
+    addEventListener('contextmenu', (e) => e.preventDefault());
+    await new Promise(requestAnimationFrame);
+    say('ready', { width: Math.round(innerWidth * devicePixelRatio), height: Math.round(innerHeight * devicePixelRatio),
+                   ratio: devicePixelRatio, focus: document.hasFocus(), clock: stripPlace() });
+    await wait(Number(params.get('seconds') || 300) * 1000);
+  },
+
   // What crosses the clipboard, by the guest's own word. The left half is a field: a press there
   // gives it the keyboard, and every paste into it is said whole (`pasted`), from the paste
   // event's own text, so what a client put on the guest's clipboard is held to what it was given.
