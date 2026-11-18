@@ -786,10 +786,10 @@ class Live:
         self.stage = Stage(args.stage_listen)
         proxy_port = free_port()
         proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
-        self.proxy = subprocess.Popen(
-            [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
-             '--allow-cidr', f'{host}/32:{port}', '--server-pin', os.environ['RDP_SERVER_PIN']],
-            stdout=proxy_log, stderr=proxy_log)
+        self.proxy_argv = [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
+                           '--allow-cidr', f'{host}/32:{port}', '--server-pin', os.environ['RDP_SERVER_PIN']]
+        self.proxy_log = proxy_log
+        self.proxy = subprocess.Popen(self.proxy_argv, stdout=proxy_log, stderr=proxy_log)
         width, height = args.width, args.height
         argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
                 '--user-data-dir=' + os.path.join(self.scratch, 'chrome-profile'),
@@ -823,10 +823,26 @@ class Live:
                                 clipboard_controls=None, clipboard_auto=False, audio=audio)
         if not br.connect(page, ns, os.environ['RDP_PASSWORD']):
             raise RuntimeError(f'the page did not sign in: {page.status()}')
-        # The server's own sign-in window, where it shows one: typed through the page, which
-        # follows a redirect itself and counts it.
+        self.type_sign_in(args.sign_in)
+        note('signed in; starting the scene')
+        url = record.stage_url(args.stage_listen, scene) + (f'&seconds={seconds}' if seconds else '')
+        subprocess.run(args.start.replace('{url}', shlex.quote(url)), shell=True, check=True)
+        if not self.stage.wait_for(lambda said: any(e.get('what') == 'ready' for e in said), 90):
+            raise RuntimeError('the guest did not open the stage')
+        ready = next(e for e in self.stage.said if e.get('what') == 'ready')
+        size = page.canvas_size()
+        self.report['guest'] = {k: ready.get(k) for k in ('width', 'height', 'ratio', 'focus')}
+        self.report['canvas'] = size
+        # The scene's page has drawn; let its first picture reach the canvas.
+        time.sleep(1.5)
+        return ready
+
+    def type_sign_in(self, script):
+        """A server's own sign-in window, where it shows one: `script` typed through the page,
+        which follows a redirect itself and counts it."""
+        page = self.page
         redirects = 0
-        for kind, value in sign_in_steps(args.sign_in or ''):
+        for kind, value in sign_in_steps(script or ''):
             if kind == 'redirect':
                 redirects += 1
                 deadline = time.monotonic() + 60
@@ -843,18 +859,14 @@ class Live:
                     br.type_text(page, os.environ[value])
                 except (KeyError, ValueError):
                     raise RuntimeError(f'{value} is not set, or has a character the harness cannot type') from None
-        note('signed in; starting the scene')
-        url = record.stage_url(args.stage_listen, scene) + (f'&seconds={seconds}' if seconds else '')
-        subprocess.run(args.start.replace('{url}', shlex.quote(url)), shell=True, check=True)
-        if not self.stage.wait_for(lambda said: any(e.get('what') == 'ready' for e in said), 90):
-            raise RuntimeError('the guest did not open the stage')
-        ready = next(e for e in self.stage.said if e.get('what') == 'ready')
-        size = page.canvas_size()
-        self.report['guest'] = {k: ready.get(k) for k in ('width', 'height', 'ratio', 'focus')}
-        self.report['canvas'] = size
-        # The scene's page has drawn; let its first picture reach the canvas.
-        time.sleep(1.5)
-        return ready
+
+    def cut(self, down_s):
+        """The connection lost: the proxy killed, so the page's socket and the server's are cut as
+        a network that drops them cuts them, and started again on its port `down_s` later."""
+        self.proxy.kill()
+        self.proxy.wait(5)
+        time.sleep(down_s)
+        self.proxy = subprocess.Popen(self.proxy_argv, stdout=self.proxy_log, stderr=self.proxy_log)
 
     def press(self, x, y, button='left', shift=0):
         """One press and release at the desktop's pixel (x, y), the pointer
@@ -1389,6 +1401,91 @@ def clipboard_check(args, out):
     return report
 
 
+# How long the connection is cut, and how long the page is given to be back: its attempts come
+# 1, 2 and 5 s apart (static/input.mjs, RECONNECT_DELAYS_MS), and a Windows guest's session is
+# handed back a moment after its sign-in.
+RECONNECT_DOWN_S = 3
+RECONNECT_WITHIN_S = 60
+# What the page's bar says once a lost session is back (static/index.html, its sayOnBar).
+RECONNECTED_WORD = 'Reconnected'
+# Every text the bar's live region is given, kept as it comes: a word said is soon replaced by the
+# next, faster than a reader's poll.
+BAR_SAID_JS = """
+(() => {
+  const el = document.getElementById('sessionStatus');
+  window.__remoBarSaid = [];
+  new MutationObserver(() => window.__remoBarSaid.push(el.textContent))
+    .observe(el, { childList: true, characterData: true, subtree: true });
+  return true;
+})()
+"""
+
+
+def reconnect_check(args, out):
+    """The `reconnect` check: the report, with `passed`."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'reconnect', 'server': args.server, 'passed': False, 'faults': []}
+    live = Live(args, out, report)
+
+    def pointer_events(said):
+        return [e for e in said if e.get('what') == 'pointer' and e.get('type') != 'dblclick']
+
+    def presses_at(points):
+        before = len(pointer_events(live.stage.take()))
+        for x, y, button in points:
+            live.press(x, y, button)
+            time.sleep(0.2)
+        live.stage.wait_for(lambda said: len(pointer_events(said)) >= before + 2 * len(points), SAID_WITHIN_S)
+        return press_faults(points, [{'what': 'pointer', **e} for e in pointer_events(live.stage.take())[before:]])
+
+    try:
+        ready = live.open('input', seconds=600)
+        page, stage = live.page, live.stage
+        width, height = ready['width'], ready['height']
+        before = [(width // 5, height // 3, 'left'), (width // 2, height // 2, 'right'), (4 * width // 5, 2 * height // 3, 'middle')]
+        after = [(width // 3, 3 * height // 4, 'left'), (2 * width // 3, height // 4, 'middle')]
+        report['faults'] += [f'before the cut, {f}' for f in presses_at(before)]
+        readies = len([e for e in stage.take() if e.get('what') == 'ready'])
+
+        # The cut, and the page back by itself.
+        page.evaluate(BAR_SAID_JS)
+        cut_at = time.monotonic()
+        if args.kill_scene and args.stop:
+            # The check's own check: the scene closed while the connection is down, so what comes
+            # back is not what was left. The check has to fail by it.
+            subprocess.run(args.stop, shell=True, check=False)
+        live.cut(RECONNECT_DOWN_S)
+        back = None
+        while time.monotonic() - cut_at < RECONNECT_WITHIN_S:
+            if RECONNECTED_WORD in (page.evaluate('window.__remoBarSaid') or []):
+                back = time.monotonic() - cut_at
+                break
+            time.sleep(0.1)
+        if back is None:
+            raise RuntimeError(f'the page was not back within {RECONNECT_WITHIN_S} s of the cut: {page.status()}')
+        report['back_s'] = round(back, 1)
+        note(f'back {back:.1f} s after the cut, the connection {RECONNECT_DOWN_S} s down')
+        # A server that signs a client in at a window of its own asks again.
+        live.type_sign_in(args.reconnect_sign_in)
+
+        # The same session: the scene did not start again, and its marks are still where they were.
+        time.sleep(2)
+        if len([e for e in stage.take() if e.get('what') == 'ready']) != readies:
+            report['faults'].append('the guest\'s scene started again: the session came back as a new one')
+        report['faults'] += [f'after the cut, {f}' for f in mark_faults(page, before, width, height)]
+        # And input lands where it is made.
+        report['faults'] += [f'after the cut, {f}' for f in presses_at(after)]
+        time.sleep(1.5)
+        report['faults'] += [f'after the cut, {f}' for f in mark_faults(page, after, width, height)]
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='what', required=True)
@@ -1396,9 +1493,11 @@ def main():
     snd = sub.add_parser('sound', help='a tone the guest plays, held to what the page hands the browser to play')
     clp = sub.add_parser('clipboard', help='texts pasted through the page into the guest and copied there back, '
                                             'held to what the guest got and copied')
+    rec = sub.add_parser('reconnect', help='the connection cut and the page back by itself, in the same '
+                                           'session, its picture and input as before')
     siz = sub.add_parser('sizes', help='every desktop size the page offers, held to the guest\'s window and its '
                                        'every pixel to where the page holds and shows it')
-    for check in (inp, snd, siz, clp):
+    for check in (inp, snd, siz, clp, rec):
         check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
                            help='where the stage is served: an address of this machine the guest reaches')
         check.add_argument('--start', required=True,
@@ -1411,6 +1510,12 @@ def main():
                            help="a sign-in typed through the page once it has connected, for a server that "
                                 "shows a window of its own first: wait:MS, key:NAME, type-env:NAME, redirect")
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    rec.add_argument('--kill-scene', action='store_true',
+                     help="close the guest's scene while the connection is down (--stop): the check's own "
+                          'check, which has to fail')
+    rec.add_argument('--reconnect-sign-in', metavar='STEPS',
+                     help="the sign-in typed again once the page is back, for a server that asks at a window of "
+                          "its own (xrdp): the same steps as --sign-in")
     siz.add_argument('--guest-overlay', action='append', metavar='RIGHT,BOTTOM,WIDTH,HEIGHT',
                      help='a rectangle the guest draws over every window itself, from the desktop\'s bottom-right '
                           'corner, left out of the check (Windows not activated: its watermark)')
@@ -1451,6 +1556,9 @@ def main():
         summary = '{} s of sound in {} blocks at {} Hz, {} s of it loud; gaps {}; {} faults'.format(
             heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
             heard.get('gaps_ms'), len(report['faults']))
+    elif args.what == 'reconnect':
+        report = reconnect_check(args, where)
+        summary = 'back {} s after the cut; {} faults'.format(report.get('back_s'), len(report['faults']))
     elif args.what == 'clipboard':
         report = clipboard_check(args, where)
         summary = '{} texts each way; {} faults'.format(report.get('texts'), len(report['faults']))
