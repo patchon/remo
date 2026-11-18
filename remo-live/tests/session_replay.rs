@@ -7,12 +7,13 @@
 mod replay;
 
 use remo_core::client::RdpEvent;
+use remo_core::protocol::rdpgfx::MonitorArea;
 use remo_core::session_capture::{self, Record};
 use remo_core::testing::{self, Script};
 use remo_core::{RdpSession, CONNECT_TIMEOUT};
 use remo_live::{dial, LiveConfig};
 use replay::clock::{count_of, Line, Strip};
-use replay::{Hold, HoldKind, HoldRule, Said, Serve};
+use replay::{Coverage, Hold, HoldKind, HoldRule, Said, Serve};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -333,7 +334,7 @@ fn scene() -> Vec<(u32, Vec<u8>)> {
     }
     assert!(rest.is_empty(), "the script is whole PDUs");
     pdus.push((20, testing::gfx_channel_open()));
-    pdus.push((30, testing::gfx_reset_graphics(1280, 800)));
+    pdus.push((30, reset_on_the_key_frame()));
     pdus.push((40, testing::gfx_h264_key_frame()));
     // A frame whose two halves a pause parts: no hold in the pause.
     pdus.push((1000, gfx(&[start_frame(1), fill(1)])));
@@ -347,6 +348,21 @@ fn scene() -> Vec<(u32, Vec<u8>)> {
         pdus.push((2100 + i * 100, gfx(&frame)));
     }
     pdus
+}
+
+/// A RESET_GRAPHICS of a 1280 x 800 desktop whose one monitor is a pixel the
+/// key frame paints, so that its picture is whole once the key frame has
+/// come (`Coverage`).
+fn reset_on_the_key_frame() -> Vec<u8> {
+    let (x, y) = testing::H264_FRAME_ORIGIN;
+    let on_the_key_frame = MonitorArea {
+        left: i32::from(x) + 16,
+        top: i32::from(y) + 16,
+        width: 1,
+        height: 1,
+        primary: false,
+    };
+    testing::gfx_reset_graphics_with(1280, 800, &[on_the_key_frame])
 }
 
 /// `pdus` as a recording: each PDU read as its first four bytes and then
@@ -430,8 +446,8 @@ fn a_recording_of_a_redirect_is_run_as_the_logins_it_was_and_held_in_its_last_co
     // The daemon's connection: a login, a picture, and the redirect.
     let mut first = timed(&Script::default().complete()[19..], 10);
     first.push((20, testing::gfx_channel_open()));
-    first.push((30, testing::gfx_reset_graphics(1280, 800)));
-    first.push((40, gfx(&[start_frame(1), fill(1), end_frame(1)])));
+    first.push((30, reset_on_the_key_frame()));
+    first.push((40, testing::gfx_h264_key_frame()));
     first.push((
         900,
         testing::redirection_with_guid(7, b"token", "one-time", "secret", &[0x11; 16]),
@@ -450,8 +466,8 @@ fn a_recording_of_a_redirect_is_run_as_the_logins_it_was_and_held_in_its_last_co
     assert_eq!(session_capture::rdstls_len(sign_in), 18);
     let mut second = timed(&script[19 + 18..], 10);
     second.push((20, testing::gfx_channel_open()));
-    second.push((30, testing::gfx_reset_graphics(1280, 800)));
-    second.push((40, gfx(&[start_frame(1), fill(2), end_frame(1)])));
+    second.push((30, reset_on_the_key_frame()));
+    second.push((40, testing::gfx_h264_key_frame()));
     second.push((2000, gfx(&[start_frame(2), fill(3), end_frame(2)])));
     connection(&mut file, PROTOCOL_RDSTLS, sign_in, &second);
 
@@ -639,6 +655,99 @@ fn the_holds_are_the_picture_at_rest_one_a_second_while_it_moves_and_the_end() {
         replay::choose_holds(&[], &[], &HoldRule::default())[0].pdus,
         0
     );
+}
+
+#[test]
+fn a_desktop_is_whole_once_every_pixel_its_monitors_show_was_painted_since_its_size_changed() {
+    // A session that has had no new size is not held back.
+    let mut coverage = Coverage::default();
+    assert!(coverage.whole());
+
+    // A new size of no monitors is the whole desktop, painted in two parts.
+    coverage.resize(100, 50, &[]);
+    assert!(!coverage.whole(), "nothing is painted on a new desktop");
+    coverage.paint(0, 0, 100, 30);
+    assert!(!coverage.whole());
+    // Overlapping, and past the desktop's edges: only what lies on it counts.
+    coverage.paint(-10, 20, 200, 40);
+    assert!(coverage.whole());
+
+    // A size again starts over, and a monitor bounds what has to be painted:
+    // the gap between two monitors is shown nowhere and never painted.
+    let monitor = |left, width| MonitorArea {
+        left,
+        top: 0,
+        width,
+        height: 10,
+        primary: left == 0,
+    };
+    coverage.resize(100, 10, &[monitor(0, 40), monitor(60, 40)]);
+    coverage.paint(0, 0, 40, 10);
+    assert!(!coverage.whole());
+    coverage.paint(60, 0, 39, 10);
+    assert!(
+        !coverage.whole(),
+        "the last column of the second monitor is left"
+    );
+    coverage.paint(99, 9, 1, 1);
+    coverage.paint(99, 0, 1, 9);
+    assert!(coverage.whole());
+
+    // A rectangle of nothing, or wholly off the desktop, paints nothing.
+    coverage.resize(4, 4, &[]);
+    for (left, top, width, height) in [(0, 0, 0, 4), (4, 0, 4, 4), (0, -4, 4, 4), (-1, -1, 1, 1)] {
+        coverage.paint(left, top, width, height);
+    }
+    assert!(!coverage.whole());
+    coverage.paint(0, 0, 4, 4);
+    assert!(coverage.whole());
+}
+
+#[test]
+fn no_hold_stands_on_a_new_desktop_before_every_pixel_of_it_was_painted() {
+    // The key frame paints a 32 x 32 square of a 64 x 64 desktop; the fill
+    // a frame later paints the rest of it but its corner, which the last
+    // frame paints. Each is followed by a second of nothing.
+    let mut pdus = scene();
+    // The scene up to its graphics channel: its own reset and frames left out.
+    pdus.truncate(pdus.len() - 26);
+    let (x, y) = testing::H264_FRAME_ORIGIN;
+    let desktop = MonitorArea {
+        left: i32::from(x),
+        top: i32::from(y),
+        width: 64,
+        height: 64,
+        primary: false,
+    };
+    pdus.push((30, testing::gfx_reset_graphics_with(1280, 800, &[desktop])));
+    pdus.push((40, testing::gfx_h264_key_frame()));
+    let painted =
+        |id, rects: &[[u16; 4]]| gfx(&[start_frame(id), (0x0004, fill_body(rects)), end_frame(id)]);
+    // All of it but the 8 x 8 corner at its bottom right; then that corner.
+    pdus.push((1000, painted(1, &[[0, 0, 64, 56], [0, 56, 56, 64]])));
+    pdus.push((2000, painted(2, &[[56, 56, 64, 64]])));
+    pdus.push((3000, painted(3, &[[0, 0, 8, 8]])));
+    let confirm =
+        session_capture::plain_tls_confirm(&testing::connection_confirm(Some(2))).unwrap();
+    let (steps, stopped) = replay::between_frames(&confirm, &pdus, &testing::options());
+    assert_eq!(stopped, None);
+    let holds = replay::choose_holds(&pdus, &steps, &HoldRule::default());
+    let said: Vec<(u32, &str)> = holds.iter().map(|h| (h.millis, h.kind.name())).collect();
+    assert_eq!(said, [(2000, "rest"), (3000, "end")]);
+}
+
+/// A SOLIDFILL (2.2.2.4) body of the key frame's surface in one shade, of
+/// each of `rects` (left, top, right, bottom, the last two exclusive).
+fn fill_body(rects: &[[u16; 4]]) -> Vec<u8> {
+    let mut body = 1u16.to_le_bytes().to_vec();
+    body.extend_from_slice(&[7, 7, 7, 0xFF]);
+    body.extend_from_slice(&u16::try_from(rects.len()).unwrap().to_le_bytes());
+    for rect in rects {
+        for edge in rect {
+            body.extend_from_slice(&edge.to_le_bytes());
+        }
+    }
+    body
 }
 
 /// The whole of it over loopback: remo's own client logs in to the replay

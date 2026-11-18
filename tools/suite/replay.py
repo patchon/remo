@@ -278,11 +278,13 @@ class Replay:
     """The replay server (remo-live's `session_replay` example) on a recording,
     its standard output read a line at a time."""
 
-    def __init__(self, recording, log_path, speed='1', holds=True, port=0, clock=None):
+    def __init__(self, recording, log_path, speed='1', holds=True, port=0, clock=None, every_ms=None):
         binary = os.path.join(ROOT, 'target', 'release', 'examples', 'session_replay')
         argv = [binary, recording, '--listen', f'127.0.0.1:{port}', '--speed', str(speed)]
         if not holds:
             argv.append('--no-holds')
+        if every_ms is not None:
+            argv += ['--every-ms', str(every_ms)]
         if clock:
             argv += ['--clock', clock]
         self.log = open(log_path, 'w', buffering=1)  # noqa: SIM115  # closed with the process
@@ -351,8 +353,14 @@ def build():
                     '--example', 'picture_compare'], cwd=ROOT, check=True)
 
 
-def oracle_dir(recording):
-    return recording + '.oracle'
+def oracle_dir(recording, every_ms=None):
+    """Where FreeRDP's pictures of `recording` are kept: one folder for each spacing of its holds
+    while it moves, the default's beside the recording as `NAME.oracle`.
+
+    >>> oracle_dir('a/b.rcap'), oracle_dir('a/b.rcap', 0)
+    ('a/b.rcap.oracle', 'a/b.rcap.oracle-every-0')
+    """
+    return recording + '.oracle' + ('' if every_ms is None else f'-every-{every_ms}')
 
 
 def sha256(path):
@@ -363,20 +371,20 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def oracle_current(recording, holds):
+def oracle_current(recording, holds, every_ms=None):
     """Whether FreeRDP's pictures beside `recording` are of this recording
     and these holds."""
     try:
-        with open(os.path.join(oracle_dir(recording), 'oracle.json')) as f:
+        with open(os.path.join(oracle_dir(recording, every_ms), 'oracle.json')) as f:
             kept = json.load(f)
     except (OSError, ValueError):
         return False
     return kept.get('recording') == sha256(recording) and kept.get('holds') == holds
 
 
-def make_oracle(recording, scratch):
+def make_oracle(recording, scratch, every_ms=None):
     """FreeRDP's desktop at each hold of `recording`, as PNGs beside it."""
-    out = oracle_dir(recording)
+    out = oracle_dir(recording, every_ms)
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out, mode=0o700)
     raw = os.path.join(scratch, 'oracle-raw')
@@ -384,7 +392,7 @@ def make_oracle(recording, scratch):
     os.chmod(raw, 0o777)  # the container's user writes here
     subprocess.run(['podman', 'build', '-q', '-t', ORACLE_IMAGE, os.path.join(ROOT, 'tools', 'suite', 'oracle')],
                    check=True, stdout=subprocess.DEVNULL)
-    replay = Replay(recording, os.path.join(out, 'replay.log'), speed='max')
+    replay = Replay(recording, os.path.join(out, 'replay.log'), speed='max', every_ms=every_ms)
     size = f"{replay.meta.get('width', '1280')}x{replay.meta.get('height', '800')}"
     client_log = open(os.path.join(out, 'freerdp.log'), 'w')  # noqa: SIM115
     client = subprocess.Popen(
@@ -492,26 +500,27 @@ def settled(page):
     return time.monotonic() - start, False
 
 
-def run_one(recording, out, speed, bound):
-    """Replay `recording` to the page and hold each picture to FreeRDP's."""
+def run_one(recording, out, speed, bound, every_ms=None):
+    """Replay `recording` to the page and hold each picture to FreeRDP's, the holds while it moves
+    `every_ms` of recorded time apart (0: every frame), or one a second."""
     os.makedirs(out, mode=0o700, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix='remo-suite-')
     report = {'recording': recording, 'holds': [], 'passed': False}
     replay = proxy = cdp = None
     try:
-        probe = Replay(recording, os.path.join(out, 'replay-plan.log'), holds=False)
+        probe = Replay(recording, os.path.join(out, 'replay-plan.log'), holds=False, every_ms=every_ms)
         holds, meta, warnings = probe.holds, probe.meta, probe.warnings
         probe.close()
         report['meta'] = meta
         report['warnings'] = warnings
         for warning in warnings:
             note(f'{recording}: {warning}')
-        if not oracle_current(recording, holds):
-            make_oracle(recording, scratch)
+        if not oracle_current(recording, holds, every_ms):
+            make_oracle(recording, scratch, every_ms)
         if meta.get('audio') == '1':
             raise RuntimeError('a recording with sound has no FreeRDP picture to be held to (the design, 4)')
 
-        replay = Replay(recording, os.path.join(out, 'replay.log'), speed=speed)
+        replay = Replay(recording, os.path.join(out, 'replay.log'), speed=speed, every_ms=every_ms)
         proxy_port = free_port()
         proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
         proxy = subprocess.Popen(
@@ -519,7 +528,7 @@ def run_one(recording, out, speed, bound):
              '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN], stdout=proxy_log, stderr=proxy_log)
         cdp, page = start_page(scratch, out, meta, replay.port, proxy_port)
 
-        kept = oracle_dir(recording)
+        kept = oracle_dir(recording, every_ms)
         compare = os.path.join(ROOT, 'target', 'release', 'examples', 'picture_compare')
         plan = {h['index']: h for h in holds}
         while True:
@@ -885,6 +894,9 @@ def main():
     run.add_argument('recordings', nargs='+')
     run.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     run.add_argument('--speed', default='1', help='the recorded pace times this, or max (1)')
+    run.add_argument('--every-ms', type=int, default=None, metavar='MS',
+                     help='hold the picture this much recorded time apart while it moves, 0 for every frame, '
+                          'FreeRDP\'s pictures kept for each spacing (one a second unless given)')
     run.add_argument('--bound', default='{},{}'.format(*DEFAULT_BOUND),
                      help='LUMA,CHROMA a picture with H.264 may differ by, or none (%(default)s)')
     lg = sub.add_parser('lag', help="replay recordings at their own pace and time the page by the scene's clock")
@@ -899,6 +911,8 @@ def main():
                     help="delay the server's bytes this long on their way to the proxy, as a path would")
     ora = sub.add_parser('oracle', help="make FreeRDP's pictures of recordings again")
     ora.add_argument('recordings', nargs='+')
+    ora.add_argument('--every-ms', type=int, default=None, metavar='MS',
+                     help='the holds this much recorded time apart while it moves, as run --every-ms has them')
     vw = sub.add_parser('view', help='play a recording for a person\'s own browser')
     vw.add_argument('recording')
     vw.add_argument('--port', type=int, default=9300)
@@ -913,7 +927,7 @@ def main():
         for recording in args.recordings:
             scratch = tempfile.mkdtemp(prefix='remo-suite-')
             try:
-                make_oracle(recording, scratch)
+                make_oracle(recording, scratch, args.every_ms)
             finally:
                 shutil.rmtree(scratch, ignore_errors=True)
         return 0
@@ -937,7 +951,7 @@ def main():
     failed = 0
     for recording in args.recordings:
         name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
-        report = run_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.speed, bound)
+        report = run_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.speed, bound, args.every_ms)
         holds = report['holds']
         bad = [h for h in holds if not h['passed']]
         if report.get('error') or bad:
