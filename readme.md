@@ -278,28 +278,24 @@ gnome-remote-desktop-daemon[1931521]: [HWAccel.CUDA] Initialization of CUDA was 
 
 ### Browsers
 
-remo-client needs a secure origin, which means `https://` or `http://localhost`,
+remo-client is built and tested in **Chrome**, on desktops and on Android.
+Chromium's other browsers, such as Edge, run the same engine and are expected
+to behave the same. Firefox and Safari are best effort: remo is written to the
+specifications it names, so they should work, but nothing is tested in them.
+On an iPhone or iPad every browser, Chrome included, is Safari underneath.
+
+It needs a secure origin, which means `https://` or `http://localhost`,
 WebCodecs for the video, and WebAssembly's vector instructions (SIMD), which
-Chrome and Edge have had since 91, Firefox since 89 and Safari since 16.4.
-Sessions, video, sound, the clipboard and files work in current Chrome, Edge,
-Firefox and Safari. A few features rest on newer browser APIs:
+Chrome has had since 91.
 
-| Feature | Chrome, Edge | Firefox | Safari |
-|---|---|---|---|
-| Sessions, video, sound, clipboard | Yes | Yes | Yes |
-| Full screen keeps shortcuts | Yes ¹ | Partly ² | No |
-| Use all screens | Yes | No | No |
-| Clipboard without a key press | Yes | No | No |
-| Pop-out stays on top | Yes | Yes | No |
-| Large copies stream to disk | Yes | Yes | No ³ |
-| Drag files into a folder | Yes | No | No |
-| Offers to save the password | Yes | No | No |
+These rest on Chrome's own APIs, so they are there in Chrome and Edge alone:
 
-¹ Alt+Tab and the Windows key too, except on Android.
-² The browser's own shortcuts, such as Ctrl+W; not Alt+Tab or the Windows key.
-³ Held in memory, up to 256 MiB.
-
-Phones and tablets: built and tested on Android Chrome.
+- Full screen keeps the shortcuts, Alt+Tab and the Windows key too, except on
+  Android.
+- Use all screens.
+- The clipboard without a key press.
+- Dragging files from the remote clipboard into a folder.
+- The offer to save the password.
 
 Every specification remo is built to, every graphics codec, sound and
 clipboard format, and the TLS it negotiates are listed in

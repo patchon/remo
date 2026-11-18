@@ -2042,8 +2042,8 @@ mod tests {
         assert_eq!(out.reset, None);
     }
 
-    /// A frame's bitmaps come as its messages do, and its count as one
-    /// picture with the message that ends it (`RdpEvent::Painted`).
+    /// A frame's bitmaps, and its count as one picture, come with the
+    /// message that ends it (`RdpEvent::Painted`; MS-RDPEGFX 3.3.5.12, SC-25).
     #[test]
     fn a_graphics_frames_count_comes_with_the_message_that_ends_it() {
         let mut h = with_gfx(0, 1);
@@ -2052,10 +2052,10 @@ mod tests {
         frame.extend(start_frame(5));
         frame.extend(wts1_uncompressed(1, (0, 0, 2, 2), 0x33));
         let out = h.process(&data(0, 1, &zgfx_raw(&frame))).unwrap();
-        assert_eq!(out.bitmaps.len(), 1);
+        assert!(out.bitmaps.is_empty(), "held for the frame's end");
         assert!(out.painted.is_empty(), "the frame is open");
         let out = h.process(&data(0, 1, &zgfx_raw(&end_frame(5)))).unwrap();
-        assert!(out.bitmaps.is_empty());
+        assert_eq!(out.bitmaps.len(), 1);
         assert_eq!(out.painted.pictures, 1);
         assert_eq!(
             out.painted.codecs.names().collect::<Vec<_>>(),

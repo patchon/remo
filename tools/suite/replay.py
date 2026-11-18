@@ -616,16 +616,33 @@ def lags(sent, shown):
     message went out) in order, `shown` (when, count) each time the page's
     clock changed, all in milliseconds of one clock. A count is on screen from
     the first moment after it went out that the page shows it or one sent
-    after it; one the page never came to has None."""
+    after it; one the page never came to has None.
+
+    The page's moments are `Date.now()`, whole milliseconds read down, and
+    the server's are finer, so a count shown in the millisecond it went out
+    reads as shown up to a millisecond before: that is allowed for, and its
+    time is 0. Taken as not yet sent, such a count was put down to the next
+    one shown, 1.6 s later across a pause of the recording's own (2026-11-18).
+
+    >>> lags([(1, 100.0), (2, 150.0)], [(110, 1), (155, 2)])
+    [10.0, 5.0]
+    >>> lags([(1, 100.4), (2, 1700.0)], [(100, 1), (1705, 2)])
+    [0.0, 5.0]
+    >>> lags([(1, 100.0), (2, 150.0)], [(160, 2)])
+    [60.0, 10.0]
+    >>> lags([(1, 100.0)], [])
+    [None]
+    """
     out = [None] * len(sent)
     done = 0
     for when, count in shown:
         # The newest message with this count that had gone out by then.
-        at = max((i for i in range(done, len(sent)) if sent[i][0] == count and sent[i][1] <= when), default=None)
+        at = max((i for i in range(done, len(sent)) if sent[i][0] == count and sent[i][1] < when + 1),
+                 default=None)
         if at is None:
             continue
         for i in range(done, at + 1):
-            out[i] = round(when - sent[i][1], 1)
+            out[i] = max(0.0, round(when - sent[i][1], 1))
         done = at + 1
     return out
 
@@ -866,6 +883,232 @@ def lag_one(recording, out, budget_ms, delay_ms=0, profile=False):
     return report
 
 
+# Asked of the page at every animation frame while a recording plays at its pace: the whole
+# canvas, read through the page's own hook wherever it is drawn, its alpha set (a canvas holds
+# none where nothing was drawn), and its SHA-1 kept each time it changes with the moment. The
+# first few pictures that are no frame of FreeRDP's are kept whole for the report.
+MOTION_JS = """
+(() => {
+  const known = new Set(%s);
+  const first = %s;
+  const seen = window.__remoMotion = { shown: [], frames: 0, kept: [], stop: false };
+  const hex = (b) => Array.from(new Uint8Array(b), (x) => x.toString(16).padStart(2, '0')).join('');
+  let last = null, begun = false;
+  const tick = async () => {
+    if (seen.stop) return;
+    seen.frames++;
+    try {
+      const c = document.getElementById('rdp-canvas');
+      const d = await window.remoPixels(0, 0, c.width, c.height);
+      const u = new Uint32Array(d.buffer, d.byteOffset, d.byteLength >> 2);
+      for (let i = 0; i < u.length; i++) u[i] |= 0xFF000000;
+      const digest = hex(await crypto.subtle.digest('SHA-1', d));
+      if (digest !== last) {
+        last = digest;
+        seen.shown.push([Date.now(), digest]);
+        begun = begun || digest === first;
+        if (begun && !known.has(digest) && seen.kept.length < %d) {
+          seen.kept.push({ when: Date.now(), width: c.width, height: c.height, data: d.slice() });
+        }
+      }
+    } catch (_) { /* no canvas yet */ }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  return true;
+})()
+"""
+MOTION_KEPT = 3
+# A picture up longer than this is one a 60 Hz display has shown.
+REFRESH_MS = 1000 / 60
+
+
+class SkipRecording(Exception):
+    """A recording the check does not apply to, said in its report."""
+
+
+def rgba_digest(rgb):
+    """The SHA-1 the page's motion reading gives a canvas of these pixels,
+    three bytes each: four bytes a pixel, the fourth 255.
+
+    >>> rgba_digest(bytes([1, 2, 3])) == hashlib.sha1(bytes([1, 2, 3, 255])).hexdigest()
+    True
+    """
+    n = len(rgb) // 3
+    rgba = bytearray(n * 4)
+    rgba[0::4] = rgb[0::3]
+    rgba[1::4] = rgb[1::3]
+    rgba[2::4] = rgb[2::3]
+    rgba[3::4] = b'\xff' * n
+    return hashlib.sha1(rgba).hexdigest()
+
+
+def frame_digests(kept, forget=0):
+    """FreeRDP's pictures at each frame's end, from the folder `kept`, as
+    {digest: [frame, ...]}, a picture two frames had naming both, and the last
+    frame. With `forget`, every `forget`th frame but the first and the last is
+    left out, as if FreeRDP had never shown it: a fault the check has to see."""
+    frames, last = {}, -1
+    for name in sorted(os.listdir(kept)):
+        if not (name.startswith('hold-') and name.endswith('.png')):
+            continue
+        with open(os.path.join(kept, name), 'rb') as f:
+            _, _, rgb = unpng(f.read())
+        index = int(name[5:-4])
+        last = max(last, index)
+        frames.setdefault(rgba_digest(rgb), []).append(index)
+    if forget:
+        frames = {d: [k for k in ks if k in (0, last) or k % forget != forget - 1] for d, ks in frames.items()}
+        frames = {d: ks for d, ks in frames.items() if ks}
+    return frames, last
+
+
+def judge_motion(shown, frames, last):
+    """What the page showed while the recording played, held to FreeRDP's
+    frames: `shown` is (moment in ms, digest) each time the page's picture
+    changed, `frames` {digest: [frame, ...]} and `last` the last frame. Read
+    from the first picture that is the scene's first frame (or, if the page
+    never showed that one, any frame): each picture that is no frame is a
+    frame shown in part, with how long it was up; one that is only a frame
+    older than one shown before it went back; and the page has to come to
+    the last frame.
+
+    >>> frames = {'a': [0], 'b': [1], 'c': [2], 'e': [3]}
+    >>> j = judge_motion([(0, 'x'), (10, 'a'), (20, 'b'), (30, 'h'), (47, 'c'), (60, 'e')], frames, 3)
+    >>> j['pictures'], j['partial'], j['back'], j['reached_end']
+    (5, [(30, 17)], [], True)
+    >>> judge_motion([(0, 'a'), (10, 'c'), (20, 'b'), (30, 'e')], frames, 3)['back']
+    [(20, 1)]
+    >>> judge_motion([(0, 'a'), (10, 'b')], frames, 3)['reached_end']
+    False
+    >>> judge_motion([(0, 'x')], frames, 3)['pictures']
+    0
+
+    A picture that two frames had stands for the earliest of them not
+    before the frame shown last:
+
+    >>> judge_motion([(0, 'a'), (10, 'b'), (20, 'a')], {'a': [0, 2], 'b': [1]}, 2)['back']
+    []
+    """
+    start = next((i for i, (_, d) in enumerate(shown) if 0 in frames.get(d, ())), None)
+    if start is None:
+        start = next((i for i, (_, d) in enumerate(shown) if d in frames), None)
+    out = {'pictures': 0, 'partial': [], 'back': [], 'reached_end': False, 'frames_seen': 0}
+    if start is None:
+        return out
+    at, seen = -1, set()
+    for i in range(start, len(shown)):
+        when, digest = shown[i]
+        up = shown[i + 1][0] - when if i + 1 < len(shown) else None
+        indices = frames.get(digest)
+        if indices is None:
+            out['partial'].append((when, up))
+            continue
+        later = [k for k in indices if k >= at]
+        if not later:
+            out['back'].append((when, max(indices)))
+            continue
+        at = min(later)
+        seen.add(at)
+    out['pictures'] = len(shown) - start
+    out['frames_seen'] = len(seen)
+    out['reached_end'] = last in frames.get(shown[-1][1], ())
+    return out
+
+
+def motion_one(recording, out, forget=0):
+    """Replay `recording` at its own pace with no holds, read the page's
+    whole canvas at every animation frame, and hold every picture it showed
+    to FreeRDP's at each frame's end (the suite's design, 24)."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix='remo-suite-')
+    report = {'recording': recording, 'passed': False, 'forget': forget}
+    replay = proxy = cdp = None
+    try:
+        probe = Replay(recording, os.path.join(out, 'replay-plan.log'), holds=False, every_ms=0)
+        holds, meta = probe.holds, probe.meta
+        probe.close()
+        report['meta'] = meta
+        if any(h['h264'] for h in holds):
+            report['skipped'] = 'it has H.264, which two correct clients draw alike only within a bound'
+            raise SkipRecording
+        if meta.get('audio') == '1':
+            raise RuntimeError('a recording with sound has no FreeRDP picture to be held to (the design, 4)')
+        if not oracle_current(recording, holds, 0):
+            make_oracle(recording, scratch, 0)
+        frames, last = frame_digests(oracle_dir(recording, 0), forget)
+        report['frames'] = last + 1
+        replay = Replay(recording, os.path.join(out, 'replay.log'), holds=False)
+        proxy_port = free_port()
+        proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
+        proxy = subprocess.Popen(
+            [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
+             '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN], stdout=proxy_log, stderr=proxy_log)
+        cdp, page = start_page(scratch, out, meta, replay.port, proxy_port)
+        first = next((d for d, ks in frames.items() if 0 in ks), None)
+        page.evaluate(MOTION_JS % (json.dumps(list(frames)), json.dumps(first), MOTION_KEPT))
+        # With no holds the server says nothing until the client goes, so the page is watched
+        # for the last frame from when it was taken on the last connection, for the recording's
+        # length and as long again (a login comes first, and a slow page is a finding), and
+        # then for the time any picture is given to settle.
+        last_play = max(replay.plays, default=0)
+        while True:
+            word, fields = replay.next(180)
+            if word == 'accepted' and fields['play'] >= last_play:
+                break
+        ends = json.dumps([d for d, ks in frames.items() if last in ks])
+        give_up = time.monotonic() + 2 * max(h['millis'] for h in holds) / 1000 + 10
+        while time.monotonic() < give_up:
+            if page.evaluate(f'(() => {{ const s = window.__remoMotion.shown; '
+                             f'return s.length > 0 && {ends}.includes(s[s.length - 1][1]); }})()'):
+                break
+            time.sleep(0.5)
+        time.sleep(SETTLE_BUDGET_MS / 1000)
+        seen = page.evaluate('(() => { const m = window.__remoMotion; m.stop = true; '
+                             'return { shown: m.shown, frames: m.frames, kept: m.kept.length }; })()')
+        shown = [(when, digest) for when, digest in seen['shown']]
+        judged = judge_motion(shown, frames, last)
+        ups = [up for _, up in judged['partial'] if up is not None]
+        report.update({
+            'animation_frames': seen['frames'], 'pictures': judged['pictures'],
+            'frames_seen': judged['frames_seen'], 'partial': len(judged['partial']),
+            'partial_over_a_refresh': sum(1 for up in ups if up > REFRESH_MS),
+            'partial_longest_ms': max(ups, default=None), 'back': len(judged['back']),
+            'reached_end': judged['reached_end'],
+        })
+        for i in range(seen['kept']):
+            when, w, h, data = page.evaluate(
+                f'(() => {{ const k = window.__remoMotion.kept[{i}]; const u = k.data; let s = ""; '
+                'for (let j = 0; j < u.length; j += 0x8000) s += String.fromCharCode.apply(null, u.subarray(j, j + 0x8000)); '
+                'return [k.when, k.width, k.height, btoa(s)]; })()', timeout=120)
+            with open(os.path.join(out, f'not-a-frame-{when}.png'), 'wb') as f:
+                f.write(png(w, h, rgb_of(base64.b64decode(data))))
+        with open(os.path.join(out, 'motion.json'), 'w') as f:
+            json.dump({'shown': shown, 'partial': judged['partial'], 'back': judged['back']}, f)
+        report['passed'] = (judged['pictures'] > 0 and not judged['partial'] and not judged['back']
+                            and judged['reached_end'])
+    except SkipRecording:
+        pass
+    except Exception as e:  # noqa: BLE001  # said in the report, and the run goes on to the next recording
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(f'{recording}: {report["error"]}')
+    finally:
+        if cdp:
+            cdp.close()
+        if proxy:
+            proxy.terminate()
+            proxy.wait(5)
+        if replay:
+            replay.close()
+        shutil.rmtree(scratch, ignore_errors=True)
+    with open(os.path.join(out, 'motion-report.json'), 'w') as f:
+        json.dump(report, f, indent=1)
+    for dirpath, _, names in os.walk(out):
+        for name in names:
+            os.chmod(os.path.join(dirpath, name), 0o600)
+    return report
+
+
 def view(recording, port):
     build()
     replay = Replay(recording, os.devnull, holds=False)
@@ -909,6 +1152,13 @@ def main():
                          '(page.cpuprofile beside the report opens in DevTools)')
     lg.add_argument('--delay-ms', type=float, default=0,
                     help="delay the server's bytes this long on their way to the proxy, as a path would")
+    mo = sub.add_parser('motion', help='replay recordings at their own pace and hold every picture the page '
+                                       "shows to FreeRDP's pictures at each frame's end")
+    mo.add_argument('recordings', nargs='+')
+    mo.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    mo.add_argument('--forget', type=int, default=0, metavar='N',
+                    help="leave every Nth of FreeRDP's frames out, as if it had never shown it: the check has to "
+                         'fail')
     ora = sub.add_parser('oracle', help="make FreeRDP's pictures of recordings again")
     ora.add_argument('recordings', nargs='+')
     ora.add_argument('--every-ms', type=int, default=None, metavar='MS',
@@ -947,6 +1197,26 @@ def main():
                     report['over_budget'], report['budget_ms'], report['never_shown'])))
         print(f'{len(args.recordings) - failed} of {len(args.recordings)} recordings within the budget; the run is in {out}')
         return 1 if failed else 0
+    if args.what == 'motion':
+        failed = checked = 0
+        for recording in args.recordings:
+            name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
+            report = motion_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.forget)
+            if report.get('skipped'):
+                print(f"skip  {recording}: {report['skipped']}")
+                continue
+            checked += 1
+            failed += not report['passed']
+            print('{}  {}: {}'.format(
+                'pass' if report['passed'] else 'FAIL', recording,
+                report.get('error') or '{} pictures shown from the first frame, {} of {} frames among them; '
+                '{} no frame\'s end ({} up longer than a display refresh, the longest {} ms), {} an older frame '
+                'again, {}'.format(
+                    report['pictures'], report['frames_seen'], report['frames'], report['partial'],
+                    report['partial_over_a_refresh'], report['partial_longest_ms'], report['back'],
+                    'the last frame reached' if report['reached_end'] else 'the last frame never shown')))
+        print(f'{checked - failed} of {checked} recordings showed only whole frames; the run is in {out}')
+        return 1 if failed or not checked else 0
     bound = None if args.bound == 'none' else tuple(int(n) for n in args.bound.split(','))
     failed = 0
     for recording in args.recordings:

@@ -196,8 +196,9 @@ pub struct Step {
     /// only to within a bound.
     pub h264: bool,
     /// The count the stage's clock shows after it, where a clock is read
-    /// ([`clocked_frames`]) and shows one: with every bitmap the PDU
-    /// brought painted, as a frontend paints them, a frame open or not.
+    /// ([`clocked_frames`]) and shows one: with every bitmap core handed
+    /// on by then painted, as a frontend paints them, which in a frame is
+    /// at its end (SC-25).
     pub clock: Option<u32>,
 }
 

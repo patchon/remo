@@ -281,6 +281,13 @@ impl H264NalEvent {
 /// the picture is given up as lost.
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
 
+/// The most bytes of bitmaps an open frame holds for its END_FRAME
+/// ([`RdpgfxHandler::frame_bitmaps`]): two 4K monitors repainted whole, with
+/// room to spare. Past it what is held goes out at once, a frame shown in
+/// part rather than memory held without bound for a server that never ends
+/// its frames.
+const MAX_FRAME_HELD_BYTES: usize = 128 * 1024 * 1024;
+
 /// A message of the graphics channel, decompressed, and how far it has
 /// been dispatched.
 struct QueuedMessage {
@@ -948,6 +955,17 @@ pub struct RdpgfxHandler {
     /// The pictures counted and not yet taken
     /// ([`take_painted`](Self::take_painted)).
     painted: Painted,
+    /// What the open frame has painted onto mapped surfaces, in the order
+    /// painted, held for its END_FRAME: the frame is copied to "the
+    /// end-user visible output bitmap" then (MS-RDPEGFX 3.3.5.12, 3.3.1.7),
+    /// and a server may spread it over many messages (SC-25).
+    frame_bitmaps: Vec<Bitmap>,
+    /// How many bytes `frame_bitmaps` holds, and past how many it goes out
+    /// at once (`MAX_FRAME_HELD_BYTES`; a field only so that tests can reach
+    /// it without allocating 128 MiB), and whether that was said.
+    frame_held_bytes: usize,
+    frame_held_budget: usize,
+    frame_held_said: bool,
     /// The messages not yet dispatched whole: the one a picture's wait
     /// stopped in the middle of, and those that came after
     /// ([`picture_pixels`](Self::picture_pixels)).
@@ -1020,6 +1038,10 @@ impl RdpgfxHandler {
             frame_painted: false,
             frame_codecs: BitmapCodecs::default(),
             painted: Painted::default(),
+            frame_bitmaps: Vec::new(),
+            frame_held_bytes: 0,
+            frame_held_budget: MAX_FRAME_HELD_BYTES,
+            frame_held_said: false,
             queued: VecDeque::new(),
             queued_bytes: 0,
             waiting: None,
@@ -1142,7 +1164,15 @@ impl RdpgfxHandler {
             return (vec![], vec![], vec![], None);
         };
         let mut bitmaps = Vec::new();
-        self.put_picture(&waiting, pixels, &mut bitmaps);
+        // A picture is part of its frame, and waits for its end as any
+        // paint of the frame does (3.3.5.12).
+        if self.frame_open {
+            let mut painted = Vec::new();
+            self.put_picture(&waiting, pixels, &mut painted);
+            self.hold_for_the_frame(painted, &mut bitmaps);
+        } else {
+            self.put_picture(&waiting, pixels, &mut bitmaps);
+        }
         // Reported as any decoded picture is: its frame is acknowledged
         // once it has ended and every picture of it is in.
         self.frame_decoded(waiting.frame_id);
@@ -1361,9 +1391,21 @@ impl RdpgfxHandler {
                 break;
             }
             let body = &data[offset + GFX_HEADER_SIZE..offset + pdu_len];
-            let sent = bitmaps.len();
-            self.dispatch_one(cmd_id, body, bitmaps, h264_nals, outgoing);
-            self.frame_painted |= bitmaps.len() > sent;
+            // What a command paints in an open frame waits for the frame's
+            // end (3.3.5.12); the two that bound a frame hand on what it
+            // held themselves.
+            let bounds_a_frame = cmd_id == CMDID_START_FRAME || cmd_id == CMDID_END_FRAME;
+            if self.frame_open && !bounds_a_frame {
+                let mut painted = Vec::new();
+                self.dispatch_one(cmd_id, body, &mut painted, h264_nals, outgoing);
+                self.frame_painted |= !painted.is_empty();
+                self.hold_for_the_frame(painted, bitmaps);
+            } else {
+                let sent = bitmaps.len();
+                self.dispatch_one(cmd_id, body, bitmaps, h264_nals, outgoing);
+                // What a frame's bounds hand on was counted with its frame.
+                self.frame_painted |= !bounds_a_frame && bitmaps.len() > sent;
+            }
             offset += pdu_len;
             if self.waiting.is_some() {
                 message.offset = offset;
@@ -1371,6 +1413,35 @@ impl RdpgfxHandler {
             }
         }
         true
+    }
+
+    /// Keep what a command of the open frame painted for the frame's end,
+    /// unless that takes what is held past its budget: then all of it goes
+    /// out now, into `bitmaps`, in the order painted.
+    fn hold_for_the_frame(&mut self, painted: Vec<Bitmap>, bitmaps: &mut Vec<Bitmap>) {
+        let bytes = painted
+            .iter()
+            .map(|b| b.data.len())
+            .fold(0usize, usize::saturating_add);
+        self.frame_held_bytes = self.frame_held_bytes.saturating_add(bytes);
+        self.frame_bitmaps.extend(painted);
+        if self.frame_held_bytes > self.frame_held_budget {
+            if !std::mem::replace(&mut self.frame_held_said, true) {
+                log::warn!(
+                    "[rdpgfx] frame {} painted more than {} bytes before its END_FRAME, \
+                     handing them on before the frame ends (said once a channel)",
+                    self.current_frame,
+                    self.frame_held_budget
+                );
+            }
+            self.let_go_of_the_frame(bitmaps);
+        }
+    }
+
+    /// Hand on everything the open frame painted, into `bitmaps`.
+    fn let_go_of_the_frame(&mut self, bitmaps: &mut Vec<Bitmap>) {
+        bitmaps.append(&mut self.frame_bitmaps);
+        self.frame_held_bytes = 0;
     }
 
     /// Whether an event of `surface` (the surface `surf_id`) made now waits
@@ -1562,6 +1633,7 @@ impl RdpgfxHandler {
                 // NOT be nested" (3.2.5.11), and the spec says nothing of what
                 // a client does with one that was left open.
                 self.held.let_go(&self.surfaces, |_| true, h264_nals);
+                self.let_go_of_the_frame(bitmaps);
                 // Its bitmaps, or those sent outside any frame, are a
                 // picture ended here.
                 self.end_picture();
@@ -1583,6 +1655,9 @@ impl RdpgfxHandler {
                 // placed goes where it was: its surface's own origin.
                 self.frame_open = false;
                 self.held.let_go(&self.surfaces, |_| true, h264_nals);
+                // Every updated surface is copied to the output now
+                // (3.3.5.12): what the frame painted goes out together.
+                self.let_go_of_the_frame(bitmaps);
                 self.end_picture();
                 if let Some(ack) = self.on_end_frame(data) {
                     log::trace!("[rdpgfx] END_FRAME → ack sent");
@@ -2023,6 +2098,17 @@ impl RdpgfxHandler {
         self.surfaces.clear();
         self.progressive.clear();
         self.surface_bytes = 0;
+        // What an open frame painted was of surfaces gone now, and of the
+        // desktop before this one: none of it is copied to the new output.
+        if !self.frame_bitmaps.is_empty() {
+            log::trace!(
+                "[rdpgfx] RESET_GRAPHICS in frame {} drops the {} bitmaps it painted",
+                self.current_frame,
+                self.frame_bitmaps.len()
+            );
+        }
+        self.frame_bitmaps.clear();
+        self.frame_held_bytes = 0;
         // frames_decoded is kept: totalFramesDecoded counts the frames
         // decoded "since the connection was initiated" (2.2.2.13), and a
         // reset does not start a connection.
@@ -4616,6 +4702,129 @@ pub(crate) mod tests {
         assert!(b.is_empty() && h.is_empty() && o.is_empty());
     }
 
+    /// A bitmap's place as `rect_of` gives it.
+    type Placed = (i32, i32, i32, i32, i32, i32);
+
+    /// The rectangles each message hands the frontend, after a 64 x 64
+    /// surface 0 mapped at the origin.
+    fn painted_per_message(gfx: &mut RdpgfxHandler, messages: &[Vec<u8>]) -> Vec<Vec<Placed>> {
+        let mut setup = create_surface(0, 64, 64);
+        setup.extend(map_surface(0, 0, 0));
+        gfx.dispatch_pdus(&setup);
+        messages
+            .iter()
+            .map(|m| gfx.dispatch_pdus(m).0.iter().map(rect_of).collect())
+            .collect()
+    }
+
+    /// SC-25: a frame is copied to "the end-user visible output bitmap" once
+    /// its END_FRAME is decoded (MS-RDPEGFX 3.3.5.12, 3.3.1.7), so what it
+    /// paints waits for that, however many messages the server spread it
+    /// over: handed on as each message came, a frame of Windows Server
+    /// 2016's scrolled page was shown in part for up to 42 ms.
+    #[test]
+    fn a_frames_bitmaps_reach_the_frontend_with_its_end_frame() {
+        let mut gfx = RdpgfxHandler::new();
+        let seen = painted_per_message(
+            &mut gfx,
+            &[
+                start_frame(1),
+                wts1_uncompressed(0, (0, 0, 32, 64), 0x11),
+                solid_fill(0, (9, 9, 9), &[(32, 0, 64, 64)]),
+                end_frame(1),
+                // Outside a frame, a message's paint is its own picture.
+                solid_fill(0, (7, 7, 7), &[(0, 0, 8, 8)]),
+            ],
+        );
+        assert_eq!(
+            seen,
+            [
+                vec![],
+                vec![],
+                vec![],
+                vec![(0, 0, 31, 63, 32, 64), (32, 0, 63, 63, 32, 64)],
+                vec![(0, 0, 7, 7, 8, 8)],
+            ]
+        );
+        assert_eq!(gfx.take_painted().pictures, 2);
+    }
+
+    /// A frame whose END_FRAME never came is over at the next START_FRAME,
+    /// as its held H.264 is: what it painted goes out then, before the next
+    /// frame's.
+    #[test]
+    fn a_frame_left_open_is_handed_on_at_the_next_start_frame() {
+        let mut gfx = RdpgfxHandler::new();
+        let seen = painted_per_message(
+            &mut gfx,
+            &[
+                start_frame(1),
+                solid_fill(0, (1, 1, 1), &[(0, 0, 8, 8)]),
+                start_frame(2),
+                solid_fill(0, (2, 2, 2), &[(8, 8, 16, 16)]),
+                end_frame(2),
+            ],
+        );
+        assert_eq!(
+            seen,
+            [
+                vec![],
+                vec![],
+                vec![(0, 0, 7, 7, 8, 8)],
+                vec![],
+                vec![(8, 8, 15, 15, 8, 8)],
+            ]
+        );
+    }
+
+    /// A ResetGraphics takes every surface away (3.3.5.14), and with them
+    /// what the open frame painted on them: nothing of the old desktop is
+    /// handed on over the new.
+    #[test]
+    fn a_reset_in_an_open_frame_drops_what_the_frame_painted() {
+        let mut gfx = RdpgfxHandler::new();
+        let seen = painted_per_message(
+            &mut gfx,
+            &[
+                start_frame(1),
+                solid_fill(0, (1, 1, 1), &[(0, 0, 8, 8)]),
+                reset_graphics(1024, 768),
+                end_frame(1),
+            ],
+        );
+        assert_eq!(seen, [vec![], vec![], vec![], vec![]]);
+    }
+
+    /// A server that never ends its frames cannot make core hold what they
+    /// paint without bound: past the budget what is held goes out at once,
+    /// in the order painted.
+    #[test]
+    fn past_its_budget_what_a_frame_painted_goes_out_at_once() {
+        let mut gfx = RdpgfxHandler::new();
+        // One 64 x 32 fill is 8,192 bytes; the second goes past.
+        gfx.frame_held_budget = 10_000;
+        let seen = painted_per_message(
+            &mut gfx,
+            &[
+                start_frame(1),
+                solid_fill(0, (1, 1, 1), &[(0, 0, 64, 32)]),
+                solid_fill(0, (2, 2, 2), &[(0, 32, 64, 64)]),
+                solid_fill(0, (3, 3, 3), &[(0, 0, 8, 8)]),
+                end_frame(1),
+            ],
+        );
+        assert_eq!(
+            seen,
+            [
+                vec![],
+                vec![],
+                vec![(0, 0, 63, 31, 64, 32), (0, 32, 63, 63, 64, 32)],
+                vec![],
+                vec![(0, 0, 7, 7, 8, 8)],
+            ]
+        );
+    }
+
     // MS-RDPEGFX 2.2.2.19 RDPGFX_CAPS_CONFIRM_PDU: no output, whatever its
     // length (the cache bound it sets has its own tests)
 
@@ -6983,7 +7192,7 @@ pub(crate) mod tests {
 
         gfx.dispatch_pdus(&start_frame(7));
         let (bitmaps, _, _) = gfx.dispatch_pdus(&wts1_uncompressed(1, (0, 0, 2, 2), 0x33));
-        assert_eq!(bitmaps.len(), 1);
+        assert!(bitmaps.is_empty(), "held for the frame's end (SC-25)");
         assert!(gfx.take_painted().is_empty(), "the frame is still open");
         let (bitmaps, _, _) = gfx.dispatch_pdus(&wts1(
             1,
@@ -6991,10 +7200,10 @@ pub(crate) mod tests {
             (2, 3, 4, 5),
             &clear_run(0, [1, 2, 3], 3),
         ));
-        assert_eq!(bitmaps.len(), 1);
+        assert!(bitmaps.is_empty(), "held for the frame's end (SC-25)");
         assert!(gfx.take_painted().is_empty(), "the frame is still open");
         let (bitmaps, _, _) = gfx.dispatch_pdus(&end_frame(7));
-        assert!(bitmaps.is_empty());
+        assert_eq!(bitmaps.len(), 2, "the frame's bitmaps, with its end");
         let painted = gfx.take_painted();
         assert_eq!(painted.pictures, 1);
         assert_eq!(codec_names(painted), ["Uncompressed", "ClearCodec"]);

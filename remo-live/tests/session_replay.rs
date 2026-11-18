@@ -218,14 +218,15 @@ fn the_clocks_marks_are_the_pdus_that_first_showed_each_count() {
     assert_eq!(stopped, None);
     let first = pdus.iter().position(|(t, _)| *t == 1000).unwrap();
     assert!(steps[..first].iter().all(|step| step.clock.is_none()));
-    // A frontend paints a bitmap as it comes, so a count is there from
-    // the PDU that brought its cells, before its frame has ended.
-    assert_eq!(steps[first].clock, Some(1), "with its frame still open");
+    // A frame's bitmaps reach a frontend with its END_FRAME (MS-RDPEGFX
+    // 3.3.5.12, SC-25), so a count is there from the PDU that ends its
+    // frame, not the one that brought its cells.
+    assert_eq!(steps[first].clock, None, "with its frame still open");
     assert_eq!(steps[first + 1].clock, Some(1));
     assert_eq!(
         replay::clock_marks(&steps),
         [
-            (first, 1),
+            (first + 1, 1),
             (first + 2, 2),
             (first + 4, 3),
             (first + 5, 0x5A)
@@ -563,7 +564,11 @@ fn a_session_is_held_only_where_no_frame_is_open() {
     );
     assert_eq!(at(10), (true, false), "once the session is ready");
     assert_eq!(at(40), (true, true), "after a whole frame, which painted");
-    assert_eq!(at(1000), (false, true), "not with a frame open");
+    assert_eq!(
+        at(1000),
+        (false, false),
+        "not with a frame open, whose paint waits for its end"
+    );
     assert_eq!(
         at(1500),
         (true, true),
