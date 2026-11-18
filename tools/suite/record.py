@@ -138,13 +138,16 @@ def main():
     harness_log.setup(verbose=args.verbose)
 
     make_media()
-    subprocess.run(['cargo', 'build', '-q', '-p', 'remo-live', '--example', 'session_record'], cwd=ROOT, check=True)
+    # A release build: the recorder is a client, and one that decodes slowly is sent a slower
+    # session than the one a person's browser gets.
+    subprocess.run(['cargo', 'build', '-q', '--release', '-p', 'remo-live', '--example', 'session_record'],
+                   cwd=ROOT, check=True)
     heard = queue.Queue()
     stage = serve_stage(args.stage_listen, heard)
     env = dict(os.environ, SESSION_RECORD_OUT=args.out, SESSION_RECORD_SECONDS=str(args.seconds + 30),
                SESSION_RECORD_SERVER=args.server, SESSION_RECORD_SCENE=args.scene)
     env.setdefault('RUST_LOG', 'warn')
-    recorder = subprocess.Popen([os.path.join(ROOT, 'target', 'debug', 'examples', 'session_record')],
+    recorder = subprocess.Popen([os.path.join(ROOT, 'target', 'release', 'examples', 'session_record')],
                                 env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1)
     said, status = [], 1
     try:

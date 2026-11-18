@@ -43,6 +43,26 @@ not the other's, for as long as it sounded there, with no gap in it.
 `--muted` leaves the page muted, as a connection never heard begins, and
 the check has to fail by it.
 
+A server that shows a window of its own before the desktop, as xrdp and
+gnome-remote-desktop do, is signed in to there by `--sign-in`, a script
+typed through the page once it has connected, in the recorder's own words
+(remo-live's examples/support/sign_in.rs): `wait:MS`, `key:NAME`,
+`type-env:NAME` (the value of an environment variable, never printed) and
+`redirect`, where the server ends the connection with one: the page follows
+it by itself, and the check waits there until the page's own count of
+redirects says it has.
+
+    >>> sign_in_steps('wait:2500 type-env:RDP_PASSWORD key:enter redirect')
+    [('wait', 2.5), ('type-env', 'RDP_PASSWORD'), ('key', 'Enter'), ('redirect', None)]
+    >>> sign_in_steps('key:down key:up key:tab')
+    [('key', 'ArrowDown'), ('key', 'ArrowUp'), ('key', 'Tab')]
+    >>> sign_in_steps('press:enter')
+    Traceback (most recent call last):
+    ...
+    ValueError: press:enter: a step is wait:MS, key:NAME, type-env:NAME or redirect
+    >>> sign_in_steps('')
+    []
+
 The sign-in is the `RDP_*` variables', as `make live_login` reads them; how a
 browser is started in a guest is the caller's to know. What a run saw goes
 under `recordings/runs/`, which git ignores: the page's console, the
@@ -79,6 +99,30 @@ A key is its code, pressed then released, with Shift as it was held:
     ['key 1 KeyB: the guest got keydown KeyA']
     >>> key_faults([('KeyA', True)], keys)
     ['key 1 KeyA with Shift: the guest got keydown KeyA without Shift']
+
+Where the guest's browser reads a key's place off a server that numbers its
+keys another way (Firefox on xrdp's X server, whose arrows are XFree86's 100,
+102, 98 and 104, which Firefox reads as evdev's Convert, NonConvert, nothing
+and NumpadEnter), a key is held by the name the guest gives it instead:
+
+    >>> arrow = [{'what': 'key', 'n': 1, 'type': 'keydown', 'code': 'Convert', 'key': 'ArrowLeft', 'shift': False},
+    ...          {'what': 'key', 'n': 2, 'type': 'keyup', 'code': 'Convert', 'key': 'ArrowLeft', 'shift': False}]
+    >>> key_faults([('ArrowLeft', False)], arrow)
+    ['key 1 ArrowLeft: the guest got keydown Convert']
+    >>> key_faults([('ArrowLeft', False)], arrow, by_name=True)
+    []
+    >>> key_faults([('ArrowRight', False)], arrow, by_name=True)
+    ['key 1 ArrowRight: the guest got keydown ArrowLeft']
+    >>> [key_name(code, shift) for code, shift in (('KeyA', False), ('KeyA', True), ('Digit5', True), ('Space', False), ('Tab', False))]
+    ['a', 'A', '%', ' ', 'Tab']
+
+A server may keep the pointer off its desktop's last column and row
+(xorgxrdp does, by one pixel: "without the minus 2, strange things happen
+when dragging past the width or height", rdpMouse.c), and a press there
+lands where the server lets it:
+
+    >>> landing((1279, 799), 1280, 800, 1), landing((1278, 5), 1280, 800, 1), landing((1279, 799), 1280, 800, 0)
+    ((1278, 798), (1278, 5), (1279, 799))
 
 A mark is a cross in its button's colour through a black pixel, on white:
 
@@ -188,6 +232,21 @@ def in_order(said, what):
     return sorted((e for e in said if e.get('what') == what), key=lambda e: e.get('n', 0))
 
 
+def landing(at, width, height, inside):
+    """Where a press at `at` lands on a server that keeps the pointer
+    `inside` pixels off its desktop's last column and row."""
+    return (min(at[0], width - 1 - inside), min(at[1], height - 1 - inside))
+
+
+def key_name(code, shift):
+    """The name a US keyboard's key has for the guest (KeyboardEvent.key)."""
+    if code.startswith('Key'):
+        return code[3] if shift else code[3].lower()
+    if code.startswith('Digit'):
+        return ')!@#$%^&*('[int(code[5])] if shift else code[5]
+    return ' ' if code == 'Space' else code
+
+
 def press_faults(sent, said):
     """What is wrong with the pointer events the guest said for the presses
     `sent`, each (x, y, button): a press is a pointerdown and a pointerup at
@@ -210,10 +269,11 @@ def press_faults(sent, said):
     return faults
 
 
-def key_faults(sent, said):
+def key_faults(sent, said, by_name=False):
     """What is wrong with the key events the guest said for the keys `sent`,
     each (code, whether Shift was held): a keydown and a keyup of that code,
-    with Shift as it was. Shift's own events are not counted."""
+    with Shift as it was. Shift's own events are not counted. With `by_name`
+    a key is the name the guest gives it, not its place."""
     got = [e for e in in_order(said, 'key') if not str(e.get('code', '')).startswith('Shift')]
     faults = []
     for i, (code, shift) in enumerate(sent):
@@ -223,8 +283,9 @@ def key_faults(sent, said):
             faults.append(f'{name}: the guest got {len(mine)} of its 2 events')
             continue
         for event, kind in zip(mine, ('keydown', 'keyup')):
-            if (event.get('type'), event.get('code')) != (kind, code):
-                faults.append(f"{name}: the guest got {event.get('type')} {event.get('code')}")
+            said_it, want = (event.get('key'), key_name(code, shift)) if by_name else (event.get('code'), code)
+            if (event.get('type'), said_it) != (kind, want):
+                faults.append(f"{name}: the guest got {event.get('type')} {event.get('key') if by_name else event.get('code')}")
                 break
             # Shift is held through the press; it may be let go before the release is seen.
             if kind == 'keydown' and bool(event.get('shift')) != shift:
@@ -272,6 +333,49 @@ def mark_faults(page, sent, width, height):
                               f'where the mark is {want}')
                 break
     return faults
+
+
+# A sign-in script's keys, as the page's keyboard events name them.
+STATISTICS_JS = "typeof window.remoStatistics === 'function' ? window.remoStatistics() : []"
+SIGN_IN_KEYS = {'enter': 'Enter', 'tab': 'Tab', 'escape': 'Escape', 'space': 'Space',
+                'up': 'ArrowUp', 'down': 'ArrowDown'}
+
+
+def sign_in_steps(script):
+    """A sign-in script's steps, each (kind, value)."""
+    steps = []
+    for word in script.split():
+        kind, _, value = word.partition(':')
+        if kind == 'wait' and value.isdigit():
+            steps.append(('wait', int(value) / 1000))
+        elif kind == 'key' and value in SIGN_IN_KEYS:
+            steps.append(('key', SIGN_IN_KEYS[value]))
+        elif kind == 'type-env' and value.replace('_', '').isalnum():
+            steps.append(('type-env', value))
+        elif word == 'redirect':
+            steps.append(('redirect', None))
+        else:
+            raise ValueError(f'{word}: a step is wait:MS, key:NAME, type-env:NAME or redirect')
+    return steps
+
+
+def redirects_of(groups):
+    """How many redirects the page has followed, by its own Statistics
+    (`window.remoStatistics()`), or 0 where it says none.
+
+    >>> redirects_of([{'title': 'Network', 'rows': [{'key': 'Sent', 'value': '2 KB'}, {'key': 'Redirects', 'value': '2'}]}])
+    2
+    >>> redirects_of([{'title': 'Video', 'rows': [{'key': 'Redirects', 'value': '5'}]}]), redirects_of([]), redirects_of(None)
+    (0, 0, 0)
+    >>> redirects_of([{'title': 'Network', 'rows': [{'key': 'Redirects', 'value': 'none'}]}])
+    0
+    """
+    for group in groups or []:
+        if group.get('title') == 'Network':
+            for row in group.get('rows', []):
+                if row.get('key') == 'Redirects' and str(row.get('value')).isdigit():
+                    return int(row['value'])
+    return 0
 
 
 def share_at(samples, rate, hz):
@@ -469,6 +573,26 @@ class Live:
                                 clipboard_controls=None, clipboard_auto=False, audio=audio)
         if not br.connect(page, ns, os.environ['RDP_PASSWORD']):
             raise RuntimeError(f'the page did not sign in: {page.status()}')
+        # The server's own sign-in window, where it shows one: typed through the page, which
+        # follows a redirect itself and counts it.
+        redirects = 0
+        for kind, value in sign_in_steps(args.sign_in or ''):
+            if kind == 'redirect':
+                redirects += 1
+                deadline = time.monotonic() + 60
+                while redirects_of(page.evaluate(STATISTICS_JS)) < redirects:
+                    if time.monotonic() > deadline:
+                        raise RuntimeError(f'redirect {redirects} of the sign-in did not come: {page.status()}')
+                    time.sleep(0.1)
+            elif kind == 'wait':
+                time.sleep(value)
+            elif kind == 'key':
+                br.press_key(page, value)
+            elif kind == 'type-env':
+                try:
+                    br.type_text(page, os.environ[value])
+                except (KeyError, ValueError):
+                    raise RuntimeError(f'{value} is not set, or has a character the harness cannot type') from None
         note('signed in; starting the scene')
         url = record.stage_url(args.stage_listen, scene)
         subprocess.run(args.start.replace('{url}', url), shell=True, check=True)
@@ -587,8 +711,10 @@ def input_check(args, out):
             raise RuntimeError('the scene is {}x{} of the screen\'s pixels and the desktop {}x{}: a press could not '
                                'be held to its pixel'.format(ready.get('width'), ready.get('height'),
                                                              size['w'], size['h']))
+        # The guest's own ratio is the server's to choose (xrdp shows a desktop asked for at 200 %
+        # at 100 %, with twice the room): the scene counts in the screen's pixels either way.
         if ready.get('ratio') != args.scale:
-            raise RuntimeError('the guest shows the scene at a ratio of {}, and the page asked for {}'.format(
+            note('the guest shows the scene at a ratio of {}, where the page asked for {}'.format(
                 ready.get('ratio'), args.scale))
 
         sent = presses(size['w'], size['h'])
@@ -601,7 +727,9 @@ def input_check(args, out):
                     [e for e in said if e.get('what') == 'pointer' and e.get('type') != 'dblclick']) >= want,
                                   SAID_WITHIN_S):
                 note(f'press {i + 1} at ({x}, {y}) {button}: the guest did not say it within {SAID_WITHIN_S} s')
-        report['faults'] += press_faults(sent, stage.take(0.3))
+        # Where each press is to land: its own pixel, or the last the server lets a pointer reach.
+        landed = [(*landing((x, y), size['w'], size['h'], args.far_edge), button) for x, y, button in sent]
+        report['faults'] += press_faults(landed, stage.take(0.3))
         report['presses'] = len(sent)
 
         # The wheel, three steps one way and two the other, over the middle.
@@ -638,12 +766,12 @@ def input_check(args, out):
         stage.wait_for(lambda said: len(
             [e for e in in_order(said, 'key') if not str(e.get('code', '')).startswith('Shift')]) >= want,
                        SAID_WITHIN_S)
-        report['faults'] += key_faults(KEYS, stage.take(0.3))
+        report['faults'] += key_faults(KEYS, stage.take(0.3), by_name=args.key_names)
         report['keys'] = len(KEYS)
 
         # The marks, once the picture has stood for a moment.
         time.sleep(1.5)
-        report['faults'] += mark_faults(page, sent, size['w'], size['h'])
+        report['faults'] += mark_faults(page, landed, size['w'], size['h'])
         shot = page.evaluate('window.remoScreenshot()', await_promise=True)
         if isinstance(shot, str) and ',' in shot:
             import base64
@@ -672,6 +800,9 @@ def main():
         check.add_argument('--server', default='', help='what is checked, for the report and the run\'s name')
         check.add_argument('--width', type=int, default=1280, help='the size asked for, as it looks (%(default)s)')
         check.add_argument('--height', type=int, default=800)
+        check.add_argument('--sign-in', metavar='STEPS',
+                           help="a sign-in typed through the page once it has connected, for a server that "
+                                "shows a window of its own first: wait:MS, key:NAME, type-env:NAME, redirect")
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     inp.add_argument('--scale', type=float, default=1,
                      help='show the page this devicePixelRatio, so that it asks for a desktop of that many '
@@ -679,6 +810,13 @@ def main():
     inp.add_argument('--shift', type=int, default=0, metavar='PIXELS',
                      help='press this far to the right of where each press is held to be: the check\'s own '
                           'check, which has to fail')
+    inp.add_argument('--far-edge', type=int, default=0, metavar='PIXELS',
+                     help="how far the server keeps a pointer off its desktop's last column and row "
+                          '(xorgxrdp: 1), where a press there lands')
+    inp.add_argument('--key-names', action='store_true',
+                     help="hold each key by the name the guest gives it and not by its place: for a guest "
+                          "whose browser reads the place off a server that numbers keys another way "
+                          '(Firefox on xrdp)')
     snd.add_argument('--muted', action='store_true',
                      help='leave the page muted, as a connection never heard begins: the check\'s own check, '
                           'which has to fail')
