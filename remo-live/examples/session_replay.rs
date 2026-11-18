@@ -77,7 +77,7 @@ fn write_graphics(dir: &str, recording: &str, plays: &[replay::Play], options: &
         usage(&format!("{dir}: {e}"));
     }
     for (i, play) in plays.iter().enumerate() {
-        let capture = replay::graphics_of(&play.confirm, &play.pdus, options);
+        let capture = replay::graphics_of(&play.confirm, &play.pdus, &play.login(options));
         let file = format!("{dir}/{name}.{i}.gfx");
         let written = std::fs::OpenOptions::new()
             .write(true)

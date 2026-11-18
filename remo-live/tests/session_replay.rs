@@ -355,12 +355,20 @@ fn scene() -> Vec<(u32, Vec<u8>)> {
 fn recording(pdus: &[(u32, Vec<u8>)], credssp: &[u8]) -> Vec<u8> {
     let mut file = Vec::new();
     session_capture::begin(&mut file);
-    let mut add = |record| session_capture::append(&mut file, record);
-    add(Record::Meta(
-        "server=scripted\nwidth=1280\nheight=800\naudio=1\n",
-    ));
+    session_capture::append(
+        &mut file,
+        Record::Meta("server=scripted\nwidth=1280\nheight=800\naudio=1\n"),
+    );
+    connection(&mut file, 2, credssp, pdus);
+    file
+}
+
+/// One connection added to a recording: a Connection Confirm that selects
+/// `protocol`, and inside TLS `sign_in` and then `pdus`.
+fn connection(file: &mut Vec<u8>, protocol: u32, sign_in: &[u8], pdus: &[(u32, Vec<u8>)]) {
+    let mut add = |record| session_capture::append(file, record);
     add(Record::Connection);
-    let confirm = testing::connection_confirm(Some(2));
+    let confirm = testing::connection_confirm(Some(protocol));
     add(Record::Recv {
         millis: 1,
         bytes: &confirm[..4],
@@ -370,10 +378,10 @@ fn recording(pdus: &[(u32, Vec<u8>)], credssp: &[u8]) -> Vec<u8> {
         bytes: &confirm[4..],
     });
     add(Record::Tls { millis: 5 });
-    if !credssp.is_empty() {
+    if !sign_in.is_empty() {
         add(Record::Recv {
             millis: 6,
-            bytes: credssp,
+            bytes: sign_in,
         });
     }
     for (millis, pdu) in pdus {
@@ -387,7 +395,110 @@ fn recording(pdus: &[(u32, Vec<u8>)], credssp: &[u8]) -> Vec<u8> {
             bytes: &pdu[head..],
         });
     }
-    file
+}
+
+/// `script`'s bytes after its Connection Confirm, cut into PDUs, each at
+/// `millis`.
+fn timed(script: &[u8], millis: u32) -> Vec<(u32, Vec<u8>)> {
+    let mut pdus = Vec::new();
+    let mut rest = script;
+    while let Some(len) = session_capture::pdu_len(rest).unwrap() {
+        pdus.push((millis, rest[..len].to_vec()));
+        rest = &rest[len..];
+    }
+    assert!(rest.is_empty(), "the script is whole PDUs");
+    pdus
+}
+
+/// A recording of a redirect is the connections it was
+/// (gnome-remote-desktop: its daemon's, then the desktop's): the second
+/// was logged in to with what the first's redirect handed over, signed in
+/// over RDSTLS (MS-RDPBCGR 5.4.5.3), and its Server Core Data says back the
+/// protocols that login asked for (2.2.1.4.2), which core holds a server to
+/// (3.2.5.3.4). So core's own run of the second connection follows the
+/// first's redirect, its RDSTLS PDUs are left out as CredSSP's are, and
+/// only the last connection, where the desktop is, is held.
+#[test]
+fn a_recording_of_a_redirect_is_run_as_the_logins_it_was_and_held_in_its_last_connection() {
+    use remo_core::protocol::x224::{PROTOCOL_HYBRID, PROTOCOL_RDSTLS, PROTOCOL_SSL};
+    let mut file = Vec::new();
+    session_capture::begin(&mut file);
+    session_capture::append(
+        &mut file,
+        Record::Meta("server=scripted\nwidth=1280\nheight=800\naudio=1\n"),
+    );
+    // The daemon's connection: a login, a picture, and the redirect.
+    let mut first = timed(&Script::default().complete()[19..], 10);
+    first.push((20, testing::gfx_channel_open()));
+    first.push((30, testing::gfx_reset_graphics(1280, 800)));
+    first.push((40, gfx(&[start_frame(1), fill(1), end_frame(1)])));
+    first.push((
+        900,
+        testing::redirection_with_guid(7, b"token", "one-time", "secret", &[0x11; 16]),
+    ));
+    connection(&mut file, PROTOCOL_HYBRID, &credssp(), &first);
+    // The desktop's: RDSTLS selected, its two PDUs, and a Server Core Data
+    // that says back what a login following the redirect asks for.
+    let asked = PROTOCOL_SSL | PROTOCOL_HYBRID | PROTOCOL_RDSTLS;
+    let script = Script {
+        protocol: Some(PROTOCOL_RDSTLS),
+        echoed_protocols: Some(asked),
+        ..Script::default()
+    }
+    .complete();
+    let sign_in = &script[19..19 + 18];
+    assert_eq!(session_capture::rdstls_len(sign_in), 18);
+    let mut second = timed(&script[19 + 18..], 10);
+    second.push((20, testing::gfx_channel_open()));
+    second.push((30, testing::gfx_reset_graphics(1280, 800)));
+    second.push((40, gfx(&[start_frame(1), fill(2), end_frame(1)])));
+    second.push((2000, gfx(&[start_frame(2), fill(3), end_frame(2)])));
+    connection(&mut file, PROTOCOL_RDSTLS, sign_in, &second);
+
+    let session = session_capture::session(&file).unwrap();
+    let plays = replay::prepare(
+        &session.connections,
+        &testing::options(),
+        &HoldRule::default(),
+        None,
+    )
+    .unwrap();
+    assert_eq!(plays.len(), 2);
+    assert_eq!((plays[0].credssp, plays[1].credssp), (304, 18));
+    assert_eq!(
+        (&plays[0].stopped, &plays[1].stopped),
+        (&None, &None),
+        "core's own run reads both connections to their ends"
+    );
+    assert!(
+        plays[0].holds.is_empty(),
+        "a client leaves the first connection at its redirect: nothing is held there"
+    );
+    assert_eq!(
+        plays[1].holds.iter().map(|h| h.kind).collect::<Vec<_>>(),
+        [HoldKind::Rest, HoldKind::End]
+    );
+    // Each connection's graphics are read with the login it was made with.
+    for play in &plays {
+        let login = play.login(&testing::options());
+        let capture = replay::graphics_of(&play.confirm, &play.pdus, &login);
+        let messages = remo_core::gfx_capture::messages(&capture).unwrap();
+        assert!(
+            !messages.is_empty(),
+            "the connection's graphics are in its capture"
+        );
+    }
+    // Run without the redirect, the second connection's login is refused
+    // at its Server Core Data, as a server that says back other protocols
+    // than were asked for is.
+    let (_, stopped) =
+        replay::between_frames(&plays[1].confirm, &plays[1].pdus, &testing::options());
+    assert!(
+        stopped
+            .as_deref()
+            .is_some_and(|why| why.contains("requested protocols")),
+        "{stopped:?}"
+    );
 }
 
 /// A TSRequest's shape: a DER SEQUENCE of 300 bytes.
