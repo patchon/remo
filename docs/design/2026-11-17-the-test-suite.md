@@ -530,8 +530,14 @@ sent it 8 MB and 56 counts of the stage's clock for a scene it sent the
 release build 63 MB and 449 counts of. The replay's index of that
 recording took 28 s in a debug build and 0.9 s in a release one, and
 `make gfx_replay` had not read through 100 MB of tiles in a quarter of
-an hour. The Windows recordings were made by the debug recorder and are
-to be made again.
+an hour. The scene on Windows was recorded again the same day by the
+release recorder (22, 20 and 25 MB from Server 2025, Windows 11 and
+Windows 10) and passes as before: 36, 38 and 38 holds equal to FreeRDP's
+or within the bound, and the page 14.8 to 16.4 ms behind at the median,
+25.0 to 37.2 at 95 in 100 and 64.9 at most. The debug recorder's
+recordings are kept beside them (`NAME-slow.rcap`): they are what a
+server sends a slow client, and one of them is the scroll under a video
+that SC-20 was found on.
 
 **What a server's own side does is told to a check, not excused by it.**
 Each of these was read off the guest, and is the server's:
@@ -566,6 +572,7 @@ simple tiles).
 |---|---|---|---|
 | Desktop at rest, holds | 6 of 6 | 2 of 2 | 4 of 4 |
 | A page with a video, scrolled, holds | 38 of 38 | 32 of 32 | 32 of 32 |
+| Streams decoded as FreeRDP decodes them | 1,150 of 1,150 | 1,047 of 1,047 | 1,010 of 1,010 |
 | Input at 1 and at 2 | exact, the far edge and key names told | exact | exact |
 | Sound | each side its tone, 3.0 s, no gap | the same | the same |
 | Lag, median / 95 in 100 / most | 25.8 / 76.9 / 120.0 ms | 22.9 / 1,635.5 / 1,744.3 ms | 19.1 / 1,310.6 / 1,463.7 ms |
