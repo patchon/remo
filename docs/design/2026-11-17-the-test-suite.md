@@ -735,3 +735,76 @@ were found and mended: the scene's reports went with `keepalive`, whose
 report was dropped; and the first run pasted every 15 ms, at which
 Windows pastes the copy before (SC-23).
 
+## 21. A lost connection, and the same session back
+
+`tools/suite/live.py reconnect` (2026-11-18): the page signs in, the
+guest shows the stage's `input` scene, and three presses mark it. Then the
+connection is cut as a network cuts it: the check's own proxy is killed,
+so the page's socket and the server's end at once with nothing said, and
+started again on its port 3 s later. The page has to come back by itself
+(Reconnect automatically, on by default), and then:
+
+- **the same session**: the guest's scene did not start again, and the
+  three marks made before the cut are on the page's canvas at their
+  pixels, which only the session left behind can show;
+- **input as before**: two new presses land on their pixels by the
+  guest's word, and their marks show there.
+
+The page's "Reconnected" is read off the bar's live region through an
+observer the check puts in the page before the cut, since the next word
+the bar says replaces it within a poll's 100 ms (a first version that
+polled missed it on four guests whose page had come back in 3 s). xrdp
+asks for its password again at its own window, which the check types
+(`--reconnect-sign-in`, the lab's script giving the sign-in's steps).
+
+**Shown to see a fault**: `--kill-scene` closes the guest's scene while
+the connection is down; the marks are gone and new presses go nowhere,
+and the check fails by seven faults.
+
+**What it found, 2026-11-18.** Every guest passes: Windows 10, 11, Server
+2016, 2019 and 2025, both GNOME guests (rejoining the session by its
+routing token) and xrdp. The page is back 3.1 s after the cut, the proxy
+having been down 3 s, or 8.2 to 8.3 s where its attempt at 3 s found the
+proxy not yet listening and the next comes 5 s later
+(`RECONNECT_DELAYS_MS`).
+
+## 22. A key or a press to its picture, on a live server
+
+`tools/suite/live.py latency` (2026-11-18): the lag check of section 15
+times the page's own share of a picture's delay on a recording; this one
+times the whole round on a live server, which the budget of section 6 is
+about (a key or a click to its picture within 100 ms at 95 in 100 on the
+LAN). The guest shows the stage's `echo` scene: the clock strip on white,
+counting every key and press the scene gets and drawn again at once for
+each. After a first press gives it the keyboard, the check types 30 keys
+and makes 20 presses through the page, 0.4 s apart; the page's canvas is
+read at every animation frame for the strip (the lag check's reader), and
+the page hears each key and press first, in its window's capture phase,
+both on the page's own clock. The time from each to the first frame
+showing its count is the client, the network, the server, the guest's
+browser drawing, the server's encoder, the way back and the page's own
+drawing, together.
+
+**Shown to see a fault**: `--delay-ms 75` puts 75 ms each way between the
+proxy and the server (`tools/netem_relay.py`), 150 ms a round. On Server
+2025 the median went from 29 to 164 ms and 95 in 100 from 32 to 197, and
+the check failed: 135 ms more at the median for 150 added, a difference
+not looked into.
+
+**What it found, 2026-11-18.** Every guest is within the budget:
+
+| | Median | 95 in 100 | At most |
+|---|---|---|---|
+| Windows Server 2025 | 29 ms | 32 ms | 33 ms |
+| Windows 11 | 30 ms | 46 ms | 47 ms |
+| gnome-remote-desktop, Fedora | 46 ms | 63 ms | 69 ms |
+| gnome-remote-desktop, Ubuntu | 46 ms | 63 ms | 72 ms |
+| Windows Server 2016 | 46 ms | 72 ms | 81 ms |
+| xrdp | 47 ms | 74 ms | 74 ms |
+| Windows Server 2019 | 47 ms | 80 ms | 97 ms |
+| Windows 10 | 61 ms | 83 ms | 97 ms |
+
+The page's own share of it is the lag check's (15 to 20 ms at the median
+on the same servers' recordings); the rest is the servers' and their
+guests'.
+
