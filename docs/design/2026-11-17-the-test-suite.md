@@ -11,16 +11,23 @@ what it has to catch by itself, since no person can.
 
 ## 0. Status
 
-Steps 1 to 3 of section 12 are built (2026-11-17): the recording format and
-the recording transport in core, the recorder, the replay server with its
-holds and the picture comparison in `remo-live`, FreeRDP's client as the
-oracle, and `tools/suite/replay.py`, which runs them together. Ten seconds
-of a Windows 11 desktop at rest replay to the page as it ships in 17 s,
-four holds, each equal to FreeRDP's desktop pixel for pixel
-(`make suite_replay`). Step 4's scenes are recorded on Windows Server 2025
-and fail, as they should: section 13 has what the suite found in its
-first evening. This file is the rule the building is held to, and is
-brought up to date as each step lands.
+Steps 1 to 6 of section 12 are built, and step 7 in part (2026-11-18).
+Layer 1: every guest of the lab that signs in (Windows 10, 11, Server
+2016, 2019 and 2025, gnome-remote-desktop on Fedora and Ubuntu, xrdp) is
+recorded at rest and scrolling a page under a video, and every recording
+replays to the page equal to FreeRDP's desktop, or within section 5's
+bound, at one hold a second and at every frame (sections 13, 14 and 23),
+and every recording with no H.264 shows only whole frames while it plays
+at its pace (section 24). Layer 2: `input`, `sound`, `sizes`, `clipboard` and `reconnect` pass on
+every guest, but for the two GNOME guests' clipboard beyond ASCII, which
+is upstream's (sections 16 to 21). Layer 3: the page's own share of a
+picture's delay on every scrolled recording (section 15) and a key or a
+press to its picture on every live guest (section 22) are within budget.
+Not built yet: section 1's patterns at the fractional ratios 1.25 and
+1.5, images and files through the clipboard, the budgets under 40 ms and
+a stall, a guest's own screenshot, and another browser. This file is the
+rule the building is held to, and is brought up to date as each step
+lands.
 
 ## 1. What decides
 
@@ -145,11 +152,14 @@ changes.
   place in the recording, so it can be looked at and replayed to that
   point.
 
-Not yet in this design: holding every picture *in motion* to a frame's
-state, so that a picture torn between two frames is caught as it is shown
-and not only what is left at rest. It needs FreeRDP's desktop at every
-frame and a way to read the canvas at every animation frame; it comes with
-layer 3, where the same reading measures lag.
+A picture *in motion* is held to every frame's state by holding every
+frame (section 23): the server stops after each, and both clients are
+read once they have drawn it. What that does not see is a picture the
+page shows between two of its own animation frames while it draws one
+frame, since a hold waits for the page to settle. The clock strip
+(section 15) is read at every animation frame for the delay alone: a read
+that makes no count is dropped, and the strip is too small to see a
+picture torn anywhere else.
 
 ## 6. The numbers
 
@@ -860,3 +870,56 @@ core's decoders' alone, and every one is FreeRDP's exactly. The seven
 runs after Windows Server 2025's took 77 minutes: 58 of them the page's
 replays, about 0.7 s a hold, and 18 FreeRDP's pictures, made once for this
 spacing and kept.
+
+## 24. What the page shows while a scene moves
+
+`make suite_motion`, `tools/suite/replay.py motion` (2026-11-18): a hold
+waits for the page to settle, so it sees what the page draws in the end
+and not what it shows on the way. This check replays a recording at its
+own pace with no holds and reads the page's whole canvas at every
+animation frame, through the hook the page has for the tools
+(`window.remoPixels`), hashing it in the page and keeping each new
+picture with its moment. FreeRDP's pictures at every frame's end
+(`NAME.oracle-every-0/`, section 23) are the frames there are; from the
+picture that is the scene's first frame on:
+
+- **every picture the page shows is one of them**: one that is none is a
+  frame shown in part, said with how long it was up;
+- **none is a frame older than one shown before it**: a picture shown
+  again is taken as the earliest frame that had it and is not older than
+  the frame shown last;
+- **the page comes to the last frame.**
+
+A recording with H.264 is left out and said so, since two correct clients
+draw it alike only within a bound (section 5), where this check needs
+equal. Each picture that is no frame is kept for the report, the first
+three of them.
+
+**Shown to see a fault** by what it found, and by `--forget N`, which
+leaves out every Nth of FreeRDP's frames as if it had never shown it: on
+Windows Server 2016's scrolled page with `--forget 10`, after the fix
+below, 51 of the page's pictures were no frame, and the check failed.
+
+**What it found, 2026-11-18** (SC-25 of the server compatibility audit):
+on master `0045e99`, 273 of the 802 pictures Windows Server 2016's
+scrolled page showed were no frame's end: each, pixel for pixel, the
+frame before it or the frame after it, up a median 17 ms and at most
+42 ms. Core handed on what it painted as each message came, frame open or
+not, where MS-RDPEGFX 3.3.5.12 copies a frame to the screen at its
+END_FRAME (`docs/design/2026-11-18-a-frame-shown-whole.md`). With core
+holding a frame's bitmaps for its end, every recording at hand with no
+H.264 shows whole frames alone:
+
+| Recording | Pictures shown | Frames among them | Of FreeRDP's | No frame's end |
+|---|---|---|---|---|
+| gnome-remote-desktop, Fedora, scrolled | 641 | 641 | 979 | 0 |
+| gnome-remote-desktop, Ubuntu, scrolled | 656 | 656 | 945 | 0 |
+| xrdp, scrolled | 539 | 539 | 550 | 0 |
+| Windows Server 2016, scrolled | 528 | 528 | 547 | 0 (273 of 802 before) |
+| the eight at rest or still (both GNOMEs, xrdp, Windows 10, 11, Server 2016, 2019, 2025) | 4 to 140 | all | | 0 |
+
+A frame the page never showed is no fault to this check: frames that
+reach the page in one message are drawn in one turn of its thread, and
+only the last of them is there to see. How often that happens, against
+how often the reading (13 to 17 ms a read of the whole canvas) misses a
+frame, was not measured.

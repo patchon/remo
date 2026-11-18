@@ -1,4 +1,4 @@
-.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_decoders suite_lag suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
+.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_decoders suite_lag suite_motion suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
 
 # cargo installs into $CARGO_HOME/bin; wasm-pack usually lives there too but
 # that directory is often not on PATH, which is the one manual step this
@@ -442,6 +442,18 @@ suite_lag: proxy
 		grep -qs '"clock"' "$${f%.rcap}.scene.json" && echo "$$f"; done); \
 	[ -n "$$list" ] || { echo 'suite_lag: no recording under recordings/ whose scene drew a clock (make suite_record)' >&2; exit 1; }; \
 	python3 tools/suite/replay.py lag --delay-ms $(SUITE_DELAY_MS) $$list
+
+# What the page shows while a scene moves: every recording replayed at its recorded pace with no
+# holds, the page's whole canvas read at every animation frame, and every picture it shows from
+# the scene's first frame on held to FreeRDP's pictures at each frame's end, which it makes as
+# `replay.py run --every-ms 0` does (tools/suite/replay.py motion; the suite's design, 24). A
+# recording with H.264 is said and left out: two correct clients draw it alike only within a
+# bound, where this needs equal. Not part of check.
+suite_motion: proxy
+	@set -e; list="$(SUITE_RECORDINGS)"; \
+	[ -n "$$list" ] || list=$$(find recordings -name '*.rcap' 2>/dev/null | sort); \
+	[ -n "$$list" ] || { echo 'suite_motion: no recording under recordings/ (make suite_record)' >&2; exit 1; }; \
+	python3 tools/suite/replay.py motion $$list
 
 suite_record:
 	cargo build -q --release -p remo-live --example session_record
