@@ -699,11 +699,57 @@ def start_page(scratch, out, meta, replay_port, proxy_port):
     return cdp, page
 
 
-def lag_one(recording, out, budget_ms, delay_ms=0):
+def self_times(profile, most=25):
+    """Where a CPU profile's time went, by the function a sample was in
+    itself: (milliseconds, function, where), the most first, at most `most`
+    of them, and the profile's whole time. `profile` is DevTools'
+    Profiler.Profile: nodes, the node each sample was in, and the
+    microseconds between samples.
+
+    >>> nodes = [{'id': 1, 'callFrame': {'functionName': '(root)', 'url': '', 'lineNumber': -1}},
+    ...          {'id': 2, 'callFrame': {'functionName': 'onBitmap', 'url': 'http://h/index.html', 'lineNumber': 9671}},
+    ...          {'id': 3, 'callFrame': {'functionName': 'wasm-function[412]', 'url': 'wasm://wasm/1a2b', 'lineNumber': 0}},
+    ...          {'id': 4, 'callFrame': {'functionName': 'wasm-function[412]', 'url': 'wasm://wasm/1a2b', 'lineNumber': 0}},
+    ...          {'id': 5, 'callFrame': {'functionName': '(idle)', 'url': '', 'lineNumber': -1}}]
+    >>> profile = {'nodes': nodes, 'samples': [2, 3, 4, 3, 5, 5], 'timeDeltas': [1000, 2000, 3000, 500, 4000, 1500]}
+    >>> self_times(profile)
+    ([(5.5, 'wasm-function[412]', 'wasm'), (1.0, 'onBitmap', 'index.html:9672')], 12.0, 5.5)
+    >>> self_times(profile, most=1)[0]
+    [(5.5, 'wasm-function[412]', 'wasm')]
+    >>> self_times({'nodes': [], 'samples': [], 'timeDeltas': []})
+    ([], 0.0, 0.0)
+    """
+    frames = {}
+    for node in profile.get('nodes', []):
+        frame = node.get('callFrame', {})
+        url = frame.get('url', '')
+        if url.startswith('wasm://'):
+            where = 'wasm'
+        elif url:
+            where = '{}:{}'.format(url.rsplit('/', 1)[-1].split('?')[0], frame.get('lineNumber', -1) + 1)
+        else:
+            where = ''
+        frames[node['id']] = (frame.get('functionName') or '(anonymous)', where)
+    took, whole, idle = {}, 0.0, 0.0
+    for node, micros in zip(profile.get('samples', []), profile.get('timeDeltas', [])):
+        whole += micros / 1000
+        name = frames.get(node, ('?', ''))
+        if name[0] in ('(idle)', '(program)', '(root)'):
+            idle += micros / 1000 if name[0] == '(idle)' else 0
+            continue
+        took[name] = took.get(name, 0.0) + micros / 1000
+    top = sorted(((round(ms, 1), name, where) for (name, where), ms in took.items()), reverse=True)
+    return top[:most], round(whole, 1), round(idle, 1)
+
+
+def lag_one(recording, out, budget_ms, delay_ms=0, profile=False):
     """Replay `recording` through at its own pace and time the page's showing
     of each count of the scene's clock. With `delay_ms`, the server's bytes
     reach the proxy that much later (tools/netem_relay.py between the two):
-    a path's delay, which the times then hold as well."""
+    a path's delay, which the times then hold as well. With `profile`, the
+    page's main thread is sampled meanwhile (DevTools' Profiler) and where
+    its time went is written beside the report, the profile itself too, for
+    DevTools to open: the thread the wasm decodes on."""
     os.makedirs(out, mode=0o700, exist_ok=True)
     scratch = tempfile.mkdtemp(prefix='remo-suite-')
     report = {'recording': recording, 'passed': False, 'budget_ms': budget_ms, 'delay_ms': delay_ms}
@@ -748,6 +794,9 @@ def lag_one(recording, out, budget_ms, delay_ms=0):
         cdp, page = start_page(scratch, out, replay.meta, target, proxy_port)
         x, y, cell, bits = (int(n) for n in clock.split(','))
         page.evaluate(CLOCK_JS % json.dumps({'x': x, 'y': y, 'cell': cell, 'bits': bits}))
+        if profile:
+            page.call('Profiler.enable')
+            page.call('Profiler.start')
         sent = []
         while True:
             word, fields = replay.next(120)
@@ -761,6 +810,16 @@ def lag_one(recording, out, budget_ms, delay_ms=0):
                 break
         # The last counts are given the time any picture is given to settle.
         time.sleep(SETTLE_BUDGET_MS / 1000)
+        if profile:
+            sampled = page.call('Profiler.stop', timeout=120)['profile']
+            with open(os.path.join(out, 'page.cpuprofile'), 'w') as f:
+                json.dump(sampled, f)
+            top, whole, idle = self_times(sampled)
+            report['profile'] = {'whole_ms': whole, 'idle_ms': idle,
+                                 'self_ms': [{'ms': ms, 'function': name, 'where': where} for ms, name, where in top]}
+            note(f'the page\'s main thread over {whole:.0f} ms, {idle:.0f} of them idle:')
+            for ms, name, where in top:
+                note(f'  {ms:9.1f} ms  {name}  {where}')
         seen = page.evaluate('(window.__remoClock.stop = true, window.__remoClock)')
         shown = [(when, count) for when, count in seen['samples']]
         took = lags(sent, shown)
@@ -833,6 +892,9 @@ def main():
     lg.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     lg.add_argument('--budget-ms', type=float, default=LAG_BUDGET_MS,
                     help='what 95 in 100 counts may take to show (%(default)s)')
+    lg.add_argument('--profile', action='store_true',
+                    help="sample the page's main thread meanwhile and say where its time went "
+                         '(page.cpuprofile beside the report opens in DevTools)')
     lg.add_argument('--delay-ms', type=float, default=0,
                     help="delay the server's bytes this long on their way to the proxy, as a path would")
     ora = sub.add_parser('oracle', help="make FreeRDP's pictures of recordings again")
@@ -860,7 +922,8 @@ def main():
         failed = 0
         for recording in args.recordings:
             name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
-            report = lag_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.budget_ms, args.delay_ms)
+            report = lag_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.budget_ms, args.delay_ms,
+                             args.profile)
             failed += not report['passed']
             print('{}  {}: {}'.format(
                 'pass' if report['passed'] else 'FAIL', recording,
