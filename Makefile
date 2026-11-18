@@ -365,21 +365,24 @@ live_login:
 # FreeRDP's decoders as a second opinion on core's (docs/design/2026-11-16-a-picture-from-every-server.md):
 # for every recording make live_capture left in GFX_CAPTURES, write beside it what each of its
 # ClearCodec, Planar and Progressive streams decodes to in FreeRDP (tools/gfx_oracle, in podman).
+# Its reader of a capture is a release build, as gfx_replay's is and for its reason.
 GFX_CAPTURES ?= $(HOME)/.cache/remo/gfx-captures
 gfx_oracle:
 	podman build -q -t localhost/remo-gfx-oracle tools/gfx_oracle >/dev/null
-	cargo build -q -p remo-live --example gfx_oracle_input
+	cargo build -q --release -p remo-live --example gfx_oracle_input
 	@set -e; for f in $(GFX_CAPTURES)/*.gfx; do \
-		./target/debug/examples/gfx_oracle_input "$$f" | podman run --rm -i localhost/remo-gfx-oracle > "$$f.expected.part"; \
+		./target/release/examples/gfx_oracle_input "$$f" | podman run --rm -i localhost/remo-gfx-oracle > "$$f.expected.part"; \
 		mv "$$f.expected.part" "$$f.expected"; \
 		echo "$$(basename "$$f"): $$(wc -l < "$$f.expected") streams"; \
 	done
 
 # Core's decoders over the same recordings, hash for hash against what gfx_oracle wrote
 # (remo-core/src/protocol/rdpgfx/replay.rs). Not part of check: a recording is the remote
-# screen, and none is in the tree.
+# screen, and none is in the tree. A release build, the arithmetic that ships: a scene's capture
+# from a server that sends no H.264 is 100 MB of tiles, which a debug build had not read through
+# in a quarter of an hour (2026-11-18) and a release build reads in seconds.
 gfx_replay:
-	REMO_GFX_CAPTURES=$(GFX_CAPTURES) cargo test -p remo-core --lib recordings_decode_as_freerdp_decodes_them -- --ignored --nocapture
+	REMO_GFX_CAPTURES=$(GFX_CAPTURES) cargo test --release -p remo-core --lib recordings_decode_as_freerdp_decodes_them -- --ignored --nocapture
 
 # Record what a real server sends on the graphics channel (remo-live/tests/live_capture.rs):
 # live_login's variables, and LIVE_CAPTURE_OUT, a file outside this tree, since it holds what
@@ -408,11 +411,11 @@ suite_replay: proxy
 # stream for stream, as gfx_oracle and gfx_replay hold any capture. Where suite_replay says a
 # picture differs, this says whether a decoder does, and at which stream. Not part of check.
 suite_decoders:
-	cargo build -q -p remo-live --example session_replay
+	cargo build -q --release -p remo-live --example session_replay
 	@set -e; list="$(SUITE_RECORDINGS)"; \
 	[ -n "$$list" ] || list=$$(find recordings -name '*.rcap' 2>/dev/null | sort); \
 	[ -n "$$list" ] || { echo 'suite_decoders: no recording under recordings/ (make suite_record)' >&2; exit 1; }; \
-	for f in $$list; do ./target/debug/examples/session_replay "$$f" --graphics-out recordings/gfx | grep '^graphics'; done
+	for f in $$list; do ./target/release/examples/session_replay "$$f" --graphics-out recordings/gfx | grep '^graphics'; done
 	$(MAKE) gfx_oracle gfx_replay GFX_CAPTURES=$(CURDIR)/recordings/gfx
 
 # What the page takes to show a picture: every recording whose scene drew the stage's clock
@@ -429,8 +432,8 @@ suite_lag: proxy
 	python3 tools/suite/replay.py lag --delay-ms $(SUITE_DELAY_MS) $$list
 
 suite_record:
-	cargo build -q -p remo-live --example session_record
-	RUST_LOG=$${RUST_LOG:-warn} ./target/debug/examples/session_record
+	cargo build -q --release -p remo-live --example session_record
+	RUST_LOG=$${RUST_LOG:-warn} ./target/release/examples/session_record
 
 # Play one recording for a person's own browser, in remo itself: CAPTURE names it.
 suite_view: proxy

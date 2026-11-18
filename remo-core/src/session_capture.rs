@@ -244,6 +244,43 @@ pub fn session(file: &[u8]) -> Result<Session<'_>, String> {
     Ok(session)
 }
 
+/// How many bytes of a sign-in `stream`, a connection's bytes after TLS,
+/// begins with, which a replay leaves out: CredSSP's ([`credssp_len`]), or
+/// on a redirected login that selected it, RDSTLS's ([`rdstls_len`]). The
+/// two cannot both be there, and neither can be taken for the other or for
+/// what follows: a TSRequest begins 0x30, an RDSTLS PDU 0x01 and TPKT 0x03.
+///
+/// # Errors
+///
+/// What [`credssp_len`] refuses.
+pub fn sign_in_len(stream: &[u8]) -> Result<usize, String> {
+    match credssp_len(stream)? {
+        0 => Ok(rdstls_len(stream)),
+        credssp => Ok(credssp),
+    }
+}
+
+/// How many bytes of RDSTLS `stream`, a connection's bytes after TLS,
+/// begins with: the server's Capabilities PDU (MS-RDPBCGR 2.2.17.1) and,
+/// after the client's request, its Authentication Response (2.2.17.4), as
+/// core's own login reads them. gnome-remote-desktop signs a redirected
+/// client in so. A replay leaves them out as it leaves CredSSP out: the
+/// password they answer was the day's. None where the stream begins with
+/// anything else.
+pub fn rdstls_len(stream: &[u8]) -> usize {
+    use crate::protocol::rdstls::{AuthResponse, Capabilities, CAPABILITIES_LEN, RESPONSE_LEN};
+    let capabilities = stream
+        .get(..CAPABILITIES_LEN)
+        .is_some_and(|pdu| Capabilities::parse(pdu).is_ok());
+    if !capabilities {
+        return 0;
+    }
+    let response = stream
+        .get(CAPABILITIES_LEN..CAPABILITIES_LEN + RESPONSE_LEN)
+        .is_some_and(|pdu| AuthResponse::parse(pdu).is_ok());
+    CAPABILITIES_LEN + if response { RESPONSE_LEN } else { 0 }
+}
+
 /// How many bytes of CredSSP `stream`, a connection's bytes after TLS,
 /// begins with: its TSRequests, each a DER SEQUENCE (MS-CSSP 2.2.1), which
 /// a replay leaves out, since their proofs bind the keys of the day. What
@@ -549,6 +586,39 @@ mod tests {
         assert!(session(&bare).unwrap_err().contains("without `=`"));
     }
 
+    /// A redirected login that selected RDSTLS begins with the server's two
+    /// RDSTLS PDUs (MS-RDPBCGR 2.2.17.1 and 2.2.17.4), which a replay
+    /// leaves out as it leaves CredSSP out. Read by core's own reading of
+    /// them, so what is no such PDU is none.
+    #[test]
+    fn a_connections_rdstls_sign_in_is_measured_and_nothing_else_is_taken_for_one() {
+        use crate::protocol::rdstls::{AuthResponse, Capabilities};
+        let capabilities = Capabilities {
+            supported_versions: 0x0003,
+        }
+        .build();
+        let response = AuthResponse { result_code: 0 }.build();
+        let tpkt = [0x03, 0x00, 0x00, 0x04];
+        let stream = [&capabilities[..], &response[..], &tpkt[..]].concat();
+        assert_eq!(rdstls_len(&stream), 18);
+        assert_eq!(sign_in_len(&stream), Ok(18));
+        // The capabilities alone, where the connection went no further.
+        assert_eq!(rdstls_len(&capabilities), 8);
+        assert_eq!(rdstls_len(&[&capabilities[..], &tpkt[..]].concat()), 8);
+        // A refusal is a response all the same.
+        let refused = AuthResponse { result_code: 5 }.build();
+        assert_eq!(rdstls_len(&[&capabilities[..], &refused[..]].concat()), 18);
+        // Neither TPKT, nor a fast-path PDU, nor CredSSP, nor nothing.
+        assert_eq!(rdstls_len(&tpkt), 0);
+        assert_eq!(rdstls_len(&[0x00, 0x05, 1, 2, 3]), 0);
+        assert_eq!(rdstls_len(&[0x30, 0x03, 1, 2, 3]), 0);
+        assert_eq!(rdstls_len(&[]), 0);
+        assert_eq!(rdstls_len(&capabilities[..7]), 0);
+        assert_eq!(sign_in_len(&tpkt), Ok(0));
+        // CredSSP's own length is the sign-in's where that is what there is.
+        assert_eq!(sign_in_len(&[0x30, 0x02, 1, 2, 0x03, 0x00]), Ok(4));
+    }
+
     #[test]
     fn credssp_is_the_der_sequences_a_stream_begins_with() {
         // Three TSRequests in DER's three length forms, then a TPKT.
@@ -714,6 +784,10 @@ mod tests {
             if let Ok(len) = credssp_len(&bytes) {
                 prop_assert!(len <= bytes.len());
             }
+            if let Ok(len) = sign_in_len(&bytes) {
+                prop_assert!(len <= bytes.len());
+            }
+            prop_assert!(rdstls_len(&bytes) <= bytes.len());
             if let Ok(Some(len)) = pdu_len(&bytes) {
                 prop_assert!(len >= 2);
             }

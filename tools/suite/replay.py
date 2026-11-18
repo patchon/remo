@@ -112,6 +112,9 @@ SETTLE_BUDGET_MS = 500
 # section 6, the page's share of a key or a click to its picture.
 LAG_BUDGET_MS = 100
 SETTLE_GIVE_UP_S = 8
+# How long the replay server is given to run a recording through core before it listens: a
+# release build takes 0.9 s for xrdp's 8 MB of a scrolled page, where a debug build took 28.
+PLAN_WITHIN_S = 120
 
 
 def said(line):
@@ -276,7 +279,7 @@ class Replay:
     its standard output read a line at a time."""
 
     def __init__(self, recording, log_path, speed='1', holds=True, port=0, clock=None):
-        binary = os.path.join(ROOT, 'target', 'debug', 'examples', 'session_replay')
+        binary = os.path.join(ROOT, 'target', 'release', 'examples', 'session_replay')
         argv = [binary, recording, '--listen', f'127.0.0.1:{port}', '--speed', str(speed)]
         if not holds:
             argv.append('--no-holds')
@@ -289,7 +292,8 @@ class Replay:
         threading.Thread(target=self._read, daemon=True).start()
         self.meta, self.plays, self.holds, self.warnings, self.marks = {}, {}, [], [], []
         while True:
-            word, fields = self.next(15)
+            # Core's own run of the recording comes first, and is the longer the more it decodes.
+            word, fields = self.next(PLAN_WITHIN_S)
             if word == 'recording':
                 self.meta = fields
             elif word == 'play':
@@ -322,6 +326,12 @@ class Replay:
             raise RuntimeError('the replay server ended (see its log)')
         return said(line)
 
+    def last(self, fields):
+        """Whether what the server said is of the recording's last
+        connection: one before it ends with a redirect, which a client
+        follows to the next."""
+        return fields.get('play', 0) >= max(self.plays, default=0)
+
     def go(self):
         self.proc.stdin.write('go\n')
         self.proc.stdin.flush()
@@ -337,7 +347,7 @@ class Replay:
 
 def build():
     """The harness's programs, built once a run."""
-    subprocess.run(['cargo', 'build', '-q', '-p', 'remo-live', '--example', 'session_replay',
+    subprocess.run(['cargo', 'build', '-q', '--release', '-p', 'remo-live', '--example', 'session_replay',
                     '--example', 'picture_compare'], cwd=ROOT, check=True)
 
 
@@ -406,7 +416,7 @@ def make_oracle(recording, scratch):
         done = []
         while True:
             word, fields = replay.next(120)
-            if word == 'ended':
+            if word == 'ended' and replay.last(fields):
                 raise RuntimeError(f"the replay ended before its last hold: {fields['why']}")
             if word != 'hold':
                 continue
@@ -510,11 +520,11 @@ def run_one(recording, out, speed, bound):
         cdp, page = start_page(scratch, out, meta, replay.port, proxy_port)
 
         kept = oracle_dir(recording)
-        compare = os.path.join(ROOT, 'target', 'debug', 'examples', 'picture_compare')
+        compare = os.path.join(ROOT, 'target', 'release', 'examples', 'picture_compare')
         plan = {h['index']: h for h in holds}
         while True:
             word, fields = replay.next(180)
-            if word == 'ended':
+            if word == 'ended' and replay.last(fields):
                 raise RuntimeError(f"the replay ended before its last hold: {fields['why']}")
             if word != 'hold':
                 continue
@@ -743,7 +753,7 @@ def lag_one(recording, out, budget_ms, delay_ms=0):
             word, fields = replay.next(120)
             if word == 'clock':
                 sent.append((fields['count'], fields['micros'] / 1000))
-            elif word == 'ended':
+            elif word == 'ended' and replay.last(fields):
                 if fields['why'] and len(sent) < len(replay.marks):
                     raise RuntimeError(f"the replay ended early: {fields['why']}")
                 break

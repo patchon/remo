@@ -7,7 +7,8 @@
 //!
 //! What it knows of RDP is little, and on purpose: the Connection Confirm
 //! it answers with ([`session_capture::plain_tls_confirm`]), the CredSSP it
-//! leaves out ([`session_capture::credssp_len`]), and where one PDU ends
+//! leaves out ([`session_capture::sign_in_len`]: CredSSP's, or RDSTLS's on
+//! a redirected login), and where one PDU ends
 //! and the next begins ([`session_capture::pdu_len`]). Everything else it
 //! sends as it was recorded and nothing the client says is read for what it
 //! means. Where it may *stop* is another matter: a picture is whole only
@@ -21,6 +22,7 @@ pub mod clock;
 
 use remo_core::client::{LoginOptions, RdpEvent, RdpSession};
 use remo_core::gfx_capture;
+use remo_core::protocol::redirection::ServerRedirection;
 use remo_core::session_capture::{self, Connection};
 use remo_core::testing::{poll_once, Inbox, Scripted};
 use std::cell::RefCell;
@@ -107,7 +109,12 @@ pub type TimedPdu = (u32, Vec<u8>);
 pub struct Play {
     /// The Connection Confirm to answer with.
     pub confirm: Vec<u8>,
-    /// How many bytes of CredSSP the recording had after TLS, left out.
+    /// The redirect the connection before ended with, which this one's
+    /// client logged in with ([`Play::login`]); none for a recording's
+    /// first connection.
+    pub follows: Option<ServerRedirection>,
+    /// How many bytes of sign-in the recording had after TLS, left out:
+    /// CredSSP's, or on a redirected login RDSTLS's.
     pub credssp: usize,
     /// What the server sent after that, a PDU each with the time of the
     /// read that completed it.
@@ -122,6 +129,22 @@ pub struct Play {
     pub stopped: Option<String>,
 }
 
+impl Play {
+    /// The login this connection's client made, for a session of
+    /// `options`: those options, or after a redirect those options
+    /// following it, as the recorded client's did. The server's own data
+    /// says back what that login asked for (MS-RDPBCGR 2.2.1.4.2), so
+    /// core's run of the connection has to ask the same.
+    pub fn login(&self, options: &LoginOptions) -> LoginOptions {
+        login_after(self.follows.as_ref(), options)
+    }
+}
+
+/// `options`, following `redirect` where there is one.
+fn login_after(redirect: Option<&ServerRedirection>, options: &LoginOptions) -> LoginOptions {
+    redirect.map_or_else(|| options.clone(), |to| options.follow(to))
+}
+
 /// `connection`'s bytes after CredSSP cut into PDUs, and how many bytes of
 /// CredSSP came before them. A PDU's time is that of the read that brought
 /// its last byte. A last PDU the recording ends in the middle of is left
@@ -129,7 +152,7 @@ pub struct Play {
 ///
 /// # Errors
 ///
-/// What [`session_capture::credssp_len`] or [`session_capture::pdu_len`]
+/// What [`session_capture::sign_in_len`] or [`session_capture::pdu_len`]
 /// refuse.
 pub fn pdus_of(connection: &Connection<'_>) -> Result<(usize, Vec<TimedPdu>), String> {
     let mut stream = Vec::new();
@@ -139,7 +162,7 @@ pub fn pdus_of(connection: &Connection<'_>) -> Result<(usize, Vec<TimedPdu>), St
         stream.extend_from_slice(bytes);
         reads.push((stream.len(), *millis));
     }
-    let credssp = session_capture::credssp_len(&stream)?;
+    let credssp = session_capture::sign_in_len(&stream)?;
     let mut pdus = Vec::new();
     let (mut at, mut read) = (credssp, 0usize);
     while let Some(len) = session_capture::pdu_len(&stream[at..])? {
@@ -178,24 +201,36 @@ pub struct Step {
 /// scripted transport, logged in with `options`, which have to name the
 /// static channels the recording's login named. Also why that session
 /// ended early, if it did; the list then stops there.
+#[allow(
+    dead_code,
+    reason = "one connection's steps, for the tests that include this file; the program reads \
+              them through `prepare`"
+)]
 pub fn between_frames(
     confirm: &[u8],
     pdus: &[TimedPdu],
     options: &LoginOptions,
 ) -> (Vec<Step>, Option<String>) {
-    walk(confirm, pdus, options, None, None)
+    let (steps, stopped, _) = walk(confirm, pdus, options, None, None);
+    (steps, stopped)
 }
 
 /// [`between_frames`], with the stage's clock read after each PDU
 /// ([`Step::clock`]): what core painted on `strip`'s cells so far, as a
 /// count.
+#[allow(
+    dead_code,
+    reason = "one connection's steps, for the tests that include this file; the program reads \
+              them through `prepare`"
+)]
 pub fn clocked_frames(
     confirm: &[u8],
     pdus: &[TimedPdu],
     options: &LoginOptions,
     strip: clock::Strip,
 ) -> (Vec<Step>, Option<String>) {
-    walk(confirm, pdus, options, None, Some(strip))
+    let (steps, stopped, _) = walk(confirm, pdus, options, None, Some(strip));
+    (steps, stopped)
 }
 
 /// The PDUs after which the stage's clock first showed each of its counts:
@@ -225,7 +260,7 @@ pub fn clock_marks(steps: &[Step]) -> Vec<(usize, u32)> {
 pub fn graphics_of(confirm: &[u8], pdus: &[TimedPdu], options: &LoginOptions) -> Vec<u8> {
     let capture = Rc::new(RefCell::new(Vec::new()));
     gfx_capture::begin(&mut capture.borrow_mut());
-    walk(confirm, pdus, options, Some(&capture), None);
+    let _ = walk(confirm, pdus, options, Some(&capture), None);
     capture.take()
 }
 
@@ -237,8 +272,11 @@ fn walk(
     options: &LoginOptions,
     graphics: Option<&Rc<RefCell<Vec<u8>>>>,
     strip: Option<clock::Strip>,
-) -> (Vec<Step>, Option<String>) {
+) -> (Vec<Step>, Option<String>, Option<ServerRedirection>) {
     let mut line = strip.map(clock::Line::new);
+    // The redirect the connection ends with, if it does: what the login of
+    // the connection after it is made with.
+    let mut redirect = None;
     let inbox: Inbox = Rc::new(RefCell::new(confirm.iter().copied().collect()));
     let transport = Scripted::over(Rc::clone(&inbox), Rc::default());
     let mut login = Some(Box::pin(RdpSession::login(transport, options)));
@@ -262,7 +300,11 @@ fn walk(
                     login = None;
                 }
                 Poll::Ready(Err(e)) => {
-                    return (between, Some(format!("the login failed at PDU {i}: {e}")));
+                    return (
+                        between,
+                        Some(format!("the login failed at PDU {i}: {e}")),
+                        redirect,
+                    );
                 }
             }
         }
@@ -275,6 +317,11 @@ fn walk(
             let mut event = Box::pin(session.recv_event());
             match poll_once(&mut event) {
                 Poll::Pending => break,
+                Poll::Ready(Ok(RdpEvent::Redirect(to))) => {
+                    // The session is over: nothing more of it is read.
+                    redirect = Some(*to);
+                    break;
+                }
                 Poll::Ready(Ok(event)) => {
                     if let (Some(line), RdpEvent::Bitmap(bitmaps)) = (line.as_mut(), &event) {
                         for bitmap in bitmaps {
@@ -291,7 +338,11 @@ fn walk(
                     );
                 }
                 Poll::Ready(Err(e)) => {
-                    return (between, Some(format!("the session ended at PDU {i}: {e}")));
+                    return (
+                        between,
+                        Some(format!("the session ended at PDU {i}: {e}")),
+                        redirect,
+                    );
                 }
             }
         }
@@ -305,7 +356,7 @@ fn walk(
             clock: line.as_ref().and_then(clock::Line::count),
         });
     }
-    (between, None)
+    (between, None, redirect)
 }
 
 /// The holds of a connection: of the PDUs after which the picture is whole
@@ -376,7 +427,12 @@ pub fn prepare(
     rule: &HoldRule,
     strip: Option<clock::Strip>,
 ) -> Result<Vec<Play>, String> {
-    let mut plays = Vec::new();
+    let mut plays: Vec<Play> = Vec::new();
+    // The redirect the connection before ended with: a recording's next
+    // connection was logged in to with it, and the server's own data says
+    // back what that login asked for (MS-RDPBCGR 3.2.5.3.4), so core's run
+    // of it has to ask the same.
+    let mut redirect: Option<ServerRedirection> = None;
     for (i, connection) in connections.iter().enumerate() {
         if !connection.tls {
             continue;
@@ -384,14 +440,21 @@ pub fn prepare(
         let at = |e: String| format!("connection {i}: {e}");
         let confirm = session_capture::plain_tls_confirm(&connection.before_tls).map_err(at)?;
         let (credssp, pdus) = pdus_of(connection).map_err(at)?;
-        let (steps, stopped) = match strip {
-            Some(strip) => clocked_frames(&confirm, &pdus, options, strip),
-            None => between_frames(&confirm, &pdus, options),
-        };
+        let follows = redirect.take();
+        let login = login_after(follows.as_ref(), options);
+        let (steps, stopped, next) = walk(&confirm, &pdus, &login, None, strip);
+        redirect = next;
+        // A connection that ends with a redirect is left by its client
+        // there: it is held nowhere, and so is every connection but the
+        // last, where the desktop is.
+        if let Some(before) = plays.last_mut() {
+            before.holds.clear();
+        }
         let holds = choose_holds(&pdus, &steps, rule);
         let marks = clock_marks(&steps);
         plays.push(Play {
             confirm,
+            follows,
             credssp,
             pdus,
             holds,
