@@ -25,7 +25,8 @@ picture's delay on every scrolled recording (section 15) and a key or a
 press to its picture on every live guest (section 22) are within budget.
 Not built yet: section 1's patterns at the fractional ratios 1.25 and
 1.5, images and files through the clipboard, the budgets under 40 ms and
-a stall, a guest's own screenshot, and another browser. This file is the
+a stall, and a guest's own screenshot; other browsers are not tested
+(section 11). This file is the
 rule the building is held to, and is brought up to date as each step
 lands.
 
@@ -240,8 +241,10 @@ of ours on both sides, and nothing but graphics.
   person.
 - FreeRDP is the practical reference, not Microsoft's client. Where it is
   wrong, layer 2's screenshot from the guest says so.
-- Chrome first, Firefox next; Safari has no such automation and comes
-  last.
+- Chrome alone (decided 2026-11-18, the maintainer's ask): remo supports
+  and tests Chrome, and every other browser is best effort, kept to the
+  specifications the page cites (`CLAUDE.md`, Browser page). Firefox and
+  Safari were once planned here as the next and the last.
 
 ## 12. The order of work
 
@@ -260,7 +263,9 @@ of ours on both sides, and nothing but graphics.
 6. Layer 2: the stage's way back, the guests' screenshots, input, sound,
    clipboard, sizes, reconnect.
 7. Layer 3: the budgets under the relay, and pictures held in motion.
-8. Other browsers and other machines.
+8. Other machines: Chrome on another desktop and on the phone, driven
+   over its debugging port as `tools/perf_session.py` drives the phone's.
+   Other browsers are not tested (section 11).
 
 ## 13. What it found, its first evening
 
