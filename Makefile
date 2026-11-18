@@ -150,6 +150,18 @@ WASM_CC_HINT  := case "$$(. /etc/os-release 2>/dev/null; echo $$ID $$ID_LIKE) $$
 # tree), since make's own functions split a path at its spaces.
 # tools/wasm_size.py's by-hand recipe gives the same flags, and
 # tools/makefile_test.py holds both to this.
+#
+# The bundle is built with wasm's 128-bit vector instructions (simd128;
+# decided 2026-11-18, SC-22 of docs/audit/2026-11-16-server-compatibility.md,
+# docs/design/2026-11-18-a-screen-of-tiles-in-time.md): core's decoders of a
+# screen of tiles are loops the compiler makes eight samples an instruction
+# of where the target has them, and without them the page fell 1.7 s behind
+# a server that sends no H.264 while a page scrolled. Every browser the page
+# runs in has them (Chrome 91, Firefox 89, Safari 16.4); one that does not
+# cannot compile the bundle, and the page says it could not start. The flag
+# goes ahead of the remaps, whose order is theirs. check_wasm and the
+# browser tests build without it, which is the same code a sample at a time.
+WASM_SIMD := -Ctarget-feature=+simd128
 WASM_RUSTFLAGS_KEY := target.wasm32-unknown-unknown.rustflags
 WASM_TOML_STRING := toml() { printf '"%s"' "$$(printf '%s' "$$1" | sed 's/[\\"]/\\&/g')"; }
 WASM_RUSTFLAGS   := set -f; $(WASM_TOML_STRING); \
@@ -159,7 +171,7 @@ WASM_RUSTFLAGS   := set -f; $(WASM_TOML_STRING); \
                     if [ -z "$$CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS" ]; then \
                         for f in $$CARGO_BUILD_RUSTFLAGS; do flags="$$flags$$(toml "$$f"), "; done; \
                     fi; \
-                    flags="$$flags$$(toml "--remap-path-prefix=$$tree=."), $$(toml "--remap-path-prefix=$${home%/}/registry/src=/cargo/registry/src")"
+                    flags="$$flags$$(toml "$(WASM_SIMD)"), $$(toml "--remap-path-prefix=$$tree=."), $$(toml "--remap-path-prefix=$${home%/}/registry/src=/cargo/registry/src")"
 
 # wasm_cc is order-only so that a compiler found again does not rebuild the
 # bundle; the sources alone decide that.
@@ -170,7 +182,7 @@ $(WASM_OUT): $(WASM_SRCS) | wasm_cc
 	    exit 1; \
 	}
 	@if [ -n "$$RUSTFLAGS$$CARGO_ENCODED_RUSTFLAGS" ]; then \
-	    echo "note: RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS is set, and cargo takes it in place of the wasm target's rustflags and their remap: this bundle names the paths it was built from"; \
+	    echo "note: RUSTFLAGS or CARGO_ENCODED_RUSTFLAGS is set, and cargo takes it in place of the wasm target's rustflags, their remap and vector instructions with them: this bundle names the paths it was built from, and decodes a sample at a time unless those flags say $(WASM_SIMD)"; \
 	fi
 	@$(WASM_RUSTFLAGS); \
 	echo "$(WASM_PACK) build remo-wasm --target web --out-dir ../static/pkg --out-name rdp_wasm -- --config '$(WASM_RUSTFLAGS_KEY)=[$$flags]'"; \

@@ -254,9 +254,10 @@ an NVIDIA card.
 ### Browsers
 
 remo-client needs a secure origin, which means `https://` or `http://localhost`,
-and WebCodecs for the video. Sessions, video, sound, the clipboard and files
-work in current Chrome, Edge, Firefox and Safari. A few features rest on
-newer browser APIs:
+WebCodecs for the video, and WebAssembly's vector instructions (SIMD), which
+Chrome and Edge have had since 91, Firefox since 89 and Safari since 16.4.
+Sessions, video, sound, the clipboard and files work in current Chrome, Edge,
+Firefox and Safari. A few features rest on newer browser APIs:
 
 | Feature | Chrome, Edge | Firefox | Safari |
 |---|---|---|---|

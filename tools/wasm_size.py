@@ -13,6 +13,7 @@ the repository's root:
 
     cargo build -p remo-wasm --lib --release --target wasm32-unknown-unknown \\
         --config "target.wasm32-unknown-unknown.rustflags=[ \\
+        '-Ctarget-feature=+simd128', \\
         '--remap-path-prefix=$PWD=.', \\
         '--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}/registry/src=/cargo/registry/src']"
     wasm-bindgen --target web --keep-debug --out-dir /tmp/bg --out-name rdp_wasm \\
@@ -21,10 +22,11 @@ the repository's root:
 
 (wasm-pack keeps both tools under its cache, ~/Library/Caches/.wasm-pack or
 ~/.cache/.wasm-pack; the wasm-bindgen must be the version Cargo.lock names.)
-The remap is the Makefile's (the bundle's recipe, RD-7 and T1-09 of
-docs/audit/2026-11-06-release-review/), so that the build names no path of
-this machine, as the shipped one names none; tools/makefile_test.py holds
-the two to the same flags. Its TOML strings are literal ones, which take a
+The flags are the Makefile's (the bundle's recipe): wasm's vector
+instructions, which the shipped bundle is built with, and the remap (RD-7
+and T1-09 of docs/audit/2026-11-06-release-review/), so that the build names
+no path of this machine, as the shipped one names none;
+tools/makefile_test.py holds the two to the same flags. Its TOML strings are literal ones, which take a
 path with spaces, quotes or backslashes but not one with a ' (the Makefile
 escapes every path). A RUSTFLAGS in the environment drops them, and a
 CARGO_BUILD_RUSTFLAGS or a config file's [build] rustflags does not reach
