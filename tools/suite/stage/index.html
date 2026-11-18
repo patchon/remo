@@ -60,7 +60,10 @@ const t0 = performance.now();
 let saidSoFar = 0;
 function say(what, data) {
   const body = JSON.stringify({ scene: sceneName, what, n: ++saidSoFar, ms: Math.round(performance.now() - t0), ...data });
-  fetch('/said', { method: 'POST', body, keepalive: true }).catch(() => {});
+  // keepalive carries 64 KiB at most (Fetch, the keepalive quota of a fetch group), and a paste of
+  // the clipboard scene's long text, its line breaks CR LF from Windows, is more: keepalive, which
+  // a scene's page that is closing needs, only for what fits.
+  fetch('/said', { method: 'POST', body, keepalive: body.length < 60000 }).catch(() => {});
 }
 
 // The clock strip (remo-live's examples/support/clock.rs reads it): a row of square cells, white
@@ -328,6 +331,58 @@ const SCENES = {
     say('ready', { width: canvas.width, height: canvas.height, ratio: devicePixelRatio, focus: document.hasFocus(),
                    screen: [screen.width, screen.height] });
     await wait(Number(params.get('seconds') || 120) * 1000);
+  },
+
+  // What crosses the clipboard, by the guest's own word. The left half is a field: a press there
+  // gives it the keyboard, and every paste into it is said whole (`pasted`), from the paste
+  // event's own text, so what a client put on the guest's clipboard is held to what it was given.
+  // The right half copies: each press there puts the next of the scene's texts on the guest's
+  // clipboard (`copied`), so what a client then holds is held to the text. The texts are said in
+  // `ready`, so the harness takes them from here and keeps no copy: plain, beyond ASCII with an
+  // emoji, three lines, tabs, control characters and 60,000 characters. The page is served
+  // over plain http, where navigator.clipboard is not, so the copy is the selection's.
+  async clipboard(root) {
+    document.documentElement.style.overflow = 'hidden';
+    const long = Array.from({ length: 2000 }, (_, i) => `line ${String(i).padStart(4, '0')} of the long text ...\n`).join('');
+    const texts = [
+      'remo clipboard plain 0123456789',
+      'åäö ÅÄÖ ü ß € 漢字 \u{1F980} éè ñ',
+      'line one\nline two\nline three',
+      'tab\there\tand\tthere',
+      'a\u001b[201~b\u0007c\u007fd\u009be‮f',
+      long.slice(0, 60000),
+    ];
+    const field = el('textarea', { spellcheck: false });
+    field.style.cssText = 'position: fixed; left: 0; top: 0; width: 50%; height: 100%; margin: 0; border: 0; padding: 16px; box-sizing: border-box; font: 16px monospace; background: #f4f4f4; resize: none;';
+    const copier = el('div', { textContent: 'press to copy the next text' });
+    copier.style.cssText = 'position: fixed; right: 0; top: 0; width: 50%; height: 100%; display: flex; align-items: center; justify-content: center; font: 24px sans-serif; background: #dde8f4;';
+    const hidden = el('textarea');
+    hidden.style.cssText = 'position: fixed; left: -10000px; top: 0; width: 10px; height: 10px;';
+    root.append(field, copier, hidden);
+    field.addEventListener('paste', (e) => {
+      e.preventDefault();
+      const text = e.clipboardData.getData('text/plain');
+      say('pasted', { text, length: text.length });
+    });
+    field.addEventListener('pointerdown', () => setTimeout(() => field.focus(), 0));
+    let next = 0;
+    copier.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const index = next % texts.length;
+      next += 1;
+      hidden.value = texts[index];
+      hidden.focus();
+      hidden.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      hidden.blur();
+      field.focus();
+      say('copied', { index, ok });
+    });
+    field.focus();
+    say('ready', { width: Math.round(innerWidth * devicePixelRatio), height: Math.round(innerHeight * devicePixelRatio),
+                   ratio: devicePixelRatio, focus: document.hasFocus(), texts });
+    await wait(Number(params.get('seconds') || 300) * 1000);
   },
 
   // A sound whose frequencies say what it is: at the first press on the page (a browser plays

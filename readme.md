@@ -240,6 +240,11 @@ and what was found, is [the compatibility round](docs/audit/2026-11-16-server-co
   they offer none of the ciphers remo takes, and the page says the remote
   desktop ended the connection while agreeing on encryption, as one too old
   for it does.
+- **Text with characters beyond ASCII pasted into GNOME arrives escaped**
+  (`\u00e5` for `å`), from any client: gnome-remote-desktop converts it
+  through FreeRDP's clipboard code, which escapes such characters since
+  FreeRDP 3.32.2 ([the round's SC-24](docs/audit/2026-11-16-server-compatibility.md)).
+  Copying from GNOME to this computer is not affected.
 - **On Ubuntu 24.04, gnome-remote-desktop's remote login can take no
   sign-in after a boot,** from any client: it starts a second before the
   sign-in screen and misses it. Restarting `gnome-remote-desktop` once the
