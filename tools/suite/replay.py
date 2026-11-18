@@ -616,16 +616,33 @@ def lags(sent, shown):
     message went out) in order, `shown` (when, count) each time the page's
     clock changed, all in milliseconds of one clock. A count is on screen from
     the first moment after it went out that the page shows it or one sent
-    after it; one the page never came to has None."""
+    after it; one the page never came to has None.
+
+    The page's moments are `Date.now()`, whole milliseconds read down, and
+    the server's are finer, so a count shown in the millisecond it went out
+    reads as shown up to a millisecond before: that is allowed for, and its
+    time is 0. Taken as not yet sent, such a count was put down to the next
+    one shown, 1.6 s later across a pause of the recording's own (2026-11-18).
+
+    >>> lags([(1, 100.0), (2, 150.0)], [(110, 1), (155, 2)])
+    [10.0, 5.0]
+    >>> lags([(1, 100.4), (2, 1700.0)], [(100, 1), (1705, 2)])
+    [0.0, 5.0]
+    >>> lags([(1, 100.0), (2, 150.0)], [(160, 2)])
+    [60.0, 10.0]
+    >>> lags([(1, 100.0)], [])
+    [None]
+    """
     out = [None] * len(sent)
     done = 0
     for when, count in shown:
         # The newest message with this count that had gone out by then.
-        at = max((i for i in range(done, len(sent)) if sent[i][0] == count and sent[i][1] <= when), default=None)
+        at = max((i for i in range(done, len(sent)) if sent[i][0] == count and sent[i][1] < when + 1),
+                 default=None)
         if at is None:
             continue
         for i in range(done, at + 1):
-            out[i] = round(when - sent[i][1], 1)
+            out[i] = max(0.0, round(when - sent[i][1], 1))
         done = at + 1
     return out
 
@@ -866,23 +883,6 @@ def lag_one(recording, out, budget_ms, delay_ms=0, profile=False):
     return report
 
 
-def view(recording, port):
-    build()
-    replay = Replay(recording, os.devnull, holds=False)
-    proxy = subprocess.Popen([os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{port}',
-                              '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN])
-    sound = 'on' if replay.meta.get('audio') == '1' else 'off'
-    print(f'\n{recording}: {replay.meta}')
-    print(f'Open http://localhost:{port}/ (from another machine: ssh -L {port}:localhost:{port} <this host>),')
-    print(f'Connect to replay@127.0.0.1:{replay.port} with any password, Play remote audio {sound}.')
-    print('Each connection plays the recording from its start. Ctrl-C ends.\n')
-    try:
-        while True:
-            word, fields = replay.next(3600 * 24)
-            print(word, fields)
-    except (KeyboardInterrupt, RuntimeError, TimeoutError):
-        pass
-    finally:
 # Asked of the page at every animation frame while a recording plays at its pace: the whole
 # canvas, read through the page's own hook wherever it is drawn, its alpha set (a canvas holds
 # none where nothing was drawn), and its SHA-1 kept each time it changes with the moment. The
@@ -1109,6 +1109,23 @@ def motion_one(recording, out, forget=0):
     return report
 
 
+def view(recording, port):
+    build()
+    replay = Replay(recording, os.devnull, holds=False)
+    proxy = subprocess.Popen([os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{port}',
+                              '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN])
+    sound = 'on' if replay.meta.get('audio') == '1' else 'off'
+    print(f'\n{recording}: {replay.meta}')
+    print(f'Open http://localhost:{port}/ (from another machine: ssh -L {port}:localhost:{port} <this host>),')
+    print(f'Connect to replay@127.0.0.1:{replay.port} with any password, Play remote audio {sound}.')
+    print('Each connection plays the recording from its start. Ctrl-C ends.\n')
+    try:
+        while True:
+            word, fields = replay.next(3600 * 24)
+            print(word, fields)
+    except (KeyboardInterrupt, RuntimeError, TimeoutError):
+        pass
+    finally:
         proxy.terminate()
         replay.close()
 
@@ -1135,6 +1152,13 @@ def main():
                          '(page.cpuprofile beside the report opens in DevTools)')
     lg.add_argument('--delay-ms', type=float, default=0,
                     help="delay the server's bytes this long on their way to the proxy, as a path would")
+    mo = sub.add_parser('motion', help='replay recordings at their own pace and hold every picture the page '
+                                       "shows to FreeRDP's pictures at each frame's end")
+    mo.add_argument('recordings', nargs='+')
+    mo.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    mo.add_argument('--forget', type=int, default=0, metavar='N',
+                    help="leave every Nth of FreeRDP's frames out, as if it had never shown it: the check has to "
+                         'fail')
     ora = sub.add_parser('oracle', help="make FreeRDP's pictures of recordings again")
     ora.add_argument('recordings', nargs='+')
     ora.add_argument('--every-ms', type=int, default=None, metavar='MS',
@@ -1152,13 +1176,6 @@ def main():
     if args.what == 'oracle':
         for recording in args.recordings:
             scratch = tempfile.mkdtemp(prefix='remo-suite-')
-    mo = sub.add_parser('motion', help='replay recordings at their own pace and hold every picture the page '
-                                       "shows to FreeRDP's pictures at each frame's end")
-    mo.add_argument('recordings', nargs='+')
-    mo.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
-    mo.add_argument('--forget', type=int, default=0, metavar='N',
-                    help="leave every Nth of FreeRDP's frames out, as if it had never shown it: the check has to "
-                         'fail')
             try:
                 make_oracle(recording, scratch, args.every_ms)
             finally:
@@ -1180,23 +1197,6 @@ def main():
                     report['over_budget'], report['budget_ms'], report['never_shown'])))
         print(f'{len(args.recordings) - failed} of {len(args.recordings)} recordings within the budget; the run is in {out}')
         return 1 if failed else 0
-    bound = None if args.bound == 'none' else tuple(int(n) for n in args.bound.split(','))
-    failed = 0
-    for recording in args.recordings:
-        name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
-        report = run_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.speed, bound, args.every_ms)
-        holds = report['holds']
-        bad = [h for h in holds if not h['passed']]
-        if report.get('error') or bad:
-            failed += 1
-        print('{}  {}: {} holds, {} failed{}{}'.format(
-            'FAIL' if report.get('error') or bad else 'pass', recording, len(holds), len(bad),
-            ', slow to settle at ' + ','.join(map(str, report['slow_holds'])) if report.get('slow_holds') else '',
-            ' (' + report['error'] + ')' if report.get('error') else ''))
-    print(f'{len(args.recordings) - failed} of {len(args.recordings)} recordings passed; the run is in {out}')
-    return 1 if failed else 0
-
-
     if args.what == 'motion':
         failed = checked = 0
         for recording in args.recordings:
@@ -1217,5 +1217,22 @@ def main():
                     'the last frame reached' if report['reached_end'] else 'the last frame never shown')))
         print(f'{checked - failed} of {checked} recordings showed only whole frames; the run is in {out}')
         return 1 if failed or not checked else 0
+    bound = None if args.bound == 'none' else tuple(int(n) for n in args.bound.split(','))
+    failed = 0
+    for recording in args.recordings:
+        name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
+        report = run_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.speed, bound, args.every_ms)
+        holds = report['holds']
+        bad = [h for h in holds if not h['passed']]
+        if report.get('error') or bad:
+            failed += 1
+        print('{}  {}: {} holds, {} failed{}{}'.format(
+            'FAIL' if report.get('error') or bad else 'pass', recording, len(holds), len(bad),
+            ', slow to settle at ' + ','.join(map(str, report['slow_holds'])) if report.get('slow_holds') else '',
+            ' (' + report['error'] + ')' if report.get('error') else ''))
+    print(f'{len(args.recordings) - failed} of {len(args.recordings)} recordings passed; the run is in {out}')
+    return 1 if failed else 0
+
+
 if __name__ == '__main__':
     sys.exit(main())
