@@ -695,3 +695,43 @@ and the size read held to the size waited for); and the stage's address,
 whose `&seconds=` a shell took for a command's end, so that a slow run's
 scene ended under it (now quoted for the shell, in the tools and in the
 lab's script on its way to a guest over ssh).
+
+## 20. The clipboard, by the guest's word
+
+`tools/suite/live.py clipboard` (2026-11-18): the page signs in with the
+clipboard shared both ways, and the guest's browser shows the stage's
+`clipboard` scene. Its left half is a field, whose every paste the scene
+says whole from the paste event's own text; its right half copies, each
+press putting the next of its texts on the guest's clipboard (through the
+selection: the stage is plain http, where `navigator.clipboard` is not).
+The texts are the scene's, said in `ready`, so the harness keeps no copy:
+plain, beyond ASCII with an emoji, three lines, tabs, control characters,
+and 60,000 characters.
+
+- **To the remote desktop**: each text is put on this browser's clipboard
+  and pasted into the field with the paste chord, which Chrome's paste
+  command turns into the page's paste event; what the guest's field got
+  has to be the text, line breaks compared as LF (a Windows clipboard
+  holds CR LF). A person's pause of 1.5 s comes between two pastes (SC-23
+  of `docs/audit/2026-11-16-server-compatibility.md`).
+- **From the remote desktop**: each press copies a text there, and this
+  browser's clipboard has to become the text as the page hands it on,
+  under its default with the control characters a terminal could run
+  taken out (core's `strip`), written by the page under the activation of
+  the press.
+
+Nothing of a text is said when one differs but its length and the code
+points where the two part. **Shown to see a fault** by what it found: a
+server that escapes the text fails, character for character.
+
+**What it found, 2026-11-18.** Windows 10, 11, Server 2016, 2019 and 2025
+and xrdp pass, all six texts each way, the 60,000 characters whole. Both
+GNOME guests fail two texts going to the remote desktop, the one beyond
+ASCII and the one with a C1 control: FreeRDP's WinPR has escaped every
+character beyond ASCII since 3.32.2, which gnome-remote-desktop's
+conversion goes through (SC-24, upstream's). Two faults of the check's own
+were found and mended: the scene's reports went with `keepalive`, whose
+64 KiB a paste of the long text with CR LF line breaks passes, so that
+report was dropped; and the first run pasted every 15 ms, at which
+Windows pastes the copy before (SC-23).
+

@@ -412,6 +412,10 @@ SIZE_COLOURS = {
 SIZE_STEPS = ['1024 \u00d7 768', '1440 \u00d7 900', '1920 \u00d7 1080', 'Fit to browser window', '1280 \u00d7 800']
 # How long a server is given to take a size, and the guest's browser to be drawn again at it.
 SIZE_WITHIN_S = 30
+# How long a text is given to cross the clipboard, a long one included.
+CLIPBOARD_WITHIN_S = 15
+# Between two pastes, as a person pastes: no server is asked to take a copy every 15 ms.
+CLIPBOARD_PAUSE_S = 1.5
 
 
 def size_region(x, y, width, height):
@@ -774,7 +778,7 @@ class Live:
         self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
         self.stage = self.proxy = self.cdp = self.page = None
 
-    def open(self, scene, audio=False, before_load=None, seconds=None):
+    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event."""
         args, out = self.args, self.out
@@ -794,8 +798,15 @@ class Live:
                 '--headless=new', 'about:blank']
         self.cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
         page = self.page = br.Page(self.cdp, os.path.join(out, 'console.log'))
-        if args.scale != 1:
+        if getattr(args, 'scale', 1) != 1:
             page.call('Emulation.setDeviceMetricsOverride', br.device_metrics(args.scale))
+        if clipboard:
+            # The harness reads and writes this browser's clipboard as Allow would let it, in a page
+            # that counts as focused, as a headless one does not (browser_repro's own way).
+            self.cdp.call('Browser.grantPermissions', {
+                'permissions': ['clipboardReadWrite', 'clipboardSanitizedWrite'],
+                'origin': f'http://localhost:{proxy_port}'})
+            page.call('Emulation.setFocusEmulationEnabled', {'enabled': True})
         if before_load:
             page.call('Page.addScriptToEvaluateOnNewDocument', {'source': before_load})
         deadline = time.monotonic() + 10
@@ -808,7 +819,7 @@ class Live:
                     raise
                 time.sleep(0.2)
         ns = argparse.Namespace(user=os.environ['RDP_USER'], host=host, port=port, domain='', display=None,
-                                width=width, height=height, expect_refusal=False, clipboard=None,
+                                width=width, height=height, expect_refusal=False, clipboard=clipboard,
                                 clipboard_controls=None, clipboard_auto=False, audio=audio)
         if not br.connect(page, ns, os.environ['RDP_PASSWORD']):
             raise RuntimeError(f'the page did not sign in: {page.status()}')
@@ -1271,14 +1282,123 @@ def sizes_check(args, out):
     return report
 
 
+def same_text(text):
+    """A text as two clipboards compare it: line breaks as LF, since a Windows clipboard holds
+    CR LF (MS-RDPECLIP 1.3.1.2's CF_UNICODETEXT) and a browser's paste may hand either on.
+
+    >>> same_text('a\\r\\nb\\rc\\nd') == 'a\\nb\\nc\\nd'
+    True
+    """
+    return text.replace('\r\n', '\n').replace('\r', '\n')
+
+
+def text_fault(what, got, want):
+    """What differs between two texts, said by their lengths and where they part, never by what
+    they hold beyond a few characters' code points.
+
+    >>> text_fault('text 1', 'abc', 'abc')
+    >>> text_fault('text 1', 'abX', 'abc')
+    'text 1: 3 characters where 3 were sent, parting at character 2 (U+0058 for U+0063)'
+    >>> text_fault('text 1', None, 'abc')
+    'text 1: nothing where 3 characters were sent'
+    >>> text_fault('text 1', 'ab', 'abc')
+    'text 1: 2 characters where 3 were sent, parting at character 2 (the end for U+0063)'
+    """
+    if got == want:
+        return None
+    if got is None:
+        return f'{what}: nothing where {len(want)} characters were sent'
+    at = next((i for i, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+    mine = f'U+{ord(got[at]):04X}' if at < len(got) else 'the end'
+    theirs = f'U+{ord(want[at]):04X}' if at < len(want) else 'the end'
+    return f'{what}: {len(got)} characters where {len(want)} were sent, parting at character {at} ({mine} for {theirs})'
+
+
+def clipboard_check(args, out):
+    """The `clipboard` check: the report, with `passed`."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'clipboard', 'server': args.server, 'passed': False, 'faults': [], 'texts': 0}
+    live = Live(args, out, report)
+    try:
+        ready = live.open('clipboard', seconds=600, clipboard='both')
+        page, stage = live.page, live.stage
+        texts = ready.get('texts') or []
+        report['texts'] = len(texts)
+        width, height = ready['width'], ready['height']
+        field, copier = (width // 4, height // 2), (3 * width // 4, height // 2)
+
+        # To the remote desktop: each text put on this browser's clipboard and pasted into the
+        # scene's field with the paste chord, which Chrome's paste command turns into the page's
+        # paste event, and the paste the guest's field got held to the text.
+        live.press(*field)
+        time.sleep(1)
+        for i, text in enumerate(texts):
+            pasted = len([e for e in stage.take() if e.get('what') == 'pasted'])
+            br.local_clipboard(page, text)
+            br.press_chord(page, ['Control'], 'KeyV', ['paste'])
+            if not stage.wait_for(lambda said, n=pasted: len([e for e in said if e.get('what') == 'pasted']) > n,
+                                  CLIPBOARD_WITHIN_S):
+                report['faults'].append(f'to the remote desktop, text {i}: the guest\'s field got no paste within '
+                                        f'{CLIPBOARD_WITHIN_S} s')
+                continue
+            got = [e for e in stage.take() if e.get('what') == 'pasted'][pasted].get('text')
+            fault = text_fault(f'to the remote desktop, text {i}', same_text(got), same_text(text))
+            if fault:
+                report['faults'].append(fault)
+            note(f'to the remote desktop, text {i} ({len(text)} characters): ' + ('as sent' if not fault else 'differs'))
+            # A person's pause between two pastes.
+            time.sleep(CLIPBOARD_PAUSE_S)
+
+        # From the remote desktop: each press on the scene's right half copies its next text there,
+        # and this browser's clipboard is then held to it, as the page hands text on: under its
+        # default, with the control characters a terminal could run taken out (core's `strip`).
+        for i, text in enumerate(texts):
+            sentinel = f'remo clipboard sentinel {i}'
+            br.local_clipboard(page, sentinel)
+            copied = len([e for e in stage.take() if e.get('what') == 'copied'])
+            live.press(*copier)
+            if not stage.wait_for(lambda said, n=copied: len([e for e in said if e.get('what') == 'copied']) > n,
+                                  SAID_WITHIN_S):
+                report['faults'].append(f'from the remote desktop, text {i}: the guest did not say it copied')
+                continue
+            said = [e for e in stage.take() if e.get('what') == 'copied'][copied]
+            if not said.get('ok') or said.get('index') != i:
+                report['faults'].append(f'from the remote desktop, text {i}: the guest copied text {said.get("index")}, '
+                                        f'and its copy {"worked" if said.get("ok") else "failed"}')
+                continue
+            want = same_text(br.cleaned(text, 'strip'))
+            got = None
+            deadline = time.monotonic() + CLIPBOARD_WITHIN_S
+            while time.monotonic() < deadline:
+                now = br.local_clipboard(page)
+                if now != sentinel:
+                    got = now
+                    if same_text(now) == want:
+                        break
+                time.sleep(0.3)
+            fault = text_fault(f'from the remote desktop, text {i}', None if got is None else same_text(got), want)
+            if fault:
+                report['faults'].append(fault + ('' if got is not None else '; ' + br.clipboard_counts(page)))
+            note(f'from the remote desktop, text {i} ({len(text)} characters): ' + ('as copied' if not fault else 'differs'))
+        report['passed'] = not report['faults'] and bool(texts)
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='what', required=True)
     inp = sub.add_parser('input', help='presses, the wheel and keys through the page, held to what the guest got')
     snd = sub.add_parser('sound', help='a tone the guest plays, held to what the page hands the browser to play')
+    clp = sub.add_parser('clipboard', help='texts pasted through the page into the guest and copied there back, '
+                                            'held to what the guest got and copied')
     siz = sub.add_parser('sizes', help='every desktop size the page offers, held to the guest\'s window and its '
                                        'every pixel to where the page holds and shows it')
-    for check in (inp, snd, siz):
+    for check in (inp, snd, siz, clp):
         check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
                            help='where the stage is served: an address of this machine the guest reaches')
         check.add_argument('--start', required=True,
@@ -1331,6 +1451,9 @@ def main():
         summary = '{} s of sound in {} blocks at {} Hz, {} s of it loud; gaps {}; {} faults'.format(
             heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
             heard.get('gaps_ms'), len(report['faults']))
+    elif args.what == 'clipboard':
+        report = clipboard_check(args, where)
+        summary = '{} texts each way; {} faults'.format(report.get('texts'), len(report['faults']))
     elif args.what == 'sizes':
         report = sizes_check(args, where)
         summary = '{}; {} faults'.format(', '.join(

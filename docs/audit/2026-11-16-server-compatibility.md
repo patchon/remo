@@ -832,6 +832,44 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-24. Text with characters beyond ASCII, pasted into GNOME from any
+  RDP client, arrives as `\u` escapes. Not remo's.** The test suite's
+  clipboard check, 2026-11-18, on both GNOME guests: `åäö ÅÄÖ ü ß € 漢字 🦀
+  éè ñ` arrived in the guest's browser as `\u00e5\u00e4\u00f6 …`, the emoji
+  as its two UTF-16 halves `\ud83e\udd80`, and a C1 control and a bidi
+  override likewise, the ASCII controls raw; Windows 10, 11, Server 2016,
+  2019 and 2025 and xrdp got the same offer from the same page whole. Read
+  in the guest's session through Xwayland, GNOME's clipboard itself holds
+  the escaped text under `text/plain;charset=utf-8` and `UTF8_STRING`.
+  gnome-remote-desktop (46.3 and 51.0) turns a client's CF_UNICODETEXT
+  into those types through WinPR's clipboard conversion to `text/plain`
+  (`convert_client_content_for_server` in `grd-clipboard-rdp.c`), and
+  FreeRDP 3.32.2 made WinPR's `text/plain` "ASCII with \u escapes for all
+  other characters" off Windows (`winpr_utf8ToUtfEscapedString` in
+  `winpr/libwinpr/clipboard/synthetic.c`, first in 3.32.2, not in 3.32.1;
+  3.33.1 keeps it and says so in a comment). Fedora 45 and Ubuntu 24.04
+  both ship 3.32.2 or later now, testhost since 2026-10-14. The other way,
+  GNOME to the client, is unaffected.
+
+  Nothing in remo to change: the page offers CF_UNICODETEXT as MS-RDPECLIP
+  has it, and any client's paste is escaped the same way. The fix is
+  upstream's, in gnome-remote-desktop asking WinPR for its UTF-8 types or
+  in FreeRDP; not reported there yet (the maintainer's to decide). The
+  clipboard check fails on both GNOME guests by these two texts until it
+  is fixed.
+
+- **SC-23. Pastes of new copies 15 ms apart paste the copy before on
+  Windows, at no person's pace. Not a fault of remo's.** The first run of
+  the clipboard check pasted its six texts within 100 ms on Server 2025,
+  and the guest got the first text for every paste: Windows asked the page
+  for the first offer's text and for no later one. Holding the paste
+  chord's keys until the server answered each offer (MS-RDPECLIP 2.2.3.2)
+  changed nothing, so Windows answers before its clipboard has taken the
+  offer. With a person's pause of 1.5 s between pastes the page as it was
+  passes on every Windows guest, Windows asking for each offer's text as
+  it is pasted, so the page keeps its order (the offer, then the chord) and
+  the check pastes at that pace.
+
 - **SC-21. An xrdp desktop's last column and row take no pointer, and a
   browser there reads the arrow keys' places wrong. Neither is remo's.**
   The test suite's input check, 2026-11-18, its first run on xrdp
