@@ -309,10 +309,20 @@ def key_name(code, shift):
     return ' ' if code == 'Space' else code
 
 
-def press_faults(sent, said):
+def press_faults(sent, said, within=0):
     """What is wrong with the pointer events the guest said for the presses
     `sent`, each (x, y, button): a press is a pointerdown and a pointerup at
-    its own pixel with its own button, in order, and nothing else comes."""
+    its own pixel with its own button, in order, and nothing else comes. With
+    `within`, a guest told to read a press only that near (`--pointer-within`)
+    may say a place up to that many pixels off each way.
+
+    >>> said = [{'what': 'pointer', 'n': 1, 'type': 'pointerdown', 'x': 480, 'y': 900, 'button': 0},
+    ...         {'what': 'pointer', 'n': 2, 'type': 'pointerup', 'x': 480, 'y': 900, 'button': 0}]
+    >>> press_faults([(481, 900, 'left')], said)
+    ['press 1 at (481, 900) left: the guest got pointerdown at (480, 900) button 0']
+    >>> press_faults([(481, 900, 'left')], said, within=2), press_faults([(484, 900, 'left')], said, within=2) != []
+    ([], True)
+    """
     got = [e for e in in_order(said, 'pointer') if e.get('type') in ('pointerdown', 'pointerup')]
     faults = []
     for i, (x, y, button) in enumerate(sent):
@@ -322,7 +332,9 @@ def press_faults(sent, said):
             faults.append(f'{name}: the guest got {len(mine)} of its 2 events')
             continue
         for event, kind in zip(mine, ('pointerdown', 'pointerup')):
-            if (event.get('type'), event.get('x'), event.get('y'), event.get('button')) != (kind, x, y, BUTTONS[button][1]):
+            near = (isinstance(event.get('x'), int) and isinstance(event.get('y'), int)
+                    and abs(event['x'] - x) <= within and abs(event['y'] - y) <= within)
+            if (event.get('type'), event.get('button')) != (kind, BUTTONS[button][1]) or not near:
                 faults.append('{}: the guest got {} at ({}, {}) button {}'.format(
                     name, event.get('type'), event.get('x'), event.get('y'), event.get('button')))
                 break
@@ -441,23 +453,57 @@ def scene_pattern(width, height):
     return b''.join(bytes(SIZE_COLOURS[size_region(x, y, width, height)]) for y in range(height) for x in range(width))
 
 
-def pattern_faults(rgb, width, height, where, left_out=()):
+def whole_css_pixels(size, ratio):
+    """The screen pixels a window has whose browser sizes it in whole CSS pixels, where the
+    desktop it fills is `size` of them at `ratio`: the desktop's CSS size rounded up. Edge on
+    Windows Server 2025 at 150 % drew a desktop 1250 pixels tall, 833 1/3 CSS pixels, in a window
+    of 834 (2026-11-19, SC-26).
+
+    >>> whole_css_pixels(1250, 1.5), whole_css_pixels(1980, 1.5), whole_css_pixels(1200, 1.5)
+    (1251, 1980, 1200)
+    >>> whole_css_pixels(800, 1), whole_css_pixels(1000, 1.25), whole_css_pixels(1004, 1.25)
+    (800, 1000, 1005)
+    """
+    return round(math.ceil(size / ratio - 1e-9) * ratio)
+
+
+def scene_cut(width, height, drawn=None):
+    """The `sizes` scene's picture where a desktop `width` x `height` shows it, three bytes a
+    pixel: drawn for that size, or for `drawn`, the size of a window that reaches past the
+    desktop on the right or the bottom, and cut to the desktop."""
+    dw, dh = drawn or (width, height)
+    whole = scene_pattern(dw, dh)
+    return b''.join(whole[y * dw * 3:(y * dw + width) * 3] for y in range(height))
+
+
+def pattern_faults(rgb, width, height, where, left_out=(), drawn=None):
     """What is wrong with `rgb`, three bytes a pixel of a picture `width` x `height`, as the
     `sizes` scene's picture, outside the rectangles `left_out` (x0, y0, x1, y1): at most one
     fault, saying how many pixels are another colour, where, and of which of the scene's colours
-    they are."""
+    they are. With `drawn`, the scene was drawn for a window of that size, past the desktop on
+    the right or the bottom (`whole_css_pixels`), and is held to that, cut to the desktop.
+
+    >>> pattern_faults(scene_pattern(40, 36), 40, 36, 'canvas')
+    []
+    >>> cut = scene_cut(40, 36, (40, 37))
+    >>> pattern_faults(cut, 40, 36, 'canvas', drawn=(40, 37))
+    []
+    >>> pattern_faults(cut, 40, 36, 'canvas')[0].split(':')[1].split(' between')[0]
+    ' 40 of 1440 pixels are not what the scene drew there,'
+    """
     if len(rgb) != width * height * 3:
         return [f'{where}: {len(rgb)} bytes are no picture of {width} x {height}']
+    dw, dh = drawn or (width, height)
     # A row is one of four: the top band's, the bottom band's, or one of the cells' two.
     rows = {}
     seen = {}
     wrong, counts = 0, {}
     first = last = None
     for y in range(height):
-        kind = 't' if y < SIZE_BAND else 'b' if y >= height - SIZE_BAND else (y // SIZE_CELL) % 2
+        kind = 't' if y < SIZE_BAND else 'b' if y >= dh - SIZE_BAND else (y // SIZE_CELL) % 2
         want = rows.get(kind)
         if want is None:
-            want = rows[kind] = [size_region(x, y, width, height) for x in range(width)]
+            want = rows[kind] = [size_region(x, y, dw, dh) for x in range(width)]
         row = rgb[y * width * 3:(y + 1) * width * 3]
         skip = [(a, b) for a, c, b, d in left_out if c <= y < d]
         for x in range(width):
@@ -479,15 +525,20 @@ def pattern_faults(rgb, width, height, where, left_out=()):
             f'{first} and {last}: {kinds}']
 
 
-def overlay_rect(spec, width, height):
-    """A guest's own overlay, `RIGHT,BOTTOM,WIDTH,HEIGHT` from the desktop's bottom-right corner,
-    as a rectangle (x0, y0, x1, y1) of a desktop `width` x `height`.
+def overlay_rect(spec, width, height, ratio=1):
+    """A guest's own overlay, `RIGHT,BOTTOM,WIDTH,HEIGHT` from the desktop's bottom-right corner
+    in the guest's own CSS pixels, as a rectangle (x0, y0, x1, y1) of a desktop `width` x `height`
+    of screen pixels at the guest's `ratio`: a guest draws its overlay at its own scale (Windows
+    10's "Activate Windows" was half as large again at 150 %, 2026-11-19), rounded outwards.
 
     >>> overlay_rect('24,56,320,88', 1280, 800)
     (936, 656, 1256, 744)
+    >>> overlay_rect('24,56,320,88', 1920, 1200, 1.5)
+    (1404, 984, 1884, 1116)
     """
-    right, bottom, w, h = (int(n) for n in spec.split(','))
-    return (width - right - w, height - bottom - h, width - right, height - bottom)
+    right, bottom, w, h = (float(n) * ratio for n in spec.split(','))
+    return (math.floor(width - right - w), math.floor(height - bottom - h),
+            math.ceil(width - right), math.ceil(height - bottom))
 
 
 def device_offset(css, scale):
@@ -499,12 +550,19 @@ def device_offset(css, scale):
 
 def asked_size(choice, scale):
     """The desktop a choice of the Desktop size list asks for, in the screen's pixels: its
-    numbers at the page's ratio (Use full resolution, on by default), or None for one that names
-    no size."""
+    numbers at the page's ratio (Use full resolution, on by default), each side then rounded down
+    to an even number as the page's own policy has it (`displaySize` in static/store.mjs), or None
+    for one that names no size.
+
+    >>> asked_size('1440 \u00d7 900', 1), asked_size('1440 \u00d7 900', 1.25), asked_size('1280 \u00d7 800', 1.5)
+    ((1440, 900), (1800, 1124), (1920, 1200))
+    >>> asked_size('Fit to browser window', 2) is None
+    True
+    """
     numbers = choice.replace('\u00d7', 'x').split('x')
     if len(numbers) != 2 or not all(n.strip().isdigit() for n in numbers):
         return None
-    return tuple(int(round(int(n) * scale)) for n in numbers)
+    return tuple(n - n % 2 for n in (int(round(int(m) * scale)) for m in numbers))
 
 
 def png_pixels(data):
@@ -778,20 +836,22 @@ class Live:
         self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
         self.stage = self.proxy = self.cdp = self.page = self.relay = None
 
-    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0):
+    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
-        scene's `ready` event."""
+        scene's `ready` event. With `delay_ms` or `stalls`, the page reaches the server through
+        the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`)."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
         self.stage = Stage(args.stage_listen)
-        if delay_ms:
+        if delay_ms or stalls:
             # A path's delay between the proxy and the server (tools/netem_relay.py, a delay line
             # each way), which the page then reaches the server through.
             relay_port = free_port()
             self.relay = subprocess.Popen(
                 [sys.executable, os.path.join(ROOT, 'tools', 'netem_relay.py'), '--listen', f'127.0.0.1:{relay_port}',
-                 '--to', f'{host}:{port}', '--delay-ms', str(delay_ms)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                 '--to', f'{host}:{port}', '--delay-ms', str(delay_ms)] + (['--control'] if stalls else []),
+                stdin=subprocess.PIPE if stalls else None, stdout=subprocess.PIPE if stalls else subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1)
             deadline = time.monotonic() + 5
             while True:
                 try:
@@ -926,6 +986,22 @@ class Live:
             for name in names:
                 os.chmod(os.path.join(dirpath, name), 0o600)
 
+    def stall(self, ms):
+        """Hold every byte between the proxy and the server, both ways, for `ms` from now (a relay
+        opened with `stalls`): the wall-clock moments, in ms, it began and will end, on the clock
+        the page's `Date.now()` keeps."""
+        self.relay.stdin.write(f'stall {ms:g}\n')
+        self.relay.stdin.flush()
+        # Its log shares the stream: lines before the answer are its own news.
+        for _ in range(100):
+            said = self.relay.stdout.readline()
+            if not said or said.strip() == f'stalled {ms:g}':
+                break
+        began = time.time() * 1000
+        if said.strip() != f'stalled {ms:g}':
+            raise RuntimeError(f'the relay did not stall: {said.strip()!r}')
+        return began, began + ms
+
 
 def sound_check(args, out):
     """The `sound` check: the report, with `passed`."""
@@ -1012,8 +1088,18 @@ def input_check(args, out):
                 note(f'press {i + 1} at ({x}, {y}) {button}: the guest did not say it within {SAID_WITHIN_S} s')
         # Where each press is to land: its own pixel, or the last the server lets a pointer reach.
         landed = [(*landing((x, y), size['w'], size['h'], args.far_edge), button) for x, y, button in sent]
-        report['faults'] += press_faults(landed, stage.take(0.3))
+        said = stage.take(0.3)
+        report['faults'] += press_faults(landed, said, args.pointer_within)
         report['presses'] = len(sent)
+        # The scene marks a press where the guest read it: a guest told it reads a press only near
+        # its pixel has its marks held to where it said, so the picture is still held to the pixel.
+        marks = landed
+        if args.pointer_within:
+            downs = [e for e in in_order(said, 'pointer') if e.get('type') == 'pointerdown']
+            marks = [(d.get('x', x), d.get('y', y), button) for (x, y, button), d in zip(landed, downs)]
+            report['pointer_offsets'] = [(mx - x, my - y) for (x, y, _), (mx, my, _) in zip(landed, marks)]
+            note(f'the guest read the presses off by {report["pointer_offsets"]} (--pointer-within '
+                 f'{args.pointer_within})')
 
         # The wheel, three steps one way and two the other, over the middle.
         x, y = size['w'] // 2 + 60, size['h'] // 2 + 60
@@ -1054,7 +1140,7 @@ def input_check(args, out):
 
         # The marks, once the picture has stood for a moment.
         time.sleep(1.5)
-        report['faults'] += mark_faults(page, landed, size['w'], size['h'])
+        report['faults'] += mark_faults(page, marks, size['w'], size['h'])
         shot = page.evaluate('window.remoScreenshot()', await_promise=True)
         if isinstance(shot, str) and ',' in shot:
             import base64
@@ -1143,11 +1229,11 @@ def exact_faults(got, want, width, where, region):
             f'by up to {most} levels']
 
 
-def deviation(rgb, width, height, left_out=()):
+def deviation(rgb, width, height, left_out=(), drawn=None):
     """The most any pixel of `rgb` differs from the `sizes` scene's colour there, and how many
     differ at all, outside `left_out`: what a lossy codec did to the scene, which the nearest
-    colour forgives."""
-    want = scene_pattern(width, height)
+    colour forgives. `drawn` as `pattern_faults` takes it."""
+    want = scene_cut(width, height, drawn)
     most = differ = 0
     for i in range(0, len(rgb), 3):
         if rgb[i:i + 3] != want[i:i + 3]:
@@ -1220,6 +1306,14 @@ def sizes_check(args, out):
         sizes = [e for e in live.stage.take() if e.get('what') == 'size']
         return sizes[-1] if sizes else None
 
+    def window_fits(got, desktop, ratio):
+        """Whether the guest's window `got` is the desktop's size: the same, or, for a guest the
+        check is told sizes its window in whole CSS pixels, that rounded up (SC-26)."""
+        if got == desktop:
+            return True
+        return bool(args.whole_css_pixels and ratio
+                    and got == tuple(whole_css_pixels(n, ratio) for n in desktop))
+
     def hold(name, choice, want):
         """Wait for the page to say `choice` runs (it moves its list only when a resize confirms
         it) and for the guest's window and the page's canvas to be one size (`want` where the
@@ -1233,8 +1327,9 @@ def sizes_check(args, out):
         while True:
             said, size = guest_size(), page.canvas_size()
             got = (said['width'], said['height']) if said else None
+            desktop = (size['w'], size['h'])
             running = [r.get('value') for r in page.evaluate(browser_repro.SIZES_JS) or [] if r.get('checked')]
-            ok = (got and got == (size['w'], size['h']) and (want is None or got == tuple(want))
+            ok = (got and window_fits(got, desktop, said.get('ratio')) and (want is None or desktop == tuple(want))
                   and running == [choice])
             if ok and before == (got, said.get('n')):
                 break
@@ -1250,12 +1345,16 @@ def sizes_check(args, out):
                 report['steps'].append(step)
                 return
             time.sleep(0.3)
-        step['size'] = list(got)
+        step['size'] = list(desktop)
         step['guest_ratio'] = said.get('ratio')
+        if got != desktop:
+            step['drawn'] = list(got)
+            note(f'{name}: the guest\'s window is {got[0]}x{got[1]}, the desktop {desktop[0]}x{desktop[1]} '
+                 f'rounded up to whole CSS pixels at its ratio of {said.get("ratio")} (--whole-css-pixels)')
         # A press in the middle of the scene, which it ignores, as a person brings the window to the
         # front after a change of size: Windows 10 draws its taskbar over a full-screen browser
         # after one, until the browser is pressed (seen 2026-11-18).
-        live.press(got[0] // 2, got[1] // 2)
+        live.press(desktop[0] // 2, desktop[1] // 2)
         time.sleep(1)
         for attempt in range(3):
             faults = look(name, step)
@@ -1277,20 +1376,34 @@ def sizes_check(args, out):
         width, height, held = held_pixels(page)
         if [width, height] != step['size']:
             return None
-        left_out = [overlay_rect(spec, width, height) for spec in args.guest_overlay or []]
+        left_out = [overlay_rect(spec, width, height, step.get('guest_ratio') or 1) for spec in args.guest_overlay or []]
         if args.soften:
             # The check's own check: the page's picture, softened by a pixel on its way to the
             # screen, where the page holds it as it came. The screen's comparison has to fail. Set
             # at every step, since the page lays its canvas's style out anew at each size. (Chrome
             # 158 draws a blur of half a pixel as none at all: measured, it passed.)
             page.evaluate("document.getElementById('rdp-canvas').style.filter = 'blur(1px)'")
-        faults = pattern_faults(held, width, height, f'{name}: the page\'s canvas', left_out)
-        step['deviation'], step['differ'] = deviation(held, width, height, left_out)
+        drawn = step.get('drawn')
+        faults = pattern_faults(held, width, height, f'{name}: the page\'s canvas', left_out, drawn)
+        step['deviation'], step['differ'] = deviation(held, width, height, left_out, drawn)
         file = ''.join(c if c.isalnum() else '-' for c in name).strip('-')
         faults += shown_faults(page, held, width, height, args.scale, f'{name}: the browser\'s screen',
                                save=os.path.join(out, f'{file}.screen.png'), left_out=left_out)
         again = page.evaluate(replay.PIXELS_JS, await_promise=True)
-        if (again[0], again[1]) != (width, height) or replay.rgb_of(base64.b64decode(again[2])) != held:
+        if (again[0], again[1]) != (width, height):
+            return None
+        later = replay.rgb_of(base64.b64decode(again[2]))
+        # What moved inside a guest's own overlay is the guest's (Windows 10 redraws its
+        # watermark after a sign-in at 150 %): left out here as it is from the comparison.
+        moved = [i // 3 for i in range(0, len(held), 3) if held[i:i + 3] != later[i:i + 3]
+                 and not any(a <= (i // 3) % width < b and c <= (i // 3) // width < d for a, c, b, d in left_out)]
+        if moved:
+            # Where the remote desktop changed between the two reads, for the report: what moved
+            # is the guest's to name.
+            xs, ys = [i % width for i in moved], [i // width for i in moved]
+            step.setdefault('changed', []).append([min(xs), min(ys), max(xs), max(ys), len(moved)])
+            note(f'{name}: the remote desktop changed between ({min(xs)}, {min(ys)}) and ({max(xs)}, {max(ys)}), '
+                 f'{len(moved)} pixels, while it was read')
             return None
         return faults
 
@@ -1458,15 +1571,44 @@ def input_lags(inputs, shown, first=0):
     return lags
 
 
+def across_stall(inputs, lags, stall):
+    """Each input's time to its picture with a stall of the path taken in: `inputs` is when each
+    came and `lags` their times as `input_lags` gives them, `stall` (began, ended) on the same
+    clock, or None. A picture shown after the stall began was held by the path, not the page, so
+    it is timed from when the stall ended, or from its input where that came later: what is left
+    is what the page took once the path was back, a backlog it drained slowly included.
+
+    >>> across_stall([1000, 1950, 2600, 4000], [30, 1100, 600, 40], (2000, 3000))
+    [30, 50, 200, 40]
+    >>> across_stall([1000], [None], (2000, 3000))
+    [None]
+    >>> across_stall([1000, 2500], [30, 600], None)
+    [30, 600]
+    """
+    if not stall:
+        return list(lags)
+    out = []
+    for at, lag in zip(inputs, lags):
+        if lag is None or at + lag <= stall[0]:
+            out.append(lag)
+        else:
+            out.append(round(at + lag - max(at, stall[1]), 1))
+    return out
+
+
 def latency_check(args, out):
     """The `latency` check: the report, with `passed`."""
     import replay  # beside this file: the clock strip's reader and the percentiles
     os.makedirs(out, mode=0o700, exist_ok=True)
-    report = {'check': 'latency', 'server': args.server, 'passed': False, 'faults': [], 'budget_ms': LATENCY_BUDGET_MS,
-              'delay_ms': args.delay_ms}
+    # A path's delay the check is told of is the path's to spend: the round trip it adds is added
+    # to the budget, so what is held to the budget is still what remo adds (the suite's design, 26).
+    budget = LATENCY_BUDGET_MS + (2 * args.delay_ms if args.delay_in_budget else 0)
+    report = {'check': 'latency', 'server': args.server, 'passed': False, 'faults': [], 'budget_ms': budget,
+              'delay_ms': args.delay_ms, 'delay_in_budget': args.delay_in_budget, 'stall_ms': args.stall_ms,
+              'stall_untold': args.stall_untold}
     live = Live(args, out, report)
     try:
-        ready = live.open('echo', seconds=600, delay_ms=args.delay_ms)
+        ready = live.open('echo', seconds=600, delay_ms=args.delay_ms, stalls=bool(args.stall_ms))
         page = live.page
         clock = ready.get('clock')
         if not clock:
@@ -1486,13 +1628,25 @@ def latency_check(args, out):
             time.sleep(0.04)
             br.key_event(page, 'keyUp', 'KeyA', 'a', 65)
             time.sleep(LATENCY_GAP_S)
+        stall = None
         for i in range(LATENCY_PRESSES):
+            # The path stops halfway through the presses, and the presses go on through it.
+            if args.stall_ms and i == LATENCY_PRESSES // 2:
+                stall = live.stall(args.stall_ms)
+                note(f'the path stalls for {args.stall_ms:g} ms')
             live.press(width // 3 + (i * 37) % (width // 3), height // 3 + (i * 53) % (height // 3))
             time.sleep(LATENCY_GAP_S)
         time.sleep(1)
         seen = page.evaluate('(window.__remoClock.stop = true, window.__remoClock)')
         inputs = [at for at, _ in page.evaluate('window.__remoInputs') or []]
-        lags = input_lags(inputs, [(when, count) for when, count in seen['samples']], first)
+        shown_lags = input_lags(inputs, [(when, count) for when, count in seen['samples']], first)
+        # Told of the stall, the check times what it held from its end; untold, from each input,
+        # which a stall longer than the budget has to fail.
+        lags = shown_lags if args.stall_untold else across_stall(inputs, shown_lags, stall)
+        if stall:
+            report['stall'] = {'began': stall[0], 'ended': stall[1],
+                               'held': sum(1 for at, lag in zip(inputs, shown_lags)
+                                           if lag is not None and at < stall[1] and at + lag > stall[0])}
         timed = [t for t in lags if t is not None]
         keys, presses = lags[:LATENCY_KEYS], lags[LATENCY_KEYS:]
         report.update({
@@ -1502,13 +1656,14 @@ def latency_check(args, out):
             'presses_p95_ms': replay.percentile([t for t in presses if t is not None], 95),
         })
         with open(os.path.join(out, 'latency.json'), 'w') as f:
-            json.dump({'inputs': inputs, 'shown': seen['samples'], 'lags': lags, 'first': first}, f)
+            json.dump({'inputs': inputs, 'shown': seen['samples'], 'lags': lags, 'shown_lags': shown_lags,
+                       'first': first, 'stall': stall}, f)
         if len(inputs) != LATENCY_KEYS + LATENCY_PRESSES:
             report['faults'].append(f'the page heard {len(inputs)} of the {LATENCY_KEYS + LATENCY_PRESSES} keys and presses')
         if report['never_shown']:
             report['faults'].append(f'{report["never_shown"]} keys and presses never showed their count')
-        if timed and report['p95_ms'] > LATENCY_BUDGET_MS:
-            report['faults'].append(f'95 in 100 shown after {report["p95_ms"]} ms, over the budget of {LATENCY_BUDGET_MS}')
+        if timed and report['p95_ms'] > budget:
+            report['faults'].append(f'95 in 100 shown after {report["p95_ms"]} ms, over the budget of {budget:g}')
         report['passed'] = not report['faults'] and bool(timed)
     except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
         report['error'] = f'{type(e).__name__}: {e}'
@@ -1631,7 +1786,16 @@ def main():
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     lat.add_argument('--delay-ms', type=float, default=0,
                      help='a delay each way between the proxy and the server (tools/netem_relay.py): the check\'s '
-                          'own check, which has to read twice that more and fail')
+                          'own check, which has to read twice that more and fail, unless --delay-in-budget')
+    lat.add_argument('--delay-in-budget', action='store_true',
+                     help='the path\'s delay is the path\'s: the round trip it adds is added to the budget, so what '
+                          'is held to it is what remo adds')
+    lat.add_argument('--stall-ms', type=float, default=0,
+                     help='stop the path both ways for this long halfway through the presses, which go on through '
+                          'it; a picture it held is timed from its end')
+    lat.add_argument('--stall-untold', action='store_true',
+                     help='time the pictures a stall held from their inputs, as if the check did not know of it: '
+                          'a stall longer than the budget has to fail')
     rec.add_argument('--kill-scene', action='store_true',
                      help="close the guest's scene while the connection is down (--stop): the check's own "
                           'check, which has to fail')
@@ -1640,13 +1804,18 @@ def main():
                           "its own (xrdp): the same steps as --sign-in")
     siz.add_argument('--guest-overlay', action='append', metavar='RIGHT,BOTTOM,WIDTH,HEIGHT',
                      help='a rectangle the guest draws over every window itself, from the desktop\'s bottom-right '
-                          'corner, left out of the check (Windows not activated: its watermark)')
+                          'corner in its own CSS pixels, scaled by its ratio, left out of the check (Windows not '
+                          'activated: its watermark)')
     siz.add_argument('--soften', action='store_true',
                      help='blur the page\'s canvas by a pixel on its way to the screen: the check\'s own '
                           'check, which has to fail')
     siz.add_argument('--scale', type=float, default=1,
                      help='show the page this devicePixelRatio, so that each size is asked for at that many '
                           'pixels to each of its own (1)')
+    siz.add_argument('--whole-css-pixels', action='store_true',
+                     help="the guest's browser sizes its window in whole CSS pixels, so a desktop that is a "
+                          'part of one short at its ratio has a window reaching past it on the right or the '
+                          'bottom (Edge on Windows at 150 %%, SC-26): held to that, and to the scene drawn so')
     inp.add_argument('--scale', type=float, default=1,
                      help='show the page this devicePixelRatio, so that it asks for a desktop of that many '
                           'pixels to each of its own, and a pointer has to reach every one of them (1)')
@@ -1656,6 +1825,9 @@ def main():
     inp.add_argument('--far-edge', type=int, default=0, metavar='PIXELS',
                      help="how far the server keeps a pointer off its desktop's last column and row "
                           '(xorgxrdp: 1), where a press there lands')
+    inp.add_argument('--pointer-within', type=int, default=0, metavar='PIXELS',
+                     help="how near the guest reads a press, each way: GNOME on Fedora at 150 %% read one up to "
+                          "two pixels off (SC-27); the scene's mark is then held to where the guest said")
     inp.add_argument('--key-names', action='store_true',
                      help="hold each key by the name the guest gives it and not by its place: for a guest "
                           "whose browser reads the place off a server that numbers keys another way "

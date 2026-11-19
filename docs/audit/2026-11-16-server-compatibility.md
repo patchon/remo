@@ -832,6 +832,40 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-27. GNOME on Fedora at 150 % reads a press up to two pixels off, up
+  and to the left. Not remo's.** The test suite's `input` check at a ratio
+  of 1.5, 2026-11-19: of ten presses, Firefox in the guest said six one or
+  two pixels left of or above where they were made ((1919, 1199) as (1917,
+  1198), (481, 900) as (480, 900)), and drew the scene's mark there, which
+  the page then showed exactly where the guest drew it. The same page and
+  harness at the same ratio land every press on its pixel on Windows 10,
+  11, Server 2016, 2019 and 2025 by the guest's own word, and remo sends a
+  server the desktop's pixel whatever the server, so the place is lost in
+  the guest: GNOME's fractional scaling, which only Fedora's GNOME uses
+  here (Ubuntu's and xrdp's showed the scene at a ratio of 1), and Firefox's
+  reading of the pointer. No one rounding rule fits the ten. The check is
+  told (`live.py input --pointer-within 2`, which the lab's script passes
+  for the GNOME guests at a scale that is not a whole number) and holds the
+  guest's word to within two pixels and the page's mark to where the guest
+  said, exactly.
+
+- **SC-26. Edge on Windows sizes a full-screen window in whole CSS pixels:
+  at 150 % a desktop that is a part of one short has a window a pixel past
+  it. Not remo's.** The test suite's `sizes` check at a ratio of 1.5,
+  2026-11-19: remo asked for 1980 x 1250 (Fit to browser window), the
+  server gave it, and the page's canvas and the browser's screen were that
+  size to the pixel; the stage in the guest's Edge, measuring itself with
+  ResizeObserver's devicePixelContentBoxSize, said 1980 x 1251, its
+  innerHeight 834 where 1250 / 1.5 is 833 1/3. So the window reaches a row
+  past the screen, which cuts it off. Seen on Windows 10, 11, Server 2016,
+  2019 and 2025, and likewise at 1.25 for 1800 x 1124 (1125). The check is
+  told (`live.py sizes --whole-css-pixels`, which the lab's script passes
+  for its Windows guests) and holds the guest's window to the desktop
+  rounded up so, and the scene to what it drew for that window, cut to
+  the desktop. The stage measured itself by `innerWidth` times the ratio
+  until then, which put the same row in its own drawing; it measures in
+  device pixels since.
+
 - **SC-25. A frame spread over several messages was shown in part.
   remo's; fixed 2026-11-18.** The test suite's motion check (the suite's
   design, 24) replays a recording at its own pace and reads the page's
