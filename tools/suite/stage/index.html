@@ -236,6 +236,42 @@ function windowPixels() {
   });
 }
 
+// A digest's bytes as lower-case hex.
+function hex(buffer) {
+  return Array.from(new Uint8Array(buffer), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+// The SHA-256 of a picture's pixels, red, green, blue and alpha a pixel, the alpha made 255: what
+// the `images` scene and the harness say of a picture, each of its own, so that two hold the same
+// pixels when they say the same.
+async function pixelSha(source, width, height) {
+  const canvas = el('canvas', { width, height });
+  const g = canvas.getContext('2d');
+  g.drawImage(source, 0, 0);
+  const data = g.getImageData(0, 0, width, height).data;
+  for (let i = 3; i < data.length; i += 4) data[i] = 255;
+  return hex(await crypto.subtle.digest('SHA-256', data));
+}
+
+// The `images` scene's own picture, 120 x 80: every pixel computed from where it is, so that no
+// two neighbours are alike and nothing a codec smooths survives as it was.
+function scenePicture() {
+  const canvas = el('canvas', { width: 120, height: 80 });
+  const g = canvas.getContext('2d');
+  const image = g.createImageData(120, 80);
+  for (let y = 0; y < 80; y++) {
+    for (let x = 0; x < 120; x++) {
+      const i = (y * 120 + x) * 4;
+      image.data[i] = (x * 2 + y) & 255;
+      image.data[i + 1] = (y * 3 + (x & 7) * 17) & 255;
+      image.data[i + 2] = ((x ^ y) * 5) & 255;
+      image.data[i + 3] = 255;
+    }
+  }
+  g.putImageData(image, 0, 0);
+  return canvas;
+}
+
 // Where the strip is on the screen, in the screen's own pixels: what a reader of it is told.
 function stripPlace() {
   const strip = document.getElementById('strip');
@@ -460,6 +496,72 @@ const SCENES = {
     field.focus();
     const [width, height] = await windowPixels();
     say('ready', { width, height, ratio: devicePixelRatio, focus: document.hasFocus(), texts });
+    await wait(Number(params.get('seconds') || 300) * 1000);
+  },
+
+  // Images and files across the clipboard, by the guest's own word. The left half takes pastes:
+  // each image pasted is said (`pasted-image`) with its size and the SHA-256 of its pixels, red,
+  // green, blue and alpha as decoded with no colour conversion, the alpha made 255, and each other
+  // file (`pasted-file`) with its name, size and the SHA-256 of its bytes; a paste of neither is
+  // said with the types it had (`pasted-nothing`). The right half copies: a press puts the scene's
+  // own picture on the guest's clipboard as a PNG (`copied-image`, with the same hash of the
+  // picture it drew, every pixel of which is computed). The async clipboard and SubtleCrypto are
+  // a secure context's alone, and the stage is served over plain http: the lab starts the guest's
+  // browser taking the stage's address as one, and `ready` says whether it does.
+  async images(root) {
+    document.documentElement.style.overflow = 'hidden';
+    const field = el('textarea', { spellcheck: false });
+    field.style.cssText = 'position: fixed; left: 0; top: 0; width: 50%; height: 100%; margin: 0; border: 0; padding: 16px; box-sizing: border-box; font: 16px monospace; background: #f4f4f4; resize: none;';
+    const copier = el('div', { textContent: 'press to copy the picture' });
+    copier.style.cssText = 'position: fixed; right: 0; top: 0; width: 50%; height: 100%; display: flex; align-items: center; justify-content: center; font: 24px sans-serif; background: #e8f4dd;';
+    root.append(field, copier);
+    const secure = window.isSecureContext && !!(navigator.clipboard && navigator.clipboard.write && window.ClipboardItem && crypto.subtle);
+    field.addEventListener('paste', async (e) => {
+      e.preventDefault();
+      // Read while the event lasts: its data is gone once the handler awaits.
+      const files = Array.from(e.clipboardData.files || []);
+      const types = Array.from(e.clipboardData.types || []);
+      if (!files.length) {
+        say('pasted-nothing', { types });
+        return;
+      }
+      for (const file of files) {
+        if (file.type.startsWith('image/')) {
+          try {
+            const bitmap = await createImageBitmap(file, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+            say('pasted-image', { type: file.type, width: bitmap.width, height: bitmap.height,
+                                  sha: await pixelSha(bitmap, bitmap.width, bitmap.height) });
+          } catch (err) {
+            say('pasted-image', { type: file.type, error: String(err) });
+          }
+        } else {
+          say('pasted-file', { name: file.name, size: file.size, type: file.type,
+                               sha: hex(await crypto.subtle.digest('SHA-256', await file.arrayBuffer())) });
+        }
+      }
+    });
+    field.addEventListener('pointerdown', () => setTimeout(() => field.focus(), 0));
+    const picture = scenePicture();
+    copier.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      // The write is begun in the press, whose activation it needs; the PNG comes after.
+      let written;
+      try {
+        written = navigator.clipboard.write([new ClipboardItem({
+          'image/png': new Promise((resolve) => picture.toBlob(resolve, 'image/png')),
+        })]);
+      } catch (err) {
+        say('copied-image', { ok: false, error: String(err) });
+        return;
+      }
+      written.then(async () => say('copied-image', { ok: true, width: picture.width, height: picture.height,
+                                                     sha: await pixelSha(picture, picture.width, picture.height) }),
+                   (err) => say('copied-image', { ok: false, error: String(err) }));
+      setTimeout(() => field.focus(), 0);
+    });
+    field.focus();
+    const [width, height] = await windowPixels();
+    say('ready', { width, height, ratio: devicePixelRatio, focus: document.hasFocus(), secure });
     await wait(Number(params.get('seconds') || 300) * 1000);
   },
 

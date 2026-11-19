@@ -160,8 +160,14 @@ enum Fetch {
         /// server list has come or an offer of ours has gone, nor once the
         /// direction stops text coming here.
         deliver: bool,
-        /// What a newer list wants a request for as soon as this one ends.
-        next: Option<Want>,
+        /// What a newer list wants a request for as soon as this one ends,
+        /// with the formats to ask for after it.
+        next: Option<(Want, Vec<Want>)>,
+        /// The list's other image formats this client reads, in the order
+        /// `choose` ranks them, each asked for in turn if the server fails
+        /// the one before: a request may follow a failed one (MS-RDPECLIP
+        /// 2.2.5.2), and xrdp lists CF_DIBV5 and serves CF_DIB alone (SC-28).
+        then: Vec<Want>,
     },
 }
 
@@ -1373,11 +1379,16 @@ impl CliprdrHandler {
             // arrives, and only then.
             None => {
                 let want = want.unwrap_or(Want::TEXT);
+                let then: Vec<Want> = if want.kind.is_image() {
+                    self.images_of(list).into_iter().skip(1).collect()
+                } else {
+                    Vec::new()
+                };
                 match &mut self.fetch {
-                    Fetch::Idle => self.request(want, now, out),
+                    Fetch::Idle => self.request(want, then, now, out),
                     Fetch::InFlight { deliver, next, .. } => {
                         *deliver = false;
-                        *next = Some(want);
+                        *next = Some((want, then));
                     }
                 }
             }
@@ -1398,35 +1409,38 @@ impl CliprdrHandler {
                 kind: Kind::Files,
             });
         }
-        let image = if !self.images {
-            None
-        } else if let Some(format_id) = list.png {
-            Some(Want {
-                format_id,
-                kind: Kind::Png,
-            })
-        } else if list.dibv5 {
-            Some(Want {
-                format_id: CF_DIBV5,
-                kind: Kind::Dib,
-            })
-        } else if list.dib {
-            Some(Want {
-                format_id: CF_DIB,
-                kind: Kind::Dib,
-            })
-        } else if let Some(format_id) = list.jpeg {
-            Some(Want {
-                format_id,
-                kind: Kind::Jpeg,
-            })
-        } else {
-            list.gif.map(|format_id| Want {
-                format_id,
-                kind: Kind::Gif,
-            })
-        };
+        let image = self.images_of(list).into_iter().next();
         image.or(list.has_unicode_text.then_some(Want::TEXT))
+    }
+
+    /// Every image format of `list` this client reads, best first, by
+    /// `choose`'s ranking: what an image fetch falls back on, in turn, when
+    /// the server fails a request (SC-28).
+    fn images_of(&self, list: &ReceivedList) -> Vec<Want> {
+        if !self.images {
+            return Vec::new();
+        }
+        let png = list.png.map(|format_id| Want {
+            format_id,
+            kind: Kind::Png,
+        });
+        let dibv5 = list.dibv5.then_some(Want {
+            format_id: CF_DIBV5,
+            kind: Kind::Dib,
+        });
+        let dib = list.dib.then_some(Want {
+            format_id: CF_DIB,
+            kind: Kind::Dib,
+        });
+        let jpeg = list.jpeg.map(|format_id| Want {
+            format_id,
+            kind: Kind::Jpeg,
+        });
+        let gif = list.gif.map(|format_id| Want {
+            format_id,
+            kind: Kind::Gif,
+        });
+        [png, dibv5, dib, jpeg, gif].into_iter().flatten().collect()
     }
 
     /// Why a list is not fetched, the first reason that holds, or `None`.
@@ -1526,7 +1540,7 @@ impl CliprdrHandler {
 
     /// 2.2.5.1: a request for the format the server listed, by the id it
     /// listed it under.
-    fn request(&mut self, want: Want, now: Option<Duration>, out: &mut Output) {
+    fn request(&mut self, want: Want, then: Vec<Want>, now: Option<Duration>, out: &mut Output) {
         out.send(
             &Pdu::FormatDataRequest {
                 format_id: want.format_id,
@@ -1538,6 +1552,7 @@ impl CliprdrHandler {
             since: now,
             deliver: true,
             next: None,
+            then,
         };
         match want.kind {
             Kind::Text => log::debug!("[cliprdr] Format Data Request for CF_UNICODETEXT sent"),
@@ -1654,15 +1669,24 @@ impl CliprdrHandler {
             kind,
             deliver,
             next,
+            mut then,
             ..
         } = std::mem::replace(&mut self.fetch, Fetch::Idle)
         else {
             log::debug!("[cliprdr] a lost or oversized message with no request in flight");
             return;
         };
-        if let Some(want) = next {
+        if let Some((want, then)) = next {
             log::debug!("[cliprdr] the answer is stale: a newer list's request goes");
-            self.request(want, now, out);
+            self.request(want, then, now, out);
+            return;
+        }
+        if deliver && matches!(answer, Answer::Fail) && !then.is_empty() {
+            log::debug!(
+                "[cliprdr] the server failed the request; asking for the list's next image format"
+            );
+            let want = then.remove(0);
+            self.request(want, then, now, out);
             return;
         }
         if !deliver {
@@ -5002,6 +5026,41 @@ mod tests {
                 })
             );
         }
+    }
+
+    /// SC-28: xrdp lists CF_DIBV5 and CF_DIB for a picture copied in its
+    /// session and fails a request for CF_DIBV5. A client may make another
+    /// request after a failed one (MS-RDPECLIP 2.2.5.2), so core asks for the
+    /// list's next image format before it says the copy was not brought
+    /// here; with every image format failed it is not, and the list's text,
+    /// often the picture's markup, is not asked for in its place (D3).
+    #[test]
+    fn a_failed_image_request_asks_for_the_lists_next_image_format() {
+        let mut h = imaging();
+        h.on_input(at(1));
+        let out = h.on_message(list(&[17, 8]), at(2));
+        assert_eq!(
+            sent(&out)[1],
+            [4, 0, 0, 0, 4, 0, 0, 0, 17, 0, 0, 0],
+            "CF_DIBV5 first"
+        );
+        let out = h.on_message(DATA_FAIL.to_vec(), at(3));
+        assert!(not_copied(&out).is_empty(), "nothing said of it yet");
+        assert_eq!(
+            sent(&out),
+            [[4, 0, 0, 0, 4, 0, 0, 0, 8, 0, 0, 0]],
+            "then CF_DIB"
+        );
+        let out = h.on_message(data(&build_dib(2, 1, &[1, 2, 3, 4, 5, 6, 7, 8])), at(4));
+        assert!(remote_image(&out).is_some());
+
+        let mut h = imaging();
+        h.on_input(at(1));
+        h.on_message(list(&[17, 8, 13]), at(2));
+        h.on_message(DATA_FAIL.to_vec(), at(3));
+        let out = h.on_message(DATA_FAIL.to_vec(), at(4));
+        assert_eq!(not_copied(&out), [NotCopied::Failed]);
+        assert!(sent(&out).is_empty(), "no text in the image's place");
     }
 
     /// What an image answer that cannot be delivered comes to: bytes listed

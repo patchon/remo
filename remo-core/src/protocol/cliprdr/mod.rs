@@ -44,7 +44,11 @@
 //!   reads fetches the image and nothing else from it, PNG before CF_DIBV5
 //!   before CF_DIB, since an application that copies an image lists its
 //!   markup as text too. The fetch, copy-intent, direction and echo rules
-//!   are the text's.
+//!   are the text's. A request the server fails is followed by one for the
+//!   list's next image format, in that order, and never by its text: a
+//!   client may ask again after a failed request (MS-RDPECLIP 2.2.5.2), and
+//!   xrdp lists CF_DIBV5 and serves CF_DIB alone (SC-28 of
+//!   docs/audit/2026-11-16-server-compatibility.md).
 //! - **Remote text loses the control characters the connection's
 //!   [`ClipboardControls`] names** before any frontend sees it.
 //!
