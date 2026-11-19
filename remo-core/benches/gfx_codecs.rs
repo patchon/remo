@@ -127,12 +127,20 @@ fn bench_progressive_first_frame(c: &mut Criterion) {
     // it scrolls on a gnome-remote-desktop with no hardware encoder
     // (100,568,196 bytes for 120,750 tiles, recorded 2026-11-18: SC-22 of
     // docs/audit/2026-11-16-server-compatibility.md), which is every tile of
-    // the screen 30 times a second.
+    // the screen 30 times a second. Reduce-Extrapolate, which xrdp's tiles
+    // are, in each of the three shapes too: with no coefficients its inverse
+    // transform is the larger share of the cost.
     for (name, flags, bytes) in [
         ("progressive_1280x800_no_coefficients", 0u8, 0usize),
         ("progressive_1280x800_ordinary", 0, 40),
-        ("progressive_1280x800_reduce_extrapolate", 1, 40),
         ("progressive_1280x800_scrolled", 0, 280),
+        (
+            "progressive_1280x800_reduce_extrapolate_no_coefficients",
+            1,
+            0,
+        ),
+        ("progressive_1280x800_reduce_extrapolate", 1, 40),
+        ("progressive_1280x800_reduce_extrapolate_scrolled", 1, 280),
     ] {
         let message = first_frame(flags, bytes);
         let mut gfx = desktop();

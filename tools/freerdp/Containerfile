@@ -1,0 +1,25 @@
+# tools/freerdp/Containerfile: Fedora's FreeRDP, rebuilt from Fedora's own source package with
+# remo-sc31.patch, the one change remo's decoder makes to FreeRDP's arithmetic: Reduce-Extrapolate's
+# first-level corner, which 16 bits lose, FreeRDP's or an encoder's such as xrdp's (SC-31 of
+# docs/audit/2026-11-16-server-compatibility.md; `inverse_extrapolated` in
+# remo-core/src/protocol/rdpgfx/progressive/dwt.rs). The base of the suite's two second opinions,
+# tools/gfx_oracle and tools/suite/oracle, so that each holds remo to FreeRDP value for value
+# everywhere else. Built by `make gfx_oracle` and tools/suite/replay.py; nothing of it ships. A
+# FreeRDP the patch no longer applies to stops the build.
+FROM registry.fedoraproject.org/fedora:45 AS build
+RUN dnf -y install --setopt=install_weak_deps=False rpm-build && dnf clean all
+WORKDIR /root
+RUN dnf -y download --source freerdp && rpm -i freerdp-*.src.rpm \
+    && dnf -y builddep --setopt=install_weak_deps=False rpmbuild/SPECS/freerdp.spec && dnf clean all
+COPY remo-sc31.patch rpmbuild/SOURCES/
+# %autosetup applies the spec's patches in the order it names them: this one first.
+RUN sed -i '0,/^Patch:/s//Patch:          remo-sc31.patch\nPatch:/' rpmbuild/SPECS/freerdp.spec \
+    && grep -q '^Patch: *remo-sc31.patch$' rpmbuild/SPECS/freerdp.spec \
+    && rpmbuild -bb --nocheck rpmbuild/SPECS/freerdp.spec
+
+FROM registry.fedoraproject.org/fedora:45
+COPY --from=build /root/rpmbuild/RPMS/x86_64/ /rpms/
+RUN dnf -y install --setopt=install_weak_deps=False gcc pkgconf-pkg-config \
+        /rpms/freerdp-libs-[0-9]*.rpm /rpms/freerdp-devel-[0-9]*.rpm \
+        /rpms/libwinpr-[0-9]*.rpm /rpms/libwinpr-devel-[0-9]*.rpm \
+    && dnf clean all && rm -rf /rpms

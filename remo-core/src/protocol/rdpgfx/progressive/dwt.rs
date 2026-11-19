@@ -14,7 +14,9 @@
 //! equations by one in places). What is written here is the arithmetic of
 //! FreeRDP's portable decoder (`rfx_dwt.c`, `progressive.c`), value for
 //! value, since that is what `make gfx_replay` holds this to on recordings
-//! of real servers; each line says which rounding it is.
+//! of real servers; each line says which rounding it is. One value is not:
+//! Reduce-Extrapolate's first-level corner, which 16 bits lose, this
+//! transform's or an encoder's ([`inverse_extrapolated`], SC-31).
 //!
 //! # Attribution
 //!
@@ -183,13 +185,46 @@ fn extrapolated(level: u32) -> (usize, usize) {
 /// ordinary order with their own sizes (HL1 31 x 33, LH1 33 x 31, HH1 31 x
 /// 31 and so on down to LL3, 9 x 9), so the levels begin at 3,807, 3,007
 /// and 0.
+///
+/// The first level's corner is not FreeRDP's (SC-31 of
+/// docs/audit/2026-11-16-server-compatibility.md). Its low band's last
+/// coefficient is 4 x(63, 63) - 2 x(62, 63) - 2 x(63, 62) + x(62, 62), where
+/// both dimensions' extrapolated 65th samples meet: up to nine times the
+/// largest sample, past 16 bits for a dark corner among light samples, and
+/// the corner came back light. Two things lose it, and each is undone:
+///
+/// - this transform's own 16 bits, where an encoder computed it whole: the
+///   low band's last coefficient goes from each level to the next in 32
+///   bits, as the level made it as its own last sample (each level's low
+///   band, and what the level makes of it, end at the tile's last
+///   coefficient);
+/// - an encoder's 16 bits, which wrapped it before it was coded, as xrdp's
+///   does (librfxcodec's `rfxencode_dwt_rem.c` keeps the 65th sample and the
+///   band in `sint16`; on xrdp's tiles of the stage's picture it comes as
+///   +28,832 for -36,704): of the first level's last low row's last sample,
+///   half of it, only the value modulo 2^15 is then known, and it is taken
+///   as the one of them a sample of that row can be ([`within_a_half`]).
+///
+/// Every other value of the transform is within 6.6 times the largest
+/// sample (the sums of its weights over the tile's samples), and stays in 16
+/// bits as FreeRDP has it.
 pub(super) fn inverse_extrapolated(
     buffer: &mut [i16; COEFFICIENTS],
     scratch: &mut [i16; COEFFICIENTS],
 ) {
-    level_extrapolated(&mut buffer[3807..], scratch, 3);
-    level_extrapolated(&mut buffer[3007..], scratch, 2);
-    level_extrapolated(&mut buffer[..], scratch, 1);
+    let corner = i32::from(buffer[COEFFICIENTS - 1]);
+    let corner = level_extrapolated(&mut buffer[3807..], scratch, 3, corner);
+    let corner = level_extrapolated(&mut buffer[3007..], scratch, 2, corner);
+    level_extrapolated(&mut buffer[..], scratch, 1, corner);
+}
+
+/// A sample of the first level's last low row, known only modulo 2^15: the
+/// row is 2 x(63, x) - x(62, x), within three times the largest sample,
+/// 12,288, and of the sample's values, 32,768 apart, exactly one is within
+/// 16,384 of zero. Where the corner came whole, the sample is that one
+/// already.
+fn within_a_half(sample: i32) -> i32 {
+    (sample + 16_384).rem_euclid(32_768) - 16_384
 }
 
 /// One level of the Reduce-Extrapolate inverse: HL (`high` wide, `low`
@@ -214,8 +249,15 @@ pub(super) fn inverse_extrapolated(
 ///   not written, MS-RDPEGFX 3.3.8.2.2).
 ///
 /// Every sum is kept in 16 bits and every halving rounds toward zero, as
-/// the C that this follows has them ([`half_toward_zero`]).
-fn level_extrapolated(buffer: &mut [i16], scratch: &mut [i16], level: u32) {
+/// the C that this follows has them ([`half_toward_zero`]), but for the low
+/// band's last coefficient, which comes whole as `corner` (the band holds
+/// its low 16 bits), and the level's own last sample, which it answers
+/// whole: what is made from half of either is made from the 32-bit sum
+/// ([`inverse_extrapolated`]). A sum past 16 bits wraps here, where FreeRDP
+/// 3.33.1 clamps it (`clampi16`); no sum of a picture's coefficients but
+/// the corner passes them, so the two differ only for coefficients no tile
+/// of a picture has.
+fn level_extrapolated(buffer: &mut [i16], scratch: &mut [i16], level: u32, corner: i32) -> i32 {
     let (low, high) = extrapolated(level);
     let side = low + high;
     let (hl, rest) = buffer.split_at(high * low);
@@ -237,6 +279,14 @@ fn level_extrapolated(buffer: &mut [i16], scratch: &mut [i16], level: u32) {
         .zip(h_rows.chunks_exact_mut(side))
     {
         line_extrapolated(l, h, dst);
+    }
+    // With two more low coefficients than high ones, the last low row's last
+    // sample is half its sample before and the corner: made again from the
+    // corner whole, and taken where a sample can lie ([`within_a_half`]).
+    if low == high + 2 {
+        let at = low * side - 1;
+        let half = (i32::from(l_rows[at - 1]) + corner) / 2;
+        l_rows[at] = store(within_a_half(half));
     }
     let out = &mut buffer[..side * side];
     let l_row = |j: usize| &l_rows[j * side..(j + 1) * side];
@@ -283,6 +333,20 @@ fn level_extrapolated(buffer: &mut [i16], scratch: &mut [i16], level: u32) {
         for ((d, &a), &l) in last[..side].iter_mut().zip(here).zip(l_row(high + 1)) {
             *d = half_toward_zero(a, l);
         }
+    }
+    // The last sample whole. With one more low row than high ones it is the
+    // last low row's less the high one over it, and the odd sample over it
+    // is made again, since it is half of it; with two more it is half the
+    // sample over it and the last low row's, and nothing is made of it here.
+    let at = side - 1;
+    if low == high + 1 {
+        let h = i32::from(h_row(high - 1)[at]);
+        let last = i32::from(l_row(high)[at]) - h;
+        let over = i32::from(out[(2 * high - 2) * side + at]);
+        out[(2 * high - 1) * side + at] = store((over + last) / 2 + 2 * h);
+        last
+    } else {
+        (i32::from(out[2 * high * side + at]) + i32::from(l_row(high + 1)[at])) / 2
     }
 }
 
@@ -452,14 +516,21 @@ mod tests {
 
     /// A tile through the specification's forward transform, its
     /// coefficients rounded as an encoder stores them, laid out as a
-    /// Reduce-Extrapolate tile's bands are.
-    fn forward_extrapolated(tile: &[f64]) -> Box<[i16; COEFFICIENTS]> {
+    /// Reduce-Extrapolate tile's bands are. With `sixteen_bits` the first
+    /// level's low band is kept in 16 bits before the next level is made of
+    /// it, a value past them wrapping, as xrdp's encoder keeps it.
+    fn forward_extrapolated(tile: &[f64], sixteen_bits: bool) -> Box<[i16; COEFFICIENTS]> {
         let mut out = Vec::with_capacity(COEFFICIENTS);
         let (mut x, mut side) = (tile.to_vec(), 64);
         let mut ll = Vec::new();
         for level in 1..=3 {
-            let [hl, lh, hh, low] = forward_extrapolated_level(&x, side, level == 1);
+            let [hl, lh, hh, mut low] = forward_extrapolated_level(&x, side, level == 1);
             out.extend(hl.iter().chain(&lh).chain(&hh).map(|&v| v.round() as i16));
+            if level == 1 && sixteen_bits {
+                for v in &mut low {
+                    *v = f64::from(store(v.round() as i32));
+                }
+            }
             side = extrapolated(level).0;
             x = low.clone();
             ll = low;
@@ -475,64 +546,75 @@ mod tests {
         // through the tile's last sample, (63, 63), where both dimensions'
         // extrapolated samples meet: there the first level's low band holds
         // 4 x(63, 63) - 2 x(62, 63) - 2 x(63, 62) + x(62, 62), nine times a
-        // sample's range at most. At +-3200 that fits 16 bits and every
-        // sample comes back, the corner too, as coded and as xrdp quantizes
-        // it. At the codec's whole range, -4096 to 4064, it is -36,736, which
-        // 16 bits wrap, and the corner comes back light where it was dark:
-        // SC-31 of docs/audit/2026-11-16-server-compatibility.md, found by
-        // the guest screenshot check, open.
-        let samples: Vec<f64> = (0..COEFFICIENTS)
-            .map(|i| {
-                if (i % 64 + 126 - i / 64) % 6 == 0 {
-                    -3200.0
-                } else {
-                    3200.0
-                }
-            })
-            .collect();
-        let error =
-            |buffer: &[i16; COEFFICIENTS], i: usize| (f64::from(buffer[i]) - samples[i]).abs();
-        let (mut buffer, mut scratch) = (forward_extrapolated(&samples), tile());
-        let coded = buffer.clone();
-        inverse_extrapolated(&mut buffer, &mut scratch);
-        let worst = (0..COEFFICIENTS)
-            .map(|i| error(&buffer, i))
-            .fold(0.0, f64::max);
-        assert!(
-            worst <= 32.0,
-            "a sample came back {worst} off, more than a level"
-        );
+        // sample's range at most. At +-3200 that fits 16 bits; at the
+        // codec's whole range, black -4096 and white 4064, it is -36,736,
+        // which 16 bits wrap, in this transform where the encoder kept it
+        // whole and in an encoder that kept it in 16 bits, as xrdp's does,
+        // and the corner came back light where it was dark (SC-31 of
+        // docs/audit/2026-11-16-server-compatibility.md, found by the guest
+        // screenshot check). Every sample comes back, the corner too, from
+        // both encoders, as coded and as xrdp quantizes it.
+        for (dark, light, sixteen_bits) in [
+            (-3200.0, 3200.0, false),
+            (-4096.0, 4064.0, false),
+            (-4096.0, 4064.0, true),
+        ] {
+            let samples: Vec<f64> = (0..COEFFICIENTS)
+                .map(|i| {
+                    if (i % 64 + 126 - i / 64) % 6 == 0 {
+                        dark
+                    } else {
+                        light
+                    }
+                })
+                .collect();
+            let error =
+                |buffer: &[i16; COEFFICIENTS], i: usize| (f64::from(buffer[i]) - samples[i]).abs();
+            let (mut buffer, mut scratch) = (forward_extrapolated(&samples, sixteen_bits), tile());
+            let coded = buffer.clone();
+            inverse_extrapolated(&mut buffer, &mut scratch);
+            let (worst, at) = (0..COEFFICIENTS)
+                .map(|i| (error(&buffer, i), i))
+                .fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a });
+            assert!(
+                worst <= 32.0,
+                "at {dark}..{light}, {sixteen_bits}, the sample at ({}, {}) came back {worst} off, more than a level",
+                at % 64,
+                at / 64
+            );
 
-        // xrdp's quantization of the stage's tiles: each band's coefficients
-        // to a multiple of 2^(quant - 1), quant 8, 8 and 9 at the first
-        // level, 7 at the second and 6 at the third (MS-RDPRFX 3.1.8.1.5).
-        let mut buffer = coded;
-        let bands = [
-            (1023, 8),
-            (1023, 8),
-            (961, 9),
-            (272, 7),
-            (272, 7),
-            (256, 7),
-            (72, 6),
-            (72, 6),
-            (64, 6),
-            (81, 6),
-        ];
-        let mut at = 0;
-        for (count, quant) in bands {
-            let step = f64::from(1 << (quant - 1));
-            for v in &mut buffer[at..at + count] {
-                *v = ((f64::from(*v) / step).round() * step) as i16;
+            // xrdp's quantization of the stage's tiles: each band's
+            // coefficients to a multiple of 2^(quant - 1), quant 8, 8 and 9 at
+            // the first level, 7 at the second and 6 at the third (MS-RDPRFX
+            // 3.1.8.1.5).
+            let mut buffer = coded;
+            let bands = [
+                (1023, 8),
+                (1023, 8),
+                (961, 9),
+                (272, 7),
+                (272, 7),
+                (256, 7),
+                (72, 6),
+                (72, 6),
+                (64, 6),
+                (81, 6),
+            ];
+            let mut at = 0;
+            for (count, quant) in bands {
+                let step = f64::from(1 << (quant - 1));
+                for v in &mut buffer[at..at + count] {
+                    *v = ((f64::from(*v) / step).round() * step) as i16;
+                }
+                at += count;
             }
-            at += count;
+            inverse_extrapolated(&mut buffer, &mut scratch);
+            let corner = error(&buffer, COEFFICIENTS - 1);
+            assert!(
+                corner <= 128.0,
+                "at {dark}..{light}, {sixteen_bits}, the corner came back {corner} off, more than four levels"
+            );
         }
-        inverse_extrapolated(&mut buffer, &mut scratch);
-        let corner = error(&buffer, COEFFICIENTS - 1);
-        assert!(
-            corner <= 128.0,
-            "the corner came back {corner} off, more than four levels"
-        );
     }
 
     /// One level of the ordinary inverse as it was first written, a sample
@@ -604,9 +686,10 @@ mod tests {
 
     /// One level of the Reduce-Extrapolate inverse as it was first written,
     /// a sample at a time in 32 bits through closures, down each column in
-    /// turn: FreeRDP's `progressive.c` line for line, and what `make
-    /// gfx_replay` held to FreeRDP's decoder. The transform that runs is
-    /// held to it, value for value.
+    /// turn: FreeRDP's `progressive.c` line for line but that a sum past 16
+    /// bits wraps, where FreeRDP clamps it, and what `make gfx_replay` held
+    /// to FreeRDP's decoder. The transform that runs is held to it, value
+    /// for value.
     fn level_extrapolated_a_sample_at_a_time(buffer: &mut [i16], scratch: &mut [i16], level: u32) {
         fn line(
             l: impl Fn(usize) -> i16,
@@ -685,6 +768,55 @@ mod tests {
         level_extrapolated_a_sample_at_a_time(&mut buffer[..], scratch, 1);
     }
 
+    /// FreeRDP's Reduce-Extrapolate inverse with the change SC-31 makes,
+    /// made after each level: the low band's last coefficient taken whole
+    /// from level to level, and what is made from half of it made again, the
+    /// first level's last low row's last sample taken within 16,384 of zero.
+    /// Answers level 3's corner and level 2's, whole, and that sample before
+    /// it was taken so.
+    fn inverse_extrapolated_reference(
+        buffer: &mut [i16; COEFFICIENTS],
+        scratch: &mut [i16; COEFFICIENTS],
+    ) -> (i32, i32, i32) {
+        level_extrapolated_a_sample_at_a_time(&mut buffer[3807..], scratch, 3);
+        let third = corner_made_whole(&mut buffer[3807..], scratch, 3);
+        // Level 2 only subtracts its low band's last coefficient.
+        level_extrapolated_a_sample_at_a_time(&mut buffer[3007..], scratch, 2);
+        let second = corner_made_whole(&mut buffer[3007..], scratch, 2);
+        level_extrapolated_a_sample_at_a_time(&mut buffer[..], scratch, 1);
+        // Level 1's 33 low rows of 64 are in the scratch: the last row's last
+        // sample is half its sample before and the corner, which is 2 x(63,
+        // 63) - x(62, 63) and so no further from zero than 12,288, and taken
+        // so of its values 32,768 apart; the tile's last, half the sample
+        // over it and that.
+        let half = (i32::from(scratch[32 * 64 + 62]) + second) / 2;
+        let row = store(if half >= 16_384 {
+            half - 32_768
+        } else if half < -16_384 {
+            half + 32_768
+        } else {
+            half
+        });
+        buffer[COEFFICIENTS - 1] = store((i32::from(buffer[62 * 64 + 63]) + i32::from(row)) / 2);
+        (third, second, half)
+    }
+
+    /// After a level with one more low row than high ones, written a sample
+    /// at a time: its last sample whole, from the rows it left in the
+    /// scratch (its low rows, then its high ones), the last low row's last
+    /// sample less the last high row's; and the sample over it made again,
+    /// half the one over that and the corner, and twice that high sample.
+    fn corner_made_whole(out: &mut [i16], scratch: &[i16], level: u32) -> i32 {
+        let (low, high) = extrapolated(level);
+        let side = low + high;
+        let at = side - 1;
+        let h = i32::from(scratch[low * side + (high - 1) * side + at]);
+        let corner = i32::from(scratch[(low - 1) * side + at]) - h;
+        let over = i32::from(out[(2 * high - 2) * side + at]);
+        out[(2 * high - 1) * side + at] = store((over + corner) / 2 + 2 * h);
+        corner
+    }
+
     /// Coefficients from `seed`, each within `most` of zero.
     fn coefficients(seed: u64, most: i16) -> Box<[i16; COEFFICIENTS]> {
         let mut buffer = tile();
@@ -751,7 +883,13 @@ mod tests {
             prop_assert!(buffer == reference);
         }
 
-        /// And Reduce-Extrapolate's, the same way.
+        /// And Reduce-Extrapolate's, the same way, with the low band's last
+        /// coefficient taken whole from level to level and the first
+        /// level's last low row's last sample taken where it can be (SC-31):
+        /// wherever each corner fits 16 bits and that sample is within
+        /// 16,384 of zero every sample is the one first written, and past
+        /// the first level's, all but the last three samples of the tile's
+        /// last column.
         #[test]
         fn the_extrapolated_transform_is_value_for_value_the_one_first_written(
             seed in any::<u64>(),
@@ -759,10 +897,24 @@ mod tests {
         ) {
             let mut scratch = tile();
             let mut buffer = coefficients(seed, most);
-            let mut reference = buffer.clone();
+            let (mut freerdp, mut reference) = (buffer.clone(), buffer.clone());
             inverse_extrapolated(&mut buffer, &mut scratch);
-            inverse_extrapolated_a_sample_at_a_time(&mut reference, &mut scratch);
+            inverse_extrapolated_a_sample_at_a_time(&mut freerdp, &mut scratch);
+            let (third, second, half) =
+                inverse_extrapolated_reference(&mut reference, &mut scratch);
             prop_assert!(buffer == reference);
+            // Level 3's corner fits 16 bits for every picture, and level 2's
+            // only reaches the last column's last three samples.
+            let fits = |v: i32| i16::try_from(v).is_ok();
+            let last_three = [61 * 64 + 63, 62 * 64 + 63, 63 * 64 + 63];
+            if fits(third) {
+                for i in (0..COEFFICIENTS).filter(|i| !last_three.contains(i)) {
+                    prop_assert_eq!(buffer[i], freerdp[i], "at ({}, {})", i % 64, i / 64);
+                }
+            }
+            if fits(third) && fits(second) && (-16_384..16_384).contains(&half) {
+                prop_assert!(buffer == freerdp);
+            }
         }
 
         #[test]
