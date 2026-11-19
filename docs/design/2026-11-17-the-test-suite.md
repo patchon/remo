@@ -130,6 +130,18 @@ the clipboard**: one static channel, the one both clients name. A
 recording with sound is for the sound's own checks, where FreeRDP is not
 the oracle.
 
+Its FreeRDP, as `make gfx_oracle`'s, is Fedora's, rebuilt from Fedora's
+own source package with one patch (`tools/freerdp/`, 2026-11-19): the
+one change remo makes to FreeRDP's arithmetic, Reduce-Extrapolate's
+first-level corner, which 16 bits lose (SC-31 of the server
+compatibility audit). FreeRDP drew that corner light where the guest's
+screen had it dark, so held to FreeRDP as it is, remo would fail where it
+is right; with the patch both oracles hold remo to FreeRDP value for
+value everywhere else, and the corner is held by core's own tests and the
+guest's screenshot (section 29). A FreeRDP the patch no longer applies
+to stops the image's build, and the pictures are made again when the
+image changes.
+
 Its pictures are kept beside the recording (`NAME.oracle/hold-0007.png`)
 and made again only when the recording, the hold rule or the oracle
 changes.

@@ -1,0 +1,47 @@
+--- a/libfreerdp/codec/progressive.c
++++ b/libfreerdp/codec/progressive.c
+@@ -802,13 +802,44 @@
+ 	                       nBandL + nBandH);
+ }
+ 
++/* remo's SC-31: after a level with one more low row than high ones, its last sample whole,
++ * the last low row's last sample less the last high row's, read off the rows the level left in
++ * temp, and the sample over it made again from it, as remo's decoder makes them
++ * (remo-core/src/protocol/rdpgfx/progressive/dwt.rs, inverse_extrapolated). */
++static int32_t remo_corner_whole(INT16* WINPR_RESTRICT buffer, const INT16* WINPR_RESTRICT temp,
++                                 size_t level)
++{
++	const size_t nBandL = progressive_rfx_get_band_l_count(level);
++	const size_t nBandH = progressive_rfx_get_band_h_count(level);
++	const size_t side = nBandL + nBandH;
++	const size_t at = side - 1;
++	const int32_t h = temp[nBandL * side + (nBandH - 1) * side + at];
++	const int32_t corner = (int32_t)temp[(nBandL - 1) * side + at] - h;
++	const int32_t over = buffer[(2 * nBandH - 2) * side + at];
++	buffer[(2 * nBandH - 1) * side + at] = clampi16((over + corner) / 2 + 2 * h);
++	return corner;
++}
++
+ void rfx_dwt_2d_extrapolate_decode(INT16* WINPR_RESTRICT buffer, INT16* WINPR_RESTRICT dwt_buffer)
+ {
+ 	WINPR_ASSERT(buffer);
+ 	WINPR_ASSERT(dwt_buffer);
+ 	progressive_rfx_dwt_2d_decode_block(&buffer[3807], dwt_buffer, 3);
++	(void)remo_corner_whole(&buffer[3807], dwt_buffer, 3);
+ 	progressive_rfx_dwt_2d_decode_block(&buffer[3007], dwt_buffer, 2);
++	const int32_t corner = remo_corner_whole(&buffer[3007], dwt_buffer, 2);
+ 	progressive_rfx_dwt_2d_decode_block(&buffer[0], dwt_buffer, 1);
++	/* The first level's last low row's last sample, half its sample before and the corner, which
++	 * an encoder that keeps the corner in 16 bits, as xrdp's does, wrapped before coding it: of its
++	 * values 32768 apart, the one within 16384 of zero, where a sample of that row lies. Then
++	 * the tile's last sample, half the one over it and that. */
++	int32_t half = ((int32_t)dwt_buffer[32 * 64 + 62] + corner) / 2;
++	if (half >= 16384)
++		half -= 32768;
++	else if (half < -16384)
++		half += 32768;
++	const int32_t row = clampi16(half);
++	buffer[4095] = clampi16(((int32_t)buffer[62 * 64 + 63] + row) / 2);
+ }
+ 
+ static inline int progressive_rfx_dwt_2d_decode(PROGRESSIVE_CONTEXT* WINPR_RESTRICT progressive,

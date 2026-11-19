@@ -376,10 +376,12 @@ live_login:
 
 # FreeRDP's decoders as a second opinion on core's (docs/design/2026-11-16-a-picture-from-every-server.md):
 # for every recording make live_capture left in GFX_CAPTURES, write beside it what each of its
-# ClearCodec, Planar and Progressive streams decodes to in FreeRDP (tools/gfx_oracle, in podman).
+# ClearCodec, Planar and Progressive streams decodes to in FreeRDP (tools/gfx_oracle, in podman, on
+# tools/freerdp's FreeRDP: Fedora's with the one change core makes to its arithmetic, SC-31).
 # Its reader of a capture is a release build, as gfx_replay's is and for its reason.
 GFX_CAPTURES ?= $(HOME)/.cache/remo/gfx-captures
 gfx_oracle:
+	podman build -q -t localhost/remo-freerdp tools/freerdp >/dev/null
 	podman build -q -t localhost/remo-gfx-oracle tools/gfx_oracle >/dev/null
 	cargo build -q --release -p remo-live --example gfx_oracle_input
 	@set -e; for f in $(GFX_CAPTURES)/*.gfx; do \

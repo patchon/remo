@@ -371,15 +371,31 @@ def sha256(path):
     return digest.hexdigest()
 
 
+_oracle_image = []
+
+
+def oracle_image():
+    """The image of FreeRDP's client, built once a run on tools/freerdp's FreeRDP: its id, which
+    names the FreeRDP its pictures were made by."""
+    if not _oracle_image:
+        for name, where in (('localhost/remo-freerdp', ('tools', 'freerdp')),
+                            (ORACLE_IMAGE, ('tools', 'suite', 'oracle'))):
+            built = subprocess.run(['podman', 'build', '-q', '-t', name, os.path.join(ROOT, *where)],
+                                   check=True, stdout=subprocess.PIPE, text=True)
+        _oracle_image.append(built.stdout.split()[-1])
+    return _oracle_image[0]
+
+
 def oracle_current(recording, holds, every_ms=None):
-    """Whether FreeRDP's pictures beside `recording` are of this recording
-    and these holds."""
+    """Whether FreeRDP's pictures beside `recording` are of this recording,
+    these holds and this FreeRDP."""
     try:
         with open(os.path.join(oracle_dir(recording, every_ms), 'oracle.json')) as f:
             kept = json.load(f)
     except (OSError, ValueError):
         return False
-    return kept.get('recording') == sha256(recording) and kept.get('holds') == holds
+    return (kept.get('recording') == sha256(recording) and kept.get('holds') == holds
+            and kept.get('oracle') == oracle_image())
 
 
 def make_oracle(recording, scratch, every_ms=None):
@@ -390,8 +406,7 @@ def make_oracle(recording, scratch, every_ms=None):
     raw = os.path.join(scratch, 'oracle-raw')
     os.makedirs(raw, exist_ok=True)
     os.chmod(raw, 0o777)  # the container's user writes here
-    subprocess.run(['podman', 'build', '-q', '-t', ORACLE_IMAGE, os.path.join(ROOT, 'tools', 'suite', 'oracle')],
-                   check=True, stdout=subprocess.DEVNULL)
+    image = oracle_image()
     replay = Replay(recording, os.path.join(out, 'replay.log'), speed='max', every_ms=every_ms)
     size = f"{replay.meta.get('width', '1280')}x{replay.meta.get('height', '800')}"
     client_log = open(os.path.join(out, 'freerdp.log'), 'w')  # noqa: SIM115
@@ -450,8 +465,8 @@ def make_oracle(recording, scratch, every_ms=None):
         client_log.close()
         replay.close()
     with open(os.path.join(out, 'oracle.json'), 'w') as f:
-        json.dump({'recording': sha256(recording), 'holds': replay.holds, 'pictures': done,
-                   'made': int(time.time())}, f, indent=1)
+        json.dump({'recording': sha256(recording), 'holds': replay.holds, 'oracle': image,
+                   'pictures': done, 'made': int(time.time())}, f, indent=1)
     for name in os.listdir(out):
         os.chmod(os.path.join(out, name), 0o600)
     note(f'FreeRDP drew {len(done)} holds of {recording}')
