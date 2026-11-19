@@ -836,20 +836,22 @@ class Live:
         self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
         self.stage = self.proxy = self.cdp = self.page = self.relay = None
 
-    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0):
+    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
-        scene's `ready` event."""
+        scene's `ready` event. With `delay_ms` or `stalls`, the page reaches the server through
+        the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`)."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
         self.stage = Stage(args.stage_listen)
-        if delay_ms:
+        if delay_ms or stalls:
             # A path's delay between the proxy and the server (tools/netem_relay.py, a delay line
             # each way), which the page then reaches the server through.
             relay_port = free_port()
             self.relay = subprocess.Popen(
                 [sys.executable, os.path.join(ROOT, 'tools', 'netem_relay.py'), '--listen', f'127.0.0.1:{relay_port}',
-                 '--to', f'{host}:{port}', '--delay-ms', str(delay_ms)],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                 '--to', f'{host}:{port}', '--delay-ms', str(delay_ms)] + (['--control'] if stalls else []),
+                stdin=subprocess.PIPE if stalls else None, stdout=subprocess.PIPE if stalls else subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, text=True, bufsize=1)
             deadline = time.monotonic() + 5
             while True:
                 try:
@@ -983,6 +985,22 @@ class Live:
         for dirpath, _, names in os.walk(out):
             for name in names:
                 os.chmod(os.path.join(dirpath, name), 0o600)
+
+    def stall(self, ms):
+        """Hold every byte between the proxy and the server, both ways, for `ms` from now (a relay
+        opened with `stalls`): the wall-clock moments, in ms, it began and will end, on the clock
+        the page's `Date.now()` keeps."""
+        self.relay.stdin.write(f'stall {ms:g}\n')
+        self.relay.stdin.flush()
+        # Its log shares the stream: lines before the answer are its own news.
+        for _ in range(100):
+            said = self.relay.stdout.readline()
+            if not said or said.strip() == f'stalled {ms:g}':
+                break
+        began = time.time() * 1000
+        if said.strip() != f'stalled {ms:g}':
+            raise RuntimeError(f'the relay did not stall: {said.strip()!r}')
+        return began, began + ms
 
 
 def sound_check(args, out):
@@ -1553,15 +1571,44 @@ def input_lags(inputs, shown, first=0):
     return lags
 
 
+def across_stall(inputs, lags, stall):
+    """Each input's time to its picture with a stall of the path taken in: `inputs` is when each
+    came and `lags` their times as `input_lags` gives them, `stall` (began, ended) on the same
+    clock, or None. A picture shown after the stall began was held by the path, not the page, so
+    it is timed from when the stall ended, or from its input where that came later: what is left
+    is what the page took once the path was back, a backlog it drained slowly included.
+
+    >>> across_stall([1000, 1950, 2600, 4000], [30, 1100, 600, 40], (2000, 3000))
+    [30, 50, 200, 40]
+    >>> across_stall([1000], [None], (2000, 3000))
+    [None]
+    >>> across_stall([1000, 2500], [30, 600], None)
+    [30, 600]
+    """
+    if not stall:
+        return list(lags)
+    out = []
+    for at, lag in zip(inputs, lags):
+        if lag is None or at + lag <= stall[0]:
+            out.append(lag)
+        else:
+            out.append(round(at + lag - max(at, stall[1]), 1))
+    return out
+
+
 def latency_check(args, out):
     """The `latency` check: the report, with `passed`."""
     import replay  # beside this file: the clock strip's reader and the percentiles
     os.makedirs(out, mode=0o700, exist_ok=True)
-    report = {'check': 'latency', 'server': args.server, 'passed': False, 'faults': [], 'budget_ms': LATENCY_BUDGET_MS,
-              'delay_ms': args.delay_ms}
+    # A path's delay the check is told of is the path's to spend: the round trip it adds is added
+    # to the budget, so what is held to the budget is still what remo adds (the suite's design, 26).
+    budget = LATENCY_BUDGET_MS + (2 * args.delay_ms if args.delay_in_budget else 0)
+    report = {'check': 'latency', 'server': args.server, 'passed': False, 'faults': [], 'budget_ms': budget,
+              'delay_ms': args.delay_ms, 'delay_in_budget': args.delay_in_budget, 'stall_ms': args.stall_ms,
+              'stall_untold': args.stall_untold}
     live = Live(args, out, report)
     try:
-        ready = live.open('echo', seconds=600, delay_ms=args.delay_ms)
+        ready = live.open('echo', seconds=600, delay_ms=args.delay_ms, stalls=bool(args.stall_ms))
         page = live.page
         clock = ready.get('clock')
         if not clock:
@@ -1581,13 +1628,25 @@ def latency_check(args, out):
             time.sleep(0.04)
             br.key_event(page, 'keyUp', 'KeyA', 'a', 65)
             time.sleep(LATENCY_GAP_S)
+        stall = None
         for i in range(LATENCY_PRESSES):
+            # The path stops halfway through the presses, and the presses go on through it.
+            if args.stall_ms and i == LATENCY_PRESSES // 2:
+                stall = live.stall(args.stall_ms)
+                note(f'the path stalls for {args.stall_ms:g} ms')
             live.press(width // 3 + (i * 37) % (width // 3), height // 3 + (i * 53) % (height // 3))
             time.sleep(LATENCY_GAP_S)
         time.sleep(1)
         seen = page.evaluate('(window.__remoClock.stop = true, window.__remoClock)')
         inputs = [at for at, _ in page.evaluate('window.__remoInputs') or []]
-        lags = input_lags(inputs, [(when, count) for when, count in seen['samples']], first)
+        shown_lags = input_lags(inputs, [(when, count) for when, count in seen['samples']], first)
+        # Told of the stall, the check times what it held from its end; untold, from each input,
+        # which a stall longer than the budget has to fail.
+        lags = shown_lags if args.stall_untold else across_stall(inputs, shown_lags, stall)
+        if stall:
+            report['stall'] = {'began': stall[0], 'ended': stall[1],
+                               'held': sum(1 for at, lag in zip(inputs, shown_lags)
+                                           if lag is not None and at < stall[1] and at + lag > stall[0])}
         timed = [t for t in lags if t is not None]
         keys, presses = lags[:LATENCY_KEYS], lags[LATENCY_KEYS:]
         report.update({
@@ -1597,13 +1656,14 @@ def latency_check(args, out):
             'presses_p95_ms': replay.percentile([t for t in presses if t is not None], 95),
         })
         with open(os.path.join(out, 'latency.json'), 'w') as f:
-            json.dump({'inputs': inputs, 'shown': seen['samples'], 'lags': lags, 'first': first}, f)
+            json.dump({'inputs': inputs, 'shown': seen['samples'], 'lags': lags, 'shown_lags': shown_lags,
+                       'first': first, 'stall': stall}, f)
         if len(inputs) != LATENCY_KEYS + LATENCY_PRESSES:
             report['faults'].append(f'the page heard {len(inputs)} of the {LATENCY_KEYS + LATENCY_PRESSES} keys and presses')
         if report['never_shown']:
             report['faults'].append(f'{report["never_shown"]} keys and presses never showed their count')
-        if timed and report['p95_ms'] > LATENCY_BUDGET_MS:
-            report['faults'].append(f'95 in 100 shown after {report["p95_ms"]} ms, over the budget of {LATENCY_BUDGET_MS}')
+        if timed and report['p95_ms'] > budget:
+            report['faults'].append(f'95 in 100 shown after {report["p95_ms"]} ms, over the budget of {budget:g}')
         report['passed'] = not report['faults'] and bool(timed)
     except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
         report['error'] = f'{type(e).__name__}: {e}'
@@ -1726,7 +1786,16 @@ def main():
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     lat.add_argument('--delay-ms', type=float, default=0,
                      help='a delay each way between the proxy and the server (tools/netem_relay.py): the check\'s '
-                          'own check, which has to read twice that more and fail')
+                          'own check, which has to read twice that more and fail, unless --delay-in-budget')
+    lat.add_argument('--delay-in-budget', action='store_true',
+                     help='the path\'s delay is the path\'s: the round trip it adds is added to the budget, so what '
+                          'is held to it is what remo adds')
+    lat.add_argument('--stall-ms', type=float, default=0,
+                     help='stop the path both ways for this long halfway through the presses, which go on through '
+                          'it; a picture it held is timed from its end')
+    lat.add_argument('--stall-untold', action='store_true',
+                     help='time the pictures a stall held from their inputs, as if the check did not know of it: '
+                          'a stall longer than the budget has to fail')
     rec.add_argument('--kill-scene', action='store_true',
                      help="close the guest's scene while the connection is down (--stop): the check's own "
                           'check, which has to fail')

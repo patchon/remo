@@ -805,6 +805,7 @@ test_tools:
 	$(STEP) python3 -m doctest tools/perf_session.py
 	$(STEP) python3 -m doctest tools/page_load.py
 	$(STEP) python3 -m doctest tools/third_party_notices.py
+	$(STEP) python3 -m doctest tools/netem_relay.py
 	$(STEP) python3 -m doctest tools/suite/replay.py
 	$(STEP) python3 -m doctest tools/suite/record.py
 	$(STEP) python3 -m doctest tools/suite/live.py

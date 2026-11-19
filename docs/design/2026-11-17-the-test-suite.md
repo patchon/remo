@@ -24,9 +24,10 @@ is upstream's (sections 16 to 21). Layer 3: the page's own share of a
 picture's delay on every scrolled recording (section 15) and a key or a
 press to its picture on every live guest (section 22) are within budget.
 Since 2026-11-19 `sizes` and `input` hold every guest at the ratios
-1.25 and 1.5 as well (section 25). Not built yet: images and files
-through the clipboard, the budgets under 40 ms and a stall, and a guest's
-own screenshot; other browsers are not tested (section 11). This file is the
+1.25 and 1.5 as well (section 25), and the key-to-picture budget holds on
+a path of 40 ms each way and through a stall of 1.5 s (section 26). Not
+built yet: images and files through the clipboard, and a guest's own
+screenshot; other browsers are not tested (section 11). This file is the
 rule the building is held to, and is brought up to date as each step
 lands.
 
@@ -979,3 +980,42 @@ gnome-remote-desktop on Fedora and on Ubuntu, and xrdp, up to 2880 x 1620.
 At every size the browser's screen is the page's own pixels, one to one.
 `--soften` at 1.5 fails at every size, as it must.
 
+## 26. A path's delay and a stall
+
+`live.py latency --delay-ms 40 --delay-in-budget` and `--stall-ms 1500`
+(2026-11-19): layer 3 holds section 6's numbers on a path that is not the
+LAN (section 2). Both go through `tools/netem_relay.py`, between the
+check's proxy and the server.
+
+- **40 ms each way.** The path adds its round trip, 80 ms, to every key's
+  picture, which no client can take back, so the budget is 100 ms plus
+  twice the delay (`--delay-in-budget`) and what is held to the 100 ms is
+  still what remo and the server add. Untold, the same run has to fail.
+- **A stall of 1.5 s.** The relay holds every byte both ways from a moment
+  the check chooses, halfway through the presses (`--control`, `stall MS`
+  on its standard input), and the presses go on through it. Every press
+  has to reach the guest and be counted, and each picture the stall held
+  is timed from the stall's end (`across_stall`): what is left is what the
+  page took once the path was back, a backlog it drained slowly included.
+  Untold (`--stall-untold`), the same run has to fail.
+
+**What it found, 2026-11-19.**
+
+| Guest | 40 ms each way, 95 in 100 (budget 180) | Stall of 1.5 s, 95 in 100 (budget 100) |
+|---|---|---|
+| Windows 11 | 109 | 64.9 |
+| Windows 10 | 180 | 97 |
+| Windows Server 2016 | 147 | 82 |
+| Windows Server 2019 | 159 | 80 |
+| Windows Server 2025 | 110 | 64.4 |
+| gnome-remote-desktop, Fedora | 146 | 81.9 |
+| gnome-remote-desktop, Ubuntu | 131 | 64.4 |
+| xrdp | 137 | 73 |
+
+Every key and press reached the guest and showed its count. Each stall
+held three presses, and the page showed each of them within 65 to 97 ms
+of the path coming back, in one picture: no backlog. Windows 10 sits on
+its budget at 40 ms, as it is the slowest to paint on the LAN as well
+(section 22): the server's share, which the budget holds with remo's.
+Shown to see a fault: untold, the stall read 230 ms at 95 in 100 and
+1430 at most, and 40 ms read 114 against the LAN's 100; both failed.
