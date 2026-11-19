@@ -23,10 +23,10 @@ every guest, but for the two GNOME guests' clipboard beyond ASCII, which
 is upstream's (sections 16 to 21). Layer 3: the page's own share of a
 picture's delay on every scrolled recording (section 15) and a key or a
 press to its picture on every live guest (section 22) are within budget.
-Not built yet: section 1's patterns at the fractional ratios 1.25 and
-1.5, images and files through the clipboard, the budgets under 40 ms and
-a stall, and a guest's own screenshot; other browsers are not tested
-(section 11). This file is the
+Since 2026-11-19 `sizes` and `input` hold every guest at the ratios
+1.25 and 1.5 as well (section 25). Not built yet: images and files
+through the clipboard, the budgets under 40 ms and a stall, and a guest's
+own screenshot; other browsers are not tested (section 11). This file is the
 rule the building is held to, and is brought up to date as each step
 lands.
 
@@ -931,3 +931,51 @@ reach the page in one message are drawn in one turn of its thread, and
 only the last of them is there to see. How often that happens, against
 how often the reading (13 to 17 ms a read of the whole canvas) misses a
 frame, was not measured.
+
+## 25. The scaled desktops: 125 % and 150 %
+
+`live.py sizes --scale` and `input --scale` (2026-11-19): section 1 holds
+the picture at the ratios 1, 1.25, 1.5 and 2, and only 1 and 2 had run;
+a fractional ratio is where a picture goes soft. The page is shown that
+ratio by Chrome, and asks each size at that many screen pixels and that
+percent, so the guest's window is the size times the ratio; every pixel
+of it, the page's and the browser's screen's, has to be the scene's.
+
+What it took of the suite itself:
+
+- **The stage measures itself in screen pixels.** `innerWidth` and
+  `innerHeight` are whole CSS pixels, so at 1.5 a window 1250 pixels tall
+  read as 834 x 1.5 = 1251, and the scene's canvas was a row taller than
+  the screen. The stage now measures with ResizeObserver's
+  `devicePixelContentBoxSize` (`watchDevicePixels`, `windowCanvas`,
+  `windowPixels`), its canvases laid over the window by their style.
+- **The sizes asked for are the page's own.** The page rounds each side
+  down to an even number (`displaySize` in `static/store.mjs`), so at 1.25
+  1440 x 900 is 1800 x 1124, which the check's `asked_size` now does too.
+- **A guest's own overlay scales with it.** Windows 10's "Activate
+  Windows" is half as large again at 150 %: `--guest-overlay` is given in
+  the guest's CSS pixels and scaled by its ratio, and what moves inside it
+  (Windows redraws it after a sign-in) is left out of the reads that wait
+  for the picture to stand still.
+
+What the guests do, each told to the check (section 18's rule):
+
+- **Edge on Windows sizes its window in whole CSS pixels** (SC-26): at 1.5
+  a desktop 1250 tall, 833 1/3 CSS pixels, has a window of 834, a row past
+  the screen; at 1.25, 1124 has 1125. `--whole-css-pixels` holds the
+  window to the desktop rounded up so and the scene to what it drew for
+  it, cut to the desktop. The page's canvas and the browser's screen are
+  the desktop's size to the pixel.
+- **GNOME on Fedora reads a press up to two pixels off at 1.5, one at
+  1.25** (SC-27), up and to the left; the same page lands every press on
+  its pixel on all five Windows guests by their own word. `--pointer-within
+  2` holds the guest's word to within two pixels and the page's mark to
+  where the guest drew it, exactly. Ubuntu's GNOME and xrdp show the scene
+  at a ratio of 1 whatever is asked, which is said as a note.
+
+**What it found, 2026-11-19.** Every guest passes `sizes` and `input` at
+1.25 and at 1.5: Windows 10, 11, Server 2016, 2019 and 2025,
+gnome-remote-desktop on Fedora and on Ubuntu, and xrdp, up to 2880 x 1620.
+At every size the browser's screen is the page's own pixels, one to one.
+`--soften` at 1.5 fails at every size, as it must.
+
