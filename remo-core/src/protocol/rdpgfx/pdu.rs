@@ -150,7 +150,13 @@ pub(crate) fn build_caps_advertise() -> Vec<u8> {
         caps.extend_from_slice(&4u32.to_le_bytes()); // capsDataLength
         caps.extend_from_slice(&flags.to_le_bytes());
     };
-    push_cap(&mut caps, CAP_VERSION_8, CAP_FLAG_THIN_CLIENT);
+    // SMALL_CACHE and not THINCLIENT, which besides the cache's 16 MB says
+    // the RemoteFX Codec MUST be used in place of the RemoteFX Progressive
+    // Codec (2.2.3.1), and core does not decode RemoteFX: a server that
+    // confirms this set alone, given THINCLIENT, sends the screen in it
+    // (Windows Server 2025, measured 2026-11-19) and the page shows nothing.
+    // FreeRDP's client advertises the same (`rdpgfx_main.c`).
+    push_cap(&mut caps, CAP_VERSION_8, CAP_FLAG_SMALL_CACHE);
     push_cap(
         &mut caps,
         CAP_VERSION_81,
@@ -272,7 +278,11 @@ mod tests {
             ]
         );
         let flags = |i: usize| u32::from_le_bytes(seen[i].1[..4].try_into().unwrap());
-        assert_eq!(flags(0), CAP_FLAG_THIN_CLIENT);
+        // Never THINCLIENT, which makes the RemoteFX Codec the server's
+        // (2.2.3.1), and core does not decode it: Windows Server 2025, given
+        // the 8.0 set alone, sent its whole screen in RemoteFX under
+        // THINCLIENT and ClearCodec and Progressive under SMALL_CACHE.
+        assert_eq!(flags(0), CAP_FLAG_SMALL_CACHE);
         assert_eq!(flags(1), CAP_FLAG_SMALL_CACHE | CAP_FLAG_AVC420_ENABLED);
         assert_eq!(flags(2), CAP_FLAG_SMALL_CACHE);
         assert_eq!(seen[3].1, [0u8; 16], "10.1 carries 16 zero bytes");

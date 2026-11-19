@@ -832,6 +832,22 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-32. A server that confirms the 8.0 graphics set alone sent its
+  screen in RemoteFX, which core does not decode. remo's; mended
+  2026-11-19.** Found reading which servers send the codecs core does not
+  decode: the client advertised the 8.0 set (MS-RDPEGFX 2.2.3.1) with
+  RDPGFX_CAPS_FLAG_THINCLIENT, which besides a 16 MB cache says "the
+  RemoteFX Codec ... MUST be used in place of the RemoteFX Progressive
+  Codec". Every server of the round confirms a 10.x set, so none ever read
+  it; a server whose newest set is 8.0 would. Measured with a throwaway
+  client that advertised the 8.0 set alone to Windows Server 2025: under
+  THINCLIENT it confirmed 8.0 and sent the whole 1280 x 800 screen in
+  RemoteFX (0x0003), which the page leaves empty; under SMALL_CACHE it sent
+  37 ClearCodec and 3 Progressive streams, each decoded as FreeRDP decodes
+  it. FreeRDP's client advertises SMALL_CACHE there unless told it is a
+  thin client. The 8.0 set now carries SMALL_CACHE; the cache's bound,
+  16 MB, is the same under either.
+
 - **SC-31. A dark pixel at a Progressive tile's last place was drawn light
   where its neighbours are light. xrdp's encoder's; mended in remo
   2026-11-19, the maintainer's ask.** Found by the test suite's guest
