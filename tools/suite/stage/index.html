@@ -565,6 +565,111 @@ const SCENES = {
     await wait(Number(params.get('seconds') || 300) * 1000);
   },
 
+  // The picture at rest, for the guest screenshot check (the design, 29): what a codec or a
+  // client most often gets wrong, standing still, so that the guest's own screenshot of its screen
+  // can be held to a client's canvas. Over a canvas of the window's screen pixels, a quarter each:
+  // patterns of one pixel (black and white and in colours that share their luma, which only
+  // chroma tells apart, lines at every offset, lone pixels), gradients (a ramp of each primary and
+  // of grey, a level a pixel or more, and a field of hue against lightness), flat patches of known
+  // sRGB colours over a field of noise computed pixel by pixel, and the browser's own text at
+  // several sizes and in colours beside a frame of the stage's video, paused. Nothing moves once
+  // it is drawn, the pointer's place included: no element reacts to it.
+  async picture(root) {
+    document.documentElement.style.overflow = 'hidden';
+    let sized;
+    const measured = new Promise((resolve) => { sized = resolve; });
+    // Sized once: a scene that is screenshotted expects no change of the window.
+    const canvas = windowCanvas(root, (w, h) => {
+      if (!sized) return;
+      canvas.width = w;
+      canvas.height = h;
+      sized();
+      sized = null;
+    });
+    await measured;
+    const W = canvas.width, H = canvas.height;
+    const g = canvas.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, W, H);
+    const halfW = Math.floor(W / 2), halfH = Math.floor(H / 2);
+    const image = (x0, y0, w, h, colour) => {
+      const data = g.createImageData(w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const [r, gr, b] = colour(x, y), i = (y * w + x) * 4;
+          data.data[i] = r; data.data[i + 1] = gr; data.data[i + 2] = b; data.data[i + 3] = 255;
+        }
+      }
+      g.putImageData(data, x0, y0);
+    };
+    // Top left: patterns of one pixel, in eight bands of the quarter.
+    const band = Math.floor(halfH / 8), pw = halfW - 16;
+    const patterns = [
+      (x, y) => ((x + y) & 1 ? [255, 255, 255] : [0, 0, 0]),
+      (x) => (x & 1 ? [255, 255, 255] : [0, 0, 0]),
+      (x, y) => (y & 1 ? [255, 255, 255] : [0, 0, 0]),
+      // Red against a green of the same luma (BT.709): one apart only by chroma.
+      (x, y) => ((x + y) & 1 ? [255, 0, 0] : [0, 109, 0]),
+      (x, y) => ((x >> 1) + (y >> 1) & 1 ? [0, 0, 255] : [255, 255, 0]),
+      (x) => (x % 3 === 0 ? [0, 0, 0] : x % 3 === 1 ? [128, 128, 128] : [255, 255, 255]),
+      (x, y) => ((x - y) % 6 === 0 ? [0, 0, 0] : [255, 255, 255]),
+      (x, y) => (x % 7 === 3 && y % 5 === 2 ? [0, 0, 0] : [255, 255, 255]),
+    ];
+    patterns.forEach((colour, i) => image(8, 8 + i * band, pw, band - 4, colour));
+    // Top right: a ramp of each primary and of grey, then hue across against lightness down.
+    const ramps = [[1, 1, 1], [1, 0, 0], [0, 1, 0], [0, 0, 1]], rh = Math.floor(halfH / 10);
+    ramps.forEach((m, i) => image(halfW + 8, 8 + i * rh, pw, rh - 2, (x) => {
+      const v = Math.round((255 * x) / (pw - 1));
+      return [v * m[0], v * m[1], v * m[2]];
+    }));
+    const fieldTop = 8 + 4 * rh + 6, fieldH = halfH - fieldTop - 4;
+    image(halfW + 8, fieldTop, pw, fieldH, (x, y) => {
+      const hue = (6 * x) / pw, light = 1 - y / (fieldH - 1);
+      const c = (1 - Math.abs(2 * light - 1)), k = c * (1 - Math.abs((hue % 2) - 1)), m = light - c / 2;
+      const [r, gr, b] = hue < 1 ? [c, k, 0] : hue < 2 ? [k, c, 0] : hue < 3 ? [0, c, k] : hue < 4 ? [0, k, c] : hue < 5 ? [k, 0, c] : [c, 0, k];
+      return [Math.round((r + m) * 255), Math.round((gr + m) * 255), Math.round((b + m) * 255)];
+    });
+    // Bottom left: noise computed pixel by pixel, no two neighbours alike, under 24 flat patches
+    // of a colour checker's sRGB values.
+    image(8, halfH + 8, pw, halfH - 16, (x, y) => [(x * 2 + y) & 255, (y * 3 + (x & 7) * 17) & 255, ((x ^ y) * 5) & 255]);
+    const patches = ['#735244', '#c29682', '#627a9d', '#576c43', '#8580b1', '#67bdaa', '#d67e2c', '#505ba6',
+                     '#c15a63', '#5e3c6c', '#9dbc40', '#e0a32e', '#383d96', '#469449', '#af363c', '#e7c71f',
+                     '#bb5695', '#0885a1', '#f3f3f2', '#c8c8c8', '#a0a0a0', '#7a7a79', '#555555', '#343434'];
+    const cw = Math.floor((pw - 40) / 6), ch = Math.floor((halfH - 16 - 40) / 8);
+    patches.forEach((colour, i) => {
+      g.fillStyle = colour;
+      g.fillRect(28 + (i % 6) * cw, halfH + 28 + Math.floor(i / 6) * ch, cw - 6, ch - 6);
+    });
+    // Bottom right, in the page's own CSS pixels: the browser's text and the video's frame.
+    const ratio = devicePixelRatio, css = (px) => `${px / ratio}px`;
+    const text = el('div');
+    text.style.cssText = `position: fixed; left: ${css(halfW + 8)}; top: ${css(halfH + 8)}; width: ${css(Math.floor(pw / 2) - 8)}; height: ${css(halfH - 16)}; overflow: hidden; background: #fff; color: #111;`;
+    const next = generator(29);
+    [11, 13, 15, 18, 24, 32].forEach((size) => {
+      text.append(el('div', { textContent: words(next, 9) }));
+      text.lastChild.style.cssText = `font: ${size}px/1.25 system-ui, sans-serif; white-space: nowrap;`;
+    });
+    [['#fff', '#111'], ['#ffeb3b', '#1a237e'], ['#c62828', '#fff'], ['#2e7d32', '#e8f5e9']].forEach(([fg, bg]) => {
+      text.append(el('div', { textContent: words(next, 8) }));
+      text.lastChild.style.cssText = `font: 14px/1.5 system-ui, sans-serif; white-space: nowrap; color: ${fg}; background: ${bg}; padding: 0 4px;`;
+    });
+    const video = el('video', { src: '/media/natural.webm', muted: true, preload: 'auto', playsInline: true });
+    video.style.cssText = `position: fixed; left: ${css(halfW + Math.floor(pw / 2) + 8)}; top: ${css(halfH + 8)}; width: ${css(Math.floor(pw / 2))}; height: auto; display: block; border-radius: 0;`;
+    root.append(text, video);
+    await new Promise((resolve) => {
+      if (video.readyState >= 2) resolve(); else video.addEventListener('loadeddata', resolve, { once: true });
+      setTimeout(resolve, 5000);
+    });
+    // Its picture drawn, and fonts that came late laid out: two frames, then a moment.
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    await wait(300);
+    say('ready', { width: W, height: H, ratio, focus: document.hasFocus(), video: video.readyState >= 2 });
+    say('rest', { name: 'the picture' });
+    // 20 s for a recording of it; a check that screenshots it asks for as long as it needs.
+    await wait(Number(params.get('seconds') || 20) * 1000);
+  },
+
   // A sound whose frequencies say what it is: at the first press on the page (a browser plays
   // nothing before one), three seconds of 440 Hz on the left and 880 Hz on the right. What a
   // client then plays is held to it: each side its own tone and not the other's, for as long.

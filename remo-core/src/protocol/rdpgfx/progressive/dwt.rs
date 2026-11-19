@@ -380,6 +380,161 @@ mod tests {
             .all(|&i| (30..=36).contains(&(i / 64)) && (30..=36).contains(&(i % 64))));
     }
 
+    /// One pass of the forward transform in real numbers over an odd count
+    /// of samples, MS-RDPRFX 3.1.8.1.4's equations: H(n) = (X(2n+1) -
+    /// (X(2n) + X(2n+2)) / 2) / 2 and L(n) = X(2n) + (H(n-1) + H(n)) / 2,
+    /// mirrored at both ends (H(-1) is H(0), and past the last high
+    /// coefficient is the last).
+    fn forward_line(x: &[f64]) -> (Vec<f64>, Vec<f64>) {
+        assert_eq!(x.len() % 2, 1);
+        let highs = x.len() / 2;
+        let h: Vec<f64> = (0..highs)
+            .map(|n| (x[2 * n + 1] - f64::midpoint(x[2 * n], x[2 * n + 2])) / 2.0)
+            .collect();
+        let l = (0..=highs)
+            .map(|n| x[2 * n] + f64::midpoint(h[n.saturating_sub(1)], h[n.min(highs - 1)]))
+            .collect();
+        (l, h)
+    }
+
+    /// One level of the Reduce-Extrapolate forward transform over a square
+    /// of `side` samples, row-major (MS-RDPEGFX 3.2.8.1.2.2): at the first
+    /// level a 65th sample extrapolated from the last two of each line,
+    /// whose high coefficient is then zero and dropped; at the others an odd
+    /// count with normal mirroring. Along the rows, then down the columns:
+    /// (HL, LH, HH, LL), each row-major.
+    fn forward_extrapolated_level(x: &[f64], side: usize, first: bool) -> [Vec<f64>; 4] {
+        let line = |samples: &[f64]| {
+            if first {
+                let mut extended = samples.to_vec();
+                extended.push(2.0 * samples[63] - samples[62]);
+                let (l, mut h) = forward_line(&extended);
+                let dropped = h.pop().unwrap_or_default();
+                assert!(
+                    dropped.abs() < 1e-9,
+                    "the 32nd high coefficient is {dropped}"
+                );
+                (l, h)
+            } else {
+                forward_line(samples)
+            }
+        };
+        // Along each row: its low and high halves.
+        let (mut low, mut high) = (Vec::new(), Vec::new());
+        for row in x.chunks_exact(side) {
+            let (l, h) = line(row);
+            low.push(l);
+            high.push(h);
+        }
+        // Down each column of a half: (vertical low, vertical high), row-major.
+        let columns = |half: &[Vec<f64>]| {
+            let width = half[0].len();
+            let (mut low, mut high) = (Vec::new(), Vec::new());
+            for c in 0..width {
+                let column: Vec<f64> = half.iter().map(|row| row[c]).collect();
+                let (l, h) = line(&column);
+                low.push(l);
+                high.push(h);
+            }
+            (row_major(&low), row_major(&high))
+        };
+        let (ll, lh) = columns(&low);
+        let (hl, hh) = columns(&high);
+        [hl, lh, hh, ll]
+    }
+
+    /// Columns of one length laid out row after row.
+    fn row_major(columns: &[Vec<f64>]) -> Vec<f64> {
+        (0..columns[0].len())
+            .flat_map(|r| columns.iter().map(move |c| c[r]))
+            .collect()
+    }
+
+    /// A tile through the specification's forward transform, its
+    /// coefficients rounded as an encoder stores them, laid out as a
+    /// Reduce-Extrapolate tile's bands are.
+    fn forward_extrapolated(tile: &[f64]) -> Box<[i16; COEFFICIENTS]> {
+        let mut out = Vec::with_capacity(COEFFICIENTS);
+        let (mut x, mut side) = (tile.to_vec(), 64);
+        let mut ll = Vec::new();
+        for level in 1..=3 {
+            let [hl, lh, hh, low] = forward_extrapolated_level(&x, side, level == 1);
+            out.extend(hl.iter().chain(&lh).chain(&hh).map(|&v| v.round() as i16));
+            side = extrapolated(level).0;
+            x = low.clone();
+            ll = low;
+        }
+        out.extend(ll.iter().map(|&v| v.round() as i16));
+        Box::new(out.try_into().unwrap())
+    }
+
+    #[test]
+    fn the_extrapolated_inverse_undoes_the_specifications_forward_transform_to_the_corner() {
+        // The stage's diagonal lines of one pixel through a tile, as a
+        // decoder holds samples (pixels times 32), one dark line passing
+        // through the tile's last sample, (63, 63), where both dimensions'
+        // extrapolated samples meet: there the first level's low band holds
+        // 4 x(63, 63) - 2 x(62, 63) - 2 x(63, 62) + x(62, 62), nine times a
+        // sample's range at most. At +-3200 that fits 16 bits and every
+        // sample comes back, the corner too, as coded and as xrdp quantizes
+        // it. At the codec's whole range, -4096 to 4064, it is -36,736, which
+        // 16 bits wrap, and the corner comes back light where it was dark:
+        // SC-31 of docs/audit/2026-11-16-server-compatibility.md, found by
+        // the guest screenshot check, open.
+        let samples: Vec<f64> = (0..COEFFICIENTS)
+            .map(|i| {
+                if (i % 64 + 126 - i / 64) % 6 == 0 {
+                    -3200.0
+                } else {
+                    3200.0
+                }
+            })
+            .collect();
+        let error =
+            |buffer: &[i16; COEFFICIENTS], i: usize| (f64::from(buffer[i]) - samples[i]).abs();
+        let (mut buffer, mut scratch) = (forward_extrapolated(&samples), tile());
+        let coded = buffer.clone();
+        inverse_extrapolated(&mut buffer, &mut scratch);
+        let worst = (0..COEFFICIENTS)
+            .map(|i| error(&buffer, i))
+            .fold(0.0, f64::max);
+        assert!(
+            worst <= 32.0,
+            "a sample came back {worst} off, more than a level"
+        );
+
+        // xrdp's quantization of the stage's tiles: each band's coefficients
+        // to a multiple of 2^(quant - 1), quant 8, 8 and 9 at the first
+        // level, 7 at the second and 6 at the third (MS-RDPRFX 3.1.8.1.5).
+        let mut buffer = coded;
+        let bands = [
+            (1023, 8),
+            (1023, 8),
+            (961, 9),
+            (272, 7),
+            (272, 7),
+            (256, 7),
+            (72, 6),
+            (72, 6),
+            (64, 6),
+            (81, 6),
+        ];
+        let mut at = 0;
+        for (count, quant) in bands {
+            let step = f64::from(1 << (quant - 1));
+            for v in &mut buffer[at..at + count] {
+                *v = ((f64::from(*v) / step).round() * step) as i16;
+            }
+            at += count;
+        }
+        inverse_extrapolated(&mut buffer, &mut scratch);
+        let corner = error(&buffer, COEFFICIENTS - 1);
+        assert!(
+            corner <= 128.0,
+            "the corner came back {corner} off, more than four levels"
+        );
+    }
+
     /// One level of the ordinary inverse as it was first written, a sample
     /// at a time in 32 bits, down each column in turn: FreeRDP's
     /// `rfx_dwt.c` line for line, and what `make gfx_replay` held to

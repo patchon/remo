@@ -64,6 +64,16 @@ when its window changes. At each size:
   so a canvas drawn at a fraction of a pixel, or scaled on its way to the
   screen, fails too.
 
+`shot` signs in, has the guest's browser show the stage's `picture` scene,
+and once the page's canvas has stood still, has the guest's own session
+screenshot its screen (`--guest-shot`, a command that prints it as a PNG in
+base64). The screenshot is the truth, and the server's codec lost what it
+lost: so the canvas is held to it by what a lossy codec does and a fault does
+not (remo-live's `picture_compare --screen`): no pixel far off, no block off
+on the whole, no tile's colour off one way, and no tile with detail that fits
+better moved a pixel. `--alter-shot` alters the canvas on its way there, and
+the check has to fail.
+
 A pixel is the colour of the scene's it lies nearest:
 
     >>> size_region(0, 0, 64, 48), size_region(63, 0, 64, 48), size_region(3, 47, 64, 48), size_region(60, 44, 64, 48)
@@ -2155,6 +2165,185 @@ def reconnect_check(args, out):
     return report
 
 
+# The page's canvas has to stand unchanged this long before the guest's screenshot is taken, and
+# again after it, and be the same picture both times: a server refining a picture it sent in
+# passes is not done before, and a notice that raised Windows 10's taskbar came between.
+SHOT_QUIET_S = 3
+SHOT_QUIET_WITHIN_S = 45
+SHOT_ATTEMPTS = 3
+# What --alter-shot does to the page's canvas on its way to the comparison: the check's own
+# check, each of which has to fail.
+SHOT_FAULTS = ('shift', 'colour', 'stale', 'pixel')
+
+
+def quiet_canvas(page, quiet_s, within_s):
+    """Wait for the page's canvas to stand unchanged for `quiet_s`: whether it did within
+    `within_s`."""
+    import replay  # beside this file: the replay's readers of the canvas
+    start = time.monotonic()
+    last, since = None, start
+    while time.monotonic() - start < within_s:
+        now = page.evaluate(replay.HASH_JS, await_promise=True)
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since >= quiet_s:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def as_601(rgb):
+    """A colour as a decoder that took BT.709's YCbCr for BT.601's draws it: colours off by the
+    matrix, the fault SC-19's colour description mended.
+
+    >>> as_601((230, 30, 40)), as_601((128, 128, 128))
+    ((213, 8, 41), (128, 128, 128))
+    """
+    r, g, b = rgb
+    y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    cb, cr = (b - y) / 1.8556, (r - y) / 1.5748
+    return tuple(max(0, min(255, round(v))) for v in (y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr,
+                                                    y + 1.772 * cb))
+
+
+def altered(rgb, width, height, fault):
+    """`rgb`, three bytes a pixel, with `fault` (SHOT_FAULTS) done to it: moved a pixel to the
+    right, its colours read through the wrong matrix, a block of 32 pixels in the `picture`
+    scene's noise left from another place of it, or one pixel of its white margin made black.
+
+    >>> w, h = 4, 2
+    >>> rgb = bytes(range(24))
+    >>> altered(rgb, w, h, 'shift')[:12] == rgb[:3] + rgb[:9]
+    True
+    >>> altered(bytes([255] * 12 * 12 * 3), 12, 12, 'pixel').count(0)
+    3
+    """
+    out = bytearray(rgb)
+    stride = width * 3
+    if fault == 'shift':
+        for y in range(height):
+            row = rgb[y * stride:(y + 1) * stride]
+            out[y * stride:(y + 1) * stride] = row[:3] + row[:-3]
+    elif fault == 'colour':
+        for i in range(0, len(rgb), 3):
+            out[i:i + 3] = bytes(as_601(rgb[i:i + 3]))
+    elif fault == 'stale':
+        # The scene's noise fills its bottom-left quarter, 8 pixels in.
+        x0, y0, dx, dy = width // 8, height * 5 // 8, width // 8, height // 8
+        for y in range(y0, y0 + 32):
+            at, src = (y * width + x0) * 3, ((y + dy) * width + x0 + dx) * 3
+            out[at:at + 96] = rgb[src:src + 96]
+    elif fault == 'pixel':
+        at = (4 * width + 4) * 3
+        out[at:at + 3] = bytes(255 - v for v in rgb[at:at + 3])
+    return bytes(out)
+
+
+SHOT_KINDS = {'pixel': 'pixels more than {} levels from the guest\'s screen', 'block': 'blocks of 16 pixels whose luma is more than a mean of {} levels off', 'bias': 'tiles of 64 pixels whose colour is more than a mean of {} levels off one way', 'shift': 'tiles of 64 pixels that fit the guest\'s screen better moved a pixel'}
+
+
+def screen_faults(lines, reach):
+    """The comparison's fault lines (`picture_compare --screen`) as faults a kind each: how many,
+    and the first.
+
+    >>> screen_faults(['pixel 127 319 255', 'pixel 319 319 255'], {'pixel': 128})
+    ["2 pixels more than 128 levels from the guest's screen, the first at (127, 319): 255"]
+    >>> screen_faults(['shift 64 0 1 0 8.10 0.70'], {})
+    ["1 tiles of 64 pixels that fit the guest's screen better moved a pixel, the first at (64, 0): moved (1, 0), a mean of 8.10 levels of luma off in place and 0.70 moved"]
+    >>> screen_faults([], {})
+    []
+    """
+    out = []
+    for kind, words in SHOT_KINDS.items():
+        found = [line.split() for line in lines if line.split()[0] == kind]
+        if not found:
+            continue
+        first = found[0]
+        at = f'({first[1]}, {first[2]})'
+        detail = {'pixel': lambda f: f[3], 'block': lambda f: f'a mean of {f[3]}',
+                  'bias': lambda f: f'{"red green blue".split()[int(f[3])]} {f[4]}',
+                  'shift': lambda f: f'moved ({f[3]}, {f[4]}), a mean of {f[5]} levels of luma off in place and '
+                                     f'{f[6]} moved'}[kind](first)
+        out.append(f'{len(found)} {words.format(reach.get(kind))}, the first at {at}: {detail}')
+    return out
+
+
+# The reach the comparison holds the canvas to, as CLAUDE.md and the design (29) have it.
+SHOT_REACH = {'pixel': 128, 'block': 12, 'bias': 6}
+
+
+def shot_check(args, out):
+    """The `shot` check: the report, with `passed`."""
+    import replay  # beside this file: the replay's readers and writers of pictures
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'shot', 'server': args.server, 'scale': args.scale, 'scene': args.scene,
+              'alter': args.alter_shot, 'passed': False, 'faults': []}
+    live = Live(args, out, report)
+    try:
+        ready = live.open(args.scene, seconds=600)
+        page = live.page
+        report['guest'] = {k: ready.get(k) for k in ('width', 'height', 'ratio', 'video')}
+        for attempt in range(1, SHOT_ATTEMPTS + 1):
+            if not quiet_canvas(page, SHOT_QUIET_S, SHOT_QUIET_WITHIN_S):
+                raise RuntimeError(f'the page\'s canvas did not stand still for {SHOT_QUIET_S} s within '
+                                   f'{SHOT_QUIET_WITHIN_S} s')
+            width, height, ours = held_pixels(page)
+            began = time.monotonic()
+            done = subprocess.run(args.guest_shot, shell=True, capture_output=True, text=True, timeout=300,
+                                  check=False)
+            report['shot_s'] = round(time.monotonic() - began, 1)
+            if done.returncode != 0:
+                raise RuntimeError(f'the guest\'s screenshot failed: {done.stderr.strip()[-300:]}')
+            gw, gh, theirs = png_pixels(base64.b64decode(''.join(done.stdout.split())))
+            quiet = quiet_canvas(page, SHOT_QUIET_S, SHOT_QUIET_WITHIN_S)
+            _, _, after = held_pixels(page)
+            report['attempts'] = attempt
+            if quiet and after == ours:
+                break
+            note(f'attempt {attempt}: the page\'s picture changed across the guest\'s screenshot; again')
+        else:
+            raise RuntimeError(f'the page\'s picture changed across the guest\'s screenshot {SHOT_ATTEMPTS} times')
+        report['canvas'] = [width, height]
+        report['guest_screen'] = [gw, gh]
+        report['codecs'] = next((row['value'] for g in page.evaluate(STATISTICS_JS) if g.get('title') == 'Video'
+                                 for row in g.get('rows', []) if row.get('key') == 'Codec'), None)
+        if (gw, gh) != (width, height):
+            raise RuntimeError(f'the guest\'s screen is {gw}x{gh} and the page\'s canvas {width}x{height}')
+        if args.alter_shot:
+            ours = altered(ours, width, height, args.alter_shot)
+            note(f'the canvas altered on its way to the comparison: {args.alter_shot} (--alter-shot)')
+        compare = os.path.join(ROOT, 'target', 'release', 'examples', 'picture_compare')
+        a, b, m = (os.path.join(live.scratch, n) for n in ('ours.rgba', 'guest.rgba', 'marks'))
+        with open(a, 'wb') as f:
+            f.write(replay.rgba_of(ours))
+        with open(b, 'wb') as f:
+            f.write(replay.rgba_of(theirs))
+        done = subprocess.run([compare, a, b, str(width), str(height), '--screen', '--marks', m],
+                              capture_output=True, text=True, check=False)
+        if done.returncode not in (0, 1):
+            raise RuntimeError(f'the comparison failed: {done.stderr.strip()}')
+        first, *lines = done.stdout.strip().splitlines()
+        report['verdict'] = {k: float(v) if '.' in v else int(v) for k, v in (p.split('=') for p in first.split())}
+        report['faults'] += screen_faults(lines, SHOT_REACH)
+        with open(m, 'rb') as f:
+            marks = f.read()
+        wide, rows = replay.side_by_side(width, height, [theirs, ours, replay.marked(width, height, ours, marks)])
+        for name, (w, picture) in (('guest', (width, theirs)), ('ours', (width, ours)), ('diff', (wide, rows))):
+            with open(os.path.join(out, f'shot.{name}.png'), 'wb') as f:
+                f.write(replay.png(w, height, picture))
+        v = report['verdict']
+        note('the page against the guest\'s screen: {} of {} tiles exact, worst pixel {}, block {}, bias {}; '
+             '{} faults'.format(v['exact_tiles'], v['tiles'], v['worst_pixel'], v['worst_block'], v['worst_bias'],
+                                v['faults']))
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='what', required=True)
@@ -2182,7 +2371,19 @@ def main():
                      help="a command that reads the files on the guest's clipboard in its own session, a line "
                           "each, name|size|SHA256 (the lab's read-files): the guest's word on what reached it, "
                           "where without it the scene's field is, which a guest's browser may not paste files into")
-    for check in (inp, snd, siz, clp, img, fil, rec, lat):
+    sht = sub.add_parser('shot', help="the page's canvas at rest held to the guest's own screenshot of its screen")
+    sht.add_argument('--guest-shot', required=True, metavar='COMMAND',
+                     help="a command that prints the guest's screen as its own session has it, a PNG in base64, "
+                          "on its standard output (the lab's screenshot)")
+    sht.add_argument('--scene', default='picture', help="the stage's scene shown (%(default)s)")
+    sht.add_argument('--alter-shot', choices=SHOT_FAULTS,
+                     help="alter the page's canvas on its way to the comparison: moved a pixel, its colours read "
+                          'through the wrong matrix, a block left from elsewhere, or one pixel lost; the check\'s own '
+                          'check, which has to fail')
+    sht.add_argument('--scale', type=float, default=1,
+                     help='show the page this devicePixelRatio, so that it asks for a desktop of that many pixels '
+                          'to each of its own (1)')
+    for check in (inp, snd, siz, clp, img, fil, rec, lat, sht):
         check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
                            help='where the stage is served: an address of this machine the guest reaches')
         check.add_argument('--start', required=True,
@@ -2287,6 +2488,12 @@ def main():
         report = files_check(args, where)
         summary = 'to the remote desktop {}, from it {}; {} faults'.format(
             [e.get('name') for e in report.get('to_remote') or []], report.get('from_remote'), len(report['faults']))
+    elif args.what == 'shot':
+        report = shot_check(args, where)
+        v = report.get('verdict') or {}
+        summary = '{} of {} tiles exact, worst pixel {}, block {}, bias {}; {} faults'.format(
+            v.get('exact_tiles'), v.get('tiles'), v.get('worst_pixel'), v.get('worst_block'), v.get('worst_bias'),
+            v.get('faults', len(report['faults'])))
     elif args.what == 'sizes':
         report = sizes_check(args, where)
         summary = '{}; {} faults'.format(', '.join(

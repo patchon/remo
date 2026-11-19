@@ -832,6 +832,44 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-31. A dark pixel at a Progressive tile's last place is drawn light
+  where its neighbours are light. remo's, as FreeRDP's; open.** Found by
+  the test suite's guest screenshot check, 2026-11-19 (the design, 29): on
+  xrdp, the stage's `picture` scene's diagonal lines of one pixel pass
+  through three tiles' bottom-right pixel, at (127, 319), (319, 319) and
+  (511, 319), and at all three the page drew white where the guest's own
+  screen (XGetImage of xorgxrdp's root) had black, the pixels beside each
+  within a level; no other of the 240 tile corners on screen differed by
+  more than 8 levels, and those three are the corners where the scene's
+  patterns put a dark pixel among light ones. Core decodes each of the scene's 327 streams
+  as FreeRDP decodes it (`make suite_decoders`), so the two decoders agree.
+  xrdp's tiles are simple tiles under RFX_DWT_REDUCE_EXTRAPOLATE
+  (MS-RDPEGFX 2.2.4.2.1.5), whose first level extrapolates a 65th sample
+  from the last two of each line (3.2.8.1.2.2; "It is possible for the
+  extrapolated 65th coefficient to lie outside of the normal pixel
+  range"), and xrdp's encoder does so as written (librfxcodec's
+  `rfxencode_dwt_rem.c`: `ic[64] = 2 * ic[63] - ic[62]`). Where both
+  dimensions' extrapolated samples meet, the first level's low band holds
+  4 x(63, 63) - 2 x(62, 63) - 2 x(63, 62) + x(62, 62): nine times a
+  sample's range at most, where a line's own extrapolation is three times.
+  A decoder holds samples at 32 times a pixel's level (-4,096 to 4,064), so
+  black at the corner, white beside it and black diagonally in is -36,736,
+  past what 16 bits hold; core's inverse transform, as FreeRDP's
+  (`progressive.c`), runs in 16 bits and wraps it, and the corner comes
+  back light (+4,099 for -4,096). Shown in core
+  (`the_extrapolated_inverse_undoes_the_specifications_forward_transform_to_the_corner`
+  in `progressive/dwt.rs`): the specification's forward transform, then
+  core's inverse, gives the corner back at +-3,200, with and without xrdp's
+  quantization (quant 8, 8 and 9 at the first level, so a corner coded in
+  range keeps its sign), and at the codec's whole range does not. A decoder
+  with wider sums would draw the corner. Not decided: mending it parts
+  core's arithmetic from FreeRDP's, which `make gfx_replay` and the suite's
+  layer 1 hold core to, value for value, and costs the transform its 16-bit
+  vector loop (SC-22) unless only what can pass 16 bits is widened; the
+  maintainer's to choose. Until then the screenshot check fails on xrdp by
+  these three pixels, as it should. Windows' corners were all within a
+  level, but no dark corner on light lay in what Windows coded lossily.
+
 - **SC-30. Files a client copies to Windows are read back by name and size
   alone, and Edge pastes none of them into a page. Not remo's.** The test
   suite's `files` check, 2026-11-19, on Windows 10, 11, Server 2016, 2019

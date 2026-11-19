@@ -25,11 +25,11 @@ picture's delay on every scrolled recording (section 15) and a key or a
 press to its picture on every live guest (section 22) are within budget.
 Since 2026-11-19 `sizes` and `input` hold every guest at the ratios
 1.25 and 1.5 as well (section 25), and the key-to-picture budget holds on
-a path of 40 ms each way and through a stall of 1.5 s (section 26). Not
-built yet: a guest's own screenshot; other browsers are not tested
-(section 11). Since the same day pictures and files cross the clipboard
-both ways on every guest, held to the guest's own word (sections 27 and
-28). This file is the
+a path of 40 ms each way and through a stall of 1.5 s (section 26). Since
+the same day pictures and files cross the clipboard both ways on every
+guest, held to the guest's own word (sections 27 and 28), and the picture
+at rest is held to the guest's own screenshot on the six guests that give
+one (section 29). Other browsers are not tested (section 11). This file is the
 rule the building is held to, and is brought up to date as each step
 lands.
 
@@ -183,10 +183,10 @@ scenes: a long page scrolled by itself with a video in it (the defect that
 started this), text, gradients and 1-pixel patterns, a window dragged, the
 Start menu or the overview, sound, the pointer's grid, every key.
 
-Where a guest's own screenshot is the truth (layer 2): PowerShell in the
-session on Windows, the X server on xrdp. GNOME on Wayland gives no
-screenshot to a script without changing the desktop under test, so there
-the drawn patterns and layer 1 carry the picture.
+Where a guest's own screenshot is the truth (layer 2): a program in the
+session on Windows, the X server on xrdp (section 29). GNOME on Wayland
+gives no screenshot to a script without changing the desktop under test,
+so there the drawn patterns and layer 1 carry the picture.
 
 ## 8. Who signs in, and what a recording holds
 
@@ -1099,3 +1099,92 @@ names, the sizes and the page's sending every byte, and says the content
 was not read back. Firefox on Linux pasted one file of the two, or none,
 into the scene's field, which is why the guest's own reading is the
 judge and not the guest's browser.
+
+## 29. The picture at rest, by the guest's own screenshot
+
+`live.py shot` (2026-11-19): the one row of section 1's table that no
+check stood on. Layer 1 holds remo to FreeRDP's whole client on the same
+bytes, so a fault the two share is no difference there; this holds the
+page's canvas to what the guest itself has on its screen.
+
+- **The scene.** The stage's `picture`: over a canvas of the window's
+  screen pixels, patterns of one pixel (black and white, red and a green of
+  the same luma, lines at every offset, lone pixels), a ramp of each
+  primary and of grey and a field of hue against lightness, 24 patches of a
+  colour checker's sRGB values over noise computed pixel by pixel, and the
+  browser's own text at six sizes and in colours beside a frame of the
+  stage's video, paused. Nothing in it moves or reacts to the pointer.
+- **The screenshot.** On Windows, BitBlt of the screen as DWM composed it,
+  which is what the server encodes, per monitor DPI aware, by a program the
+  lab compiles in the guest (the lab's `scripts/lab_screenshot.cs`)
+  and runs by a task of the account's, since a screen is the session's: a
+  PowerShell script was the first, and its console window, hidden at once,
+  raised Windows 10's taskbar over the full-screen browser it was to
+  screenshot. On xrdp, XGetImage of xorgxrdp's root window. Both leave the
+  pointer out, which the server sends apart. Read back in pieces of 96 KB:
+  Server 2016's guest agent answers 140 KB and not 400.
+- **At rest on both sides.** The canvas has to stand unchanged for 3 s
+  before the screenshot and again after it, and be the same picture both
+  times; else the screenshot is taken again, three times at most. Once on
+  Windows 10 a notification came in and raised the taskbar, and the server
+  sent the whole screen again at its first pass's quality.
+
+**The rule.** The screenshot is the truth, and the server's codec lost
+what it lost: on every Windows guest the patterns and most text come
+through exactly (ClearCodec) and the gradients, the noise and the video's
+frame do not (Progressive at the server's quality), and on xrdp almost
+nothing is exact. So the canvas is held to the screen by what a lossy
+codec does and a fault does not (`compare_to_screen` in remo-live's
+`examples/support/pictures.rs`, `picture_compare --screen`):
+
+| Held | Reach | A codec's loss, six guests | A fault it sees |
+|---|---|---|---|
+| Each pixel's channels | 128 levels | 74 | a pixel lost or made up |
+| Each block of 16 pixels, luma, as a mean | 12 levels | 6.2 | a block left from another picture |
+| Each tile of 64, each channel's signed mean | 6 levels | 4.1 | colours off one way |
+| Each tile with detail of its own (a mean step of 8 levels of luma) | no one-pixel move of the canvas fits it better, by half and a level | the ramps' half a level dark fits a pixel along them a little better, and is no move | a picture moved |
+
+The numbers are the six guests' loss with room, measured on this scene,
+whose noise is a codec's worst; a change to one is a decision. The tiles
+the canvas has pixel for pixel are counted: each server's share of
+lossless coding.
+
+**Shown to see a fault**: `--alter-shot` alters the canvas on its way to
+the comparison, and each kind fails on every guest's picture by its own
+criterion: `shift` (moved a pixel right) by the move, about 157 tiles, and
+by blocks and pixels; `colour` (read through BT.601 where BT.709 was
+written) by 53 tiles' bias; `stale` (a block of 32 left from elsewhere in
+the noise) by 6 blocks; `pixel` (one pixel of the margin made black) by
+that pixel.
+
+**What it found, 2026-11-19.** The five Windows guests pass; xrdp fails by
+three pixels, which are remo's (SC-31):
+
+| Guest | Tiles exact | Worst pixel | Worst block | Worst tile's bias | Faults |
+|---|---|---|---|---|---|
+| Windows Server 2025 | 103 of 260 | 74 | 5.68 | 4.10 | 0 |
+| Windows 11 | 103 of 260 | 74 | 5.68 | 4.10 | 0 |
+| Windows 10 | 106 of 260 | 66 | 6.17 | 3.15 | 0, at the second screenshot |
+| Windows Server 2019 | 107 of 260 | 74 | 5.68 | 3.66 | 0 |
+| Windows Server 2016 | 93 of 260 | 74 | 5.68 | 3.03 | 0 |
+| xrdp | 34 of 260 | 255 | 2.97 | 2.34 | 3 pixels |
+
+- **A dark pixel at a Progressive tile's last place comes out light**
+  (SC-31 of the server compatibility audit): the scene's diagonal lines
+  pass through three tiles' bottom-right pixel, and at all three the page
+  drew white where xrdp's screen had black. Core and FreeRDP decode the
+  stream alike, so layer 1 could not see it. Under Reduce-Extrapolate
+  both dimensions' extrapolated samples meet at that corner, nine times a
+  sample's range at most, past the 16 bits both decoders' inverse
+  transform keeps; the specification's forward transform, then core's
+  inverse, shows it in core's own tests. How to mend it is open.
+- **The page is half a level darker than the guest's screen on average
+  where Progressive coded it**, on Windows Server 2025 and xrdp, the two
+  looked at tile by tile (the tiles' signed means about -0.5 to -0.7 on
+  each channel in Windows' gradients, to -1.9 in xrdp's). The codec's
+  quantization, the encoder's rounding or the decoder's arithmetic: which
+  is not known, and it is well within the reach.
+
+What it does not hold: GNOME, whose screen no script can take without
+changing it; a picture in motion (section 24); and H.264, which a paused
+video is not coded as.
