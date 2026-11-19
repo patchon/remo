@@ -169,10 +169,10 @@ impl PointerEvent {
     /// this applies:
     ///
     /// - 1 bpp is the AND/XOR truth table: `0,0` opaque black, `0,1` opaque
-    ///   white, `1,0` transparent, `1,1` opaque black (the inverted case,
-    ///   which the browser does not invert against the desktop).
-    /// - 24 bpp is BGR, rows padded to an even byte count; the AND bit alone
-    ///   decides transparency.
+    ///   white, `1,0` transparent, `1,1` the screen inverted (below).
+    /// - 24 bpp is BGR, rows padded to an even byte count; the AND bit
+    ///   decides transparency, but for a white pixel under the AND bit 1,
+    ///   the screen inverted.
     /// - 32 bpp is BGRA. The specification gives the XOR mask's depth and
     ///   says nothing of an alpha channel (2.2.9.1.1.4.5), so the rule is
     ///   what the servers send (SC-14 of
@@ -184,12 +184,21 @@ impl PointerEvent {
     ///     xorgxrdp sends an X cursor that has alpha under an AND mask of
     ///     zeros, and read against that mask every transparent pixel was
     ///     opaque black: a black square round the pointer.
-    ///   - With no alpha anywhere, the AND bit alone decides, as at 24 bpp:
-    ///     zeros read as alpha would make such a pointer invisible.
+    ///   - With no alpha anywhere, the AND bit decides, as at 24 bpp, a white
+    ///     pixel under the AND bit 1 included: zeros read as alpha would
+    ///     make such a pointer invisible.
     ///   - With no alpha, no colour and an AND mask that leaves nothing
     ///     out, the masks alone say an opaque black rectangle the pointer's
     ///     whole size. That is a hidden X cursor as xorgxrdp sends it, and
     ///     it is drawn as nothing.
+    /// - A pixel that inverts the screen, as Windows' own cursors read the
+    ///   masks (Win32's CreateCursor: the AND bit 1 under an XOR of all
+    ///   ones), is drawn black, and every transparent pixel touching one at
+    ///   a side or a corner white: a browser cursor cannot invert, black
+    ///   alone vanishes on a dark field, and Windows sends its text cursor
+    ///   as such pixels alone, which read by the AND bit were nothing (SC-33
+    ///   of docs/audit/2026-11-16-server-compatibility.md). Any other
+    ///   colour under the AND bit 1 stays transparent.
     /// - A mask shorter than the geometry implies is not an error: a missing
     ///   AND byte reads as 1 (transparent) and a missing XOR byte as 0.
     ///
@@ -233,6 +242,8 @@ impl PointerEvent {
 
         let len = w.checked_mul(h)?.checked_mul(4)?;
         let mut rgba = vec![0u8; len];
+        // The pixels that invert the screen, by index, drawn last.
+        let mut inverting = Vec::new();
 
         match xor_bpp {
             1 => {
@@ -245,12 +256,13 @@ impl PointerEvent {
                             Some(byte) => (byte >> (7 - (x & 7))) & 1,
                             None => 0,
                         };
-                        // and=1 xor=0 is the only transparent combination,
-                        // and the buffer is already zeroed there.
+                        // and=1 xor=0 is transparent, and the buffer is
+                        // already zeroed there.
                         match (and_bit(x, y), xor_bit) {
                             (0, 1) => rgba[o..o + 4].copy_from_slice(&[255, 255, 255, 255]),
-                            (1, 0) => {}
-                            _ => rgba[o + 3] = 255,
+                            (0, _) => rgba[o + 3] = 255,
+                            (_, 1) => inverting.push(y * w + x),
+                            _ => {}
                         }
                     }
                 }
@@ -268,6 +280,8 @@ impl PointerEvent {
                         if and_bit(x, y) == 0 {
                             let o = (y * w + x) * 4;
                             rgba[o..o + 4].copy_from_slice(&[bgr[2], bgr[1], bgr[0], 255]);
+                        } else if bgr == [255, 255, 255] {
+                            inverting.push(y * w + x);
                         }
                     }
                 }
@@ -299,17 +313,50 @@ impl PointerEvent {
                             }
                         } else if and_bit(x, y) == 0 {
                             rgba[o..o + 4].copy_from_slice(&[r, g, b, 255]);
+                        } else if [r, g, b] == [255, 255, 255] {
+                            inverting.push(y * w + x);
                         }
                     }
                 }
                 // No alpha, no colour and nothing the mask leaves out: a
                 // hidden cursor as xorgxrdp sends one, not a black square.
+                // An inverting pixel is still clear here, so it is never
+                // taken for part of one.
                 if !has_alpha && rgba.as_chunks::<4>().0.iter().all(|p| *p == [0, 0, 0, 255]) {
                     rgba.fill(0);
                 }
             }
         }
+        outline_inverting(&mut rgba, &inverting, w, h);
         Some(rgba)
+    }
+}
+
+/// Draws each pixel `inverting` names in `rgba`, a `w` x `h` picture, black,
+/// and each transparent pixel touching one at a side or a corner white: a
+/// pixel that inverts the screen, which a browser cursor cannot, as it shows
+/// on a light field and on a dark one alike (SC-33). A pixel the pointer
+/// paints keeps its colour.
+fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
+    const BLACK: [u8; 4] = [0, 0, 0, 255];
+    const WHITE: [u8; 4] = [255, 255, 255, 255];
+    for &at in inverting {
+        if let Some(pixel) = rgba.get_mut(at * 4..at * 4 + 4) {
+            pixel.copy_from_slice(&BLACK);
+        }
+    }
+    for &at in inverting {
+        let (x, y) = (at % w, at / w);
+        for ny in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+            for nx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                let o = (ny * w + nx) * 4;
+                if let Some(pixel) = rgba.get_mut(o..o + 4) {
+                    if pixel[3] == 0 {
+                        pixel.copy_from_slice(&WHITE);
+                    }
+                }
+            }
+        }
     }
 }
 

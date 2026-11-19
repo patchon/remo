@@ -42,17 +42,19 @@ fn px(rgba: &[u8], w: usize, x: usize, y: usize) -> [u8; 4] {
 #[test]
 fn pointer_update_to_rgba_matches_frontends() {
     // 1 bpp: the AND/XOR truth table. 4x1, one mask row (2 bytes, 16-bit
-    // aligned); a single row, so the bottom-up storage is not visible.
+    // aligned); a single row, so the bottom-up storage is not visible. The
+    // inverting pixel stands beside opaque ones alone, so no outline of its
+    // own falls on another (that is the next test's).
     // x:   0  1  2  3
-    // and: 0  0  1  1
-    // xor: 0  1  0  1
-    let mono = update(1, 4, 1, &[0b0011_0000, 0], &[0b0101_0000, 0])
+    // and: 1  0  0  1
+    // xor: 0  0  1  1
+    let mono = update(1, 4, 1, &[0b1001_0000, 0], &[0b0011_0000, 0])
         .to_rgba()
         .expect("a 4x1 monochrome pointer converts");
     assert_eq!(mono.len(), 16);
-    assert_eq!(px(&mono, 4, 0, 0), BLACK, "and=0 xor=0");
-    assert_eq!(px(&mono, 4, 1, 0), WHITE, "and=0 xor=1");
-    assert_eq!(px(&mono, 4, 2, 0), CLEAR, "and=1 xor=0");
+    assert_eq!(px(&mono, 4, 0, 0), CLEAR, "and=1 xor=0");
+    assert_eq!(px(&mono, 4, 1, 0), BLACK, "and=0 xor=0");
+    assert_eq!(px(&mono, 4, 2, 0), WHITE, "and=0 xor=1");
     assert_eq!(px(&mono, 4, 3, 0), BLACK, "and=1 xor=1 (inverted -> black)");
 
     // 32 bpp with an alpha channel: BGRA source, each pixel's alpha its
@@ -172,6 +174,129 @@ fn a_32_bpp_pointer_of_zeros_alone_is_drawn_as_nothing() {
         .unwrap();
     assert_eq!(px(&rgba, 2, 0, 0), BLACK);
     assert_eq!(px(&rgba, 2, 1, 0), [0, 0, 9, 255]);
+}
+
+/// The masks of a 24 bpp pointer of `width` x `height` that inverts the
+/// screen at `inverting` (top-down) and leaves every other pixel out, as
+/// Windows sends its text cursor: an AND mask of ones and a white XOR at
+/// those pixels, both stored bottom-up.
+fn inverting_24(width: usize, height: usize, inverting: &[(usize, usize)]) -> PointerEvent {
+    let and_stride = width.div_ceil(16) * 2;
+    let xor_stride = (width * 3).div_ceil(2) * 2;
+    let mut xor = vec![0u8; xor_stride * height];
+    for &(x, y) in inverting {
+        let at = (height - 1 - y) * xor_stride + x * 3;
+        xor[at..at + 3].copy_from_slice(&[255, 255, 255]);
+    }
+    update(
+        24,
+        width as u16,
+        height as u16,
+        &vec![0xFF; and_stride * height],
+        &xor,
+    )
+}
+
+/// What a pointer of inverting pixels must come out as: each of `inverting`
+/// black, each other pixel touching one at a side or a corner white, the
+/// rest clear.
+fn assert_outlined(rgba: &[u8], width: usize, height: usize, inverting: &[(usize, usize)]) {
+    let touches = |x: usize, y: usize| {
+        inverting
+            .iter()
+            .any(|&(ix, iy)| ix.abs_diff(x) <= 1 && iy.abs_diff(y) <= 1)
+    };
+    for y in 0..height {
+        for x in 0..width {
+            let want = if inverting.contains(&(x, y)) {
+                BLACK
+            } else if touches(x, y) {
+                WHITE
+            } else {
+                CLEAR
+            };
+            assert_eq!(px(rgba, width, x, y), want, "({x}, {y})");
+        }
+    }
+}
+
+/// SC-33 (docs/audit/2026-11-16-server-compatibility.md): Windows' text
+/// cursor, as Windows Server 2025 sent it on 2026-11-19 over a Notepad: 24
+/// bpp, 32 x 32, an AND mask of ones and 26 white XOR pixels, a stem of one
+/// pixel and its two serifs, nothing opaque. Each pixel inverts the screen
+/// (Win32's CreateCursor), which a browser cursor cannot; read by the AND
+/// bit alone the whole cursor was transparent, and the pointer vanished
+/// over every text field.
+#[test]
+fn windows_text_cursor_is_drawn_black_inside_a_white_outline() {
+    let mut beam = Vec::new();
+    for y in [2, 17] {
+        beam.extend([7, 8, 9, 11, 12, 13].map(|x| (x, y)));
+    }
+    beam.extend((3..=16).map(|y| (10, y)));
+    assert_eq!(beam.len(), 26, "the pixels Windows sent");
+    let rgba = inverting_24(32, 32, &beam).to_rgba().unwrap();
+    assert_outlined(&rgba, 32, 32, &beam);
+}
+
+/// The same rule at every depth that can say "invert": 1 bpp's AND 1 with
+/// XOR 1, and 32 bpp with no alpha anywhere and a white XOR, where until
+/// 2026-11-19 1 bpp drew it black alone, which vanished on a dark field,
+/// and 32 bpp drew it as nothing.
+#[test]
+fn an_inverting_pixel_is_outlined_at_every_depth() {
+    let centre = [(1, 1)];
+    // 1 bpp, 3 x 3: every AND bit 1, the middle XOR bit 1.
+    let rgba = update(
+        1,
+        3,
+        3,
+        &[0xE0, 0, 0xE0, 0, 0xE0, 0],
+        &[0, 0, 0x40, 0, 0, 0],
+    )
+    .to_rgba()
+    .unwrap();
+    assert_outlined(&rgba, 3, 3, &centre);
+    // 32 bpp with no alpha, 3 x 3, the middle white.
+    let mut xor = vec![0u8; 3 * 3 * 4];
+    xor[16..19].copy_from_slice(&[255, 255, 255]);
+    let rgba = update(32, 3, 3, &[0xE0, 0, 0xE0, 0, 0xE0, 0], &xor)
+        .to_rgba()
+        .unwrap();
+    assert_outlined(&rgba, 3, 3, &centre);
+    // With an alpha channel the alpha alone decides, as SC-14 has it: a
+    // white pixel of alpha 0 is transparent, and nothing is outlined. The
+    // XOR data's first pixel is the bottom row's first, (0, 2).
+    xor[3] = 255;
+    let rgba = update(32, 3, 3, &[0xE0, 0, 0xE0, 0, 0xE0, 0], &xor)
+        .to_rgba()
+        .unwrap();
+    assert_eq!(px(&rgba, 3, 0, 2), BLACK, "the one pixel with alpha");
+    assert_eq!(px(&rgba, 3, 1, 1), CLEAR);
+    assert_eq!(px(&rgba, 3, 2, 2), CLEAR);
+}
+
+/// The outline is drawn on transparent pixels alone: a pixel the pointer
+/// paints keeps its colour, and a pixel the AND mask leaves out under a
+/// colour other than white stays transparent and unoutlined.
+#[test]
+fn the_outline_takes_only_transparent_pixels() {
+    // 24 bpp, 3 x 1, top row = the only row: an opaque red, an inverting
+    // pixel, and a blue under the AND bit 1.
+    let and = [0b0110_0000, 0];
+    let xor = [0, 0, 255, 255, 255, 255, 255, 0, 0, 0];
+    let rgba = update(24, 3, 1, &and, &xor).to_rgba().unwrap();
+    assert_eq!(
+        px(&rgba, 3, 0, 0),
+        [255, 0, 0, 255],
+        "the opaque red keeps its colour"
+    );
+    assert_eq!(px(&rgba, 3, 1, 0), BLACK, "the inverting pixel");
+    assert_eq!(px(&rgba, 3, 2, 0), WHITE, "a transparent pixel beside it");
+    let rgba = update(24, 1, 1, &[0x80, 0], &[255, 0, 0, 0])
+        .to_rgba()
+        .unwrap();
+    assert_eq!(px(&rgba, 1, 0, 0), CLEAR, "blue under the AND bit 1");
 }
 
 #[test]
