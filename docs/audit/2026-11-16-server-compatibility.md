@@ -832,6 +832,29 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-33. The pointer vanished over every text field on Windows. remo's;
+  mended 2026-11-19.** Found by the maintainer on Windows 11, in Edge: over
+  the address bar and YouTube's search field the pointer was gone, and
+  came back away from them. Reproduced on Windows Server 2025 over a
+  Notepad, where the page's cursor was 32 x 32 with not one opaque pixel,
+  and recorded there: Windows sends its text cursor as a 24 bpp pointer
+  whose AND mask leaves out every pixel and whose XOR mask is white at 26
+  of them, a stem of one pixel and its serifs, which Windows' cursors read
+  as the screen inverted (Win32's CreateCursor). Core read a 24 bpp pointer,
+  and one of 32 bpp with no alpha, by its AND bit alone, so the whole
+  cursor was transparent. No browser cursor can invert, so such a pixel is
+  now drawn black, and every transparent pixel touching one white: an
+  I-beam that shows on a light field and a dark one, 90 pixels where there
+  were none. 1 bpp's inverting pixel, black alone until then, takes the
+  same outline, since black alone vanishes on a dark field. FreeRDP draws
+  such a pixel as a checkerboard of black and white
+  (`freerdp_image_inverted_pointer_color` in 3.33.1's
+  `libfreerdp/codec/color.c`), a grey dotted line at one pixel's width,
+  which was not followed; it also draws any other colour under the AND bit
+  1 opaque, which core keeps transparent, no server having been seen to
+  send one. Every other pointer in the suite's recordings, each with an
+  alpha channel, converts as before.
+
 - **SC-32. A server that confirms the 8.0 graphics set alone sent its
   screen in RemoteFX, which core does not decode. remo's; mended
   2026-11-19.** Found reading which servers send the codecs core does not
