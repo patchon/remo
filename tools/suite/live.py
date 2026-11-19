@@ -1535,6 +1535,403 @@ def clipboard_check(args, out):
     return report
 
 
+# How long a picture is given to cross the clipboard either way: it is fetched on demand, encoded
+# and decoded, which for a picture is more than for a text.
+IMAGE_WITHIN_S = 20
+# The harness's own picture, written to this browser's clipboard as a PNG, and its pixels' SHA-256
+# as the scene computes one (red, green, blue and alpha, the alpha 255): 96 x 64, every pixel
+# computed, other than the scene's own. With `alter` the picture written has one pixel changed
+# after its hash was taken: the check's own check, which has to fail.
+WRITE_IMAGE_JS = """
+(async (alter) => {
+  const c = document.createElement('canvas');
+  c.width = 96; c.height = 64;
+  const g = c.getContext('2d');
+  const image = g.createImageData(96, 64);
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 96; x++) {
+    const i = (y * 96 + x) * 4;
+    image.data[i] = (x * 7 + y) & 255; image.data[i + 1] = (x * y + 11) & 255;
+    image.data[i + 2] = (255 - x * 3 + y * 2) & 255; image.data[i + 3] = 255;
+  }
+  const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', image.data))]
+    .map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (alter) image.data[(10 * 96 + 10) * 4] ^= 1;
+  g.putImageData(image, 0, 0);
+  const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+  return [96, 64, sha];
+})(%s)
+"""
+# This browser's clipboard as a picture: its size and its pixels' SHA-256 as the scene computes
+# one, or the types it holds where it holds no PNG. With `alter`, one pixel is changed before the
+# hash: the check's own check, which has to fail.
+READ_IMAGE_JS = """
+(async (alter) => {
+  const items = await navigator.clipboard.read();
+  for (const item of items) {
+    if (!item.types.includes('image/png')) continue;
+    const bitmap = await createImageBitmap(await item.getType('image/png'),
+                                           { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const c = document.createElement('canvas');
+    c.width = bitmap.width; c.height = bitmap.height;
+    const g = c.getContext('2d');
+    g.drawImage(bitmap, 0, 0);
+    const data = g.getImageData(0, 0, c.width, c.height).data;
+    for (let i = 3; i < data.length; i += 4) data[i] = 255;
+    if (alter) data[0] ^= 1;
+    const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', data))]
+      .map((b) => b.toString(16).padStart(2, '0')).join('');
+    return { width: c.width, height: c.height, sha };
+  }
+  return { types: items.flatMap((item) => item.types) };
+})(%s)
+"""
+
+
+def images_sent(counts):
+    """How many pictures the page sent, by Statistics' Clipboard rows as `clipboard_counts` says them.
+
+    >>> images_sent('Statistics: Channel open, Images 0 in, 1 out, 0 already there, Image in / out 0 B / 24.1 KiB')
+    1
+    >>> images_sent('Statistics: no Clipboard section')
+    0
+    """
+    import re
+    found = re.search(r'Images (\d+) in, (\d+) out', counts)
+    return int(found.group(2)) if found else 0
+
+
+def images_check(args, out):
+    """The `images` check: the report, with `passed`."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'images', 'server': args.server, 'passed': False, 'faults': [], 'alter': args.alter_image}
+    live = Live(args, out, report)
+    alter = 'true' if args.alter_image else 'false'
+    try:
+        ready = live.open('images', seconds=600, clipboard='both')
+        page, stage = live.page, live.stage
+        if not ready.get('secure'):
+            raise RuntimeError("the guest's browser does not take the stage as a secure context, where the "
+                               'async clipboard is (the lab starts it so)')
+        width, height = ready['width'], ready['height']
+        field, copier = (width // 4, height // 2), (3 * width // 4, height // 2)
+
+        # To the remote desktop: the harness's picture on this browser's clipboard, pasted into the
+        # scene's field with the paste chord, and what the guest decoded held to it pixel for pixel.
+        live.press(*field)
+        time.sleep(1)
+        before = len([e for e in stage.take() if str(e.get('what', '')).startswith('pasted')])
+        w, h, sha = page.evaluate(WRITE_IMAGE_JS % alter, await_promise=True, user_gesture=True)
+        br.press_chord(page, ['Control'], 'KeyV', ['paste'])
+        if not stage.wait_for(lambda said: len([e for e in said if str(e.get('what', '')).startswith('pasted')]) > before,
+                              IMAGE_WITHIN_S):
+            report['faults'].append(f'to the remote desktop: the guest\'s field got no paste within {IMAGE_WITHIN_S} s; '
+                                    + br.clipboard_counts(page))
+        else:
+            got = [e for e in stage.take() if str(e.get('what', '')).startswith('pasted')][before]
+            report['to_remote'] = {k: got.get(k) for k in ('what', 'type', 'width', 'height', 'types', 'error')}
+            sent_images = images_sent(br.clipboard_counts(page))
+            if args.guest_reads_no_bmp:
+                # Told (SC-29): the server gives the guest the picture as BMP alone, which the
+                # guest's browser does not paste. Held: the page sent it, and the paste came empty.
+                note(f'to the remote desktop: the page sent {sent_images} picture(s); the guest\'s paste got '
+                     f'{got.get("what")} (--guest-reads-no-bmp)')
+                if not sent_images:
+                    report['faults'].append('to the remote desktop: the page sent no picture; ' + br.clipboard_counts(page))
+                elif got.get('what') != 'pasted-nothing':
+                    report['faults'].append(f'to the remote desktop: the guest got {got.get("what")} where it was told '
+                                            'its browser pastes no BMP: tell the check no more')
+            elif got.get('what') != 'pasted-image' or got.get('error'):
+                report['faults'].append(f'to the remote desktop: the guest got {got.get("what")} '
+                                        f'({got.get("types") or got.get("type")}{", " + got["error"] if got.get("error") else ""}), '
+                                        'where a picture was pasted')
+            elif (got.get('width'), got.get('height'), got.get('sha')) != (w, h, sha):
+                report['faults'].append(f'to the remote desktop: the guest got a {got.get("type")} of '
+                                        f'{got.get("width")} x {got.get("height")} whose pixels are not the {w} x {h} '
+                                        'picture pasted')
+            note('to the remote desktop: ' + ('the picture, pixel for pixel' if len(report['faults']) == 0 else 'differs'))
+        time.sleep(CLIPBOARD_PAUSE_S)
+
+        # From the remote desktop: a press on the scene's right half copies its picture there, and
+        # this browser's clipboard is then held to it, as the page hands a picture on: written by the
+        # page under the activation of the press, as a PNG.
+        faults_before = len(report['faults'])
+        br.local_clipboard(page, 'remo images sentinel')
+        copied = len([e for e in stage.take() if e.get('what') == 'copied-image'])
+        live.press(*copier)
+        if not stage.wait_for(lambda said: len([e for e in said if e.get('what') == 'copied-image']) > copied,
+                              SAID_WITHIN_S):
+            report['faults'].append('from the remote desktop: the guest did not say it copied its picture')
+        else:
+            said = [e for e in stage.take() if e.get('what') == 'copied-image'][copied]
+            if not said.get('ok'):
+                report['faults'].append(f'from the remote desktop: the guest could not copy its picture: {said.get("error")}')
+            else:
+                got = None
+                deadline = time.monotonic() + IMAGE_WITHIN_S
+                while time.monotonic() < deadline:
+                    got = page.evaluate(READ_IMAGE_JS % alter, await_promise=True, user_gesture=True)
+                    if got.get('sha'):
+                        break
+                    time.sleep(0.5)
+                report['from_remote'] = {k: (got or {}).get(k) for k in ('width', 'height', 'types')}
+                if not got or not got.get('sha'):
+                    report['faults'].append('from the remote desktop: this browser\'s clipboard got no picture within '
+                                            f'{IMAGE_WITHIN_S} s (it holds {(got or {}).get("types")}); '
+                                            + br.clipboard_counts(page))
+                elif (got['width'], got['height'], got['sha']) != (said['width'], said['height'], said['sha']):
+                    report['faults'].append(f'from the remote desktop: this browser\'s clipboard holds a picture of '
+                                            f'{got["width"]} x {got["height"]} whose pixels are not the guest\'s '
+                                            f'{said["width"]} x {said["height"]}')
+        note('from the remote desktop: ' + ('the picture, pixel for pixel' if len(report['faults']) == faults_before
+                                            else 'differs'))
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
+# How long files are given to cross either way: a range at a time, 1 MiB each.
+FILES_WITHIN_S = 60
+
+
+# The files the `files` check sends, each its name and its bytes, every byte computed from where it
+# is: one small, one past the page's range of 1 MiB, so a file crosses in more than one range.
+def files_to_send():
+    """(name, bytes) of each file the check drops on the page.
+
+    >>> [(name, len(data)) for name, data in files_to_send()]
+    [('remo-small.txt', 2048), ('remo-large.bin', 1572864)]
+    >>> files_to_send()[1][1][:4]
+    b'\\x07&Ed'
+    """
+    small = bytes((k * 7 + 32) % 95 + 32 for k in range(2048))
+    large = bytes((k * 31 + 7) % 256 for k in range(1536 * 1024))
+    return [('remo-small.txt', small), ('remo-large.bin', large)]
+
+
+def bytes_sent(counts):
+    """The bytes the page sent the remote clipboard, by Statistics' Clipboard rows as
+    `clipboard_counts` says them (`In / out 0 B / 1.5 MiB`), or None where they say none.
+
+    >>> bytes_sent('Texts in 0, In / out 0 B / 1.5 MiB, Images 0 in'), bytes_sent('In / out 0 B / 2.0 KiB')
+    (1572864, 2048)
+    >>> bytes_sent('no Clipboard section') is None
+    True
+    """
+    import re
+    found = re.search(r'In / out [0-9.]+ [KMG]?i?B / ([0-9.]+) ([KMG]?)i?B', counts)
+    if not found:
+        return None
+    return int(float(found.group(1)) * {'': 1, 'K': 1024, 'M': 1024 ** 2, 'G': 1024 ** 3}[found.group(2)])
+
+
+def guest_file_lines(text):
+    """(name, size, sha256) of each `name|size|SHA256` line a guest's reading of its clipboard says.
+
+    >>> guest_file_lines('remo-small.txt|2048|AB12\\r\\nnoise\\nremo-large.bin|1572864|CD34\\n')
+    [('remo-small.txt', '2048', 'AB12'), ('remo-large.bin', '1572864', 'CD34')]
+    """
+    out = []
+    for line in text.splitlines():
+        parts = line.strip().split('|')
+        if len(parts) == 3 and parts[1].isdigit():
+            out.append(tuple(parts))
+    return out
+
+
+def saved_faults(saved, sent):
+    """What is wrong with `saved`, the file a Save of the page wrote, against `sent`, (name, bytes)
+    of each file copied: one file is itself, several are one zip of them all.
+
+    >>> import tempfile, zipfile
+    >>> d = tempfile.mkdtemp()
+    >>> with zipfile.ZipFile(d + '/a.zip', 'w') as z:
+    ...     z.writestr('one.txt', b'abc'); z.writestr('two.bin', b'xyz')
+    >>> saved_faults(d + '/a.zip', [('one.txt', b'abc'), ('two.bin', b'xyz')])
+    []
+    >>> saved_faults(d + '/a.zip', [('one.txt', b'abc'), ('two.bin', b'xyy')])
+    ['from the remote desktop: two.bin was saved as 3 bytes that are not the 3 copied']
+    >>> saved_faults(None, [('one.txt', b'abc')])
+    ['from the remote desktop: Save wrote no file']
+    """
+    import zipfile
+    if not saved:
+        return ['from the remote desktop: Save wrote no file']
+    if len(sent) == 1:
+        with open(saved, 'rb') as f:
+            have = {sent[0][0]: f.read()}
+    elif zipfile.is_zipfile(saved):
+        with zipfile.ZipFile(saved) as z:
+            have = {os.path.basename(n): z.read(n) for n in z.namelist() if not n.endswith('/')}
+    else:
+        return [f'from the remote desktop: Save wrote {os.path.basename(saved)}, no zip of the {len(sent)} files']
+    faults = []
+    for name, data in sent:
+        if name not in have:
+            faults.append(f'from the remote desktop: {name} is not among what was saved ({sorted(have)})')
+        elif have[name] != data:
+            faults.append(f'from the remote desktop: {name} was saved as {len(have[name])} bytes that are not '
+                          f'the {len(data)} copied')
+    return faults
+
+
+def files_check(args, out):
+    """The `files` check: the report, with `passed`."""
+    import hashlib
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'files', 'server': args.server, 'passed': False, 'faults': []}
+    live = Live(args, out, report)
+    try:
+        ready = live.open('images', seconds=600, clipboard='both')
+        page, stage = live.page, live.stage
+        if not ready.get('secure'):
+            raise RuntimeError("the guest's browser does not take the stage as a secure context, where "
+                               'SubtleCrypto is (the lab starts it so)')
+        width, height = ready['width'], ready['height']
+        field = (width // 4, height // 2)
+
+        # To the remote desktop: files dropped on the page, as a person drags them in from a folder.
+        # The page offers them and, once the server has taken the offer, pastes them into the window
+        # last pressed, the scene's field, which says each file it got.
+        sent = files_to_send()
+        # What the files are held to: as sent, or with `--alter-file` the small one a byte longer,
+        # the check's own check, which has to fail both ways.
+        expected = [(name, data + (b'!' if args.alter_file and i == 0 else b'')) for i, (name, data) in enumerate(sent)]
+        paths = []
+        for name, data in sent:
+            path = os.path.join(live.scratch, name)
+            with open(path, 'wb') as f:
+                f.write(data)
+            paths.append(path)
+        live.press(*field)
+        time.sleep(1)
+        before = len([e for e in stage.take() if str(e.get('what', '')).startswith('pasted')])
+        rect, size = page.canvas_rect(), page.canvas_size()
+        cx = rect['x'] + (field[0] + 0.5) * rect['w'] / size['w']
+        cy = rect['y'] + (field[1] + 0.5) * rect['h'] / size['h']
+        drag = {'items': [], 'files': paths, 'dragOperationsMask': 1}
+        for kind in ('dragEnter', 'dragOver', 'drop'):
+            page.call('Input.dispatchDragEvent', {'type': kind, 'x': cx, 'y': cy, 'data': drag})
+            time.sleep(0.1)
+        want = {name: (len(data), hashlib.sha256(data).hexdigest()) for name, data in expected}
+        if args.guest_read:
+            # The guest's own clipboard, read in its session by a command of the lab's: each file's
+            # name, size and SHA-256, Windows fetching the bytes from the page as it hands them over.
+            # What the scene's field got of the page's paste is said beside it, the guest's browser's.
+            stage.wait_for(lambda said: len([e for e in said if str(e.get('what', '')).startswith('pasted')]) > before,
+                           CLIPBOARD_WITHIN_S)
+            pasted = [e for e in stage.take() if str(e.get('what', '')).startswith('pasted')][before:]
+            report['guest_paste'] = [{k: e.get(k) for k in ('what', 'name', 'size', 'types')} for e in pasted]
+            reading = subprocess.run(args.guest_read, shell=True, capture_output=True, text=True,
+                                     timeout=FILES_WITHIN_S * 2)
+            report['guest_read'] = reading.stdout.strip().splitlines()[-8:]
+            got = [{'what': 'pasted-file', 'name': n, 'size': int(s), 'sha': h.lower()}
+                   for n, s, h in guest_file_lines(reading.stdout)]
+            for n, _, why in guest_file_lines(reading.stdout):
+                if n == 'error':
+                    report['faults'].append(f'to the remote desktop: the guest could not read its clipboard: {why}')
+            if reading.returncode != 0 and not got:
+                report['faults'].append('to the remote desktop: the guest read no files off its clipboard: '
+                                        f'{reading.stdout.strip().splitlines()[-1:]}')
+        else:
+            stage.wait_for(lambda said: len([e for e in said if str(e.get('what', '')).startswith('pasted')])
+                           >= before + len(sent), FILES_WITHIN_S)
+            got = [e for e in stage.take() if str(e.get('what', '')).startswith('pasted')][before:]
+        report['to_remote'] = [{k: e.get(k) for k in ('what', 'name', 'size', 'type', 'types')} for e in got]
+        have = {e.get('name'): (e.get('size'), e.get('sha')) for e in got if e.get('what') == 'pasted-file'}
+        # A guest that names and sizes the files but cannot read their bytes back (SC-30) is held to
+        # those, and the page to having sent every byte of them.
+        unread = [name for name, (_, sha) in have.items() if sha == '-']
+        if unread:
+            sent_bytes = bytes_sent(br.clipboard_counts(page))
+            total = sum(len(data) for _, data in sent)
+            report['content_unread'] = {'files': unread, 'page_sent_bytes': sent_bytes, 'of': total}
+            note(f'to the remote desktop: the guest names and sizes {unread} but reads no content back; the page '
+                 f'sent {sent_bytes} bytes of the {total} (SC-30)')
+            # Statistics says sizes to one decimal (formatBytes): 1574912 bytes read as 1.5 MiB.
+            if sent_bytes is not None and sent_bytes < total * 0.95:
+                report['faults'].append(f'to the remote desktop: the page sent {sent_bytes} bytes of the files\' {total}')
+            have = {name: (size, want[name][1] if sha == '-' and name in want else sha)
+                    for name, (size, sha) in have.items()}
+        for name, (n, sha) in want.items():
+            if name not in have:
+                report['faults'].append(f'to the remote desktop: the guest\'s field got no {name} '
+                                        f'(it said {[(e.get("what"), e.get("name") or e.get("types")) for e in got]}); '
+                                        + br.clipboard_counts(page))
+            elif have[name] != (n, sha):
+                report['faults'].append(f'to the remote desktop: {name} reached the guest as {have[name][0]} bytes '
+                                        f'that are not the {n} sent')
+        note('to the remote desktop: ' + ('differs' if report['faults'] else
+                                          'every file by name and size, its bytes all sent' if unread else
+                                          'every file, byte for byte'))
+
+        # From the remote desktop: the same files copied there in the guest's own session by a
+        # command of the lab's (`--guest-copy`), the page told of them, brought here when its
+        # clipboard box opens and saved, as a person does: what is saved, several files as one zip
+        # (Bundle several files into one, on by default), held to them byte for byte.
+        if args.guest_copy:
+            faults_before = len(report['faults'])
+            report['from_remote'] = from_remote = {}
+            downloads = os.path.join(live.scratch, 'downloads')
+            os.makedirs(downloads, exist_ok=True)
+            live.cdp.call('Browser.setDownloadBehavior', {'behavior': 'allow', 'downloadPath': downloads})
+            time.sleep(CLIPBOARD_PAUSE_S)
+            copying = subprocess.Popen(args.guest_copy, shell=True, stdout=subprocess.PIPE,
+                                       stderr=subprocess.STDOUT, text=True)
+            # Core fetches a remote copy only when it follows the person's own key or button within
+            # 2 s (copy intent, MS-RDPECLIP's list answered at once otherwise): presses on the
+            # scene's field go on while the guest copies, as a person's click in a folder would.
+            came = False
+            deadline = time.monotonic() + FILES_WITHIN_S
+            while time.monotonic() < deadline and not came:
+                live.press(*field)
+                time.sleep(0.5)
+                came = page.evaluate("document.getElementById('clipboardMarker').dataset.files === 'waiting'")
+            said = copying.communicate(timeout=FILES_WITHIN_S)[0].strip().splitlines()
+            from_remote['guest_said'] = said[-1:] if said else []
+            if copying.returncode != 0:
+                report['faults'].append(f'from the remote desktop: the guest could not copy the files: {said[-3:]}')
+            elif not came:
+                report['faults'].append('from the remote desktop: the page was told of no copy of files within '
+                                        f'{FILES_WITHIN_S} s; ' + br.clipboard_counts(page))
+            else:
+                page.evaluate("document.getElementById('clipboardMarker').click()", user_gesture=True)
+                whole = False
+                deadline = time.monotonic() + FILES_WITHIN_S
+                while time.monotonic() < deadline and not whole:
+                    time.sleep(0.5)
+                    whole = page.evaluate("!document.getElementById('barFilesRow').hidden")
+                from_remote['name'] = page.evaluate("document.getElementById('barFilesName').textContent")
+                if not whole:
+                    report['faults'].append(f'from the remote desktop: the files were not brought here within '
+                                            f'{FILES_WITHIN_S} s; ' + br.clipboard_counts(page))
+                else:
+                    page.evaluate("document.getElementById('barFilesSave').click()", user_gesture=True)
+                    saved = None
+                    deadline = time.monotonic() + FILES_WITHIN_S
+                    while time.monotonic() < deadline and saved is None:
+                        time.sleep(0.5)
+                        done = [n for n in os.listdir(downloads) if not n.endswith('.crdownload')]
+                        busy = [n for n in os.listdir(downloads) if n.endswith('.crdownload')]
+                        if done and not busy:
+                            saved = os.path.join(downloads, done[0])
+                    from_remote['saved'] = os.path.basename(saved) if saved else None
+                    report['faults'] += saved_faults(saved, expected)
+            note('from the remote desktop: ' + ('every file, byte for byte' if len(report['faults']) == faults_before
+                                                else 'differs'))
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
 # What a key or a press may cost to see, at 95 in 100 (the suite's design, 6), and how they are
 # spaced: far enough apart that each one's picture has come before the next.
 LATENCY_BUDGET_MS = 100
@@ -1771,7 +2168,21 @@ def main():
                                            'session, its picture and input as before')
     siz = sub.add_parser('sizes', help='every desktop size the page offers, held to the guest\'s window and its '
                                        'every pixel to where the page holds and shows it')
-    for check in (inp, snd, siz, clp, rec, lat):
+    img = sub.add_parser('images', help='a picture pasted through the page into the guest and one copied there '
+                                        'back, each held to the other pixel for pixel')
+    fil = sub.add_parser('files', help='files dropped on the page held to what the guest got, and files copied '
+                                       'there held to what the page saves')
+    fil.add_argument('--guest-copy', metavar='COMMAND',
+                     help="a command that copies the check's files on the guest's clipboard in its own session "
+                          '(the lab\'s copy-files): without it, files are held one way only')
+    fil.add_argument('--alter-file', action='store_true',
+                     help="hold the files to one a byte longer than sent: the check's own check, which has to "
+                          'fail both ways')
+    fil.add_argument('--guest-read', metavar='COMMAND',
+                     help="a command that reads the files on the guest's clipboard in its own session, a line "
+                          "each, name|size|SHA256 (the lab's read-files): the guest's word on what reached it, "
+                          "where without it the scene's field is, which a guest's browser may not paste files into")
+    for check in (inp, snd, siz, clp, img, fil, rec, lat):
         check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
                            help='where the stage is served: an address of this machine the guest reaches')
         check.add_argument('--start', required=True,
@@ -1784,6 +2195,13 @@ def main():
                            help="a sign-in typed through the page once it has connected, for a server that "
                                 "shows a window of its own first: wait:MS, key:NAME, type-env:NAME, redirect")
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    img.add_argument('--guest-reads-no-bmp', action='store_true',
+                     help="the server gives the guest a picture as BMP alone, which the guest's browser does not "
+                          'paste (xrdp and Firefox, SC-29): the picture to the remote desktop is held to the page '
+                          'sending it and the paste coming empty')
+    img.add_argument('--alter-image', action='store_true',
+                     help="change one pixel of the picture on its way each way: the check's own check, which "
+                          'has to fail both ways')
     lat.add_argument('--delay-ms', type=float, default=0,
                      help='a delay each way between the proxy and the server (tools/netem_relay.py): the check\'s '
                           'own check, which has to read twice that more and fail, unless --delay-in-budget')
@@ -1861,6 +2279,14 @@ def main():
     elif args.what == 'clipboard':
         report = clipboard_check(args, where)
         summary = '{} texts each way; {} faults'.format(report.get('texts'), len(report['faults']))
+    elif args.what == 'images':
+        report = images_check(args, where)
+        summary = 'to the remote desktop {}, from it {}; {} faults'.format(
+            report.get('to_remote'), report.get('from_remote'), len(report['faults']))
+    elif args.what == 'files':
+        report = files_check(args, where)
+        summary = 'to the remote desktop {}, from it {}; {} faults'.format(
+            [e.get('name') for e in report.get('to_remote') or []], report.get('from_remote'), len(report['faults']))
     elif args.what == 'sizes':
         report = sizes_check(args, where)
         summary = '{}; {} faults'.format(', '.join(

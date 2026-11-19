@@ -26,8 +26,10 @@ press to its picture on every live guest (section 22) are within budget.
 Since 2026-11-19 `sizes` and `input` hold every guest at the ratios
 1.25 and 1.5 as well (section 25), and the key-to-picture budget holds on
 a path of 40 ms each way and through a stall of 1.5 s (section 26). Not
-built yet: images and files through the clipboard, and a guest's own
-screenshot; other browsers are not tested (section 11). This file is the
+built yet: a guest's own screenshot; other browsers are not tested
+(section 11). Since the same day pictures and files cross the clipboard
+both ways on every guest, held to the guest's own word (sections 27 and
+28). This file is the
 rule the building is held to, and is brought up to date as each step
 lands.
 
@@ -1019,3 +1021,81 @@ its budget at 40 ms, as it is the slowest to paint on the LAN as well
 (section 22): the server's share, which the budget holds with remo's.
 Shown to see a fault: untold, the stall read 230 ms at 95 in 100 and
 1430 at most, and 40 ms read 114 against the LAN's 100; both failed.
+
+## 27. Pictures through the clipboard
+
+`live.py images` (2026-11-19): section 1 holds the clipboard to text,
+images and files both ways, and only text had a check. The stage's
+`images` scene takes pastes in its left half and copies its own picture
+from its right; the harness has a picture of its own. Each is 96 x 64 or
+120 x 80, every pixel computed from where it is, so no two neighbours are
+alike, and each side says a picture by the SHA-256 of its pixels, decoded
+with no colour conversion, the alpha made 255.
+
+- **To the remote desktop**: the harness's picture on this browser's
+  clipboard as a PNG, pasted into the scene's field with the paste chord;
+  what the guest decoded has to be it, pixel for pixel.
+- **From the remote desktop**: a press copies the scene's picture there
+  as a PNG, and this browser's clipboard, written by the page under the
+  press's activation, has to hold it, pixel for pixel.
+
+The async clipboard and SubtleCrypto are a secure context's alone, and
+the stage is served over plain http, so the lab starts the guest's
+browser taking the stage's address as one (Edge's
+`--unsafely-treat-insecure-origin-as-secure` for this scene alone, since
+Chromium may bar the window with a word on the flag; Firefox's
+`dom.securecontext.allowlist`), and the scene says in `ready` whether it
+is. **Shown to see a fault**: `--alter-image` changes one pixel on the
+way each way, and both fail.
+
+**What it found, 2026-11-19.** Windows 10, 11, Server 2016, 2019 and
+2025 and both GNOME guests pass both ways, pixel for pixel. xrdp failed
+both ways, for two reasons:
+
+- From xrdp, its list named CF_DIBV5 and CF_DIB and it failed a request
+  for CF_DIBV5, upon which remo gave up: core now asks for the list's next
+  image format after a failed one (SC-28, remo's), and xrdp's picture
+  arrives pixel for pixel.
+- To xrdp, the picture reaches it (CF_DIB, asked for twice), and xrdp
+  gives the X clipboard image/bmp alone, which Firefox does not paste
+  (SC-29, read over libX11 in the session). The check is told
+  (`--guest-reads-no-bmp`) and holds the page to sending the picture and
+  the paste to coming empty.
+
+## 28. Files through the clipboard
+
+`live.py files` (2026-11-19): two files of computed bytes, 2 KiB of text
+and 1.5 MiB, so that one crosses in more than one range of the page's
+1 MiB.
+
+- **To the remote desktop**: the files dropped on the page as a person
+  drags them in (CDP's `Input.dispatchDragEvent`); the page offers them
+  and pastes them into the window last pressed, the scene's field. What
+  reached the guest is read in the guest's own session (`--guest-read`,
+  the lab's `read-files`): on Windows the clipboard's file list over OLE
+  (the lab's `scripts/lab_read_files.ps1`), on xrdp and GNOME the
+  session's X clipboard, GNOME's through Xwayland, and each file it names
+  read whole (`scripts/lab_x_clipboard.py`), every one held to its name,
+  size and SHA-256. Without the lab's command, what the scene's field got.
+- **From the remote desktop**: the same two copied in the guest's own
+  session (`--guest-copy`, the lab's `copy-files`: `Set-Clipboard -Path`
+  on Windows, the X clipboard owned with them as `text/uri-list` on xrdp
+  and GNOME), the page told of them, while presses on the field go on
+  since core fetches a copy only after the person's own key or button
+  (copy intent); brought here by opening the page's clipboard box, and
+  saved into a download folder set over CDP: one zip of both, held byte
+  for byte.
+
+**Shown to see a fault**: `--alter-file` holds the small file to one a
+byte longer, and both ways fail.
+
+**What it found, 2026-11-19.** Every guest passes both ways. From every
+guest the files are saved byte for byte. To xrdp and both GNOME guests
+they are read back off the session's clipboard byte for byte. To the five
+Windows guests the guest names and sizes them exactly and Windows pulls
+every byte, but rdpclip serves their content to no reader of ours, and
+Edge pastes none of them into a page (SC-30): there the check holds the
+names, the sizes and the page's sending every byte, and says the content
+was not read back. Firefox on Linux pasted one file of the two, or none,
+into the scene's field, which is why the guest's own reading is the
+judge and not the guest's browser.

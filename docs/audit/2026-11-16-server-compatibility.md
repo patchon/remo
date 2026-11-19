@@ -832,6 +832,37 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-30. Files a client copies to Windows are read back by name and size
+  alone, and Edge pastes none of them into a page. Not remo's.** The test
+  suite's `files` check, 2026-11-19, on Windows 10, 11, Server 2016, 2019
+  and 2025: two files dropped on the page are offered and Windows pulls
+  every byte of them (Statistics' 1.5 MiB out), and the clipboard in the
+  account's session offers them as RDP's virtual files: a
+  FileGroupDescriptorW that names both with their sizes exactly, read over
+  OLE in the session (the lab's `scripts/lab_read_files.ps1`), and no
+  FileContents among its formats, which asked for by index in either
+  storage is refused (DV_E_FORMATETC); a plain list of paths
+  (`Get-Clipboard -Format FileDropList`) is none, and the shell's Paste
+  from a hidden task brought nothing. Edge's paste into the scene's field
+  held no type at all. On xrdp and both GNOME guests the same files are
+  read back off the session's clipboard byte for byte. So on Windows the
+  check holds the guest's names and sizes and the page's sending every
+  byte, and says the content was not read back; the other way, files
+  copied in a Windows session arrive byte for byte.
+
+- **SC-29. xrdp hands the guest a picture from the client as image/bmp
+  alone, which Firefox does not paste. Not remo's.** The test suite's
+  `images` check, 2026-11-19: remo offered the picture as PNG, CF_DIBV5
+  and CF_DIB; xrdp asked for CF_DIB twice and was given it (24,616 bytes
+  each time); the X clipboard in the session then offered TARGETS,
+  TIMESTAMP, MULTIPLE and image/bmp alone (read over libX11 in the
+  session, the guest having no xclip), and the paste event of Firefox 153
+  ESR held no type at all. A picture Firefox copies itself offers 15
+  targets, image/png first. The check is told (`live.py images
+  --guest-reads-no-bmp`, which the lab's script passes for xrdp) and holds
+  the page to sending the picture and the guest's paste to coming empty;
+  the other way, xrdp's picture arrives pixel for pixel since SC-28.
+
 - **SC-28. xrdp lists CF_DIBV5 for a picture copied in its session and
   fails a request for it. remo's to answer; fixed 2026-11-19.** The
   `images` check: for a picture Firefox copied, xrdp's Format List named
