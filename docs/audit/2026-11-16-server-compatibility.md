@@ -832,6 +832,18 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-28. xrdp lists CF_DIBV5 for a picture copied in its session and
+  fails a request for it. remo's to answer; fixed 2026-11-19.** The
+  `images` check: for a picture Firefox copied, xrdp's Format List named
+  [49156, 3, 8, 17], CF_DIB and CF_DIBV5 among them, and it answered
+  remo's request for CF_DIBV5, the format remo prefers after PNG, with
+  CB_RESPONSE_FAIL, upon which remo gave up and the page said the remote
+  copy could not be read. A client may ask again after a failed request
+  (MS-RDPECLIP 2.2.5.2), so core now asks for the list's next image format
+  in its order after a failed one, and never for the text in a picture's
+  place (D3 of `docs/design/2026-10-17-clipboard-images.md`); xrdp serves
+  CF_DIB, and the picture arrives pixel for pixel.
+
 - **SC-27. GNOME on Fedora at 150 % reads a press up to two pixels off, up
   and to the left. Not remo's.** The test suite's `input` check at a ratio
   of 1.5, 2026-11-19: of ten presses, Firefox in the guest said six one or
