@@ -1169,8 +1169,8 @@ written) by 53 tiles' bias; `stale` (a block of 32 left from elsewhere in
 the noise) by 6 blocks; `pixel` (one pixel of the margin made black) by
 that pixel.
 
-**What it found, 2026-11-19.** The five Windows guests pass; xrdp fails by
-three pixels, which are remo's (SC-31):
+**What it found, 2026-11-19.** The five Windows guests pass; xrdp failed by
+three pixels (SC-31), and passes since remo mended them the same day:
 
 | Guest | Tiles exact | Worst pixel | Worst block | Worst tile's bias | Faults |
 |---|---|---|---|---|---|
@@ -1180,16 +1180,20 @@ three pixels, which are remo's (SC-31):
 | Windows Server 2019 | 107 of 260 | 74 | 5.68 | 3.66 | 0 |
 | Windows Server 2016 | 93 of 260 | 74 | 5.68 | 3.03 | 0 |
 | xrdp | 34 of 260 | 255 | 2.97 | 2.34 | 3 pixels |
+| xrdp, SC-31 mended | 34 of 260 | 40 | 2.97 | 2.34 | 0 |
 
-- **A dark pixel at a Progressive tile's last place comes out light**
+- **A dark pixel at a Progressive tile's last place came out light**
   (SC-31 of the server compatibility audit): the scene's diagonal lines
   pass through three tiles' bottom-right pixel, and at all three the page
-  drew white where xrdp's screen had black. Core and FreeRDP decode the
+  drew white where xrdp's screen had black. Core and FreeRDP decoded the
   stream alike, so layer 1 could not see it. Under Reduce-Extrapolate
-  both dimensions' extrapolated samples meet at that corner, nine times a
-  sample's range at most, past the 16 bits both decoders' inverse
-  transform keeps; the specification's forward transform, then core's
-  inverse, shows it in core's own tests. How to mend it is open.
+  both dimensions' extrapolated samples meet at that corner, nine times
+  the largest sample at most, past 16 bits: xrdp's encoder keeps it in 16
+  and wraps it before coding it, and a decoder's 16 bits wrap one an
+  encoder computed whole. Core now takes the corner whole and, where it
+  came wrapped, takes the sample made from half of it where a sample can
+  lie; the suite's FreeRDP carries the same change, so layer 1 still holds
+  every other value to FreeRDP's.
 - **The page is half a level darker than the guest's screen on average
   where Progressive coded it**, on Windows Server 2025 and xrdp, the two
   looked at tile by tile (the tiles' signed means about -0.5 to -0.7 on
