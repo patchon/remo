@@ -652,6 +652,37 @@ pub struct Serve {
     /// Whether it stops at its holds until told to go on. Without, it says
     /// nothing of them and plays through.
     pub hold: bool,
+    /// The cipher suite its TLS takes.
+    pub suite: Suite,
+}
+
+/// The cipher suite a replay's TLS takes: what decrypts the recording in
+/// the client, which the recording itself does not say, since it holds the
+/// session's bytes after TLS.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Suite {
+    /// The first of the client's that the server has, as
+    /// gnome-remote-desktop takes it: the browser's ChaCha20-Poly1305.
+    #[default]
+    Clients,
+    /// TLS_AES_256_GCM_SHA384 under TLS 1.3 and nothing else, as Windows
+    /// Server 2025 and Windows 11 take it whatever the client offers first.
+    Aes256Gcm13,
+    /// TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384 under TLS 1.2 and nothing
+    /// else, as Windows 10, Server 2016 and 2019 take it.
+    Aes256Gcm12,
+}
+
+impl Suite {
+    /// The spelling `--suite` takes.
+    pub fn parse(text: &str) -> Option<Self> {
+        match text {
+            "client" => Some(Self::Clients),
+            "aes-256-gcm" => Some(Self::Aes256Gcm13),
+            "aes-256-gcm-tls12" => Some(Self::Aes256Gcm12),
+            _ => None,
+        }
+    }
 }
 
 /// What a replay says as it goes.
@@ -705,19 +736,37 @@ pub enum Said {
 }
 
 /// The fixture's certificate and key as a TLS acceptor: TLS 1.3 and 1.2 on
-/// aws-lc-rs, as the harness's own tests accept.
-fn acceptor() -> TlsAcceptor {
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::aws_lc_rs::default_provider(),
-    ))
-    .with_safe_default_protocol_versions()
-    .expect("the provider's own protocol versions")
-    .with_no_client_auth()
-    .with_single_cert(
-        vec![rustls::pki_types::CertificateDer::from(CERT_DER.to_vec())],
-        rustls::pki_types::PrivateKeyDer::Pkcs8(KEY_PKCS8_DER.to_vec().into()),
-    )
-    .expect("the fixture certificate and its key");
+/// aws-lc-rs, as the harness's own tests accept, taking the client's first
+/// suite or the one `suite` names alone.
+fn acceptor(suite: Suite) -> TlsAcceptor {
+    use rustls::crypto::aws_lc_rs::cipher_suite;
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let (provider, versions): (_, &[&'static rustls::SupportedProtocolVersion]) = match suite {
+        Suite::Clients => (provider, rustls::DEFAULT_VERSIONS),
+        Suite::Aes256Gcm13 => (
+            rustls::crypto::CryptoProvider {
+                cipher_suites: vec![cipher_suite::TLS13_AES_256_GCM_SHA384],
+                ..provider
+            },
+            &[&rustls::version::TLS13],
+        ),
+        Suite::Aes256Gcm12 => (
+            rustls::crypto::CryptoProvider {
+                cipher_suites: vec![cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384],
+                ..provider
+            },
+            &[&rustls::version::TLS12],
+        ),
+    };
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(versions)
+        .expect("the provider's own protocol versions")
+        .with_no_client_auth()
+        .with_single_cert(
+            vec![rustls::pki_types::CertificateDer::from(CERT_DER.to_vec())],
+            rustls::pki_types::PrivateKeyDer::Pkcs8(KEY_PKCS8_DER.to_vec().into()),
+        )
+        .expect("the fixture certificate and its key");
     TlsAcceptor::from(Arc::new(config))
 }
 
@@ -735,7 +784,7 @@ pub async fn serve(
     said: mpsc::UnboundedSender<Said>,
     mut go: mpsc::UnboundedReceiver<()>,
 ) {
-    let acceptor = acceptor();
+    let acceptor = acceptor(how.suite);
     let mut turn = 0usize;
     while !plays.is_empty() {
         let Ok((tcp, peer)) = listener.accept().await else {

@@ -13,7 +13,7 @@ use remo_core::testing::{self, Script};
 use remo_core::{RdpSession, CONNECT_TIMEOUT};
 use remo_live::{dial, LiveConfig};
 use replay::clock::{count_of, Line, Strip};
-use replay::{Coverage, Hold, HoldKind, HoldRule, Said, Serve};
+use replay::{Coverage, Hold, HoldKind, HoldRule, Said, Serve, Suite};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpListener;
@@ -262,6 +262,7 @@ async fn a_replay_times_each_pdu_that_moves_the_clock() {
     let how = Serve {
         speed: Some(1.0),
         hold: false,
+        suite: Suite::default(),
     };
     let began = std::time::SystemTime::now();
     let server = tokio::spawn(replay::serve(
@@ -782,6 +783,7 @@ async fn a_recording_replays_to_remos_own_client_and_stops_at_its_holds() {
     let how = Serve {
         speed: None,
         hold: true,
+        suite: Suite::default(),
     };
     let server = tokio::spawn(replay::serve(
         listener,
@@ -867,4 +869,82 @@ async fn a_recording_replays_to_remos_own_client_and_stops_at_its_holds() {
         })
     );
     server.abort();
+}
+
+/// `--suite`'s spellings.
+#[test]
+fn the_replays_suite_is_spelled_as_session_replay_takes_it() {
+    assert_eq!(Suite::parse("client"), Some(Suite::Clients));
+    assert_eq!(Suite::parse("aes-256-gcm"), Some(Suite::Aes256Gcm13));
+    assert_eq!(Suite::parse("aes-256-gcm-tls12"), Some(Suite::Aes256Gcm12));
+    assert_eq!(Suite::parse("chacha20"), None);
+}
+
+/// A replay that takes AES-256-GCM alone, as a Windows server does, under
+/// TLS 1.3 and under TLS 1.2: its server has no other suite, so a client
+/// that logs in and is sent every PDU was sent them under that one.
+#[tokio::test]
+async fn a_replay_taking_aes_gcm_alone_plays_to_remos_own_client() {
+    for suite in [Suite::Aes256Gcm13, Suite::Aes256Gcm12] {
+        let pdus = scene();
+        let file = recording(&pdus, &credssp());
+        let session = session_capture::session(&file).unwrap();
+        let plays = replay::prepare(
+            &session.connections,
+            &testing::options(),
+            &HoldRule::default(),
+            None,
+        )
+        .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (said_tx, mut said) = mpsc::unbounded_channel();
+        let (_go, go_rx) = mpsc::unbounded_channel();
+        let how = Serve {
+            speed: None,
+            hold: false,
+            suite,
+        };
+        let server = tokio::spawn(replay::serve(
+            listener,
+            Arc::new(plays),
+            how,
+            said_tx,
+            go_rx,
+        ));
+        let pin = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/server_cert.pem"
+        );
+        let config = LiveConfig::from_sources(|name| match name {
+            "RDP_HOST" => Ok("127.0.0.1".to_owned()),
+            "RDP_PORT" => Ok(port.to_string()),
+            "RDP_USER" | "RDP_PASSWORD" => Ok("replayed".to_owned()),
+            "RDP_SERVER_PIN" => Ok(pin.to_owned()),
+            _ => Err(std::env::VarError::NotPresent),
+        })
+        .unwrap();
+        let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+        let transport = dial(&config, None, deadline).await.unwrap();
+        let client = RdpSession::login_with_deadline(
+            transport,
+            &testing::options(),
+            tokio::time::sleep_until(deadline),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("{suite:?}: the replayed login: {e}"));
+        loop {
+            match said.recv().await {
+                Some(Said::Played { play: 0, sent }) => {
+                    assert_eq!(sent, pdus.len(), "{suite:?}");
+                    break;
+                }
+                Some(Said::Ended { why, .. }) => panic!("{suite:?}: ended early: {why:?}"),
+                Some(_) => {}
+                None => panic!("{suite:?}: the replay went quiet"),
+            }
+        }
+        drop(client);
+        server.abort();
+    }
 }

@@ -88,7 +88,14 @@ names its options and a replay connects with them.
 It is an example of `remo-live` (`session_replay`), as the recorder is
 (`session_record`): the harness crate, never a build that ships. Its TLS is
 rustls's server on aws-lc-rs with `remo-live`'s fixture certificate, both
-dev-dependencies there already.
+dev-dependencies there already. It takes the browser's first suite,
+ChaCha20-Poly1305, as gnome-remote-desktop does, or with `--suite`
+(`replay.py --server-suite`, since 2026-11-20) AES-256-GCM alone under TLS
+1.3 or 1.2, as a Windows server takes it whatever the browser offers: the
+recording holds the session's bytes after TLS, so the suite is the
+replay's to choose, and AES-GCM puts the browser's own decryption of a
+Windows server's records under the same checks
+(`docs/design/2026-11-20-records-decrypted-by-the-browser.md`).
 
 **Holds.** The server stops at chosen points and waits to be told to go
 on, and both clients are read while it waits, so each has drawn exactly

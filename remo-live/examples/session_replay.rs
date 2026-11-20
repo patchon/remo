@@ -5,7 +5,13 @@
 //!   cargo run -p remo-live --example session_replay -- FILE
 //!       [--listen 127.0.0.1:3390] [--speed 1|4|max] [--no-holds]
 //!       [--rest-ms 200] [--every-ms 1000] [--clock X,Y,CELL,BITS]
+//!       [--suite client|aes-256-gcm|aes-256-gcm-tls12]
 //!     session_replay FILE --graphics-out DIR
+//!
+//! `--suite` is the cipher suite its TLS takes: the client's first by
+//! default, as gnome-remote-desktop takes it, or AES-256-GCM alone, under
+//! TLS 1.3 as Windows Server 2025 and Windows 11 take it whatever the
+//! client offers, or under TLS 1.2 as Windows 10, Server 2016 and 2019 do.
 //!
 //! With `--graphics-out` nothing is served: each connection's graphics
 //! channel is written into DIR as a capture (`SERVER-NAME.N.gfx`, after
@@ -38,7 +44,7 @@ mod replay;
 
 use remo_core::session_capture;
 use remo_core::{Credentials, LoginOptions};
-use replay::{HoldRule, Said, Serve};
+use replay::{HoldRule, Said, Serve, Suite};
 use std::io::BufRead as _;
 use std::sync::Arc;
 use tokio::net::TcpListener;
@@ -48,7 +54,8 @@ fn usage(why: &str) -> ! {
     eprintln!("session_replay: {why}");
     eprintln!(
         "usage: session_replay FILE [--listen ADDR] [--speed N|max] [--no-holds] \
-         [--rest-ms N] [--every-ms N] [--clock X,Y,CELL,BITS] | FILE --graphics-out DIR"
+         [--rest-ms N] [--every-ms N] [--clock X,Y,CELL,BITS] \
+         [--suite client|aes-256-gcm|aes-256-gcm-tls12] | FILE --graphics-out DIR"
     );
     std::process::exit(2);
 }
@@ -106,6 +113,7 @@ async fn main() {
     let mut how = Serve {
         speed: Some(1.0),
         hold: true,
+        suite: Suite::default(),
     };
     let mut graphics_out = None;
     let mut strip = None;
@@ -130,6 +138,11 @@ async fn main() {
                 };
             }
             "--no-holds" => how.hold = false,
+            "--suite" => {
+                how.suite = Suite::parse(&value("--suite")).unwrap_or_else(|| {
+                    usage("--suite is client, aes-256-gcm or aes-256-gcm-tls12")
+                });
+            }
             "--graphics-out" => graphics_out = Some(value("--graphics-out")),
             "--clock" => {
                 strip = Some(
