@@ -123,6 +123,12 @@ be saved but not dragged into a folder. Safari holds at most 256 MiB.
 Key shares go out for X25519MLKEM768 and X25519, so neither a post-quantum
 server nor an X25519-only one needs a second round trip.
 
+A server that takes AES-GCM, as every Windows server does whatever the
+browser offers first, has its records decrypted by the browser's own AES-GCM
+([Web Cryptography API](https://www.w3.org/TR/webcrypto-2/#aes-gcm)), which
+runs in the browser's native code, wherever the browser has opened a record
+ahead of the TLS client; the TLS client's own software AES decrypts the rest.
+
 Refused, under every way of checking the server's certificate:
 
 - a server that offers only [CBC](https://csrc.nist.gov/pubs/sp/800/38/a/final), static RSA or DHE suites;

@@ -3,13 +3,18 @@
 //! `onmessage` handler feeds, and what a read past the end of the stream
 //! reports. Nothing here touches JS, so it is tested natively. The proxy's
 //! policy frame, its first message, never enters the queue: `WsTransport`
-//! keeps it aside for `start_tls`.
+//! keeps it aside for `start_tls`. From TLS on, the queue also carries the
+//! browser's openings of the server's records (`ahead.rs`): its sender cuts
+//! each message as it is queued, and its receiver hands the tunnel's read
+//! each chunk with what the browser opened of it.
 
+use crate::ahead::{Ahead, NoBrowser, Opener};
 use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use futures_channel::oneshot;
 use futures_util::StreamExt;
 use remo_core::RdpError;
-use std::cell::Cell;
+use remo_tls::web::{Opened, Position, ReadKey};
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -670,13 +675,22 @@ impl Traffic {
 pub struct InboundTx {
     tx: UnboundedSender<WsMessage>,
     traffic: Traffic,
+    /// The browser's openings of the server's records, shared with the
+    /// receiver: each message is cut here as it is queued.
+    ahead: Rc<RefCell<Ahead>>,
 }
 
 impl InboundTx {
-    /// Queue one message for the protocol task.
+    /// Queue one message for the protocol task. A binary one is cut into
+    /// the records it completes first, once TLS has started, so the
+    /// browser opens each as it arrives rather than when the read gets to
+    /// it.
     pub fn send(&self, msg: WsMessage) {
         let bytes = match &msg {
-            WsMessage::Data(chunk) => chunk.len(),
+            WsMessage::Data(chunk) => {
+                self.ahead.borrow_mut().arrived(chunk);
+                chunk.len()
+            }
             // None carries stream bytes: the text is the proxy's error, and
             // the refusal and the close are the end of the queue.
             WsMessage::Text(_) | WsMessage::Refused(_) | WsMessage::Close(_) => 0,
@@ -702,13 +716,32 @@ impl InboundTx {
 /// through its `RdpController`) is not owed what the socket before this one
 /// left unread.
 pub fn inbound_channel(traffic: &Traffic) -> (InboundTx, Inbound) {
+    inbound_channel_opening(traffic, Box::new(NoBrowser))
+}
+
+/// [`inbound_channel`], with `opener` opening the server's records once TLS
+/// has started ([`Inbound::start_opening`]): the page's Web Cryptography API
+/// (`WsTransport::connect`), or a test's stand-in.
+pub fn inbound_channel_opening(traffic: &Traffic, opener: Box<dyn Opener>) -> (InboundTx, Inbound) {
     let (tx, rx) = mpsc::unbounded();
     traffic.reset();
+    let ahead = Rc::new(RefCell::new(Ahead::new(opener)));
     let sender = InboundTx {
         tx,
         traffic: traffic.clone(),
+        ahead: Rc::clone(&ahead),
     };
-    (sender, Inbound::new(rx, traffic.clone()))
+    (sender, Inbound::new(rx, traffic.clone(), ahead))
+}
+
+/// What the tunnel's read feeds the client next: a chunk of the server's
+/// stream, and the browser's openings of the records it completes, to be
+/// offered first. No `Debug`: the openings hold the session's plaintext.
+pub struct Chunk {
+    /// The bytes, as the socket's messages carried them.
+    pub bytes: Vec<u8>,
+    /// What the browser opened of the records they complete.
+    pub opened: Vec<Opened>,
 }
 
 /// The inbound byte stream: WebSocket messages are arbitrary slices of the
@@ -746,10 +779,13 @@ pub struct Inbound {
     /// Shared with the sender and with the page's gauge: reads are taken
     /// off it here (see [`Traffic`]).
     traffic: Traffic,
+    /// The browser's openings of the server's records, shared with the
+    /// sender, which cuts them.
+    ahead: Rc<RefCell<Ahead>>,
 }
 
 impl Inbound {
-    fn new(rx: UnboundedReceiver<WsMessage>, traffic: Traffic) -> Self {
+    fn new(rx: UnboundedReceiver<WsMessage>, traffic: Traffic, ahead: Rc<RefCell<Ahead>>) -> Self {
         Inbound {
             rx,
             chunks: VecDeque::new(),
@@ -759,6 +795,7 @@ impl Inbound {
             error_text: None,
             refused: None,
             traffic,
+            ahead,
         }
     }
 
@@ -880,6 +917,50 @@ impl Inbound {
     pub async fn recv_some(&mut self) -> Result<Vec<u8>, RdpError> {
         self.fill_to(1).await?;
         Ok(self.take(self.buffered))
+    }
+
+    /// The server's TLS stream starts with the next byte the socket hands
+    /// over: from here on its records are cut and opened by the browser as
+    /// they arrive. Only where nothing of the stream is queued yet, which
+    /// is always, since a server speaks TLS only after the client's hello;
+    /// otherwise the records' places in the stream are not known, nothing
+    /// is opened for this socket, and `false` says so.
+    pub fn start_opening(&mut self) -> bool {
+        if self.buffered > 0 || self.traffic.queued_bytes() > 0 {
+            return false;
+        }
+        self.ahead.borrow_mut().start();
+        true
+    }
+
+    /// Whatever has arrived, as [`Inbound::recv_some`], once the browser has
+    /// opened or refused every record it completes, with what it opened.
+    ///
+    /// Cancel-safe as `recv_some` is: the two awaits, the channel's and the
+    /// openings', take nothing, and the chunk and its openings leave the
+    /// queue together after the last of them, so a future dropped on the
+    /// way leaves every byte and every opening for the read that follows.
+    ///
+    /// # Errors
+    ///
+    /// At the end of the stream, as for `recv_some`.
+    pub async fn recv_opened(&mut self) -> Result<Chunk, RdpError> {
+        self.fill_to(1).await?;
+        let len = self.buffered;
+        let ahead = Rc::clone(&self.ahead);
+        std::future::poll_fn(|cx| ahead.borrow_mut().poll_opened(cx, len)).await;
+        let opened = self.ahead.borrow_mut().take_opened(len);
+        Ok(Chunk {
+            bytes: self.take(len),
+            opened,
+        })
+    }
+
+    /// After the tunnel took a chunk of `len` bytes from
+    /// [`Inbound::recv_opened`]: the keys rustls installed and where it
+    /// reads, so the records still to come are cut and opened under them.
+    pub fn fed(&mut self, len: usize, keys: Vec<ReadKey>, position: Option<Position>) {
+        self.ahead.borrow_mut().fed(len, keys, position);
     }
 }
 

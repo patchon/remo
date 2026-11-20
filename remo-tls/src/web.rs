@@ -3,9 +3,19 @@
 //! server go in through [`Client::feed`], bytes for it come out of
 //! [`Client::take_outgoing`], and the session's plaintext goes through
 //! [`Client::write_plain`] and [`Client::read_plain`]; the wasm's transport
-//! drives it over the WebSocket. Feature `web`; this file and `hybrid.rs`
-//! are the two places the crate names ring, and `tests/one_provider.rs`
+//! drives it over the WebSocket. Feature `web`; this file and those under
+//! `web/` are the places the crate names ring, and `tests/one_provider.rs`
 //! holds them to that.
+//!
+//! A server that takes AES-GCM, as every Windows server does, has its
+//! records decrypted by the browser's own AES-GCM wherever the browser has
+//! opened them ahead (`docs/design/2026-11-20-records-decrypted-by-the-browser.md`):
+//! the client hands out the keys rustls installs ([`Client::installed_keys`])
+//! and where its reading stands ([`Client::read_position`]), the caller cuts
+//! the records as they arrive ([`Records`]) and offers what the browser
+//! opened them to ([`Client::offer`]) before it feeds them, and rustls is
+//! handed that plaintext for the very record it was made of, or ring's
+//! decryption where there is none (`web/aes.rs`).
 //!
 //! What it checks the server against comes from the proxy's policy frame
 //! (`frame.rs`), through the same three verifiers the native client
@@ -13,7 +23,14 @@
 //! a rustls refusal is wrapped as tokio-rustls wraps it, an `io::Error` of
 //! kind `InvalidData`, inside [`ConnectError::Handshake`].
 
+mod aes;
 mod hybrid;
+mod records;
+#[cfg(feature = "testing")]
+pub mod stand_in;
+
+pub use aes::{Decrypted, KeyId, Position, Protection, ReadKey};
+pub use records::{Opened, Records, Sealed};
 
 use crate::pump;
 use crate::verify::{client_config, pinned_past_not_after, Refusal};
@@ -26,7 +43,7 @@ use rustls::pki_types::ServerName;
 use rustls::ClientConnection;
 use std::fmt;
 use std::io::Write;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The browser's provider: ring, with our hybrid first and ChaCha20 first.
 ///
@@ -39,8 +56,12 @@ use std::sync::Arc;
 /// findings), and under ring on wasm32 AES-GCM is bitsliced C with no
 /// hardware path, five to seven times slower than ChaCha20 in every engine
 /// measured (S3). ECDHE and AEAD only, as natively: a server offering only
-/// CBC, static RSA or DHE suites is refused.
+/// CBC, static RSA or DHE suites is refused. The AES-GCM suites are ring's
+/// with a decrypter that takes the browser's plaintext of a record where it
+/// has one (`web/aes.rs`), so a server that takes AES-GCM whatever the
+/// client prefers, as Windows does, is not left to ring's software AES.
 pub(crate) fn provider() -> CryptoProvider {
+    let [aes256, aes128, ecdsa_aes256, rsa_aes256, ecdsa_aes128, rsa_aes128] = aes::suites();
     CryptoProvider {
         kx_groups: vec![
             hybrid::X25519MLKEM768,
@@ -50,14 +71,14 @@ pub(crate) fn provider() -> CryptoProvider {
         ],
         cipher_suites: vec![
             cipher_suite::TLS13_CHACHA20_POLY1305_SHA256,
-            cipher_suite::TLS13_AES_256_GCM_SHA384,
-            cipher_suite::TLS13_AES_128_GCM_SHA256,
+            aes256,
+            aes128,
             cipher_suite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256,
             cipher_suite::TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256,
-            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-            cipher_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-            cipher_suite::TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
-            cipher_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+            ecdsa_aes256,
+            rsa_aes256,
+            ecdsa_aes128,
+            rsa_aes128,
         ],
         ..rustls::crypto::ring::default_provider()
     }
@@ -92,6 +113,9 @@ pub struct Client {
     closed: bool,
     /// Whether the negotiated line has been written.
     announced: bool,
+    /// What this client shares with the decrypters rustls makes for it:
+    /// the keys installed, where reading stands, the browser's plaintexts.
+    browser: Arc<Mutex<aes::Shared>>,
 }
 
 impl Client {
@@ -136,6 +160,7 @@ impl Client {
             peer_closed: false,
             closed: false,
             announced: false,
+            browser: Arc::default(),
         })
     }
 
@@ -167,14 +192,55 @@ impl Client {
     /// a caller sends that before dropping the socket, as the native client
     /// does.
     pub fn feed(&mut self, bytes: &[u8]) -> Result<(), ConnectError> {
-        let fed = pump::feed(
-            &mut self.conn,
-            bytes,
-            &mut self.plain,
-            &mut self.peer_closed,
-        );
+        // rustls installs a key in the middle of the feed that completes the
+        // message calling for it, and its decrypter is this client's.
+        let fed = {
+            let _feeding = aes::Feeding::start(&self.browser);
+            pump::feed(
+                &mut self.conn,
+                bytes,
+                &mut self.plain,
+                &mut self.peer_closed,
+            )
+        };
         self.announce();
         fed.map_err(|e| ConnectError::Handshake(self.refusal.reported(e)))
+    }
+
+    /// The keys rustls has installed for the server's records since the
+    /// last call, under the browser's AES-GCM suites, for the browser to
+    /// import and to cut the records with ([`Records::installed`]): the
+    /// handshake's under TLS 1.3, the session's, and one at each KeyUpdate
+    /// (RFC 8446 section 4.6.3). None under ChaCha20-Poly1305, which ring
+    /// decrypts fast enough itself.
+    pub fn installed_keys(&mut self) -> Vec<ReadKey> {
+        self.shared().take_installed()
+    }
+
+    /// The key rustls reads the server's records with and the next record's
+    /// sequence number, after the last feed, for [`Records::fed`]; `None`
+    /// before a key of the browser's AES-GCM suites is installed.
+    pub fn read_position(&self) -> Option<Position> {
+        self.shared().position()
+    }
+
+    /// A record the browser opened, for the decrypter of its key to hand
+    /// rustls when rustls reads that very record at that very number. A
+    /// caller offers the records a chunk completes before it feeds the
+    /// chunk; a plaintext no record of the feed takes is let go of at the
+    /// next offer.
+    pub fn offer(&mut self, opened: Opened) {
+        self.shared().offer(opened);
+    }
+
+    /// How many of the server's records under the browser's AES-GCM suites
+    /// the browser decrypted, and how many ring did.
+    pub fn decrypted(&self) -> Decrypted {
+        self.shared().decrypted()
+    }
+
+    fn shared(&self) -> std::sync::MutexGuard<'_, aes::Shared> {
+        self.browser.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Every byte the client has to send: the handshake's messages, the

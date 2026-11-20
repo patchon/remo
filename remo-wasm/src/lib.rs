@@ -69,6 +69,7 @@
     )
 )]
 
+pub mod ahead;
 pub mod avc;
 #[cfg(feature = "bench")]
 pub mod bench;
@@ -93,6 +94,7 @@ pub mod timer;
 pub mod tls_io;
 pub mod transport;
 pub mod tunnel;
+pub mod webcrypto;
 
 pub use input::RdpController;
 pub use query::console_level_from_query;

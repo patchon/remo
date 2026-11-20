@@ -5,7 +5,7 @@ hold (docs/design/2026-11-17-the-test-suite.md, 2 to 5).
 
     python3 tools/suite/replay.py run RECORDING... [--speed N|max] [--bound LUMA,CHROMA]
     python3 tools/suite/replay.py lag RECORDING... [--budget-ms N] [--delay-ms N]
-    python3 tools/suite/replay.py cost RECORDING... [--cpu-slowdown N]
+    python3 tools/suite/replay.py cost RECORDING... [--cpu-slowdown N] [--server-suite aes-256-gcm]
     python3 tools/suite/replay.py oracle RECORDING...
     python3 tools/suite/replay.py view RECORDING [--port 9300]
 
@@ -38,6 +38,15 @@ decodes. With `--cpu-slowdown N` Chrome runs the page N times slower
 (DevTools' CPU throttling), a slower computer. The benchmark behind a
 change to what a picture costs the page
 (docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md, 4).
+
+The replay server's TLS takes the browser's first suite, ChaCha20-Poly1305,
+as gnome-remote-desktop does, unless `--server-suite` (`run`, `lag`, `cost`,
+`motion`) names AES-256-GCM alone, under TLS 1.3 (`aes-256-gcm`) as Windows
+Server 2025 and Windows 11 take it whatever the browser offers, or under TLS
+1.2 (`aes-256-gcm-tls12`) as Windows 10, Server 2016 and 2019 do: the
+session's bytes are the recording's either way, and what decrypts them in
+the page is what differs
+(docs/design/2026-11-20-records-decrypted-by-the-browser.md).
 
 `view` plays one without stopping, behind a proxy on loopback, for a person's
 own browser: remo itself as the viewer of a recording.
@@ -307,7 +316,8 @@ class Replay:
 
     def __init__(self, recording, log_path, speed='1', holds=True, port=0, clock=None, every_ms=None):
         binary = os.path.join(ROOT, 'target', 'release', 'examples', 'session_replay')
-        argv = [binary, recording, '--listen', f'127.0.0.1:{port}', '--speed', str(speed)]
+        argv = [binary, recording, '--listen', f'127.0.0.1:{port}', '--speed', str(speed),
+                '--suite', SERVER_SUITE]
         if not holds:
             argv.append('--no-holds')
         if every_ms is not None:
@@ -962,6 +972,11 @@ def busy_by_second(profile):
 # then is what it had still to show.
 COST_TAIL_S = 5
 
+# The cipher suite the replay server's TLS takes (`--server-suite`): the
+# browser's first by default, as gnome-remote-desktop takes it.
+SERVER_SUITES = ('client', 'aes-256-gcm', 'aes-256-gcm-tls12')
+SERVER_SUITE = 'client'
+
 
 def cost_one(recording, out, slowdown=1):
     """Replay `recording` through at its own pace, the page's main thread
@@ -1298,6 +1313,9 @@ def main():
     sub = ap.add_subparsers(dest='what', required=True)
     run = sub.add_parser('run', help='replay recordings to the page and hold its pictures to FreeRDP\'s')
     run.add_argument('recordings', nargs='+')
+    run.add_argument('--server-suite', choices=SERVER_SUITES, default='client',
+                    help="the replay server's cipher suite: the browser's first (client), or AES-256-GCM alone "
+                         'as a Windows server takes it, under TLS 1.3 or 1.2')
     run.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     run.add_argument('--speed', default='1', help='the recorded pace times this, or max (1)')
     run.add_argument('--every-ms', type=int, default=None, metavar='MS',
@@ -1307,6 +1325,9 @@ def main():
                      help='LUMA,CHROMA a picture with H.264 may differ by, or none (%(default)s)')
     lg = sub.add_parser('lag', help="replay recordings at their own pace and time the page by the scene's clock")
     lg.add_argument('recordings', nargs='+')
+    lg.add_argument('--server-suite', choices=SERVER_SUITES, default='client',
+                    help="the replay server's cipher suite: the browser's first (client), or AES-256-GCM alone "
+                         'as a Windows server takes it, under TLS 1.3 or 1.2')
     lg.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     lg.add_argument('--budget-ms', type=float, default=LAG_BUDGET_MS,
                     help='what 95 in 100 counts may take to show (%(default)s)')
@@ -1318,12 +1339,18 @@ def main():
     co = sub.add_parser('cost', help="replay recordings at their own pace and say what the page's main thread "
                                      'spent a second and a picture')
     co.add_argument('recordings', nargs='+')
+    co.add_argument('--server-suite', choices=SERVER_SUITES, default='client',
+                    help="the replay server's cipher suite: the browser's first (client), or AES-256-GCM alone "
+                         'as a Windows server takes it, under TLS 1.3 or 1.2')
     co.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     co.add_argument('--cpu-slowdown', type=float, default=1, metavar='N',
                     help="run the page N times slower, as DevTools' CPU throttling does: a slower computer (1)")
     mo = sub.add_parser('motion', help='replay recordings at their own pace and hold every picture the page '
                                        "shows to FreeRDP's pictures at each frame's end")
     mo.add_argument('recordings', nargs='+')
+    mo.add_argument('--server-suite', choices=SERVER_SUITES, default='client',
+                    help="the replay server's cipher suite: the browser's first (client), or AES-256-GCM alone "
+                         'as a Windows server takes it, under TLS 1.3 or 1.2')
     mo.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
     mo.add_argument('--forget', type=int, default=0, metavar='N',
                     help="leave every Nth of FreeRDP's frames out, as if it had never shown it: the check has to "
@@ -1337,6 +1364,8 @@ def main():
     vw.add_argument('--port', type=int, default=9300)
     ap.add_argument('--verbose', action='store_true')
     args = ap.parse_args()
+    global SERVER_SUITE
+    SERVER_SUITE = getattr(args, 'server_suite', None) or 'client'
     harness_log.setup(verbose=args.verbose)
     if args.what == 'view':
         view(args.recording, args.port)

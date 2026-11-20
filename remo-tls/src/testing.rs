@@ -18,9 +18,11 @@
 use crate::pin_of;
 use crate::pump;
 use remo_spki as spki;
+use rustls::crypto::aws_lc_rs::cipher_suite as aws_lc_rs_suite;
 use rustls::crypto::cipher::{
     InboundOpaqueMessage, MessageDecrypter, MessageEncrypter, OutboundPlainMessage,
 };
+use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{
@@ -47,6 +49,21 @@ const KEY_DER: &[u8] = include_bytes!("../tests/fixtures/server_key_pkcs8.der");
 /// pin is [`CERT_DER`]'s, and good from 2020-01-01 to 2021-01-01 alone
 /// (`tests/stream.rs` has the command that made it).
 const EXPIRED_CERT_PEM: &[u8] = include_bytes!("../tests/fixtures/expired_cert.pem");
+
+/// The suite a [`FixtureServer::choosing`] server takes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerSuite {
+    /// TLS_AES_256_GCM_SHA384, which Windows Server 2025 and Windows 11
+    /// take.
+    Aes256Gcm13,
+    /// TLS_AES_128_GCM_SHA256.
+    Aes128Gcm13,
+    /// TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384, which Windows 10, Server 2016
+    /// and 2019 take.
+    Aes256Gcm12,
+    /// TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256.
+    Aes128Gcm12,
+}
 
 /// A rustls server with no I/O of its own, on aws-lc-rs, over TLS 1.3 and
 /// 1.2, presenting a fixture certificate and signing with the fixture key.
@@ -89,6 +106,37 @@ impl FixtureServer {
         )
     }
 
+    /// A server like [`FixtureServer::new`]'s that takes `suite` and no
+    /// other, as a Windows server takes AES-GCM whatever the client offers
+    /// first (Schannel goes by its own order): for a test of the records
+    /// the browser decrypts itself (`web::Records`).
+    pub fn choosing(suite: ServerSuite) -> Self {
+        let (suite, version) = match suite {
+            ServerSuite::Aes256Gcm13 => (
+                aws_lc_rs_suite::TLS13_AES_256_GCM_SHA384,
+                &rustls::version::TLS13,
+            ),
+            ServerSuite::Aes128Gcm13 => (
+                aws_lc_rs_suite::TLS13_AES_128_GCM_SHA256,
+                &rustls::version::TLS13,
+            ),
+            // The fixture key is RSA, so TLS 1.2's suite is ECDHE_RSA's.
+            ServerSuite::Aes256Gcm12 => (
+                aws_lc_rs_suite::TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+                &rustls::version::TLS12,
+            ),
+            ServerSuite::Aes128Gcm12 => (
+                aws_lc_rs_suite::TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,
+                &rustls::version::TLS12,
+            ),
+        };
+        let provider = CryptoProvider {
+            cipher_suites: vec![suite],
+            ..crate::native::provider()
+        };
+        Self::speaking_with(provider, CertificateDer::from(CERT_DER), &[version], false)
+    }
+
     fn presenting(cert: CertificateDer<'static>) -> Self {
         Self::speaking(
             cert,
@@ -102,7 +150,16 @@ impl FixtureServer {
         versions: &[&'static SupportedProtocolVersion],
         hands_keys_over: bool,
     ) -> Self {
-        let mut config = ServerConfig::builder_with_provider(Arc::new(crate::native::provider()))
+        Self::speaking_with(crate::native::provider(), cert, versions, hands_keys_over)
+    }
+
+    fn speaking_with(
+        provider: CryptoProvider,
+        cert: CertificateDer<'static>,
+        versions: &[&'static SupportedProtocolVersion],
+        hands_keys_over: bool,
+    ) -> Self {
+        let mut config = ServerConfig::builder_with_provider(Arc::new(provider))
             .with_protocol_versions(versions)
             .expect("aws-lc-rs offers TLS 1.3 and 1.2")
             .with_no_client_auth()
