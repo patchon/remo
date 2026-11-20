@@ -10,7 +10,9 @@
 //!   desktop as 260 simple Progressive tiles, with no coefficients (the floor:
 //!   the transforms, the colour conversion and the painting), with about
 //!   the bytes a tile a real first frame has, and with the bytes a tile of
-//!   a scrolled page has; and 300 rectangles of text in
+//!   a scrolled page has; the same desktop as a Windows server sends a
+//!   picture that moves, a coarse first pass of every tile and then an
+//!   upgrade of each to full quality; and 300 rectangles of text in
 //!   ClearCodec, each the specification's own example.
 //! - Recordings of real servers (`make live_capture`), when
 //!   `REMO_GFX_CAPTURES` names their directory: each replayed whole into a
@@ -109,6 +111,80 @@ fn first_frame(flags: u8, component_bytes: usize) -> Vec<u8> {
     }
 }
 
+/// A WireToSurface2 of one Reduce-Extrapolate region over the whole `W` x
+/// `H` surface, as a Windows server sends a picture that moves
+/// (2.2.4.2.1.5.4, 2.2.4.2.1.5.5): with `upgrade` false, an
+/// RFX_PROGRESSIVE_TILE_FIRST at every place of the grid, each component
+/// `first_bytes` bytes of RLGR1 data (zeros, which are no coefficient, or
+/// noise), quantised further by a quality table of two bit positions in
+/// every band; with `upgrade` true, an RFX_PROGRESSIVE_TILE_UPGRADE of each
+/// to full quality, each component 40 bytes of run-length data and 40 of
+/// raw bits. A coefficient the first pass left zero takes its upgrade from
+/// the run-length data, any other from the raw bits (3.3.8.2.1.2).
+fn passes_frame(upgrade: bool, first_bytes: usize, zeros: bool) -> Vec<u8> {
+    let (across, down) = (W.div_ceil(64), H.div_ceil(64));
+    let mut tiles = Vec::new();
+    for y in 0..down {
+        for x in 0..across {
+            let seed = u32::from(y * across + x) * 6 + 1;
+            let mut b = vec![0, 0, 0];
+            b.extend_from_slice(&x.to_le_bytes());
+            b.extend_from_slice(&y.to_le_bytes());
+            if upgrade {
+                // progressiveQuality 0xFF: a full progressive quality table.
+                b.push(0xFF);
+                let data: Vec<Vec<u8>> = (0..6).map(|i| noise(40, seed + i)).collect();
+                for d in &data {
+                    b.extend_from_slice(&(d.len() as u16).to_le_bytes());
+                }
+                for d in &data {
+                    b.extend_from_slice(d);
+                }
+                tiles.extend(block(0xCCC7, &b));
+            } else {
+                // flags 0 (no difference), then progressiveQuality 0.
+                b.extend_from_slice(&[0, 0]);
+                let data: Vec<Vec<u8>> = (0..3)
+                    .map(|i| {
+                        if zeros {
+                            vec![0; first_bytes]
+                        } else {
+                            noise(first_bytes, seed + i)
+                        }
+                    })
+                    .collect();
+                for d in &data {
+                    b.extend_from_slice(&(d.len() as u16).to_le_bytes());
+                }
+                b.extend_from_slice(&0u16.to_le_bytes());
+                for d in &data {
+                    b.extend_from_slice(d);
+                }
+                tiles.extend(block(0xCCC6, &b));
+            }
+        }
+    }
+    let mut region = vec![0x40];
+    region.extend_from_slice(&1u16.to_le_bytes());
+    // One quantisation table, one progressive quality table, Reduce-Extrapolate.
+    region.extend_from_slice(&[1, 1, 1]);
+    region.extend_from_slice(&(across * down).to_le_bytes());
+    region.extend_from_slice(&(tiles.len() as u32).to_le_bytes());
+    region.extend(le16(&[0, 0, W, H]));
+    region.extend_from_slice(&[0x66, 0x66, 0x77, 0x88, 0x98]);
+    // The quality table: its quality byte, then two bit positions in every
+    // band of each component.
+    region.push(0);
+    region.extend_from_slice(&[0x22; 15]);
+    region.extend(tiles);
+    let message = wts2(1, PROGRESSIVE, &block(0xCCC4, &region));
+    if message.len() <= 65_535 {
+        zgfx_raw(&message)
+    } else {
+        zgfx_multipart(&message.chunks(65_535).collect::<Vec<_>>())
+    }
+}
+
 /// A handler with one `W` x `H` surface mapped at the origin.
 fn desktop() -> RdpgfxHandler {
     let mut gfx = RdpgfxHandler::new();
@@ -149,6 +225,34 @@ fn bench_progressive_first_frame(c: &mut Criterion) {
                 let (bitmaps, _, _, _) = gfx.process(&message).unwrap();
                 // The 260 tiles together: one rectangle, the screen.
                 assert_eq!(bitmaps.len(), 1);
+            })
+        });
+    }
+}
+
+/// A whole 1280 x 800 desktop as a Windows server sends a picture that
+/// moves: every tile's coarse first pass in one message, then every tile's
+/// upgrade to full quality in the next (recorded 2026-11-20 on Windows
+/// Server 2025, a video filling the screen: 44,851 first passes and 38,524
+/// upgrades in its first seconds, SC-34 of
+/// docs/audit/2026-11-16-server-compatibility.md). `sparse`: a first pass
+/// that leaves every coefficient zero, so the upgrade is all run-length
+/// data; `dense`: one of noise, about the 80 bytes a component the
+/// recording's first passes have, so the upgrade is mostly raw bits.
+fn bench_progressive_passes(c: &mut Criterion) {
+    for (name, first_bytes, zeros) in [
+        ("progressive_1280x800_passes_sparse", 8usize, true),
+        ("progressive_1280x800_passes_dense", 80, false),
+    ] {
+        let first = passes_frame(false, first_bytes, zeros);
+        let upgrade = passes_frame(true, 0, zeros);
+        let mut gfx = desktop();
+        c.bench_function(name, |b| {
+            b.iter(|| {
+                let (bitmaps, _, _, _) = gfx.process(&first).unwrap();
+                assert_eq!(bitmaps.len(), 1);
+                let (bitmaps, _, _, _) = gfx.process(&upgrade).unwrap();
+                assert_eq!(bitmaps.len(), 1, "every upgrade decoded");
             })
         });
     }
@@ -218,6 +322,7 @@ fn bench_recordings(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_progressive_first_frame,
+    bench_progressive_passes,
     bench_clearcodec_text,
     bench_recordings
 );
