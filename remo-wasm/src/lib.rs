@@ -281,13 +281,13 @@ pub fn set_step_sink(sink: JsValue) -> Result<(), JsValue> {
 ///
 /// From JavaScript this is `await connect({ url, domain, user, password,
 /// width, height, audio, scale, monitors, rejoin, clipboard,
-/// clipboardControls, onBitmap, onH264, onAudio, onPointerHide,
+/// clipboardControls, onBitmap, onH264, onPicture, onAudio, onPointerHide,
 /// onPointerCached, onPointerUpdate, onResize, onStatus, onClipboard })` —
 /// one object, every key but `monitors` and `rejoin` required, read by
 /// [`options::ConnectOptions::from_js`]. It was
 /// sixteen positional arguments until 2026-09-22, eight of them functions in
 /// a row that nothing could tell apart: names make a swapped pair impossible
-/// rather than merely unlikely. The nine callbacks are the fields of
+/// rather than merely unlikely. The ten callbacks are the fields of
 /// [`session::Callbacks`], each documented there with the arguments it is
 /// called with. `url` is the page's own
 /// `ws(s)://…/ws?target=host:port`; `width` and `height` are the desktop

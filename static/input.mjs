@@ -886,16 +886,24 @@ export function keepLastKeyframe(kept, chunk) {
 // got, so the page says so again after a redirect's 'connected' has cleared
 // its status line.
 //
-// A chunk with `readback` ({ ticket, x, y, width, height }) is a picture
-// core asks back rather than the page drawing it
-// (docs/design/2026-11-17-a-video-among-the-desktop.md): it is decoded like
-// any other, and in place of `report` it is answered `pixels(ticket,
-// bytes)`, once, whatever became of it: with the rectangle's pixels as
-// `copyPixels(frame, readback)` resolves them (framePixels), or with none
-// where no picture came (dropped, refused, lost with its decoder, swept) or
-// the copy failed or took longer than a chunk may wait. Core draws nothing
-// more of the remote desktop until that answer, so it is never left out.
-// Such a picture is never offered to the presenter.
+// A chunk with `kept` (a ticket) is a picture the page keeps for core
+// (docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md): it is
+// decoded and reported like any other, never offered to the presenter, and
+// kept. One paint queue holds what core painted (`bitmap(rect, draw)`) and
+// what it says of kept pictures (`show(ticket)`, `release(ticket)`) in the
+// order they came: a show draws its picture by `draw`, as the presenter
+// would, and waits for its decode, everything after it waiting with it,
+// never longer than a chunk may wait for its decode, after which the
+// picture is taken as lost and shows nothing; a release closes it. A read
+// (`read({ ticket, x, y, width, height })`) is answered outside the queue,
+// as soon as the picture has decoded: `pixels(ticket, bytes)`, once, with
+// the rectangle's pixels as `copyPixels(frame, rect)` resolves them
+// (framePixels), or with none where no picture came (dropped, refused,
+// lost with its decoder, swept) or the copy failed or took longer than a
+// chunk may wait. Core draws nothing more of the remote desktop until that
+// answer, so it is never left out. `queued()` says whether anything waits,
+// so a caller whose bitmap is a view of memory that changes copies it
+// first.
 //
 // It holds at most MAX_SURFACE_DECODERS surfaces, core's own bound: core
 // tells the page of no deleted surface, so a surface past it is one core
@@ -908,17 +916,102 @@ export function surfaceDecoders({
 }) {
   const surfaces = new Map();
   let closed = false;
-  // A chunk the page is done with: its frame reported, or, for a picture
-  // asked back, answered with no pixels.
-  const done = (frameId, readback) => {
-    if (readback) { if (pixels) pixels(readback.ticket, undefined); } else report(frameId);
+  // The pictures kept for core, by ticket: { state, picture }, the state
+  // 'pending' until its decoder answers, 'decoded' with the picture as
+  // `draw` takes it, 'failed' when none came, or 'released' while a picture
+  // core has let go is still being decoded.
+  const keptPictures = new Map();
+  // What core painted and said of kept pictures, in the order it came:
+  // { bitmap: draw } or { show: ticket } or { release: ticket }.
+  const queue = [];
+  // The reads of pictures not yet decoded, by ticket.
+  const reads = new Map();
+  // A chunk the page is done with: its frame reported, and a picture kept
+  // for core that came to nothing known as one.
+  const done = (frameId, kept) => {
+    report(frameId);
+    if (kept !== undefined && kept !== null) settleKept(kept, null);
   };
-  // The pictures being copied out of their frames, each answered once: by
-  // its copy, or by the sweep when the copy takes longer than a chunk may.
+  // A kept picture's decode has ended: with `picture`, the picture as
+  // `draw` takes it, or with none.
+  function settleKept(ticket, picture) {
+    const k = keptPictures.get(ticket);
+    if (!k || k.state === 'released') {
+      if (picture) closeFrame(picture.frame);
+      keptPictures.delete(ticket);
+      answerReads(ticket);
+      return;
+    }
+    if (k.state !== 'pending') {
+      if (picture) closeFrame(picture.frame);
+      return;
+    }
+    k.state = picture ? 'decoded' : 'failed';
+    k.picture = picture;
+    answerReads(ticket);
+    pump();
+  }
+  // Everything at the queue's head that can be done now, in order: a show
+  // stops it until its picture's decode has ended.
+  function pump() {
+    while (queue.length) {
+      const item = queue[0];
+      if (item.show !== undefined) {
+        const k = keptPictures.get(item.show);
+        if (k && k.state === 'pending') return;
+        if (k && k.state === 'decoded' && draw(k.picture) === true) keptFor(k.picture.surfaceId).drawnAt = now();
+      } else if (item.release !== undefined) {
+        const k = keptPictures.get(item.release);
+        if (k && k.state === 'pending') k.state = 'released';
+        else {
+          if (k && k.picture) closeFrame(k.picture.frame);
+          keptPictures.delete(item.release);
+        }
+      } else {
+        item.bitmap();
+      }
+      queue.shift();
+    }
+  }
+  // The reads of `ticket` that waited for its decode, answered now.
+  function answerReads(ticket) {
+    const waiting = reads.get(ticket);
+    if (!waiting) return;
+    reads.delete(ticket);
+    for (const asked of waiting) readKept(asked);
+  }
+  // A read of a kept picture: answered from its frame once it has decoded,
+  // with none where it never will, held until then.
+  function readKept(asked) {
+    const k = keptPictures.get(asked.ticket);
+    if (k && k.state === 'pending') {
+      if (!reads.has(asked.ticket)) reads.set(asked.ticket, []);
+      reads.get(asked.ticket).push(asked);
+      return;
+    }
+    if (!k || k.state !== 'decoded') {
+      if (pixels) pixels(asked.ticket, undefined);
+      return;
+    }
+    copyOut(asked, k.picture.frame);
+  }
+  // Every kept picture and everything the queue holds let go: a resize, a
+  // redirect, a session's end, a video given up. A read still owed is
+  // answered with none.
+  function forgetKept() {
+    queue.length = 0;
+    for (const [ticket, k] of keptPictures) {
+      if (k.picture) closeFrame(k.picture.frame);
+      keptPictures.delete(ticket);
+    }
+    for (const ticket of [...reads.keys()]) answerReads(ticket);
+  }
+  // The copies being made of kept pictures, each answered once: by its
+  // copy, or by the sweep when the copy takes longer than a chunk may.
   const copies = new Set();
   const copyMaxMs = maxAgeMs === undefined ? DECODE_MAX_AGE_MS : maxAgeMs;
   let copyFailedSaid = false;
-  function readBack(asked, frame) {
+  function copyOut(asked, frame) {
     const copy = { t: now(), giveUp: null };
     const answer = (bytes) => {
       if (!copies.delete(copy)) return;
@@ -927,7 +1020,6 @@ export function surfaceDecoders({
     copy.giveUp = () => answer(undefined);
     copies.add(copy);
     const failed = (e) => {
-      closeFrame(frame);
       if (!copyFailedSaid) {
         copyFailedSaid = true;
         hook('warn', 'H.264 picture could not be read back, so its place stays as it was (said once)', e);
@@ -941,9 +1033,8 @@ export function surfaceDecoders({
       failed(e);
       return;
     }
-    // The frame stays open until its pixels are out (copyTo rejects on a
-    // closed frame, WebCodecs 9.4.5).
-    Promise.resolve(copying).then((bytes) => { closeFrame(frame); answer(bytes); }, failed);
+    // The frame stays open: it is the kept picture's, closed at its release.
+    Promise.resolve(copying).then(answer, failed);
   }
   // Whether a frame that could not be given square pixels was said, once a
   // session: it is drawn as it came, sharp everywhere but Chrome on Windows.
@@ -1001,7 +1092,7 @@ export function surfaceDecoders({
     const s = {
       fed: 0,
       surfaceId, decoder: null, timestamp: 0, codec: null, configKey: null,
-      ledger: decodeLedger({ report: (frameId, entry) => done(frameId, entry && entry.readback), limit, maxAgeMs }),
+      ledger: decodeLedger({ report: (frameId, entry) => done(frameId, entry && entry.kept), limit, maxAgeMs }),
       presenter: framePresenter({
         draw(picture) {
           const painted = draw(picture) === true;
@@ -1026,25 +1117,27 @@ export function surfaceDecoders({
         output(frame) {
           if (!current()) { closeFrame(frame); return; }
           const entry = s.ledger.claim(frame.timestamp);
-          const asked = entry ? entry.readback : null;
-          if (entry && !asked) report(entry.frameId);
+          if (entry) report(entry.frameId);
           if (entry) hook('decoded', surfaceId, now() - entry.t);
-          // A picture core asks back is copied out and handed over, never
-          // drawn here: core draws it, in its place among the bitmaps.
-          if (asked) { readBack(asked, frame); return; }
           const where = entry || s.at;
           // Drawn at the decoded picture's own size, not its display size:
           // the server's SPS carries a non-1:1 sample aspect ratio, and the
           // visible rectangle is the pixel grid the mouse is on.
           const vr = frame.visibleRect;
           if (vr) frame = squared(frame, vr.width, vr.height);
-          s.presenter.offer({
+          const picture = {
             frame, surfaceId, x: where.x, y: where.y,
             width: vr ? vr.width : (frame.codedWidth || frame.displayWidth),
             height: vr ? vr.height : (frame.codedHeight || frame.displayHeight),
             visibleWidth: where.visibleWidth, visibleHeight: where.visibleHeight,
             part: where.part, clip: where.clip, rects: where.rects,
-          });
+          };
+          // A picture kept for core is drawn at its show, in its place among
+          // what core painted, and never by the presenter; one whose chunk
+          // was given up, of a surface core composes, is drawn nowhere.
+          if (entry && entry.kept !== undefined && entry.kept !== null) { settleKept(entry.kept, picture); return; }
+          if (!entry && where.kept !== undefined && where.kept !== null) { closeFrame(picture.frame); return; }
+          s.presenter.offer(picture);
         },
         error(e) {
           if (!current()) return;
@@ -1103,8 +1196,26 @@ export function surfaceDecoders({
   }
 
   function dropAll() {
+    // The queue first: a picture the decoders' drop settles must not let a
+    // bitmap of the desktop that is going be drawn on the next.
+    forgetKept();
     for (const s of [...surfaces.values()]) drop(s);
     kept.clear();
+  }
+
+  // A bitmap was painted on `rect` (desktop pixels): no picture sent before
+  // it paints there (rectsLess), whether it is still being decoded or waits
+  // for its refresh. A picture kept for core is not cut: the paint queue
+  // draws it and the bitmaps in core's order.
+  function cutPictures(rect) {
+    const cut = (p) => {
+      if (Array.isArray(p.rects) && (p.kept === undefined || p.kept === null)) p.rects = rectsLess(p.rects, rect);
+    };
+    for (const s of surfaces.values()) {
+      s.ledger.each(cut);
+      s.presenter.revise(cut);
+      cut(s.at);
+    }
   }
 
   return {
@@ -1114,28 +1225,49 @@ export function surfaceDecoders({
     // picture_clip when the chunk arrived (R11 of
     // docs/design/2026-10-02-page-geometry-onto-core.md), carried to the
     // picture as its origin is.
-    // A bitmap was painted on `rect` (desktop pixels): no picture sent
-    // before it paints there (rectsLess), whether it is still being
-    // decoded or waits for its refresh.
-    painted(rect) {
-      const cut = (p) => { if (Array.isArray(p.rects)) p.rects = rectsLess(p.rects, rect); };
-      for (const s of surfaces.values()) {
-        s.ledger.each(cut);
-        s.presenter.revise(cut);
-        cut(s.at);
-      }
+    // A bitmap core painted on `rect` (desktop pixels), drawn by `draw`:
+    // no picture sent before it paints there (cutPictures), and it is
+    // drawn now unless a show waits before it, after which it is drawn in
+    // its turn. True when drawn now.
+    bitmap(rect, draw) {
+      cutPictures(rect);
+      if (!queue.length) { draw(); return true; }
+      queue.push({ bitmap: draw });
+      return false;
+    },
+    // Whether anything waits in the paint queue.
+    queued() { return queue.length > 0; },
+    // Core's step for a kept picture: draw it now, in its place.
+    show(ticket) {
+      if (closed) return;
+      queue.push({ show: ticket });
+      pump();
+    },
+    // Core's step for a kept picture: it needs it no more.
+    release(ticket) {
+      if (closed) return;
+      queue.push({ release: ticket });
+      pump();
+    },
+    // Core's read of a kept picture's pixels.
+    read(asked) {
+      if (closed) { if (pixels) pixels(asked.ticket, undefined); return; }
+      readKept(asked);
     },
     accept(chunk) {
       const { surfaceId, isKey, data, frameId } = chunk;
-      const readback = chunk.readback || null;
+      const ticket = typeof chunk.kept === 'number' ? chunk.kept : null;
+      // Known from its chunk on, so that its show waits for its decode.
+      if (ticket !== null && !closed && !keptPictures.has(ticket)) keptPictures.set(ticket, { state: 'pending', picture: null });
       const s = closed ? null : (surfaces.get(surfaceId) || open(surfaceId));
-      if (!s) { done(frameId, readback); return; }
+      if (!s) { done(frameId, ticket); return; }
       s.fed = ++fed;
       s.at = {
         x: chunk.x, y: chunk.y, visibleWidth: chunk.visibleWidth, visibleHeight: chunk.visibleHeight,
         part: chunk.part === undefined ? null : chunk.part, clip: chunk.clip || null,
         // The rectangles the stream names as the picture's, or none given.
         rects: Array.isArray(chunk.rects) ? chunk.rects : undefined,
+        kept: ticket,
       };
       const decoder = s.decoder;
       if (decoder.state === 'unconfigured') {
@@ -1143,16 +1275,16 @@ export function surfaceDecoders({
         // avcC description, and there is no Annex B fallback: the frames
         // that cross from wasm are length-prefixed (WASM-07), so a keyframe
         // without both is reported and the next one waited for.
-        if (!isKey) { done(frameId, readback); return; }
+        if (!isKey) { done(frameId, ticket); return; }
         const avc = h264AvcConfig(data);
         if (!avc) {
           hook('warn', 'H.264 keyframe without an SPS and PPS; waiting for one that has both');
-          done(frameId, readback);
+          done(frameId, ticket);
           return;
         }
         const key = configKey(avc);
         if (unsupported.has(key)) {
-          done(frameId, readback);
+          done(frameId, ticket);
           hook('failed', surfaceId, unsupported.get(key), { unsupported: true, codec: avc.codec });
           return;
         }
@@ -1160,7 +1292,7 @@ export function surfaceDecoders({
           decoder.configure({ ...config, codec: avc.codec, description: avc.description });
         } catch (e) {
           hook('warn', 'H.264 decoder refused its configuration', e);
-          done(frameId, readback);
+          done(frameId, ticket);
           return;
         }
         s.codec = avc.codec;
@@ -1171,7 +1303,7 @@ export function surfaceDecoders({
       const timestamp = s.timestamp;
       // A chunk the decoder drops never reaches output(); the ledger stays
       // bounded and reports it when it is pushed out or grows too old.
-      s.ledger.add(timestamp, { ...s.at, t: now(), frameId, readback });
+      s.ledger.add(timestamp, { ...s.at, t: now(), frameId, kept: ticket });
       try {
         decoder.decode(encodedChunk({ type: isKey ? 'key' : 'delta', timestamp, data }));
       } catch (e) {
@@ -1298,14 +1430,16 @@ export function videoChunkMessage(chunk, generation) {
 }
 
 // What the page holds in place of surfaceDecoders while the worker decodes:
-// accept, dropAll, sweep, close, codecs and counts, as surfaceDecoders
-// offers them. `post(message, transfer)` is the worker's postMessage;
+// accept, show, release, read, queued, dropAll, sweep, close, codecs and
+// counts, as surfaceDecoders offers them; bitmap is the page's own message
+// to the worker, which queues it as its surfaceDecoders does, so `queued`
+// says nothing waits here. `post(message, transfer)` is the worker's postMessage;
 // `config` is what surfaceDecoders is made with there (its configure()
 // keys as `decoder`, `limit`, `maxAgeMs`); `generation` names this video,
 // so that the reports the worker still sends for a session that has ended
 // never reach the next one; `events` are the page's hooks, `report(frameId)`
 // (the session's frame_decoded), `pixels(ticket, bytes)` (its
-// picture_pixels, for a picture core asked back), `configured`, `decoded`,
+// picture_pixels, for a read of a kept picture), `configured`, `decoded`,
 // `failed`, `gone` and `warn`, each reached by the worker's message of that
 // name through `receive`. `gone` is said once for each surface the worker said was
 // configured, by the worker's word in order after it, or at close for every
@@ -1329,12 +1463,21 @@ export function workerVideo({ post, config = {}, generation, events }) {
       // After close every chunk is reported at once, as surfaceDecoders
       // reports it, rather than opening a decoder nobody will close.
       if (closed) {
-        if (chunk.readback) { if (events.pixels) events.pixels(chunk.readback.ticket, undefined); } else events.report(chunk.frameId);
+        events.report(chunk.frameId);
         return;
       }
       const { message, transfer } = videoChunkMessage(chunk, generation);
       post(message, transfer);
     },
+    // A kept picture's steps and reads go after the chunks and bitmaps
+    // before them, in the order the page posts them.
+    show(ticket) { if (!closed) post({ type: 'show', ticket, generation }, []); },
+    release(ticket) { if (!closed) post({ type: 'release', ticket, generation }, []); },
+    read(read) {
+      if (closed) { if (events.pixels) events.pixels(read.ticket, undefined); return; }
+      post({ type: 'read', read, generation }, []);
+    },
+    queued() { return false; },
     dropAll() { if (!closed) post({ type: 'dropAll', generation }, []); },
     sweep() {},
     close() {
@@ -1354,8 +1497,8 @@ export function workerVideo({ post, config = {}, generation, events }) {
       if (!m || m.generation !== generation) return false;
       switch (m.type) {
         case 'decoded': events.report(m.frameId); return true;
-        // A picture core asked back: its pixels as the worker copied them,
-        // their buffer transferred, or none.
+        // A kept picture read: its pixels as the worker copied them, their
+        // buffer transferred, or none.
         case 'pixels': if (events.pixels) events.pixels(m.ticket, m.bytes ? new Uint8Array(m.bytes) : undefined); return true;
         case 'decodeTime': if (events.decoded) events.decoded(m.surfaceId, m.ms); return true;
         case 'configured':

@@ -11,7 +11,7 @@ use remo_core::protocol::rdpsnd::{AudioCodec, AudioFormat};
 use remo_core::{
     ClipboardBytes, ClipboardEvent, ClipboardFileList, ClipboardImage, ClipboardOffer,
     ClipboardText, FileFailed, FileFetch, H264NalEvent, Monitor, MonitorArea, NotCopied,
-    PointerEvent, RdpError, RdpEvent, ServerRedirection,
+    PictureStep, PointerEvent, RdpError, RdpEvent, Readback, ServerRedirection,
 };
 
 /// Why the connect task ended. `reason()` is the text handed to
@@ -235,6 +235,14 @@ pub enum Outgoing {
     /// matters here too, within each `surface_id`'s stream: a decoder fed
     /// frames out of order, or another surface's, desyncs.
     H264(Vec<H264NalEvent>),
+    /// What to do with the pictures the page keeps for core, in this order
+    /// and between the bitmaps before and after (`RdpEvent::Pictures`):
+    /// each to `onPicture` as [`picture_step_fields`] spells it.
+    Pictures(Vec<PictureStep>),
+    /// A read core asks of a kept picture (`RdpEvent::PictureRead`), to
+    /// `onPicture` as [`picture_read_fields`] spells it: the graphics
+    /// channel waits for the page's `picture_pixels`.
+    PictureRead(Readback),
     /// A block of PCM audio from the `rdpsnd` channel.
     Audio {
         /// Sample rate, channel count and sample width of `data`. It can
@@ -303,6 +311,8 @@ pub fn outgoing(result: Result<RdpEvent, RdpError>) -> Outgoing {
             monitors,
         },
         Ok(RdpEvent::H264Nal(nals)) => Outgoing::H264(nals),
+        Ok(RdpEvent::Pictures(steps)) => Outgoing::Pictures(steps),
+        Ok(RdpEvent::PictureRead(read)) => Outgoing::PictureRead(read),
         Ok(RdpEvent::Audio { format, data }) => Outgoing::Audio { format, data },
         Ok(RdpEvent::AudioAgreed(agreed)) => Outgoing::AudioAgreed(agreed),
         Ok(RdpEvent::Pointer(ptr)) => Outgoing::Pointer(ptr),
@@ -898,23 +908,48 @@ pub fn picture_rects(nal: &H264NalEvent, clip: Option<&PictureClip>) -> Option<V
     }))
 }
 
-/// The keys of an `onH264` chunk's `readback`, for a picture core asks back
-/// rather than the page drawing it (`H264NalEvent::readback`,
-/// `docs/design/2026-11-17-a-video-among-the-desktop.md`): the `ticket` the
-/// page answers `RdpController.picture_pixels` under, and the rectangle of
-/// the decoded picture to copy, `{ x, y, width, height }` in the picture's
-/// own pixels from its top-left corner. `None` for a picture the page
-/// draws, whose chunk has no such key. Listed here for the reason
-/// [`h264_fields`] is.
-pub fn readback_fields(nal: &H264NalEvent) -> Option<[(&'static str, JsScalar); 5]> {
-    let asked = nal.readback?;
+/// An `onH264` chunk's `kept`, for a picture the page keeps for core
+/// rather than draws as it decodes (`H264NalEvent::kept`,
+/// `docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`): the
+/// ticket `onPicture`'s steps and reads name it by. `None` for a picture
+/// the page draws as it decodes, whose chunk has no such key.
+pub fn kept_field(nal: &H264NalEvent) -> Option<(&'static str, JsScalar)> {
+    nal.kept
+        .map(|ticket| ("kept", JsScalar::Number(f64::from(ticket))))
+}
+
+/// `onPicture`'s object for one step of the pictures the page keeps
+/// (`RdpEvent::Pictures`): `{ kind, ticket }`, `kind` `'show'` (draw the
+/// kept picture now, in its rectangles, between the bitmaps before and
+/// after) or `'release'` (core needs it no more), or `None` for a step
+/// this build does not know. Listed here for the reason [`h264_fields`]
+/// is.
+pub fn picture_step_fields(step: PictureStep) -> Option<[(&'static str, JsScalar); 2]> {
+    let (kind, ticket) = match step {
+        PictureStep::Show(ticket) => ("show", ticket),
+        PictureStep::Release(ticket) => ("release", ticket),
+        _ => return None,
+    };
     Some([
-        ("ticket", JsScalar::Number(f64::from(asked.ticket))),
-        ("x", JsScalar::Number(f64::from(asked.left))),
-        ("y", JsScalar::Number(f64::from(asked.top))),
-        ("width", JsScalar::Number(f64::from(asked.width))),
-        ("height", JsScalar::Number(f64::from(asked.height))),
+        ("kind", JsScalar::Text(kind)),
+        ("ticket", JsScalar::Number(f64::from(ticket))),
     ])
+}
+
+/// `onPicture`'s object for a read core asks of a kept picture
+/// (`RdpEvent::PictureRead`): `{ kind: 'read', ticket, x, y, width,
+/// height }`, the rectangle of the decoded picture to copy in its own
+/// pixels from its top-left corner, answered with
+/// `RdpController.picture_pixels(ticket, pixels)`.
+pub fn picture_read_fields(read: &Readback) -> [(&'static str, JsScalar); 6] {
+    [
+        ("kind", JsScalar::Text("read")),
+        ("ticket", JsScalar::Number(f64::from(read.ticket))),
+        ("x", JsScalar::Number(f64::from(read.left))),
+        ("y", JsScalar::Number(f64::from(read.top))),
+        ("width", JsScalar::Number(f64::from(read.width))),
+        ("height", JsScalar::Number(f64::from(read.height))),
+    ]
 }
 
 /// Where an `onH264` chunk's picture is painted, the two keys the chunk
@@ -1030,8 +1065,8 @@ pub fn audio_codec_str(codec: AudioCodec) -> &'static str {
 mod tests {
     use super::{
         audio_args, audio_codec_str, bitmap_args, clip_fields, clipboard_fields, h264_fields,
-        outgoing, part_fields, readback_fields, redirect_route, resize_parts, ClipboardReport,
-        JsScalar, Outgoing, TaskEnd,
+        kept_field, outgoing, part_fields, picture_read_fields, picture_step_fields,
+        redirect_route, resize_parts, ClipboardReport, JsScalar, Outgoing, TaskEnd,
     };
     use super::{EndKind, EndStatus, SERVER_ENDED_REASON, SERVER_FAILED_REASON};
     use crate::socket::{WsClose, CLOSED_BEFORE_OPEN, ERROR_BEFORE_OPEN};
@@ -1045,6 +1080,7 @@ mod tests {
     };
     use remo_core::{H264NalEvent, PointerEvent, RdpError, RdpEvent, ServerRedirection};
     use remo_core::{Monitor, MonitorArea};
+    use remo_core::{PictureStep, Readback};
 
     fn bitmap(left: i32, top: i32) -> Bitmap {
         Bitmap {
@@ -1939,29 +1975,46 @@ mod tests {
         );
     }
 
-    /// A picture core asks back says under which ticket and which rectangle
-    /// of the decoded picture, each key from its own source; a picture the
-    /// page draws has no such keys.
+    /// A picture the page keeps for core names its ticket; a picture the
+    /// page draws as it decodes has no such key. Each step and each read
+    /// says what it is and of which ticket, each key from its own source.
     #[test]
-    fn a_chunk_asked_back_names_its_ticket_and_the_rectangle_to_copy() {
+    fn a_kept_picture_names_its_ticket_and_each_step_and_read_says_what_it_is() {
         let mut nal = H264NalEvent::new(vec![0, 0, 0, 1, 0x65, 0x88]);
-        assert_eq!(readback_fields(&nal), None);
-        nal.readback = Some(remo_core::Readback {
+        assert_eq!(kept_field(&nal), None);
+        nal.kept = Some(9);
+        assert_eq!(kept_field(&nal), Some(("kept", JsScalar::Number(9.0))));
+        assert_eq!(
+            picture_step_fields(PictureStep::Show(9)),
+            Some([
+                ("kind", JsScalar::Text("show")),
+                ("ticket", JsScalar::Number(9.0))
+            ])
+        );
+        assert_eq!(
+            picture_step_fields(PictureStep::Release(4)),
+            Some([
+                ("kind", JsScalar::Text("release")),
+                ("ticket", JsScalar::Number(4.0))
+            ])
+        );
+        let read = Readback {
             ticket: 9,
             left: 216,
             top: 131,
             width: 848,
             height: 480,
-        });
+        };
         assert_eq!(
-            readback_fields(&nal),
-            Some([
+            picture_read_fields(&read),
+            [
+                ("kind", JsScalar::Text("read")),
                 ("ticket", JsScalar::Number(9.0)),
                 ("x", JsScalar::Number(216.0)),
                 ("y", JsScalar::Number(131.0)),
                 ("width", JsScalar::Number(848.0)),
                 ("height", JsScalar::Number(480.0)),
-            ])
+            ]
         );
     }
 

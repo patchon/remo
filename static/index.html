@@ -9681,10 +9681,16 @@
         videoWorker.worker.postMessage({ type: 'bitmap', x, y, width: image.width, height: image.height, data: pixels.buffer }, [pixels.buffer]);
         return;
       }
-      // No picture sent before it paints over it (surfaceDecoders' painted).
-      if (video.painted) video.painted({ x, y, width: image.width, height: image.height });
-      const ctx = canvasContext();
-      ctx.putImageData(image, x, y);
+      // In its place among the kept pictures' steps, and no picture sent
+      // before it paints over it (surfaceDecoders' bitmap). A bitmap that
+      // waits behind a show is copied first: the image is a view of the
+      // wasm's memory, which the next call into it can move.
+      const rect = { x, y, width: image.width, height: image.height };
+      const shown = video.queued() ? new ImageData(image.data.slice(), image.width, image.height) : image;
+      video.bitmap(rect, () => {
+        const ctx = canvasContext();
+        ctx.putImageData(shown, x, y);
+      });
     }
 
     // ── Server-side mouse pointer ─────────────────────────────────────────────
@@ -11524,11 +11530,11 @@
     /// What the page owes the session from before live() handed it the
     /// controller, each as the call that says it.
     let reportsBeforeLive = [];
-    /// The pixels of a picture core asked back (onH264's `readback`), or
+    /// The pixels of a kept picture core read (onPicture's `read`), or
     /// none: core put the rest of the remote desktop's drawing behind this
-    /// answer, so every such picture gets one
-    /// (docs/design/2026-11-17-a-video-among-the-desktop.md). Held for
-    /// live() as a frame's report is.
+    /// answer, so every read gets one
+    /// (docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md).
+    /// Held for live() as a frame's report is.
     function reportPixels(ticket, bytes) {
       if (!controller) {
         reportsBeforeLive.push((c) => c.picture_pixels(ticket, bytes));
@@ -11831,10 +11837,14 @@
       // path at once, on the worker's by the messages sessionVideos still
       // routes to the old video); then a fresh one asked for, for the deltas
       // the old decoder swallowed.
-      // Nor is it asked back again: a picture core asked for was answered
-      // when its decoder went, and this one only gives the new decoder the
-      // picture the next ones build on.
-      for (const kept of lastKeyframes.values()) video.accept({ ...kept, data: kept.data.slice(), frameId: null, readback: undefined });
+      // Nor is a picture kept for core kept again or shown: it only gives the
+      // new decoder the picture the next ones build on, and core's order,
+      // which showed the first, says nothing of this one.
+      for (const last of lastKeyframes.values()) {
+        const again = { ...last, data: last.data.slice(), frameId: null, kept: undefined };
+        if (typeof last.kept === 'number') again.rects = [];
+        video.accept(again);
+      }
       try { controller.request_keyframe(); } catch (_) { /* freed */ }
     }
     /// The hooks of a video made under `hint`, its decoders' hardwareAcceleration.
@@ -12015,6 +12025,18 @@
         try { controller.request_keyframe(); } catch (_) { /* freed */ }
       }
       video.accept(chunk);
+    }
+
+    // What core says of a picture the page keeps for it (onH264's `kept`,
+    // docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md): show
+    // it now, in its place among the bitmaps around it; let it go; or read
+    // a rectangle of it, which core waits for (`reportPixels`). The video,
+    // in the worker or here, keeps the order they come in.
+    function onPicture(step) {
+      if (!step) return;
+      if (step.kind === 'show') video.show(step.ticket);
+      else if (step.kind === 'release') video.release(step.ticket);
+      else if (step.kind === 'read') video.read(step);
     }
 
     // The wasm task reads from an unbounded queue, so the page can fall
@@ -12811,7 +12833,7 @@
         clipboard: clipboardShared ? askedDirection : 'off', clipboardControls,
         // A reconnect back into the session it lost, without the greeter.
         ...(attemptRejoins ? { rejoin: rejoinToken } : {}),
-        onBitmap, onH264, onAudio,
+        onBitmap, onH264, onPicture, onAudio,
         onPointerHide, onPointerCached, onPointerUpdate,
         onResize, onStatus, onClipboard,
       }, {
@@ -16827,12 +16849,14 @@
     /// and detach (WASM-04). Web IDL checks an argument's interface, not its
     /// realm, so this tab's ImageData goes into the companion's canvas too.
     function allScreensBitmap(x, y, image) {
-      // No picture sent before it paints over it (surfaceDecoders' painted).
-      if (video.painted) video.painted({ x, y, width: image.width, height: image.height });
-      views.forEach((view, i) => {
+      // In its place among the kept pictures' steps, and no picture sent
+      // before it paints over it (surfaceDecoders' bitmap); copied first
+      // when it waits, being a view of the wasm's memory.
+      const shown = video.queued() ? new ImageData(image.data.slice(), image.width, image.height) : image;
+      video.bitmap({ x, y, width: image.width, height: image.height }, () => views.forEach((view, i) => {
         const part = desktopParts[i];
-        if (view && part) view.ctx.putImageData(image, x - part.x, y - part.y);
-      });
+        if (view && part) view.ctx.putImageData(shown, x - part.x, y - part.y);
+      }));
       const i = desk.view_at(x, y);
       if (i !== undefined && views[i]) views[i].bitmaps++;
     }

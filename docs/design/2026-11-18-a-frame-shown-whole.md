@@ -47,7 +47,10 @@ ends, not before.
   the graphics handler (`frame_bitmaps`) rather than handed on, in the order
   painted, and goes out with the message whose END_FRAME ends the frame. The
   pixels of a picture read back (H.264 on a surface core composes) are kept
-  the same way, since they are part of its frame.
+  the same way, since they are part of its frame; since 2026-11-20 such a
+  picture is kept by the page instead, and the step that shows it is held
+  with the frame's bitmaps, in its place among them
+  (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`).
 - What a message paints outside any frame goes out with the message, as
   before: the specification names no frame there, and core counts such a
   message as one picture already.

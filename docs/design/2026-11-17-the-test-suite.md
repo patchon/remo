@@ -318,7 +318,9 @@ the same night:
 
 - **The scroll and the order inside a frame are mended**: a picture on a
   surface core paints is read back into core, which composes the surface
-  alone. The three recordings pass, 68 holds, each equal to FreeRDP's
+  alone (since 2026-11-20 the picture is kept by the page and read only
+  where a command takes from it, SC-34,
+  `docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`). The three recordings pass, 68 holds, each equal to FreeRDP's
   picture or within one level of luma and chroma.
 - **Four holds still failed with that done, all before any H.264 had
   come**, and nothing in the picture said which part of remo was wrong.
@@ -372,8 +374,8 @@ the page has for the tools (`window.remoPixels`), and keeps each new count
 with its moment. Nothing in the page knows of it.
 
 **The time between the two is what the page took**: the proxy, the TLS,
-core's decoding, the browser's decoder and the copy back where a picture
-is read back, and the drawing, to the animation frame that shows it, on
+core's decoding, the browser's decoder and the copy back where a kept
+picture is read, and the drawing, to the animation frame that shows it, on
 loopback. A count the page skipped is on screen from the first moment the
 page shows one sent after it. `make suite_lag` (`tools/suite/replay.py
 lag`) holds 95 in 100 of them to the budget of section 6, 100 ms, and says

@@ -400,6 +400,7 @@ fn connect_options(url: &str) -> JsValue {
     for cb in [
         "onBitmap",
         "onH264",
+        "onPicture",
         "onAudio",
         "onPointerHide",
         "onPointerCached",

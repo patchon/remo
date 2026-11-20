@@ -546,6 +546,7 @@ const CONNECT_KEYS: &[&str] = &[
     "clipboardControls",
     "onBitmap",
     "onH264",
+    "onPicture",
     "onAudio",
     "onPointerHide",
     "onPointerCached",
@@ -639,6 +640,7 @@ impl ConnectOptions {
             callbacks: Callbacks {
                 on_bitmap: f.function("onBitmap")?,
                 on_h264: f.function("onH264")?,
+                on_picture: f.function("onPicture")?,
                 on_audio: f.function("onAudio")?,
                 on_pointer_hide: f.function("onPointerHide")?,
                 on_pointer_cached: f.function("onPointerCached")?,

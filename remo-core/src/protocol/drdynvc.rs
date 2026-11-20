@@ -116,6 +116,11 @@ pub struct DvcOutput {
     /// The pictures of bitmaps that ended in this payload, and their codecs
     /// (`RdpEvent::Painted`).
     pub painted: Painted,
+    /// The steps of the pictures the frontend keeps for core, each at the
+    /// number of [`bitmaps`](Self::bitmaps) before it (`RdpEvent::Pictures`).
+    pub picture_steps: Vec<(usize, crate::protocol::rdpgfx::PictureStep)>,
+    /// The reads of kept pictures core asked (`RdpEvent::PictureRead`).
+    pub picture_reads: Vec<crate::protocol::rdpgfx::Readback>,
 }
 
 /// The dynamic virtual channel multiplexer (MS-RDPEDYC).
@@ -243,6 +248,13 @@ impl DrdynvcHandler {
         for (&ch_id, channel) in &mut self.channels {
             if let DvcChannel::Gfx(gfx) = channel {
                 let (bitmaps, h264_nals, replies, reset) = gfx.picture_pixels(ticket, pixels);
+                let at = out.bitmaps.len();
+                out.picture_steps.extend(
+                    gfx.take_picture_steps()
+                        .into_iter()
+                        .map(|(i, step)| (at + i, step)),
+                );
+                out.picture_reads.extend(gfx.take_picture_read());
                 out.bitmaps.extend(bitmaps);
                 out.h264_nals.extend(h264_nals);
                 if reset.is_some() {
@@ -753,6 +765,13 @@ impl DrdynvcHandler {
                     tap(data);
                 }
                 let (new_bitmaps, new_h264, replies, rs) = gfx.process(data)?;
+                let at = out.bitmaps.len();
+                out.picture_steps.extend(
+                    gfx.take_picture_steps()
+                        .into_iter()
+                        .map(|(i, step)| (at + i, step)),
+                );
+                out.picture_reads.extend(gfx.take_picture_read());
                 out.bitmaps.extend(new_bitmaps);
                 out.h264_nals.extend(new_h264);
                 if rs.is_some() {

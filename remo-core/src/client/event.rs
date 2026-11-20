@@ -404,6 +404,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///     match event {
 ///         RdpEvent::Ready => "ready",
 ///         RdpEvent::Bitmap(_) | RdpEvent::H264Nal(_) => "picture",
+///         RdpEvent::Pictures(_) | RdpEvent::PictureRead(_) => "kept picture",
 ///         RdpEvent::Painted(_) => "pictures counted",
 ///         RdpEvent::Resize { .. } => "resize",
 ///         RdpEvent::Deactivated | RdpEvent::Redirect(_) => "end",
@@ -430,6 +431,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///     match event {
 ///         RdpEvent::Ready => "ready",
 ///         RdpEvent::Bitmap(_) | RdpEvent::H264Nal(_) => "picture",
+///         RdpEvent::Pictures(_) | RdpEvent::PictureRead(_) => "kept picture",
 ///         RdpEvent::Painted(_) => "pictures counted",
 ///         RdpEvent::Resize { .. } => "resize",
 ///         RdpEvent::Deactivated | RdpEvent::Redirect(_) => "end",
@@ -483,6 +485,18 @@ pub enum RdpEvent {
     ///
     /// [`surface_id`]: crate::protocol::rdpgfx::H264NalEvent::surface_id
     H264Nal(Vec<crate::protocol::rdpgfx::H264NalEvent>),
+    /// What to do with the pictures a frontend keeps for core
+    /// ([`H264NalEvent::kept`](crate::protocol::rdpgfx::H264NalEvent::kept)),
+    /// in this order and in its place among the [`Bitmap`](Self::Bitmap)
+    /// events around it: show a kept picture there, or let it go
+    /// (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`).
+    /// Never empty.
+    Pictures(Vec<crate::protocol::rdpgfx::PictureStep>),
+    /// Core asks for the pixels of a picture the frontend keeps, and
+    /// dispatches nothing more of the graphics channel until the frontend
+    /// answers with [`RdpSession::picture_pixels`](crate::RdpSession::picture_pixels),
+    /// once, with none where its decoder gave none.
+    PictureRead(crate::protocol::rdpgfx::Readback),
     /// The server changed the desktop size. The frontend resizes its output
     /// surface to match; everything already painted is stale, and the server
     /// will repaint. Only an RDPGFX ResetGraphics (MS-RDPEGFX 2.2.2.14)
@@ -587,6 +601,7 @@ impl RdpEvent {
         match self {
             RdpEvent::Bitmap(bitmaps) => !bitmaps.is_empty(),
             RdpEvent::H264Nal(nals) => !nals.is_empty(),
+            RdpEvent::Pictures(steps) => !steps.is_empty(),
             RdpEvent::Audio { data, .. } => !data.is_empty(),
             RdpEvent::Resize { .. } | RdpEvent::Pointer(_) => true,
             // A server can offer clipboard lists without serving a desktop,
@@ -599,7 +614,9 @@ impl RdpEvent {
             | RdpEvent::Clipboard(_)
             | RdpEvent::AudioAgreed(_)
             // A count of what `Bitmap` events already carried.
-            | RdpEvent::Painted(_) => false,
+            | RdpEvent::Painted(_)
+            // A question of core's, about a picture already handed on.
+            | RdpEvent::PictureRead(_) => false,
         }
     }
 }

@@ -43,6 +43,7 @@ fn complete() -> Object {
     for cb in [
         "onBitmap",
         "onH264",
+        "onPicture",
         "onAudio",
         "onPointerHide",
         "onPointerCached",
@@ -323,7 +324,26 @@ fn the_control_character_mode_is_one_of_three_spellings_and_anything_else_names_
     }
 }
 
-/// `onClipboard` is a callback like the other eight.
+/// `onPicture`, what core says of the pictures the page keeps for it
+/// (docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md), is
+/// required as every callback is, and a function.
+#[wasm_bindgen_test]
+fn on_picture_is_required_and_a_function() {
+    let o = complete();
+    Reflect::delete_property(&o, &JsValue::from_str("onPicture")).unwrap();
+    let err = ConnectOptions::from_js(&o.into())
+        .err()
+        .expect("a key is missing");
+    assert_eq!(err, "connect: options object has no `onPicture`");
+    let o = complete();
+    Reflect::set(&o, &JsValue::from_str("onPicture"), &JsValue::from_f64(1.0)).unwrap();
+    let err = ConnectOptions::from_js(&o.into())
+        .err()
+        .expect("not a function");
+    assert_eq!(err, "connect: `onPicture` must be a function");
+}
+
+/// `onClipboard` is a callback like the other nine.
 #[wasm_bindgen_test]
 fn on_clipboard_must_be_a_function() {
     let o = complete();

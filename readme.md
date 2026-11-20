@@ -240,6 +240,19 @@ and what was found, is [the compatibility round](docs/audit/2026-11-16-server-co
   they offer none of the ciphers remo takes, and the page says the remote
   desktop ended the connection while agreeing on encryption, as one too old
   for it does.
+- **A Windows server sends at most 30 pictures a second** to a remote
+  session, Windows' own default
+  ([Microsoft](https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/frame-rate-limited-to-30-fps)),
+  where gnome-remote-desktop sends up to 60, so a video there is less
+  smooth. remo takes 60 from Windows too. To have them, run this in
+  PowerShell as an administrator on the server, then restart it:
+
+  ```powershell
+  New-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' -Name DWMFRAMEINTERVAL -PropertyType DWord -Value 15 -Force
+  ```
+
+  On Windows Server 2025 a video filling the screen then comes at 63 to 66
+  pictures a second, for about 10 % more bytes.
 - **Text with characters beyond ASCII pasted into GNOME arrives escaped**
   (`\u00e5` for `å`), from any client: gnome-remote-desktop converts it
   through FreeRDP's clipboard code, which escapes such characters since

@@ -1,5 +1,11 @@
 # A video among the desktop
 
+Revised 2026-11-20 by `docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`
+(SC-34): a picture on a surface core composes is no longer read back as it
+comes, but kept by the page, shown at its step in core's order, and read
+only where a command takes from it. Section 3 named the case that made it
+needed; the rest of this design, core alone composing the surface, stands.
+
 2026-11-17. The fault that started the test suite
 (`docs/design/2026-11-17-the-test-suite.md`), now a recording that fails:
 on Windows Server 2025 a page scrolled while its video plays is drawn
