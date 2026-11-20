@@ -877,7 +877,12 @@ core skips.
   live, 50 to 61 throttled; the lab's Windows guests have it since, and the
   readme says how); the tiles first;
   and the tiles' decoding on the page's main thread, which they fill at
-  1920 x 1080 (`Progressive::blocks` alone 35 to 40 % of it).
+  1920 x 1080 (`Progressive::blocks` alone 35 to 40 % of it). That decoding
+  was made faster the same day
+  (`docs/design/2026-11-20-tiles-in-time-on-windows.md`): with both, `make
+  suite_lag` puts `fullvideo` at 92.9 to 103.8 ms at 95 in 100 and the
+  scene at 60 frames a second at 98.4 to 104.0, over three runs each, where
+  they were at 989 and 1,455: at the budget, five runs of nine within it.
 
 - **SC-33. The pointer vanished over every text field on Windows. remo's;
   mended 2026-11-19.** Found by the maintainer on Windows 11, in Edge: over
