@@ -209,7 +209,11 @@ FreeRDP's.
   same scene at 60 frames a second, replayed at its pace, asks more than
   the main thread has in those seconds (`make suite_lag` fails it, 146.5
   ms at 95 in 100, where it failed by 1,455 before). Live, the server
-  sends what the page acknowledges.
+  sends what the page acknowledges. With SC-34's pictures kept by the page
+  beneath this, merged the same day, both recordings are at the budget:
+  over three runs each, 92.9 to 103.8 ms at 95 in 100 for the first and
+  98.4 to 104.0 for the second, five runs of nine within it, the slower
+  runs those of a busier machine.
 - The transform's rows cost four times its columns a sample in the page
   (in node's V8: rows 73 in 100 of the Reduce-Extrapolate inverse), the
   interleaving and the shifts by a neighbour each row needs. A transposed
