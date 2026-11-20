@@ -601,32 +601,18 @@ impl Progressive {
             let (Some(srl), Some(raw)) = (r.take(lens[c].0), r.take(lens[c].1)) else {
                 return Err("an upgrade tile's component cut short".to_owned());
             };
-            let (mut srl, mut raw) = (Srl::new(srl), rlgr::Bits::new(raw));
-            let shifts = quant.shifts(at[c]);
-            for (band, &(start, len)) in region.bands().iter().enumerate() {
-                // The bits between the last pass's position and this one's;
-                // a band with none is left as it is.
-                let bits = u32::from(passes.at[c].0[band].saturating_sub(at[c].0[band]));
-                if bits == 0 {
-                    continue;
-                }
-                let shift = shifts[band].min(15);
-                for i in start..start + len {
-                    let sign = &mut passes.sign[c][i];
-                    // LL3 (the last band) is always raw and always added;
-                    // any other coefficient by the sign it has so far.
-                    let input = if band == 9 || *sign > 0 {
-                        raw.bits(bits).cast_signed()
-                    } else if *sign < 0 {
-                        -raw.bits(bits).cast_signed()
-                    } else {
-                        let value = srl.read(bits);
-                        *sign = dwt::store(value);
-                        value
-                    };
-                    current[c][i] = current[c][i].wrapping_add(dwt::store(input << shift));
-                }
-            }
+            refine(
+                &mut current[c],
+                &mut passes.sign[c],
+                Pass {
+                    bands: region.bands(),
+                    shifts: quant.shifts(at[c]),
+                    from: passes.at[c],
+                    to: at[c],
+                },
+                &mut Srl::new(srl),
+                &mut rlgr::Bits::new(raw),
+            );
             passes.at[c] = at[c];
             planes[c] = current[c];
             region.inverse(&mut planes[c], &mut scratch);
@@ -640,6 +626,93 @@ impl Progressive {
         );
         Ok((x, y))
     }
+}
+
+/// What an upgrade pass reads of one component: where its bands lie, the
+/// shift that undoes each band's quantisation at the pass's bit positions,
+/// and the bit positions of the pass before and of this one.
+#[derive(Clone, Copy)]
+struct Pass {
+    bands: &'static [(usize, usize); 10],
+    shifts: [u32; 10],
+    from: BitPos,
+    to: BitPos,
+}
+
+/// An upgrade pass of one component (3.3.8.2.1.2): the bits between the
+/// last pass's bit position and this one's of each coefficient, added to
+/// `current`: LL3's (the last band) always raw and always added, any other
+/// coefficient's by the sign `sign` holds for it so far, raw bits added to
+/// a positive one and taken away from a negative one, and for one still
+/// zero a value of the SRL stream, which then gives it its sign. A band
+/// with no bits between the two positions is left as it is.
+fn refine(
+    current: &mut [i16; COEFFICIENTS],
+    sign: &mut [i16; COEFFICIENTS],
+    pass: Pass,
+    srl: &mut Srl<'_>,
+    raw: &mut rlgr::Bits<'_>,
+) {
+    for (band, &(start, len)) in pass.bands.iter().enumerate() {
+        let bits = u32::from(pass.from.0[band].saturating_sub(pass.to.0[band]));
+        if bits == 0 {
+            continue;
+        }
+        let shift = pass.shifts[band].min(15);
+        let values = &mut current[start..start + len];
+        if band == 9 {
+            for v in values {
+                *v = v.wrapping_add(dwt::store(raw.bits(bits).cast_signed() << shift));
+            }
+            continue;
+        }
+        let signs = &mut sign[start..start + len];
+        let mut i = 0;
+        while let (Some(v), Some(&s)) = (values.get_mut(i), signs.get(i)) {
+            if s != 0 {
+                let input = raw.bits(bits).cast_signed();
+                let input = if s > 0 { input } else { -input };
+                *v = v.wrapping_add(dwt::store(input << shift));
+                i += 1;
+                continue;
+            }
+            // Inside a run of the SRL stream's zeros, each coefficient still
+            // zero takes a 0, which leaves it as it is: the run is taken over
+            // at once, up to the next coefficient that is not zero. Nearly
+            // every coefficient an upgrade reaches is one of these (95 in
+            // 100 of a Windows server's moving picture), and walked one at a
+            // time they were most of an upgrade's cost.
+            let run = srl.run();
+            if run > 0 {
+                let end = len.min(i.saturating_add(run));
+                let next = i + signs.get(i..end).map_or(end - i, first_nonzero);
+                srl.skip(next - i);
+                i = next;
+                continue;
+            }
+            let value = srl.read(bits);
+            if value != 0 {
+                if let Some(s) = signs.get_mut(i) {
+                    *s = dwt::store(value);
+                }
+                *v = v.wrapping_add(dwt::store(value << shift));
+            }
+            i += 1;
+        }
+    }
+}
+
+/// Where the first value in `signs` that is not zero lies, or how many
+/// there are where none is: sixteen at a time, each sixteen one test
+/// where the target has vector instructions, since nearly all are zero.
+fn first_nonzero(signs: &[i16]) -> usize {
+    let (sixteens, rest) = signs.as_chunks::<16>();
+    for (n, sixteen) in sixteens.iter().enumerate() {
+        if sixteen.iter().fold(0, |any, &s| any | s) != 0 {
+            return n * 16 + sixteen.iter().position(|&s| s != 0).unwrap_or(0);
+        }
+    }
+    sixteens.len() * 16 + rest.iter().position(|&s| s != 0).unwrap_or(rest.len())
 }
 
 /// A tile's three components of coefficients, zeroed, on the heap: 24 KiB,
@@ -743,6 +816,18 @@ impl<'a> Srl<'a> {
             zeros: 0,
             value_next: false,
         }
+    }
+
+    /// How many zeros of the run under way are still to hand out: the next
+    /// that many coefficients are 0 whatever bits they read.
+    fn run(&self) -> usize {
+        usize::try_from(self.zeros).unwrap_or(usize::MAX)
+    }
+
+    /// `n` of the run's zeros handed out at once, as `n` reads would, `n`
+    /// at most [`run`](Self::run).
+    fn skip(&mut self, n: usize) {
+        self.zeros -= u32::try_from(n).unwrap_or(u32::MAX).min(self.zeros);
     }
 
     /// The next coefficient, of a band that reads `bits` bits a pass: 0 for
@@ -1278,6 +1363,93 @@ mod tests {
         framed.extend(good);
         framed.extend(block(BLOCK_FRAME_END, &[]));
         assert_eq!(codec.decode(&framed, 64, 64).unwrap().len(), 1);
+    }
+
+    /// An upgrade pass of one component as first written, a coefficient at
+    /// a time by its index, which [`refine`] is held to.
+    fn refine_by_index(
+        current: &mut [i16; COEFFICIENTS],
+        sign: &mut [i16; COEFFICIENTS],
+        pass: &Pass,
+        srl: &mut Srl<'_>,
+        raw: &mut rlgr::Bits<'_>,
+    ) {
+        for (band, &(start, len)) in pass.bands.iter().enumerate() {
+            let bits = u32::from(pass.from.0[band].saturating_sub(pass.to.0[band]));
+            if bits == 0 {
+                continue;
+            }
+            let shift = pass.shifts[band].min(15);
+            for i in start..start + len {
+                let input = if band == 9 || sign[i] > 0 {
+                    raw.bits(bits).cast_signed()
+                } else if sign[i] < 0 {
+                    -raw.bits(bits).cast_signed()
+                } else {
+                    let value = srl.read(bits);
+                    sign[i] = dwt::store(value);
+                    value
+                };
+                current[i] = current[i].wrapping_add(dwt::store(input << shift));
+            }
+        }
+    }
+
+    /// Bytes with long runs of 0s and of 1s, as well as anything.
+    fn stream(most: usize) -> impl Strategy<Value = Vec<u8>> {
+        proptest::collection::vec(
+            prop_oneof![Just(0x00u8), Just(0xFFu8), any::<u8>()],
+            0..most,
+        )
+    }
+
+    /// A component's 4,096 values, of every size or only of a picture's.
+    fn component() -> impl Strategy<Value = Vec<i16>> {
+        prop_oneof![
+            proptest::collection::vec(any::<i16>(), COEFFICIENTS),
+            proptest::collection::vec(-4096i16..4096, COEFFICIENTS),
+        ]
+    }
+
+    fn array(values: &[i16]) -> [i16; COEFFICIENTS] {
+        let mut a = [0i16; COEFFICIENTS];
+        a.copy_from_slice(values);
+        a
+    }
+
+    proptest! {
+        #[test]
+        fn an_upgrade_pass_refines_as_it_did_a_coefficient_at_a_time(
+            current in component(),
+            // Negative, zero and positive signs, zero the most often, as a
+            // first pass leaves them.
+            signs in proptest::collection::vec(prop_oneof![Just(0i16), Just(0), -3i16..=3], COEFFICIENTS),
+            from in proptest::array::uniform10(0u8..16),
+            down in proptest::array::uniform10(0u8..16),
+            shifts in proptest::array::uniform10(0u32..20),
+            extrapolated in any::<bool>(),
+            srl_data in stream(200),
+            raw_data in stream(400),
+        ) {
+            let pass = Pass {
+                bands: if extrapolated { &BANDS_EXTRAPOLATED } else { &BANDS },
+                shifts,
+                from: Quant(from),
+                to: Quant(std::array::from_fn(|i| from[i].saturating_sub(down[i]))),
+            };
+            let (mut got, mut got_sign) = (array(&current), array(&signs));
+            let (mut want, mut want_sign) = (array(&current), array(&signs));
+            refine(&mut got, &mut got_sign, pass, &mut Srl::new(&srl_data), &mut rlgr::Bits::new(&raw_data));
+            refine_by_index(
+                &mut want,
+                &mut want_sign,
+                &pass,
+                &mut Srl::new(&srl_data),
+                &mut rlgr::Bits::new(&raw_data),
+            );
+            prop_assert_eq!(got.as_slice(), want.as_slice());
+            prop_assert_eq!(got_sign.as_slice(), want_sign.as_slice());
+        }
     }
 
     proptest! {
