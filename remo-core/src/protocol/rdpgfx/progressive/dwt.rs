@@ -66,9 +66,9 @@ fn half_toward_zero(a: i16, b: i16) -> i16 {
 /// LH3, HH3, LL3, so each level's low band is where the level above left
 /// its result).
 pub(super) fn inverse(buffer: &mut [i16; COEFFICIENTS], scratch: &mut [i16; COEFFICIENTS]) {
-    level(&mut buffer[3840..], scratch, 8);
-    level(&mut buffer[3072..], scratch, 16);
-    level(&mut buffer[..], scratch, 32);
+    level::<8>(&mut buffer[3840..], scratch);
+    level::<16>(&mut buffer[3072..], scratch);
+    level::<32>(&mut buffer[..], scratch);
 }
 
 /// One level of the ordinary inverse transform over `4 * n * n`
@@ -83,7 +83,12 @@ pub(super) fn inverse(buffer: &mut [i16; COEFFICIENTS], scratch: &mut [i16; COEF
 /// an instruction where the target has them, and memory in the order it
 /// lies. A whole screen of tiles 30 times a second is this loop 3 million
 /// times a second (SC-22 of docs/audit/2026-11-16-server-compatibility.md).
-fn level(buffer: &mut [i16], scratch: &mut [i16], n: usize) {
+///
+/// `N` is a constant, the level's own, so that every loop of it has a
+/// length the compiler knows and none has a remainder to finish a sample at
+/// a time (docs/design/2026-11-20-tiles-in-time-on-windows.md).
+fn level<const N: usize>(buffer: &mut [i16], scratch: &mut [i16]) {
+    let n = N;
     let (band, total) = (n * n, 2 * n);
     // LL with HL makes the low half's rows, LH with HH the high half's.
     let (hl, rest) = buffer.split_at(band);
@@ -91,8 +96,8 @@ fn level(buffer: &mut [i16], scratch: &mut [i16], n: usize) {
     let (hh, ll) = rest.split_at(band);
     let (low, high) = scratch.split_at_mut(2 * band);
     let high = &mut high[..2 * band];
-    rows(ll, hl, low, n);
-    rows(lh, hh, high, n);
+    rows::<N>(ll, hl, low);
+    rows::<N>(lh, hh, high);
     let out = &mut buffer[..4 * band];
     // Even rows: the low sample less half the two high samples over and
     // under it, rounded up, the first mirrored at the top.
@@ -128,42 +133,46 @@ fn level(buffer: &mut [i16], scratch: &mut [i16], n: usize) {
 /// The widest band a level has: level 1's, half a tile.
 const WIDEST: usize = 32;
 
-/// The rows of one half of a level: `low` and `high`, each `n` square,
-/// into `n` rows of `2n`. A row's even samples first, each from its low
-/// coefficient and the high ones beside it, then its odd ones, each from
-/// its high coefficient and the even samples beside it, then the two laid
-/// in turn: three loops with no sample depending on its neighbour.
-fn rows(low: &[i16], high: &[i16], out: &mut [i16], n: usize) {
-    debug_assert!((1..=WIDEST).contains(&n));
-    let n = n.clamp(1, WIDEST);
+/// The rows of one half of a level: `low` and `high`, each `N` square,
+/// into `N` rows of `2N`. A row's even samples first, each from its low
+/// coefficient and the high ones before and after it, then its odd ones,
+/// each from its high coefficient and the even samples before and after
+/// it, laid in turn as they are made: loops with no sample depending on its
+/// neighbour.
+///
+/// The first even sample has a high coefficient after it alone, and the
+/// last odd sample an even sample before it alone, each taken whole, which
+/// is half of it twice (`half_up(a, a)` and `half_down(a, a)` are `a`): so
+/// each is given its one neighbour on both sides, and every sample of a row
+/// is the loop's, `N` to a loop with nothing taken apart, whole vectors
+/// where the target has them.
+fn rows<const N: usize>(low: &[i16], high: &[i16], out: &mut [i16]) {
+    const { assert!(1 <= N && N <= WIDEST) };
     for ((l, h), dst) in low
-        .chunks_exact(n)
-        .zip(high.chunks_exact(n))
-        .zip(out.chunks_exact_mut(2 * n))
+        .as_chunks::<N>()
+        .0
+        .iter()
+        .zip(high.as_chunks::<N>().0)
+        .zip(out.chunks_exact_mut(2 * N))
     {
-        // One more than there are: the last odd sample has one neighbour,
-        // taken whole, which is half of it twice.
-        let mut even = [0i16; WIDEST + 1];
-        let mut odd = [0i16; WIDEST];
-        let (even, odd) = (&mut even[..=n], &mut odd[..n]);
-        // The first has one high coefficient beside it, taken whole.
-        even[0] = l[0].wrapping_sub(h[0]);
-        for (((e, &l), &before), &h) in even[1..n].iter_mut().zip(&l[1..]).zip(h).zip(&h[1..]) {
-            *e = l.wrapping_sub(half_up(before, h));
+        let mut before = [0i16; N];
+        before[0] = h[0];
+        before[1..].copy_from_slice(&h[..N - 1]);
+        let mut even = [0i16; N];
+        for (((e, &l), &before), &after) in even.iter_mut().zip(l).zip(&before).zip(h) {
+            *e = l.wrapping_sub(half_up(before, after));
         }
-        even[n] = even[n - 1];
-        for (((o, &h), &here), &next) in odd.iter_mut().zip(h).zip(&even[..n]).zip(&even[1..]) {
-            *o = h.wrapping_shl(1).wrapping_add(half_down(here, next));
-        }
-        for ((pair, &e), &o) in dst
+        let mut next = [0i16; N];
+        next[..N - 1].copy_from_slice(&even[1..]);
+        next[N - 1] = even[N - 1];
+        for (pair, ((&h, &here), &next)) in dst
             .as_chunks_mut::<2>()
             .0
             .iter_mut()
-            .zip(&even[..n])
-            .zip(&*odd)
+            .zip(h.iter().zip(&even).zip(&next))
         {
-            pair[0] = e;
-            pair[1] = o;
+            pair[0] = here;
+            pair[1] = h.wrapping_shl(1).wrapping_add(half_down(here, next));
         }
     }
 }
@@ -171,7 +180,7 @@ fn rows(low: &[i16], high: &[i16], out: &mut [i16], n: usize) {
 /// How many low and how many high coefficients a line has at `level` (1 to
 /// 3) of the Reduce-Extrapolate transform: 33 and 31, 17 and 16, 9 and 8
 /// (MS-RDPEGFX 3.2.8.1.2.2, Figure 3).
-fn extrapolated(level: u32) -> (usize, usize) {
+const fn extrapolated(level: u32) -> (usize, usize) {
     let low = (64 >> level) + 1;
     let high = if level == 1 {
         31
@@ -213,9 +222,21 @@ pub(super) fn inverse_extrapolated(
     scratch: &mut [i16; COEFFICIENTS],
 ) {
     let corner = i32::from(buffer[COEFFICIENTS - 1]);
-    let corner = level_extrapolated(&mut buffer[3807..], scratch, 3, corner);
-    let corner = level_extrapolated(&mut buffer[3007..], scratch, 2, corner);
-    level_extrapolated(&mut buffer[..], scratch, 1, corner);
+    let corner = level_extrapolated::<{ extrapolated(3).0 }, { extrapolated(3).1 }, 16>(
+        &mut buffer[3807..],
+        scratch,
+        corner,
+    );
+    let corner = level_extrapolated::<{ extrapolated(2).0 }, { extrapolated(2).1 }, 24>(
+        &mut buffer[3007..],
+        scratch,
+        corner,
+    );
+    level_extrapolated::<{ extrapolated(1).0 }, { extrapolated(1).1 }, 32>(
+        &mut buffer[..],
+        scratch,
+        corner,
+    );
 }
 
 /// A sample of the first level's last low row, known only modulo 2^15: the
@@ -257,8 +278,17 @@ fn within_a_half(sample: i32) -> i32 {
 /// 3.33.1 clamps it (`clampi16`); no sum of a picture's coefficients but
 /// the corner passes them, so the two differ only for coefficients no tile
 /// of a picture has.
-fn level_extrapolated(buffer: &mut [i16], scratch: &mut [i16], level: u32, corner: i32) -> i32 {
-    let (low, high) = extrapolated(level);
+///
+/// `LOW` and `HIGH` are constants, the level's own ([`extrapolated`]), so
+/// that every loop of it has a length the compiler knows, as [`level`]'s;
+/// `LANES` is how many samples a line's even samples are worked in, whole
+/// vectors of eight ([`line_extrapolated`]).
+fn level_extrapolated<const LOW: usize, const HIGH: usize, const LANES: usize>(
+    buffer: &mut [i16],
+    scratch: &mut [i16],
+    corner: i32,
+) -> i32 {
+    let (low, high) = (LOW, HIGH);
     let side = low + high;
     let (hl, rest) = buffer.split_at(high * low);
     let (lh, rest) = rest.split_at(low * high);
@@ -267,18 +297,22 @@ fn level_extrapolated(buffer: &mut [i16], scratch: &mut [i16], level: u32, corne
     let (l_rows, h_rows) = scratch.split_at_mut(low * side);
     let h_rows = &mut h_rows[..high * side];
     for ((l, h), dst) in ll
-        .chunks_exact(low)
-        .zip(hl.chunks_exact(high))
+        .as_chunks::<LOW>()
+        .0
+        .iter()
+        .zip(hl.as_chunks::<HIGH>().0)
         .zip(l_rows.chunks_exact_mut(side))
     {
-        line_extrapolated(l, h, dst);
+        line_extrapolated::<LOW, HIGH, LANES>(l, h, dst);
     }
     for ((l, h), dst) in lh
-        .chunks_exact(low)
-        .zip(hh.chunks_exact(high))
+        .as_chunks::<LOW>()
+        .0
+        .iter()
+        .zip(hh.as_chunks::<HIGH>().0)
         .zip(h_rows.chunks_exact_mut(side))
     {
-        line_extrapolated(l, h, dst);
+        line_extrapolated::<LOW, HIGH, LANES>(l, h, dst);
     }
     // With two more low coefficients than high ones, the last low row's last
     // sample is half its sample before and the corner: made again from the
@@ -351,39 +385,58 @@ fn level_extrapolated(buffer: &mut [i16], scratch: &mut [i16], level: u32, corne
 }
 
 /// One line of the Reduce-Extrapolate inverse along a row: `l` and `h`
-/// into `dst`, as [`level_extrapolated`] says a line goes. The even
-/// samples, then the odd ones, then the two laid in turn.
-fn line_extrapolated(l: &[i16], h: &[i16], dst: &mut [i16]) {
-    // A level has at most 31 high coefficients a line and two more low ones.
-    const MOST: usize = 31;
-    let high = h.len().clamp(1, MOST);
-    debug_assert!(h.len() == high && (l.len() == high + 1 || l.len() == high + 2));
-    let two_more = l.len() == high + 2;
-    let mut even = [0i16; MOST + 1];
-    let mut odd = [0i16; MOST];
-    let (even, odd) = (&mut even[..=high], &mut odd[..high]);
-    even[0] = l[0].wrapping_sub(h[0]);
-    for (((e, &l), &before), &h) in even[1..high].iter_mut().zip(&l[1..]).zip(h).zip(&h[1..]) {
-        *e = l.wrapping_sub(half_toward_zero(before, h));
+/// into `dst`, as [`level_extrapolated`] says a line goes, in whole
+/// vectors of `LANES` samples: the even samples, then the odd ones laid in
+/// turn with them as they are made.
+///
+/// Every sample of the line is its loop's, nothing taken apart, since what
+/// sets each end apart is a neighbour the loop can be given:
+///
+/// - the first even sample has a high coefficient after it alone, taken
+///   whole, which is half of it twice (`half_toward_zero(a, a)` is `a`);
+/// - the even sample past the last high coefficient takes the last one
+///   whole where there is one more low coefficient, so it is given that
+///   one after it too, and half of it where there are two more, which is
+///   the 32nd high coefficient taken as 0;
+/// - with two more low coefficients the line's last sample is half the
+///   last even one and the last low coefficient, an odd sample's sum with
+///   a high coefficient of 0.
+fn line_extrapolated<const LOW: usize, const HIGH: usize, const LANES: usize>(
+    l: &[i16; LOW],
+    h: &[i16; HIGH],
+    dst: &mut [i16],
+) {
+    const { assert!(1 <= HIGH && HIGH < LANES && (LOW == HIGH + 1 || LOW == HIGH + 2)) };
+    let Some(dst) = dst.get_mut(..LOW + HIGH) else {
+        return;
+    };
+    let two_more = LOW == HIGH + 2;
+    let mut low = [0i16; LANES];
+    low[..=HIGH].copy_from_slice(&l[..=HIGH]);
+    let mut before = [0i16; LANES];
+    before[0] = h[0];
+    before[1..=HIGH].copy_from_slice(h);
+    let mut after = [0i16; LANES];
+    after[..HIGH].copy_from_slice(h);
+    after[HIGH] = if two_more { 0 } else { h[HIGH - 1] };
+    let mut even = [0i16; LANES];
+    for (((e, &l), &before), &after) in even.iter_mut().zip(&low).zip(&before).zip(&after) {
+        *e = l.wrapping_sub(half_toward_zero(before, after));
     }
-    let last = h[high - 1];
-    even[high] = l[high].wrapping_sub(if two_more { last / 2 } else { last });
-    for (((o, &h), &here), &next) in odd.iter_mut().zip(h).zip(&even[..high]).zip(&even[1..]) {
-        *o = half_toward_zero(here, next).wrapping_add(h.wrapping_shl(1));
-    }
-    for ((pair, &e), &o) in dst
+    let mut next = [0i16; LANES];
+    next[..HIGH].copy_from_slice(&even[1..=HIGH]);
+    next[HIGH] = if two_more { l[HIGH + 1] } else { 0 };
+    for (pair, ((&here, &next), &h)) in dst
         .as_chunks_mut::<2>()
         .0
         .iter_mut()
-        .zip(&even[..high])
-        .zip(&*odd)
+        .zip(even.iter().zip(&next).zip(&after))
     {
-        pair[0] = e;
-        pair[1] = o;
+        pair[0] = here;
+        pair[1] = half_toward_zero(here, next).wrapping_add(h.wrapping_shl(1));
     }
-    dst[2 * high] = even[high];
-    if two_more {
-        dst[2 * high + 1] = half_toward_zero(even[high], l[high + 1]);
+    if !two_more {
+        dst[2 * HIGH] = even[HIGH];
     }
 }
 
