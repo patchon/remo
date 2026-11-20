@@ -11,13 +11,14 @@ use crate::logger::PROXY_TARGET;
 use crate::policy::{FirstMessage, Route, NO_POLICY_FRAME};
 use crate::query::with_policy_marker;
 use crate::socket::{
-    describe_close, end_socket, inbound_channel, open_outcome, route_text, send_raw, wait_open,
-    Attached, CloseSocket, DetachHandlers, Held, Inbound, InboundTx, NoteOutbound, Outbound,
-    TextRoute, Traffic, WsClose, WsMessage, WsOpenEvent,
+    describe_close, end_socket, inbound_channel_opening, open_outcome, route_text, send_raw,
+    wait_open, Attached, CloseSocket, DetachHandlers, Held, Inbound, InboundTx, NoteOutbound,
+    Outbound, TextRoute, Traffic, WsClose, WsMessage, WsOpenEvent,
 };
 use crate::timer;
 use crate::tls_io;
 use crate::tunnel::Tunnel;
+use crate::webcrypto::WebCrypto;
 use async_trait::async_trait;
 use futures_channel::oneshot;
 use js_sys::{ArrayBuffer, Uint8Array};
@@ -235,6 +236,9 @@ pub struct WsTransport {
     link: Link,
     /// The number `link` gave this socket, which its end hands back.
     socket_number: u64,
+    /// Whether the line saying who decrypted the server's records was
+    /// written: the end runs from `close` and again from `Drop`.
+    counted: bool,
 }
 
 impl Drop for WsTransport {
@@ -310,8 +314,11 @@ impl WsTransport {
         // channel here gives no backpressure to the proxy. What the queue
         // holds is counted instead, reported once it says the page has
         // fallen behind, and readable by the page through
-        // `RdpController::queued_bytes` (WASM-06).
-        let (raw_tx, inbound) = inbound_channel(traffic);
+        // `RdpController::queued_bytes` (WASM-06). Once TLS has started, the
+        // queue's sender also cuts each message into the server's records
+        // and has the browser's own AES-GCM open them as they arrive
+        // (docs/design/2026-11-20-records-decrypted-by-the-browser.md).
+        let (raw_tx, inbound) = inbound_channel_opening(traffic, Box::new(WebCrypto::new()));
         // Wrap in Rc<RefCell<Option>> so onclose can drop the sender,
         // which causes rx.next() to return None and unblock recv().
         let tx: Rc<RefCell<Option<InboundTx>>> = Rc::new(RefCell::new(Some(raw_tx)));
@@ -456,6 +463,7 @@ impl WsTransport {
             traffic: traffic.clone(),
             link: link.clone(),
             socket_number,
+            counted: false,
         })
     }
 
@@ -464,6 +472,17 @@ impl WsTransport {
     /// the first time), then close the socket ([`end_socket`]).
     fn end(&mut self) {
         self.link.socket_closed(self.socket_number);
+        if let (false, Some(tunnel)) = (self.counted, &self.tunnel) {
+            self.counted = true;
+            let decrypted = tunnel.decrypted();
+            if decrypted.by_browser > 0 || decrypted.by_ring > 0 {
+                log::debug!(
+                    "{} of the server's AES-GCM records decrypted by the browser, {} by ring",
+                    decrypted.by_browser,
+                    decrypted.by_ring
+                );
+            }
+        }
         let owed = self.tunnel.as_mut().map(Tunnel::close);
         end_socket(self.attached.socket(), &self.traffic, owed);
     }

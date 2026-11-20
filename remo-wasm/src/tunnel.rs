@@ -10,6 +10,7 @@
 use remo_core::protocol::spki::Pin;
 use remo_core::RdpError;
 use remo_tls::web::Client;
+use remo_tls::web::{Decrypted, Opened, Position, ReadKey};
 use remo_tls::{ConnectError, Negotiated, PolicyKind};
 use std::collections::VecDeque;
 
@@ -100,6 +101,31 @@ impl Tunnel {
         self.client.read_plain(&mut fresh);
         self.plain.extend(fresh);
         Ok(self.client.take_outgoing())
+    }
+
+    /// A record the browser opened, for the client's decrypter to hand
+    /// rustls when it reads that very record ([`Client::offer`]): offered
+    /// before the chunk that completes the record is fed.
+    pub fn offer(&mut self, opened: Opened) {
+        self.client.offer(opened);
+    }
+
+    /// The keys rustls installed for the server's records since the last
+    /// call, for the browser to import ([`Client::installed_keys`]).
+    pub fn installed_keys(&mut self) -> Vec<ReadKey> {
+        self.client.installed_keys()
+    }
+
+    /// Where rustls's reading of the server's records stands
+    /// ([`Client::read_position`]).
+    pub fn read_position(&self) -> Option<Position> {
+        self.client.read_position()
+    }
+
+    /// How many of the server's AES-GCM records the browser decrypted and
+    /// how many ring did.
+    pub fn decrypted(&self) -> Decrypted {
+        self.client.decrypted()
     }
 
     /// Encrypts one PDU and hands back its records: one websocket message.

@@ -13,8 +13,14 @@
 //! feed and the send come after it with no await between, so a future
 //! dropped mid-read has either not taken the chunk or has fed it whole and
 //! sent what it owed.
+//!
+//! The receive hands over a chunk once the browser has opened, or refused,
+//! every record it completes (`Inbound::recv_opened`), and the feed offers
+//! what it opened before the chunk goes in, so that rustls is handed the
+//! browser's plaintext of a record where there is one
+//! (`docs/design/2026-11-20-records-decrypted-by-the-browser.md`).
 
-use crate::socket::Inbound;
+use crate::socket::{Chunk, Inbound};
 use crate::tunnel::Tunnel;
 use remo_core::protocol::spki::Pin;
 use remo_core::RdpError;
@@ -47,6 +53,13 @@ pub async fn start_tls(
     let mut tunnel = Tunnel::new(frame)?;
     if tunnel.kind() == PolicyKind::Insecure {
         log::warn!("{INSECURE_SERVER_TLS_WARNING}");
+    }
+    // Before the hello goes out, so the server's first byte is the first
+    // the browser cuts.
+    if !inbound.start_opening() {
+        log::debug!(
+            "bytes were queued before TLS began, so ring decrypts every record of this connection"
+        );
     }
     // A refusal comes back with the alert the client answered it with
     // already sent, as the native client sends it before dropping the
@@ -160,13 +173,27 @@ async fn run_handshake(
     let out = tunnel.feed(&first)?;
     send(&out)?;
     while tunnel.is_handshaking() {
-        let chunk = inbound.recv_some().await.map_err(ended_in_handshake)?;
-        let out = tunnel.feed(&chunk)?;
+        let chunk = inbound.recv_opened().await.map_err(ended_in_handshake)?;
+        let out = feed(inbound, tunnel, chunk)?;
         if !out.is_empty() {
             send(&out)?;
         }
     }
     Ok(())
+}
+
+/// `chunk` into the tunnel, the browser's openings of its records offered
+/// first, and the queue told after it what rustls read them with: the keys
+/// it installed and where its reading stands. No await: it runs whole
+/// between the receive and the send.
+fn feed(inbound: &mut Inbound, tunnel: &mut Tunnel, chunk: Chunk) -> Result<Vec<u8>, RdpError> {
+    let Chunk { bytes, opened } = chunk;
+    for one in opened {
+        tunnel.offer(one);
+    }
+    let out = tunnel.feed(&bytes);
+    inbound.fed(bytes.len(), tunnel.installed_keys(), tunnel.read_position());
+    out
 }
 
 /// Exactly `n` bytes of plaintext: what the tunnel holds, or else the next
@@ -219,8 +246,8 @@ pub async fn read_exact(
         }
         // The one await. Nothing may await between it and the feed: a
         // future dropped there would take the chunk with it.
-        let chunk = inbound.recv_some().await?;
-        let out = tunnel.feed(&chunk)?;
+        let chunk = inbound.recv_opened().await?;
+        let out = feed(inbound, tunnel, chunk)?;
         if !out.is_empty() {
             send(&out)?;
         }

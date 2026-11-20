@@ -883,6 +883,14 @@ core skips.
   suite_lag` puts `fullvideo` at 92.9 to 103.8 ms at 95 in 100 and the
   scene at 60 frames a second at 98.4 to 104.0, over three runs each, where
   they were at 989 and 1,455: at the budget, five runs of nine within it.
+  The TLS that was most of what was left is the browser's own AES-GCM since
+  the same day (`docs/design/2026-11-20-records-decrypted-by-the-browser.md`):
+  on the recording at 60 frames a second, replayed under AES-256-GCM as
+  Windows takes it, ring's AES-GCM went from 1.6 to 1.7 s of the page's main
+  thread a run to 12 to 26 ms, and the video's seconds from 133 to 175 ms
+  busy a second to 98 and 108, about what they cost under ChaCha20 (92);
+  live against Server 2025 at 60 frames a second, from 218 to 227 ms busy a
+  second to 155 and 157, at 63 and 64 pictures.
 
 - **SC-33. The pointer vanished over every text field on Windows. remo's;
   mended 2026-11-19.** Found by the maintainer on Windows 11, in Edge: over

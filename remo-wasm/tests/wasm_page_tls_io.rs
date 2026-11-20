@@ -41,12 +41,19 @@
 use futures_util::FutureExt;
 use proptest::prelude::*;
 use remo_core::RdpError;
-use remo_tls::testing::{FixtureServer, Tls12Records};
+use remo_tls::testing::{FixtureServer, ServerSuite, Tls12Records};
+use remo_tls::web::{stand_in, Decrypted, ReadKey, Sealed};
 use remo_tls::{ServerTls, INSECURE_SERVER_TLS_WARNING};
-use remo_wasm::socket::{inbound_channel, Inbound, InboundTx, Traffic, WsMessage};
+use remo_wasm::ahead::{Opener, Opening};
+use remo_wasm::socket::{
+    inbound_channel, inbound_channel_opening, Inbound, InboundTx, Traffic, WsMessage,
+};
 use remo_wasm::tls_io::{self, Verified};
 use remo_wasm::tunnel::Tunnel;
+use std::cell::Cell;
 use std::future::Future;
+use std::pin::Pin;
+use std::rc::Rc;
 use std::sync::{Mutex, Once};
 use std::task::{Context, Poll};
 use std::thread::ThreadId;
@@ -79,8 +86,12 @@ struct Peer {
 
 impl Peer {
     fn new(tx: InboundTx, cuts: Vec<usize>) -> Self {
+        Self::with_server(FixtureServer::new(), tx, cuts)
+    }
+
+    fn with_server(server: FixtureServer, tx: InboundTx, cuts: Vec<usize>) -> Self {
         Self {
-            server: FixtureServer::new(),
+            server,
             tx,
             cuts,
             next_cut: 0,
@@ -632,4 +643,228 @@ fn start_tls_says_when_the_pin_took_a_certificate_past_its_dates() {
              so the session goes ahead (RFC 7671 section 5.1)"
         )]
     );
+}
+
+// ------------------------------------------------ records the browser opens
+
+/// The browser's AES-GCM in these tests: `remo_tls::web::stand_in`, ring's
+/// AES over the framer's own nonce and additional data, as the page hands
+/// them to the Web Cryptography API. Each opening is done at once, or held
+/// until `gate` opens, or refused, as the browser refuses a record whose
+/// tag does not check out.
+struct StandIn {
+    keys: Vec<ReadKey>,
+    gate: Option<Rc<Cell<bool>>>,
+    refuse: bool,
+}
+
+impl StandIn {
+    fn at_once() -> Self {
+        Self {
+            keys: Vec::new(),
+            gate: None,
+            refuse: false,
+        }
+    }
+
+    fn held(gate: &Rc<Cell<bool>>) -> Self {
+        Self {
+            gate: Some(Rc::clone(gate)),
+            ..Self::at_once()
+        }
+    }
+
+    fn refusing() -> Self {
+        Self {
+            refuse: true,
+            ..Self::at_once()
+        }
+    }
+}
+
+impl Opener for StandIn {
+    fn import(&mut self, key: &ReadKey) -> bool {
+        self.keys.push(key.clone());
+        true
+    }
+
+    fn open(&mut self, sealed: &Sealed) -> Option<Opening> {
+        let key = self.keys.iter().find(|k| k.id() == sealed.key())?;
+        let plain = if self.refuse {
+            None
+        } else {
+            stand_in::open(key, sealed)
+        };
+        Some(match &self.gate {
+            Some(gate) => Box::pin(Held {
+                gate: Rc::clone(gate),
+                plain,
+            }),
+            None => Box::pin(std::future::ready(plain)),
+        })
+    }
+}
+
+/// An opening held until its gate opens; the test polls again after it
+/// does, so nothing needs waking. It settles once, with `plain`.
+struct Held {
+    gate: Rc<Cell<bool>>,
+    plain: Option<Vec<u8>>,
+}
+
+impl Future for Held {
+    type Output = Option<Vec<u8>>;
+
+    fn poll(mut self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Self::Output> {
+        if self.gate.get() {
+            Poll::Ready(self.plain.take())
+        } else {
+            Poll::Pending
+        }
+    }
+}
+
+/// A session with a server that takes `suite` alone, as a Windows server
+/// takes AES-GCM, its queue opening the server's records with `opener` from
+/// the first byte of TLS on, as `start_tls` has it, past the handshake and a
+/// first PDU, so the session tickets are read and what is counted after is
+/// the test's.
+fn opening_session(
+    server: FixtureServer,
+    opener: StandIn,
+    cuts: Vec<usize>,
+) -> (Tunnel, Inbound, Peer) {
+    let traffic = Traffic::default();
+    let (tx, mut inbound) = inbound_channel_opening(&traffic, Box::new(opener));
+    assert!(inbound.start_opening(), "nothing is queued before TLS");
+    let mut tunnel = Tunnel::new(&frame_pinning(&FixtureServer::pin().to_string())).unwrap();
+    let mut peer = Peer::with_server(server, tx, cuts);
+    handshake(&mut tunnel, &mut inbound, &mut peer);
+    peer.write(&pdu(10));
+    assert_eq!(read(&mut tunnel, &mut inbound, &mut peer, 10), pdu(10));
+    (tunnel, inbound, peer)
+}
+
+const AES: [ServerSuite; 4] = [
+    ServerSuite::Aes256Gcm13,
+    ServerSuite::Aes128Gcm13,
+    ServerSuite::Aes256Gcm12,
+    ServerSuite::Aes128Gcm12,
+];
+
+/// How many records the browser and ring decrypted since `before`.
+fn since(before: Decrypted, tunnel: &Tunnel) -> (u64, u64) {
+    let after = tunnel.decrypted();
+    (
+        after.by_browser - before.by_browser,
+        after.by_ring - before.by_ring,
+    )
+}
+
+#[test]
+fn a_servers_aes_gcm_records_are_opened_by_the_browser_however_the_proxy_cuts_them() {
+    for suite in AES {
+        for cuts in [vec![usize::MAX], vec![700], vec![1, 4093]] {
+            let (mut tunnel, mut inbound, mut peer) = opening_session(
+                FixtureServer::choosing(suite),
+                StandIn::at_once(),
+                cuts.clone(),
+            );
+            let before = tunnel.decrypted();
+            // Four records: 3 of 16 KiB and the rest.
+            let pdu = pdu(60_000);
+            peer.write(&pdu);
+            let mut got = read(&mut tunnel, &mut inbound, &mut peer, 4);
+            got.extend(read(&mut tunnel, &mut inbound, &mut peer, 59_996));
+            assert_eq!(got, pdu, "{suite:?} cut {cuts:?}");
+            assert_eq!(since(before, &tunnel), (4, 0), "{suite:?} cut {cuts:?}");
+        }
+    }
+}
+
+#[test]
+fn a_read_dropped_while_the_browser_is_still_opening_loses_nothing() {
+    // The session loop drops a waiting read whenever input wins; one that
+    // waits on the browser's openings has taken nothing yet, so the next
+    // read finds the chunk and its openings where they were.
+    let gate = Rc::new(Cell::new(true));
+    let (mut tunnel, mut inbound, mut peer) = opening_session(
+        FixtureServer::choosing(ServerSuite::Aes256Gcm13),
+        StandIn::held(&gate),
+        vec![usize::MAX],
+    );
+    gate.set(false);
+    let before = tunnel.decrypted();
+    let pdu = pdu(20_000);
+    peer.write(&pdu);
+    let first = tls_io::read_exact(&mut inbound, &mut tunnel, pdu.len(), &mut |bytes| {
+        peer.send(bytes)
+    })
+    .now_or_never();
+    assert!(
+        first.is_none(),
+        "the openings are still under way: {first:?}"
+    );
+    assert!(inbound.buffered() > 0, "the chunk is still in the queue");
+    gate.set(true);
+    assert_eq!(read(&mut tunnel, &mut inbound, &mut peer, pdu.len()), pdu);
+    assert_eq!(since(before, &tunnel), (2, 0));
+}
+
+#[test]
+fn records_the_browser_refuses_are_decrypted_by_ring() {
+    for suite in AES {
+        let (mut tunnel, mut inbound, mut peer) = opening_session(
+            FixtureServer::choosing(suite),
+            StandIn::refusing(),
+            vec![700],
+        );
+        let before = tunnel.decrypted();
+        let pdu = pdu(30_000);
+        peer.write(&pdu);
+        assert_eq!(read(&mut tunnel, &mut inbound, &mut peer, pdu.len()), pdu);
+        assert_eq!(since(before, &tunnel), (0, 2), "{suite:?}");
+    }
+}
+
+#[test]
+fn after_a_key_update_the_browser_opens_with_the_next_key() {
+    let (mut tunnel, mut inbound, mut peer) = opening_session(
+        FixtureServer::choosing(ServerSuite::Aes256Gcm13),
+        StandIn::at_once(),
+        vec![usize::MAX],
+    );
+    peer.server
+        .request_key_update()
+        .expect("TLS 1.3, past the handshake");
+    peer.server.write_plain(&pdu(100));
+    let both = peer.server.take_outgoing();
+    peer.deliver(&both);
+    let before = tunnel.decrypted();
+    assert_eq!(read(&mut tunnel, &mut inbound, &mut peer, 100), pdu(100));
+    // The update opened under the old key; the record after it in the same
+    // message was cut under the old key too and is ring's.
+    assert_eq!(since(before, &tunnel), (1, 1));
+    let before = tunnel.decrypted();
+    peer.write(&pdu(200));
+    assert_eq!(read(&mut tunnel, &mut inbound, &mut peer, 200), pdu(200));
+    assert_eq!(since(before, &tunnel), (1, 0), "the next key's record");
+}
+
+#[test]
+fn a_chacha20_server_gives_the_browser_nothing_to_open() {
+    let (mut tunnel, mut inbound, mut peer) =
+        opening_session(FixtureServer::new(), StandIn::at_once(), vec![700]);
+    let pdu = pdu(30_000);
+    peer.write(&pdu);
+    assert_eq!(read(&mut tunnel, &mut inbound, &mut peer, pdu.len()), pdu);
+    assert_eq!(tunnel.decrypted(), Decrypted::default());
+}
+
+#[test]
+fn bytes_queued_before_tls_leave_the_connection_to_ring() {
+    let traffic = Traffic::default();
+    let (tx, mut inbound) = inbound_channel_opening(&traffic, Box::new(StandIn::at_once()));
+    tx.send(WsMessage::Data(vec![22, 3, 3]));
+    assert!(!inbound.start_opening());
 }
