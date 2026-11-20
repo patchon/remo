@@ -41,6 +41,7 @@ use remo_core::{
     ClipboardOffer, ClipboardText, Clock, Credentials, DisplayScale, H264NalEvent, LoginOptions,
     MonitorArea, NotCopied, PointerEvent, RedirectBudget,
 };
+use remo_core::{PictureStep, Readback};
 use remo_tls::PolicyKind;
 use remo_wasm::desk::{Desk, DeskRequest, DisplayRequest, Rect};
 use remo_wasm::events::{audio_args, bitmap_args, ClipboardReport};
@@ -79,6 +80,9 @@ enum Call {
     /// An access unit's origin, whether it is a key frame, its length, and
     /// what of it is painted where (`part` and `clip` on the page's chunk).
     H264(i32, i32, bool, usize, Option<PictureClip>),
+    /// A kept picture's step, and a read of one, as `onPicture` is told.
+    Picture(PictureStep),
+    Read(Readback),
     Audio(u32, u32, u32, usize),
     Pointer(String),
     Resize(u16, u16, Vec<Option<DesktopPart>>),
@@ -226,6 +230,14 @@ impl SessionHost for Page {
             nal.data.len(),
             clip,
         ));
+    }
+
+    fn picture_step(&self, step: PictureStep) {
+        self.calls.borrow_mut().push(Call::Picture(step));
+    }
+
+    fn picture_read(&self, read: &Readback) {
+        self.calls.borrow_mut().push(Call::Read(*read));
     }
 
     fn audio(&self, format: &AudioFormat, data: &[u8]) {

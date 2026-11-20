@@ -152,6 +152,7 @@ fn connect_options() -> Object {
     for cb in [
         "onBitmap",
         "onH264",
+        "onPicture",
         "onAudio",
         "onPointerHide",
         "onPointerCached",

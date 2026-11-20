@@ -30,6 +30,9 @@ pub(super) type Rect = (i32, i32, i32, i32);
 #[derive(Clone, Debug, Default)]
 pub(super) struct Regions {
     rects: Vec<Rect>,
+    /// Kept as it is however many rectangles it takes ([`exact`](Self::exact)),
+    /// never as the one that bounds them.
+    exact: bool,
 }
 
 fn is_empty(r: Rect) -> bool {
@@ -80,10 +83,39 @@ pub(super) fn merged(mut rects: Vec<Rect>) -> Vec<Rect> {
 }
 
 impl Regions {
+    /// An empty set kept exactly: never taken as the rectangle that bounds
+    /// it, whatever its count, which its owner bounds itself (`len`). A
+    /// kept picture's (`Surface::kept`): its pixels are put where it says,
+    /// and a set that said more than it holds would put the picture over
+    /// what core has painted since.
+    pub(super) fn exact() -> Self {
+        Self {
+            rects: Vec::new(),
+            exact: true,
+        }
+    }
+
     /// Whether the set holds no pixel.
-    #[cfg(test)]
     pub(super) fn is_empty(&self) -> bool {
         self.rects.is_empty()
+    }
+
+    /// How many rectangles make up the set.
+    pub(super) fn len(&self) -> usize {
+        self.rects.len()
+    }
+
+    /// The rectangles that make up the set, which may overlap.
+    pub(super) fn rects(&self) -> &[Rect] {
+        &self.rects
+    }
+
+    /// The one rectangle that bounds the set, if it holds a pixel.
+    pub(super) fn bounds(&self) -> Option<Rect> {
+        self.rects
+            .iter()
+            .copied()
+            .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
     }
 
     /// Add `rect`'s pixels.
@@ -133,9 +165,10 @@ impl Regions {
         self.rects.iter().any(|&r| contains(r, rect))
     }
 
-    /// Past [`MAX_RECTS`], the one rectangle that bounds them all.
+    /// Past [`MAX_RECTS`], the one rectangle that bounds them all, unless
+    /// the set is kept exactly.
     fn bound(&mut self) {
-        if self.rects.len() <= MAX_RECTS {
+        if self.exact || self.rects.len() <= MAX_RECTS {
             return;
         }
         let all = self

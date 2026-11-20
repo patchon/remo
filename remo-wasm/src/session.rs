@@ -14,8 +14,8 @@
 
 use crate::deliver::notify_closed;
 use crate::deliver::{
-    deliver_audio, deliver_bitmap, deliver_clipboard, deliver_h264, deliver_pointer,
-    deliver_resize, notify_status,
+    deliver_audio, deliver_bitmap, deliver_clipboard, deliver_h264, deliver_picture_read,
+    deliver_picture_step, deliver_pointer, deliver_resize, notify_status,
 };
 use crate::events::EndStatus;
 use crate::events::{
@@ -38,7 +38,7 @@ use remo_core::protocol::rdpsnd::AudioFormat;
 use remo_core::protocol::Transport;
 use remo_core::{
     unicode_text_len, ClipboardOffer, Clock, DisplayControl, FollowRedirect, H264NalEvent,
-    PointerEvent, RdpSession, RedirectBudget, ServerRedirection, Stage,
+    PictureStep, PointerEvent, RdpSession, Readback, RedirectBudget, ServerRedirection, Stage,
 };
 use remo_tls::PolicyKind;
 use std::future::Future;
@@ -71,6 +71,14 @@ pub struct Callbacks {
     /// this side, because AVCC is the only mode VideoToolbox decodes
     /// (WASM-07).
     pub on_h264: js_sys::Function,
+    /// `onPicture(step)`: what to do with a picture the page keeps for core
+    /// (`onH264`'s `kept`, docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md):
+    /// `{ kind: 'show', ticket }`, draw it now, in its place among the
+    /// `onBitmap` calls; `{ kind: 'release', ticket }`, let it go; or
+    /// `{ kind: 'read', ticket, x, y, width, height }`, hand core the
+    /// pixels of that rectangle of it with `RdpController.picture_pixels`,
+    /// for which the graphics channel waits.
+    pub on_picture: js_sys::Function,
     /// `onAudio(rate, channels, bits, data, codec)`: one block and the
     /// format it is in, which can change from block to block. `codec` is
     /// `"pcm"` (interleaved samples) or `"opus"` (one Opus packet to decode);
@@ -186,6 +194,14 @@ pub trait SessionHost {
     /// for nothing ([`run`] works it out, so that every host is handed the
     /// same answer).
     fn h264(&self, nal: H264NalEvent, clip: Option<PictureClip>);
+
+    /// One step of the pictures the page keeps for core, in its place
+    /// among the bitmaps (`RdpEvent::Pictures`).
+    fn picture_step(&self, step: PictureStep);
+
+    /// Core asks for the pixels of a kept picture (`RdpEvent::PictureRead`):
+    /// the graphics channel waits for the page's `picture_pixels`.
+    fn picture_read(&self, read: &Readback);
 
     /// One block of PCM audio and the format it is in.
     fn audio(&self, format: &AudioFormat, data: &[u8]);
@@ -347,6 +363,14 @@ impl SessionHost for BrowserHost {
 
     fn h264(&self, nal: H264NalEvent, clip: Option<PictureClip>) {
         deliver_h264(&self.cb.on_h264, nal, clip);
+    }
+
+    fn picture_step(&self, step: PictureStep) {
+        deliver_picture_step(&self.cb.on_picture, step);
+    }
+
+    fn picture_read(&self, read: &Readback) {
+        deliver_picture_read(&self.cb.on_picture, read);
     }
 
     fn audio(&self, format: &AudioFormat, data: &[u8]) {
@@ -613,6 +637,12 @@ pub async fn run<H: SessionHost + 'static>(
                                     host.h264(nal, clip);
                                 }
                             }
+                            Outgoing::Pictures(steps) => {
+                                for step in steps {
+                                    host.picture_step(step);
+                                }
+                            }
+                            Outgoing::PictureRead(read) => host.picture_read(&read),
                             Outgoing::Audio { format, data } => {
                                 host.audio(&format, &data);
                             }

@@ -714,13 +714,12 @@ impl<T: Transport> RdpSession<T> {
             // channel's agreement as on rdpsnd.
             if Some(ch) == self.drdynvc_channel {
                 let agreed = self.audio_agreed();
-                let (bitmaps, h264_nals, audio_events, reset, painted) =
-                    self.handle_drdynvc_data(&data).await?;
+                let (graphics, audio_events, painted) = self.handle_drdynvc_data(&data).await?;
                 self.say_audio_agreed(agreed);
                 for ev in audio_events {
                     self.pending_audio.push_back(ev);
                 }
-                self.queue_graphics(bitmaps, h264_nals, reset, painted);
+                self.queue_graphics(graphics, painted);
                 continue;
             }
 
@@ -944,19 +943,18 @@ impl<T: Transport> RdpSession<T> {
             .extend(self.drdynvc_handler.frame_decoded(frame_id));
     }
 
-    /// The pixels of the picture an
-    /// [`H264NalEvent`](crate::protocol::rdpgfx::H264NalEvent)'s
-    /// [`readback`](crate::protocol::rdpgfx::H264NalEvent::readback) asked
+    /// The pixels of a kept picture an [`RdpEvent::PictureRead`] asked
     /// for, under its ticket: `width` x `height` of them, red first, four
     /// bytes each, or `None` where the decoder gave none (the picture was
     /// dropped, refused or lost with its decoder). Called once for every
-    /// such event, in place of [`frame_decoded`](Self::frame_decoded).
+    /// such read; the picture's frame was reported with
+    /// [`frame_decoded`](Self::frame_decoded) as any picture is.
     ///
-    /// Core puts them on the surface the picture was coded for, which it
-    /// composes itself, and goes on with what waited behind the picture on
-    /// the graphics channel
-    /// (`docs/design/2026-11-17-a-video-among-the-desktop.md`): the bitmaps
-    /// and events that makes come from the next
+    /// Core puts them on what was kept of the picture on its surface, which
+    /// it composes itself, and goes on with what waited on the graphics
+    /// channel, the command that took from the picture first
+    /// (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`):
+    /// the bitmaps and events that makes come from the next
     /// [`recv_event`](Self::recv_event) calls, before anything is read, and
     /// a frame's acknowledgement goes out there. Like `frame_decoded`, this
     /// call only queues, so it cannot be cancelled half-way. A ticket that
@@ -965,24 +963,24 @@ impl<T: Transport> RdpSession<T> {
     pub fn picture_pixels(&mut self, ticket: u32, pixels: Option<&[u8]>) {
         let out = self.drdynvc_handler.picture_pixels(ticket, pixels);
         self.pending_frame_acks.extend(out.outgoing);
-        self.queue_graphics(out.bitmaps, out.h264_nals, out.reset, out.painted);
+        let graphics = GraphicsOut {
+            bitmaps: out.bitmaps,
+            h264_nals: out.h264_nals,
+            steps: out.picture_steps,
+            reads: out.picture_reads,
+            reset: out.reset,
+        };
+        self.queue_graphics(graphics, out.painted);
     }
 
     /// Queue what the graphics channel made as the events a frontend gets,
     /// and take a reset's size as the session's.
-    fn queue_graphics(
-        &mut self,
-        bitmaps: Vec<Bitmap>,
-        h264_nals: Vec<crate::protocol::rdpgfx::H264NalEvent>,
-        reset: Option<crate::protocol::rdpgfx::GraphicsReset>,
-        painted: crate::bitmap::Painted,
-    ) {
-        if let Some(reset) = &reset {
+    fn queue_graphics(&mut self, graphics: GraphicsOut, painted: crate::bitmap::Painted) {
+        if let Some(reset) = &graphics.reset {
             self.width = reset.width;
             self.height = reset.height;
         }
-        self.pending_events
-            .extend(queue_drdynvc_events(bitmaps, h264_nals, reset));
+        self.pending_events.extend(queue_drdynvc_events(graphics));
         // The pictures that ended in this message, after its bitmaps.
         if !painted.is_empty() {
             self.pending_events.push_back(RdpEvent::Painted(painted));
@@ -1098,19 +1096,13 @@ impl<T: Transport> RdpSession<T> {
     /// the I/O channel (CH-25), and so does a graphics payload whose ZGFX
     /// stream is lost (`zgfx::STREAM_LOST`, DEC-REQ-004): no later picture
     /// could be decoded as the server sent it.
-    #[allow(
-        clippy::type_complexity,
-        reason = "the four outputs of one message, named where they are taken apart"
-    )]
     async fn handle_drdynvc_data(
         &mut self,
         data: &[u8],
     ) -> Result<
         (
-            Vec<Bitmap>,
-            Vec<crate::protocol::rdpgfx::H264NalEvent>,
+            GraphicsOut,
             Vec<crate::protocol::rdpsnd::AudioEvent>,
-            Option<crate::protocol::rdpgfx::GraphicsReset>,
             crate::bitmap::Painted,
         ),
         RdpError,
@@ -1125,10 +1117,8 @@ impl<T: Transport> RdpSession<T> {
         }
         let Some(assembled) = message_or_drop("drdynvc", pushed) else {
             return Ok((
+                GraphicsOut::default(),
                 vec![],
-                vec![],
-                vec![],
-                None,
                 crate::bitmap::Painted::default(),
             ));
         };
@@ -1143,10 +1133,14 @@ impl<T: Transport> RdpSession<T> {
         }
 
         Ok((
-            out.bitmaps,
-            out.h264_nals,
+            GraphicsOut {
+                bitmaps: out.bitmaps,
+                h264_nals: out.h264_nals,
+                steps: out.picture_steps,
+                reads: out.picture_reads,
+                reset: out.reset,
+            },
             out.audio,
-            out.reset,
             out.painted,
         ))
     }
@@ -1868,36 +1862,67 @@ fn message_or_drop(channel: &str, pushed: channel::Pushed) -> Option<Vec<u8>> {
     pushed.message()
 }
 
-/// The events one drdynvc message produced, in delivery order: the resize
-/// first (the frontend must resize before it draws), then raw H.264 NALs and
-/// bitmaps. `recv_event` hands them out one per call.
-///
-/// That order is by kind, not by the wire's (CH-47): within one message a
-/// picture of a surface before a ResetGraphics arrives after the Resize,
-/// and a SolidFill before an H.264 picture is painted after it. Only grd's
-/// shape is supported, where neither happens: grd sends ResetGraphics in a
-/// message of its own, and on an H.264 surface only SurfaceToSurface copies
-/// besides the pictures (CLAUDE.md, "H.264 / AVC"). A server that mixes
-/// them needs `RdpgfxHandler` to keep arrival order.
-fn queue_drdynvc_events(
+/// What the graphics channel made of one message, or of an answer to a
+/// read, for [`queue_drdynvc_events`].
+#[derive(Default)]
+struct GraphicsOut {
     bitmaps: Vec<Bitmap>,
     h264_nals: Vec<crate::protocol::rdpgfx::H264NalEvent>,
+    /// The kept pictures' steps, each at the number of `bitmaps` before it.
+    steps: Vec<(usize, crate::protocol::rdpgfx::PictureStep)>,
+    reads: Vec<crate::protocol::rdpgfx::Readback>,
     reset: Option<crate::protocol::rdpgfx::GraphicsReset>,
-) -> std::collections::VecDeque<RdpEvent> {
+}
+
+/// The events one drdynvc message produced, in delivery order: the resize
+/// first (the frontend must resize before it draws), then raw H.264 NALs,
+/// then the bitmaps with the steps of the pictures the frontend keeps
+/// among them, each where the graphics handler placed it, and last the
+/// reads core asked. `recv_event` hands them out one per call.
+///
+/// The resize and the NALs go by kind, not by the wire's order (CH-47):
+/// within one message a picture of a surface before a ResetGraphics
+/// arrives after the Resize. Only grd's shape needs that order, where it
+/// does not happen: grd sends ResetGraphics in a message of its own. A NAL
+/// goes before the step that shows its picture, which a later message can
+/// carry but no earlier one; on a surface core composes, a picture is
+/// drawn at its step, in its place among the bitmaps
+/// (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`).
+fn queue_drdynvc_events(out: GraphicsOut) -> std::collections::VecDeque<RdpEvent> {
     let mut events = std::collections::VecDeque::new();
-    if let Some(reset) = reset {
+    if let Some(reset) = out.reset {
         events.push_back(RdpEvent::Resize {
             width: reset.width,
             height: reset.height,
             monitors: reset.monitors,
         });
     }
-    if !h264_nals.is_empty() {
-        events.push_back(RdpEvent::H264Nal(h264_nals));
+    if !out.h264_nals.is_empty() {
+        events.push_back(RdpEvent::H264Nal(out.h264_nals));
     }
-    if !bitmaps.is_empty() {
-        events.push_back(RdpEvent::Bitmap(bitmaps));
+    let mut steps = out.steps.into_iter().peekable();
+    let mut run = Vec::new();
+    for (i, bitmap) in out.bitmaps.into_iter().enumerate() {
+        if steps.peek().is_some_and(|&(at, _)| at <= i) {
+            if !run.is_empty() {
+                events.push_back(RdpEvent::Bitmap(std::mem::take(&mut run)));
+            }
+            let mut group = Vec::new();
+            while let Some((_, step)) = steps.next_if(|&(at, _)| at <= i) {
+                group.push(step);
+            }
+            events.push_back(RdpEvent::Pictures(group));
+        }
+        run.push(bitmap);
     }
+    if !run.is_empty() {
+        events.push_back(RdpEvent::Bitmap(run));
+    }
+    let rest: Vec<_> = steps.map(|(_, step)| step).collect();
+    if !rest.is_empty() {
+        events.push_back(RdpEvent::Pictures(rest));
+    }
+    events.extend(out.reads.into_iter().map(RdpEvent::PictureRead));
     events
 }
 
@@ -2181,9 +2206,49 @@ mod tests {
         };
         let nal = || crate::protocol::rdpgfx::H264NalEvent::new(vec![0, 0, 0, 1, 0x65]);
 
-        let mut q = queue_drdynvc_events(vec![bitmap()], vec![nal()], None);
+        let mut q = queue_drdynvc_events(GraphicsOut {
+            bitmaps: vec![bitmap()],
+            h264_nals: vec![nal()],
+            ..GraphicsOut::default()
+        });
         assert!(matches!(q.pop_front(), Some(RdpEvent::H264Nal(n)) if n.len() == 1));
         assert!(matches!(q.pop_front(), Some(RdpEvent::Bitmap(b)) if b.len() == 1));
+        assert!(q.is_empty());
+
+        // A kept picture's steps where the handler placed them among the
+        // bitmaps, and the read after everything.
+        use crate::protocol::rdpgfx::{PictureStep, Readback};
+        let read = Readback {
+            ticket: 9,
+            left: 0,
+            top: 0,
+            width: 2,
+            height: 2,
+        };
+        let mut q = queue_drdynvc_events(GraphicsOut {
+            bitmaps: vec![bitmap(), bitmap(), bitmap()],
+            steps: vec![
+                (0, PictureStep::Show(4)),
+                (2, PictureStep::Release(3)),
+                (2, PictureStep::Show(5)),
+                (3, PictureStep::Release(4)),
+            ],
+            reads: vec![read],
+            ..GraphicsOut::default()
+        });
+        assert!(
+            matches!(q.pop_front(), Some(RdpEvent::Pictures(p)) if p == [PictureStep::Show(4)])
+        );
+        assert!(matches!(q.pop_front(), Some(RdpEvent::Bitmap(b)) if b.len() == 2));
+        assert!(matches!(
+            q.pop_front(),
+            Some(RdpEvent::Pictures(p)) if p == [PictureStep::Release(3), PictureStep::Show(5)]
+        ));
+        assert!(matches!(q.pop_front(), Some(RdpEvent::Bitmap(b)) if b.len() == 1));
+        assert!(
+            matches!(q.pop_front(), Some(RdpEvent::Pictures(p)) if p == [PictureStep::Release(4)])
+        );
+        assert!(matches!(q.pop_front(), Some(RdpEvent::PictureRead(r)) if r == read));
         assert!(q.is_empty());
 
         let primary = crate::protocol::rdpgfx::MonitorArea {
@@ -2198,7 +2263,11 @@ mod tests {
             height: 480,
             monitors: vec![primary],
         };
-        let mut q = queue_drdynvc_events(vec![], vec![nal()], Some(reset));
+        let mut q = queue_drdynvc_events(GraphicsOut {
+            h264_nals: vec![nal()],
+            reset: Some(reset),
+            ..GraphicsOut::default()
+        });
         assert!(matches!(
             q.pop_front(),
             Some(RdpEvent::Resize {
@@ -2210,7 +2279,7 @@ mod tests {
         assert!(matches!(q.pop_front(), Some(RdpEvent::H264Nal(_))));
         assert!(q.is_empty());
 
-        assert!(queue_drdynvc_events(vec![], vec![], None).is_empty());
+        assert!(queue_drdynvc_events(GraphicsOut::default()).is_empty());
     }
 
     #[test]
@@ -4013,13 +4082,16 @@ mod tests {
             assert_eq!(payload[22..26], 5u32.to_le_bytes());
         }
 
-        /// docs/design/2026-11-17-a-video-among-the-desktop.md: a picture on
-        /// a surface core paints is asked back, and the frontend's answer
-        /// only queues: what core then draws, the picture and what waited
-        /// behind it, comes from the next `recv_event` calls, and the frame's
-        /// acknowledgement goes out there.
+        /// docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md: a
+        /// picture on a surface core paints is kept by the frontend, and a
+        /// copy out of it reads it; the frontend's answer only queues: what
+        /// core then hands on, the picture's steps among the bitmaps and
+        /// what waited, comes from the next `recv_event` calls, and the
+        /// frame's acknowledgement goes out there.
         #[test]
-        fn a_pictures_pixels_are_drawn_and_its_frame_acknowledged_on_the_next_recv_event() {
+        fn a_kept_pictures_pixels_let_the_copy_go_on_and_its_frame_is_acknowledged_on_the_next_recv_event(
+        ) {
+            use crate::protocol::rdpgfx::PictureStep;
             let (mut session, _, sent) = session();
             session.drdynvc_channel = Some(DRDYNVC_CHANNEL);
             session.drdynvc_handler.set_ack_frames_when_decoded(true);
@@ -4050,7 +4122,9 @@ mod tests {
             let mut wts = vec![0, 0, 0x0B, 0, 0x20, 0, 0, 0, 0, 16, 0, 16, 0];
             wts.extend_from_slice(&(bmp.len() as u32).to_le_bytes());
             wts.extend_from_slice(&bmp);
-            // A fill beside it, which waits behind the picture.
+            // A copy of the picture's (4, 4)-(8, 8) to (12, 12), then a fill
+            // beside it, which waits behind the copy.
+            let copy = [0u8, 0, 0, 0, 4, 0, 4, 0, 8, 0, 8, 0, 1, 0, 12, 0, 12, 0];
             let fill = [0u8, 0, 9, 9, 9, 0xFF, 1, 0, 0, 0, 0, 0, 2, 0, 2, 0];
             let mut data = vec![0x30, 3, 0xE0, 0x04];
             for part in [
@@ -4059,45 +4133,51 @@ mod tests {
                 gfx(0x0001, &paint),
                 gfx(0x000B, &start),
                 gfx(0x0001, &wts),
+                gfx(0x0005, &copy),
                 gfx(0x0004, &fill),
                 gfx(0x000C, &5u32.to_le_bytes()),
             ] {
                 data.extend(part);
             }
             let out = session.drdynvc_handler.process(&data).unwrap();
-            assert_eq!(out.bitmaps.len(), 1, "what was painted before the picture");
-            let asked = out.h264_nals[0]
-                .readback
-                .expect("the picture is asked back");
+            assert_eq!(out.bitmaps.len(), 1, "what was painted before the frame");
+            let ticket = out.h264_nals[0].kept.expect("the picture is kept");
+            assert!(out.picture_steps.is_empty(), "shown with its frame");
+            let read = out.picture_reads[0];
             assert_eq!(
-                (asked.left, asked.top, asked.width, asked.height),
-                (4, 4, 8, 8)
+                (read.ticket, read.left, read.top, read.width, read.height),
+                (ticket, 4, 4, 8, 8)
             );
             assert!(out.outgoing.is_empty());
             assert!(session.drdynvc_handler.awaits_picture());
 
-            session.picture_pixels(asked.ticket, Some(&[10u8, 20, 30, 255].repeat(8 * 8)));
+            // The page decoded the picture, then read it.
+            session.frame_decoded(5);
+            session.picture_pixels(ticket, Some(&[10u8, 20, 30, 255].repeat(8 * 8)));
             assert!(
                 sent.borrow().is_empty(),
-                "nothing sent from the call itself"
+                "nothing sent from the calls themselves"
             );
             assert!(!session.drdynvc_handler.awaits_picture());
+            let RdpEvent::Pictures(steps) = recv_event_ready(&mut session).unwrap() else {
+                panic!("expected the picture's steps first");
+            };
+            assert_eq!(
+                steps,
+                [PictureStep::Show(ticket), PictureStep::Release(ticket)]
+            );
             let RdpEvent::Bitmap(bitmaps) = recv_event_ready(&mut session).unwrap() else {
-                panic!("expected the picture and the fill as bitmaps");
+                panic!("expected the copy and the fill as bitmaps");
             };
             assert_eq!(
                 bitmaps
                     .iter()
                     .map(|b| (b.dest_left, b.dest_top, b.width, b.height))
                     .collect::<Vec<_>>(),
-                [(4, 4, 8, 8), (0, 0, 2, 2)]
+                [(12, 12, 4, 4), (0, 0, 2, 2)]
             );
-            assert_eq!(bitmaps[0].data, [30u8, 20, 10, 255].repeat(8 * 8));
-            assert_eq!(
-                recv_painted(&mut session).pictures,
-                1,
-                "one frame, drawn whole"
-            );
+            assert_eq!(bitmaps[0].data, [30u8, 20, 10, 255].repeat(4 * 4));
+            assert_eq!(recv_painted(&mut session).pictures, 1, "one frame");
             {
                 let sent = sent.borrow();
                 assert_eq!(sent.len(), 1, "the frame's acknowledgement");
@@ -4108,7 +4188,7 @@ mod tests {
             }
 
             // An answer nobody waits for is nothing.
-            session.picture_pixels(asked.ticket, None);
+            session.picture_pixels(ticket, None);
             recv_event_pends(&mut session);
             assert_eq!(sent.borrow().len(), 1);
         }

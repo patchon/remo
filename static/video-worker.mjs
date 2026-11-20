@@ -98,7 +98,7 @@ function start(config) {
     encodedChunk: (init) => new EncodedVideoChunk(init),
     config: config.decoder || {},
     report: (frameId) => post({ type: 'decoded', frameId, generation: g }),
-    // A picture core asked back, answered with its pixels or with none.
+    // A kept picture read, answered with its pixels or with none.
     pixels: (ticket, bytes) => {
       if (!bytes) { post({ type: 'pixels', ticket, generation: g }); return; }
       // The whole of a buffer crosses; a view of part of one is copied.
@@ -166,8 +166,20 @@ self.onmessage = (e) => {
       // A chunk of another generation belongs to decoders already dropped;
       // reported under its own generation, which the page lets go.
       if (video && m.generation === generation) video.accept(m.chunk);
-      else if (m.chunk.readback) post({ type: 'pixels', ticket: m.chunk.readback.ticket, generation: m.generation });
       else post({ type: 'decoded', frameId: m.chunk.frameId, generation: m.generation });
+      break;
+    // A kept picture's steps, in their place among the bitmaps
+    // (docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md).
+    // Another generation's picture is gone with its decoders.
+    case 'show':
+      if (video && m.generation === generation) video.show(m.ticket);
+      break;
+    case 'release':
+      if (video && m.generation === generation) video.release(m.ticket);
+      break;
+    case 'read':
+      if (video && m.generation === generation) video.read(m.read);
+      else post({ type: 'pixels', ticket: m.read.ticket, generation: m.generation });
       break;
     case 'dropAll':
       if (video) video.dropAll();
@@ -179,11 +191,14 @@ self.onmessage = (e) => {
     case 'size':
       resize(m.width, m.height, m.carry);
       break;
-    case 'bitmap':
-      // No picture sent before it paints over it (surfaceDecoders' painted).
-      if (video) video.painted({ x: m.x, y: m.y, width: m.width, height: m.height });
-      if (ctx) ctx.putImageData(new ImageData(new Uint8ClampedArray(m.data), m.width, m.height), m.x, m.y);
+    case 'bitmap': {
+      // In its place among the kept pictures' steps, and no picture sent
+      // before it paints over it (surfaceDecoders' bitmap).
+      const put = () => { if (ctx) ctx.putImageData(new ImageData(new Uint8ClampedArray(m.data), m.width, m.height), m.x, m.y); };
+      if (video) video.bitmap({ x: m.x, y: m.y, width: m.width, height: m.height }, put);
+      else put();
       break;
+    }
     case 'counts':
       post({
         type: 'counts', generation: m.generation,

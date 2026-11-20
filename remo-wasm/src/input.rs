@@ -147,13 +147,12 @@ pub enum InputEvent {
         /// The `frameId` `onH264` was given with the chunk.
         frame_id: u32,
     },
-    /// The pixels of a picture core asked back (`onH264`'s `readback`), or
-    /// none where the page's decoder gave none: core puts them on the
-    /// surface it composes and goes on with what waited behind the picture
-    /// (`docs/design/2026-11-17-a-video-among-the-desktop.md`). In place of
-    /// `FrameDecoded` for such a chunk.
+    /// The pixels of a kept picture core asked for (`onPicture`'s `read`),
+    /// or none where the page's decoder gave none: core puts them on the
+    /// surface it composes and goes on with what waited behind the read
+    /// (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`).
     PicturePixels {
-        /// The `ticket` of the chunk's `readback`.
+        /// The `ticket` of the read.
         ticket: u32,
         /// The rectangle asked for, red first, four bytes a pixel.
         pixels: Option<Pixels>,
@@ -598,15 +597,15 @@ impl RdpController {
             .unbounded_send(InputEvent::FrameDecoded { frame_id });
     }
 
-    /// The pixels of the picture `onH264` asked back with `readback`, under
+    /// The pixels of the kept picture an `onPicture` read asked for, under
     /// its `ticket`: the `width` x `height` rectangle at (`x`, `y`) of the
     /// decoded picture, red first, four bytes a pixel, as
     /// `VideoFrame.copyTo` gives them with `format: 'RGBA'` (WebCodecs
     /// 9.4.5, 9.6); or nothing (`undefined` or `null`) where the decoder
     /// gave no picture: the chunk was dropped, refused or lost to a decoder
-    /// reset. Every chunk with a `readback` is answered here, once, and
-    /// never also through [`frame_decoded`](RdpController::frame_decoded):
-    /// core draws nothing more of the remote desktop until it is.
+    /// reset. Every read is answered here, once: core draws nothing more of
+    /// the remote desktop until it is. The picture's chunk is reported with
+    /// [`frame_decoded`](RdpController::frame_decoded) as any chunk is.
     pub fn picture_pixels(&self, ticket: u32, pixels: Option<Vec<u8>>) {
         let _ = self.input_tx.unbounded_send(InputEvent::PicturePixels {
             ticket,

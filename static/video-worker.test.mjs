@@ -150,46 +150,67 @@ test('a chunk of another generation is reported under its own and not decoded', 
   eq(G.decoders.length, 0);
 });
 
-test("a picture core asked back is decoded, its rectangle copied as RGBA and sent with its buffer transferred, and nothing of it is drawn", async () => {
-  // docs/design/2026-11-17-a-video-among-the-desktop.md: core composes the
-  // surface and draws the picture itself, from these pixels.
+test("a picture kept for core is reported once decoded, drawn at its show, read as RGBA with its buffer transferred, and closed at its release", async () => {
+  // docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md: core
+  // composes the surface; the picture is drawn where core's order puts it,
+  // and its pixels cross back only when core reads them.
   const canvas = await fresh();
-  const readback = { ticket: 3, x: 16, y: 18, width: 4, height: 2 };
-  send({ type: 'chunk', generation: 7, chunk: chunk(11, KEYFRAME, { rects: [], readback }) });
+  const rect = { x: 3, y: 4, width: 10, height: 12 };
+  send({ type: 'chunk', generation: 7, chunk: chunk(11, KEYFRAME, { rects: [rect], kept: 3 }) });
   await answers();
   G.decoders[0].answer(64, 64);
+  const said = await answers();
+  eq(said.map((m) => m.type).sort(), ['decodeTime', 'decoded'], 'reported as any picture');
+  refresh();
+  eq(canvas.ctx.ops, [], 'not drawn as it decodes');
+  send({ type: 'show', ticket: 3, generation: 7 });
+  eq(canvas.ctx.ops, ['save', ['rect', 0, 0, 64, 64], ['rect', 3, 4, 10, 12], ['drawImage', 'frame', 0, 0, 64, 64], 'restore'],
+     'drawn at its show, to its clip and its rectangles');
+  send({ type: 'read', read: { kind: 'read', ticket: 3, x: 16, y: 18, width: 4, height: 2 }, generation: 7 });
   await flush();
   eq(G.copies, [{ rect: { x: 16, y: 18, width: 4, height: 2 }, format: 'RGBA' }]);
   const transferred = G.transfers.flat();
-  const said = await answers();
-  eq(said.map((m) => m.type).sort(), ['decodeTime', 'pixels'], 'no frame report: the pixels are the answer');
-  const pixels = said.find((m) => m.type === 'pixels');
-  eq([pixels.ticket, pixels.generation, pixels.bytes.byteLength, new Uint8Array(pixels.bytes)[0]], [3, 7, 4 * 2 * 4, 5]);
-  if (transferred.length !== 1 || transferred[0] !== pixels.bytes) throw new Error("the pixels' buffer is not what is transferred");
-  refresh();
-  eq(canvas.ctx.ops, [], 'nothing drawn');
-  eq(G.frames.every((f) => f.closed), true, 'and its frame closed');
+  const read = (await answers()).find((m) => m.type === 'pixels');
+  eq([read.ticket, read.generation, read.bytes.byteLength, new Uint8Array(read.bytes)[0]], [3, 7, 4 * 2 * 4, 5]);
+  if (transferred.length !== 1 || transferred[0] !== read.bytes) throw new Error("the pixels' buffer is not what is transferred");
+  eq(G.frames.some((f) => !f.closed), true, 'kept until its release');
+  send({ type: 'release', ticket: 3, generation: 7 });
+  eq(G.frames.every((f) => f.closed), true, 'closed at its release');
 
   // Where copyTo gives the frame's own planes, the rectangle is drawn to a
   // canvas of the worker's and read back from it.
   G.noRgba = true;
-  send({ type: 'chunk', generation: 7, chunk: chunk(12, DELTA, { rects: [], readback: { ...readback, ticket: 4 } }) });
+  send({ type: 'chunk', generation: 7, chunk: chunk(12, DELTA, { rects: [rect], kept: 4 }) });
   G.decoders[0].answer(64, 64);
+  send({ type: 'read', read: { kind: 'read', ticket: 4, x: 16, y: 18, width: 4, height: 2 }, generation: 7 });
   const again = (await answers()).find((m) => m.type === 'pixels');
   eq([again.ticket, again.bytes.byteLength, new Uint8Array(again.bytes)[0]], [4, 4 * 2 * 4, 9], "the canvas's pixels");
-  eq(canvas.ctx.ops, [], 'on a canvas of its own, never the picture\'s');
   eq(G.readCanvases.at(-1).ctx.ops, [['clearRect', 0, 0, 4, 2], ['drawImage', 'frame', 16, 18, 4, 2, 0, 0, 4, 2]],
-     'cleared, then the rectangle asked drawn at its corner');
+     'cleared, then the rectangle asked drawn at its corner, on a canvas of its own');
 });
 
-test('a picture asked back that no decoder takes, or of another generation, is answered with no pixels', async () => {
+test("a show waits for its picture's decode, and the bitmaps after it with it", async () => {
+  const canvas = await fresh();
+  send({ type: 'chunk', generation: 7, chunk: chunk(1, KEYFRAME, { rects: [{ x: 0, y: 0, width: 8, height: 8 }], kept: 5 }) });
+  send({ type: 'show', ticket: 5, generation: 7 });
+  send({ type: 'bitmap', x: 2, y: 2, width: 1, height: 1, data: new Uint8ClampedArray([1, 2, 3, 255]).buffer });
+  eq(canvas.ctx.ops, [], 'the bitmap waits behind the show');
+  G.decoders[0].answer(64, 64);
+  eq(canvas.ctx.ops.filter((op) => Array.isArray(op)).map((op) => op[0]), ['rect', 'rect', 'drawImage', 'putImageData'],
+     'the picture, then the bitmap');
+});
+
+test('a read of a kept picture no decoder takes, or of another generation, is answered with no pixels', async () => {
   await fresh();
-  const readback = { ticket: 8, x: 0, y: 0, width: 2, height: 2 };
-  send({ type: 'chunk', generation: 7, chunk: chunk(1, DELTA, { rects: [], readback }) });
-  eq(await answers(), [{ type: 'pixels', ticket: 8, generation: 7 }], 'a delta before any keyframe');
-  send({ type: 'chunk', generation: 6, chunk: chunk(2, KEYFRAME, { rects: [], readback: { ...readback, ticket: 9 } }) });
+  send({ type: 'chunk', generation: 7, chunk: chunk(1, DELTA, { rects: [], kept: 8 }) });
+  eq(await answers(), [{ type: 'decoded', frameId: 1, generation: 7 }], 'a delta before any keyframe, reported');
+  send({ type: 'read', read: { kind: 'read', ticket: 8, x: 0, y: 0, width: 2, height: 2 }, generation: 7 });
+  eq(await answers(), [{ type: 'pixels', ticket: 8, generation: 7 }], 'and its read answered with none');
+  send({ type: 'read', read: { kind: 'read', ticket: 9, x: 0, y: 0, width: 2, height: 2 }, generation: 6 });
   eq(await answers(), [{ type: 'pixels', ticket: 9, generation: 6 }], "another generation's, under its own");
-  eq(G.decoders.length, 1, 'and not decoded');
+  send({ type: 'show', ticket: 9, generation: 6 });
+  send({ type: 'release', ticket: 9, generation: 6 });
+  eq(await answers(), [], "another generation's steps change nothing");
 });
 
 test('dropAll reports what the decoders held; close reports and takes the decoders down; a chunk after close is still reported', async () => {

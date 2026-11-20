@@ -15,8 +15,8 @@ use remo_core::{
     ClipboardBytes, ClipboardImage, ClipboardText, H264NalEvent, NotCopied, PointerEvent,
 };
 use remo_wasm::deliver::{
-    deliver_audio, deliver_bitmap, deliver_clipboard, deliver_h264, deliver_pointer,
-    deliver_resize, notify_closed, notify_status,
+    deliver_audio, deliver_bitmap, deliver_clipboard, deliver_h264, deliver_picture_read,
+    deliver_picture_step, deliver_pointer, deliver_resize, notify_closed, notify_status,
 };
 use remo_wasm::events::{ClipboardReport, EndKind, EndStatus};
 use wasm_bindgen::{JsCast, JsValue};
@@ -235,23 +235,21 @@ fn an_h264_frame_reaches_the_page_as_one_object_length_delimited() {
     );
 }
 
-/// A picture core asks back carries `readback`, the ticket to answer
-/// `RdpController.picture_pixels` under and the rectangle of the decoded
-/// picture to copy, and an empty `rects`: nothing of it is the page's to
-/// paint.
+/// A picture the page keeps for core carries `kept`, its ticket, and its
+/// `rects` as any picture does; a step and a read reach `onPicture` as one
+/// object each, saying what they are.
 #[wasm_bindgen_test]
-fn an_h264_frame_core_asks_back_says_under_which_ticket_and_which_rectangle() {
-    let cb = recorder("d_h264_readback");
+fn a_kept_h264_frame_names_its_ticket_and_its_steps_and_reads_reach_on_picture() {
+    let cb = recorder("d_h264_kept");
     let mut nal = H264NalEvent::new(vec![0, 0, 0, 1, 0x65, 0x88]);
     (nal.visible_width, nal.visible_height) = (1280, 800);
-    nal.regions = Some(Vec::new());
-    nal.readback = Some(remo_core::Readback {
-        ticket: 9,
+    nal.regions = Some(vec![remo_core::PictureRegion {
         left: 216,
         top: 130,
-        width: 848,
-        height: 480,
-    });
+        right: 1064,
+        bottom: 610,
+    }]);
+    nal.kept = Some(9);
     let clip = PictureClip {
         part: Some(0),
         area: DesktopPart {
@@ -260,21 +258,45 @@ fn an_h264_frame_core_asks_back_says_under_which_ticket_and_which_rectangle() {
         },
     };
     deliver_h264(&cb, nal, Some(clip));
-
-    let chunk = args("d_h264_readback", 0).get(0);
-    let asked = key(&chunk, "readback");
-    assert_eq!(key(&asked, "ticket").as_f64(), Some(9.0));
-    assert_eq!(key(&asked, "x").as_f64(), Some(216.0));
-    assert_eq!(key(&asked, "y").as_f64(), Some(130.0));
-    assert_eq!(key(&asked, "width").as_f64(), Some(848.0));
-    assert_eq!(key(&asked, "height").as_f64(), Some(480.0));
+    let chunk = args("d_h264_kept", 0).get(0);
+    assert_eq!(key(&chunk, "kept").as_f64(), Some(9.0));
     let rects = js_sys::Array::from(&key(&chunk, "rects"));
-    assert_eq!(rects.length(), 0, "nothing to paint");
+    assert_eq!(rects.length(), 1, "painted at its show");
     assert_eq!(
         js_sys::Object::keys(chunk.unchecked_ref::<js_sys::Object>()).length(),
         12,
-        "the ten keys of every chunk, its rects and its readback"
+        "the ten keys of every chunk, its rects and its ticket"
     );
+
+    let cb = recorder("d_picture");
+    deliver_picture_step(&cb, remo_core::PictureStep::Show(9));
+    deliver_picture_step(&cb, remo_core::PictureStep::Release(8));
+    deliver_picture_read(
+        &cb,
+        &remo_core::Readback {
+            ticket: 9,
+            left: 216,
+            top: 130,
+            width: 848,
+            height: 480,
+        },
+    );
+    let show = args("d_picture", 0).get(0);
+    assert_eq!(key(&show, "kind").as_string().as_deref(), Some("show"));
+    assert_eq!(key(&show, "ticket").as_f64(), Some(9.0));
+    let release = args("d_picture", 1).get(0);
+    assert_eq!(
+        key(&release, "kind").as_string().as_deref(),
+        Some("release")
+    );
+    assert_eq!(key(&release, "ticket").as_f64(), Some(8.0));
+    let read = args("d_picture", 2).get(0);
+    assert_eq!(key(&read, "kind").as_string().as_deref(), Some("read"));
+    assert_eq!(key(&read, "ticket").as_f64(), Some(9.0));
+    assert_eq!(key(&read, "x").as_f64(), Some(216.0));
+    assert_eq!(key(&read, "y").as_f64(), Some(130.0));
+    assert_eq!(key(&read, "width").as_f64(), Some(848.0));
+    assert_eq!(key(&read, "height").as_f64(), Some(480.0));
 }
 
 /// A picture no part holds has `part: null` and is still painted; one with

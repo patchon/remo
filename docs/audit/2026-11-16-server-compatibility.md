@@ -832,6 +832,53 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-34. A video on Windows stuttered where testhost's own desktop played
+  it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
+  YouTube full screen on testhost's own desktop (gnome-remote-desktop, H.264
+  from its GPU) "almost lag free", and on Windows 11 and Server 2025 it
+  "doesn't feel smooth at all". Measured on Server 2025 with the suite's
+  new `fullvideo` scene, the stage's video filling 1920 x 1080: Windows
+  sends 32 frames a second at most, its own cap (Microsoft documents a
+  default of 30 for remote sessions, raised by `DWMFRAMEINTERVAL`; every
+  Windows recording of the round tops out at 32 or 33, gnome-remote-desktop's
+  at 59); it sends the first 4.5 s of a video as Progressive tiles at 3.4 MB
+  a second and then the video's rectangle as AVC420 at 1.8 MB a second, and
+  it paces itself by the page's acknowledgements, so a page that cannot keep
+  up gets fewer frames. remo's part: every AVC420 picture on the desktop's
+  surface was read back into core (SC-20), about 17 ms of the page's main
+  thread a 1920 x 1080 picture, so with Chrome's CPU throttled four times
+  the page took 13 pictures a second of Windows' 30, its main thread 93 %
+  busy, where gnome-remote-desktop's pictures cost it nearly nothing. Such
+  a picture is now kept by the page, drawn at a step core puts among the
+  frame's bitmaps, and read only where a copy, a cache entry or a
+  ClearCodec stream takes from it
+  (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`).
+  Measured after, on the same scene: replayed at the server's pace, an
+  AVC420 picture of 1920 x 1080 costs the page's main thread about 2.6 ms
+  where it cost 20 (`replay.py cost`, added for this); live, the page takes
+  Windows' 32 pictures a second at testhost's speed and with Chrome's CPU
+  throttled four times, where it took 30 and 13, its main thread 40 % busy
+  throttled where it was 93. Most of what is left of that 40 % is TLS:
+  Windows Server 2025 chooses TLS_AES_256_GCM_SHA384 whatever the browser
+  offers first, which ring decrypts in software on wasm32, five to seven
+  times slower than ChaCha20 (S3 of `docs/design/2026-10-09-browser-tls.md`),
+  where the replay's server takes the browser's ChaCha20. The suite holds
+  it as before: every recording's pictures to FreeRDP's at every hold (`make
+  suite_replay`, 25 of 25), every picture of the 14 with no H.264 a frame
+  of FreeRDP's (`make suite_motion`), and the page's delay within the
+  budget (`make suite_lag`, 13 of 14, the Windows recordings with video a
+  few milliseconds quicker at the 95th percentile than on 2026-11-18;
+  `fullvideo` fails it in its tile seconds, before and after); the canvas
+  at rest is Server 2025's own screenshot within the bounds (`live.py
+  shot`).
+  Not remo's, each a step of its own (the design, 8): Windows' 30 a second,
+  at which a 24 fps video shows every fourth frame twice (at 60, Server
+  2025 with `DWMFRAMEINTERVAL` 15, the page took 63 to 65 pictures a second
+  live, 50 to 61 throttled; the lab's Windows guests have it since, and the
+  readme says how); the tiles first;
+  and the tiles' decoding on the page's main thread, which they fill at
+  1920 x 1080 (`Progressive::blocks` alone 35 to 40 % of it).
+
 - **SC-33. The pointer vanished over every text field on Windows. remo's;
   mended 2026-11-19.** Found by the maintainer on Windows 11, in Edge: over
   the address bar and YouTube's search field the pointer was gone, and

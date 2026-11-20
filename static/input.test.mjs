@@ -619,8 +619,9 @@ const ownChunk = (frameId, bytes = 8) => ({
   x: 0, y: 0, isKey: true, data: new Uint8Array(bytes), frameId, surfaceId: 1, visibleWidth: 64, visibleHeight: 64, part: 0, clip: null,
 });
 
-test('workerVideo offers what surfaceDecoders offers, and receive', () => {
-  eq(Object.keys(workerVideoHarness().v).sort(), ['accept', 'close', 'codecs', 'counts', 'dropAll', 'receive', 'sweep']);
+test('workerVideo offers what surfaceDecoders offers but bitmap, which the page posts the worker itself, and receive', () => {
+  eq(Object.keys(workerVideoHarness().v).sort(),
+     ['accept', 'close', 'codecs', 'counts', 'dropAll', 'queued', 'read', 'receive', 'release', 'show', 'sweep']);
 });
 
 test('workerVideo starts the worker with the configure() keys and posts each chunk with its buffer transferred', () => {
@@ -681,7 +682,7 @@ test("workerVideo hands on the worker's word that a configured decoder went, onc
   eq(h.gone, [1, 2, 4]);
 });
 
-test("workerVideo hands a picture's pixels from the worker to the page as bytes, or none, and answers one asked back after close at once", () => {
+test("workerVideo hands a kept picture's pixels from the worker to the page as bytes, or none, and posts its steps and reads in order", () => {
   const h = workerVideoHarness(2);
   const buffer = new Uint8Array([1, 2, 3, 255]).buffer;
   eq(h.v.receive({ type: 'pixels', ticket: 4, bytes: buffer, generation: 2 }), true);
@@ -691,13 +692,24 @@ test("workerVideo hands a picture's pixels from the worker to the page as bytes,
   if (!(h.pixels[0][1] instanceof Uint8Array) || h.pixels[0][1].buffer !== buffer) throw new Error("the pixels are not the worker's buffer as a Uint8Array");
   eq(Array.from(h.pixels[0][1]), [1, 2, 3, 255]);
   eq(h.pixels[1][1], undefined);
-  // A chunk asked back crosses with its readback, as the rest of it.
-  h.v.accept({ ...ownChunk(8), readback: { ticket: 7, x: 0, y: 0, width: 2, height: 2 } });
-  eq(h.posted[1][0].chunk.readback, { ticket: 7, x: 0, y: 0, width: 2, height: 2 });
+  // A kept chunk crosses with its ticket, as the rest of it, and the steps
+  // and reads after it in the order they came.
+  h.v.accept({ ...ownChunk(8), kept: 7 });
+  eq(h.posted[1][0].chunk.kept, 7);
+  h.v.show(7);
+  h.v.read({ kind: 'read', ticket: 7, x: 0, y: 0, width: 2, height: 2 });
+  h.v.release(7);
+  eq(h.posted.slice(2).map((p) => p[0]), [
+    { type: 'show', ticket: 7, generation: 2 },
+    { type: 'read', read: { kind: 'read', ticket: 7, x: 0, y: 0, width: 2, height: 2 }, generation: 2 },
+    { type: 'release', ticket: 7, generation: 2 },
+  ]);
+  eq(h.v.queued(), false, 'the worker keeps its own queue');
   h.v.close();
-  h.v.accept({ ...ownChunk(9), readback: { ticket: 8, x: 0, y: 0, width: 2, height: 2 } });
-  eq(h.pixels[2], [8, undefined], 'answered at once, with none');
-  eq(h.reported, [], 'and not reported as a frame as well');
+  h.v.accept({ ...ownChunk(9), kept: 8 });
+  eq(h.reported, [9], 'reported at once after close, as any chunk');
+  h.v.read({ kind: 'read', ticket: 8, x: 0, y: 0, width: 2, height: 2 });
+  eq(h.pixels[2], [8, undefined], 'a read after close answered at once, with none');
 });
 
 test('workerVideo counts and codecs are what the worker last answered, asked for again at each call', () => {
@@ -8275,11 +8287,12 @@ test('a chunk the decoder never answers is reported once it is too old', () => {
 });
 
 test("a chunk claimed is taken out unreported, for the caller to report, and every report says its chunk", () => {
-  // surfaceDecoders claims a decoded chunk: one core asked back is
-  // answered by its copy, later, and never by the ledger as well.
+  // surfaceDecoders claims a decoded chunk and reports it itself; one the
+  // ledger reports carries its entry, so a picture kept for core is known
+  // to have come to nothing.
   const seen = [];
   const l = input.decodeLedger({ report: (id, entry) => seen.push([id, entry]) });
-  const asked = { t: 0, frameId: 3, readback: { ticket: 9 } };
+  const asked = { t: 0, frameId: 3, kept: 9 };
   l.add(1, asked);
   l.add(2, { t: 0, frameId: 4 });
   if (l.claim(1) !== asked) throw new Error('the entry is not what claim gives');
@@ -8546,9 +8559,11 @@ test('surfaceDecoders offers only what the page calls', () => {
   // `dropSurface` sat here as "what a decoder error runs" while the error
   // callback dropped its surface itself. accept is onH264; dropAll is a
   // resize and a redirect; sweep is the 500 ms timer; close is the end of
-  // a session; codecs and counts are Statistics'; painted is onBitmap,
-  // what core painted after a picture still on its way.
-  eq(Object.keys(surfaces().v).sort(), ['accept', 'close', 'codecs', 'counts', 'dropAll', 'painted', 'sweep']);
+  // a session; codecs and counts are Statistics'; bitmap and queued are
+  // onBitmap, what core painted, in its place among the kept pictures'
+  // steps; show, release and read are onPicture.
+  eq(Object.keys(surfaces().v).sort(),
+     ['accept', 'bitmap', 'close', 'codecs', 'counts', 'dropAll', 'queued', 'read', 'release', 'show', 'sweep']);
 });
 
 test('a picture still on its way does not paint where a later bitmap landed (SC-19)', () => {
@@ -8594,14 +8609,15 @@ test('a picture still on its way does not paint where a later bitmap landed (SC-
   // waiting for its animation frame.
   const h = surfaces();
   const strip = { x: 0, y: 0, width: 64, height: 16 };
+  const nothing = () => {};
   h.send(1, KEYFRAME, { rects: [video] });
-  h.v.painted({ x: 0, y: 0, width: 1280, height: 300 });
+  h.v.bitmap({ x: 0, y: 0, width: 1280, height: 300 }, nothing);
   h.of(1)[0].answer();
   h.refresh();
   eq(h.drawn[0].rects, [{ x: 96, y: 300, width: 960, height: 436 }], 'cut while it was decoded');
   h.send(1, DELTA, { rects: [video, strip] });
   h.of(1)[0].answer();
-  h.v.painted({ x: 0, y: 0, width: 1280, height: 400 });
+  h.v.bitmap({ x: 0, y: 0, width: 1280, height: 400 }, nothing);
   h.refresh();
   eq(h.drawn[1].rects, [{ x: 96, y: 400, width: 960, height: 336 }], 'cut while it waited for its frame');
   // A picture that comes after the bitmap paints its own rectangles whole.
@@ -8611,7 +8627,7 @@ test('a picture still on its way does not paint where a later bitmap landed (SC-
   eq(h.drawn[2].rects, [video]);
   // One with no list is the whole picture, as before.
   h.send(1, DELTA);
-  h.v.painted({ x: 0, y: 0, width: 1280, height: 400 });
+  h.v.bitmap({ x: 0, y: 0, width: 1280, height: 400 }, nothing);
   h.of(1)[0].answer();
   h.refresh();
   eq(h.drawn[3].rects, undefined);
@@ -8729,93 +8745,161 @@ test('surfaceDecoders reports a decoded chunk once and draws it where its surfac
   eq(h.reported, [key], 'reported once');
 });
 
-/// A readback as onH264 has it, and what a settled promise needs to be seen.
-const askedBack = (ticket) => ({ rects: [], readback: { ticket, x: 16, y: 18, width: 4, height: 2 } });
+/// A chunk core has the page keep (onH264's `kept`), with the rectangles its
+/// stream names, and what a settled promise needs to be seen.
+const VIDEO_RECT = { x: 96, y: 160, width: 960, height: 576 };
+const keptChunk = (ticket, rects = [VIDEO_RECT]) => ({ rects, kept: ticket });
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+const READ_RECT = { x: 16, y: 18, width: 4, height: 2 };
+const readOf = (ticket) => ({ kind: 'read', ticket, ...READ_RECT });
 
-testAsync('surfaceDecoders decodes a picture core asked back, copies its rectangle out and answers with it, never drawing or reporting it', async () => {
+test('surfaceDecoders keeps a picture for core: reported once decoded, drawn at its show, closed at its release', () => {
+  // docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md: a
+  // Windows server's video on the surface core composes is drawn where
+  // core's order puts it, not as it decodes, and nothing of it crosses
+  // back unless core asks.
   const h = surfaces();
-  h.send(1, KEYFRAME, askedBack(5));
-  eq(h.pixels, [], 'nothing answered before the decoder gives the picture');
+  const key = h.send(1, KEYFRAME, keptChunk(5));
   h.clock = 9;
   const frame = h.decoders[0].answer(1280, 832);
-  eq(h.decoded, [[1, 9]], 'its decode is timed as any picture is');
+  eq(h.reported, [key], 'its frame reported as any picture');
+  eq(h.decoded, [[1, 9]], 'its decode timed as any picture');
+  eq([h.drawn.length, h.refreshes.length, h.copies.length], [0, 0, 0], 'neither offered to the presenter nor copied');
+  h.v.show(5);
+  eq(h.drawn.length, 1, 'drawn at its show, at once');
+  eq([h.drawn[0].frame, h.drawn[0].rects, h.drawn[0].surfaceId], [frame, [VIDEO_RECT], 1]);
+  eq(frame.closed, 0, 'kept: core may yet read it');
+  eq(sums(h.v.counts()), { frames: 0, dropped: 0 }, 'not counted: core counts the frame that showed it');
+  h.v.release(5);
+  eq(frame.closed, 1, 'closed at its release');
+  eq(h.reported, [key], 'reported once');
+  // The surface's next picture is a delta the same decoder takes.
+  h.send(1, DELTA, keptChunk(6));
+  h.decoders[0].answer(1280, 832);
+  h.v.show(6);
+  eq([h.drawn.length, h.decoders.length], [2, 1]);
+});
+
+test("surfaceDecoders' show waits for its picture's decode, and what comes after it waits with it", () => {
+  // A frame shown whole (SC-25) and in the order core painted it: the
+  // bitmaps after the picture are drawn once it has been.
+  const h = surfaces();
+  const order = [];
+  h.paints = (picture) => { order.push('picture'); return true; };
+  eq(h.v.queued(), false, 'nothing waits');
+  eq(h.v.bitmap({ x: 0, y: 0, width: 8, height: 8 }, () => order.push('before')), true, 'drawn at once');
+  h.send(1, KEYFRAME, keptChunk(7));
+  h.v.show(7);
+  eq(h.v.bitmap({ x: 0, y: 0, width: 8, height: 8 }, () => order.push('after')), false, 'held behind the show');
+  eq([order, h.v.queued()], [['before'], true]);
+  h.decoders[0].answer(1280, 832);
+  eq([order, h.v.queued()], [['before', 'picture', 'after'], false], 'the picture, then what waited');
+  // A show of a picture already decoded is drawn at once.
+  h.send(1, DELTA, keptChunk(8));
+  h.decoders[0].answer(1280, 832);
+  h.v.show(8);
+  eq(order.at(-1), 'picture');
+  // A ticket the page never had keeps nothing waiting.
+  h.v.show(99);
+  eq(h.v.bitmap({ x: 0, y: 0, width: 8, height: 8 }, () => order.push('then')), true);
+});
+
+testAsync('surfaceDecoders answers a read from the kept picture once it decodes, outside the queue, and keeps it until its release', async () => {
+  const h = surfaces();
+  h.send(1, KEYFRAME, keptChunk(3));
+  h.v.read(readOf(3));
+  eq(h.copies.length, 0, 'nothing to copy before the decoder gives the picture');
+  const frame = h.decoders[0].answer(1280, 832);
   eq(h.copies.length, 1);
-  if (h.copies[0].frame !== frame) throw new Error('copied another frame: a picture is copied as the decoder gave it');
-  eq(h.copies[0].rect, { x: 16, y: 18, width: 4, height: 2 });
-  eq(frame.closed, 0, 'the frame stays open until its pixels are out');
-  eq([h.pixels, h.reported, h.squared.length], [[], [], 0]);
+  if (h.copies[0].frame !== frame) throw new Error('copied another frame');
+  eq(h.copies[0].rect, READ_RECT);
   const bytes = new Uint8Array(4 * 2 * 4).fill(3);
   h.copies[0].resolve(bytes);
   await settled();
   eq(h.pixels.length, 1);
-  eq(h.pixels[0][0], 5);
+  eq(h.pixels[0][0], 3);
   if (h.pixels[0][1] !== bytes) throw new Error('the pixels answered are not the ones copied');
-  eq(frame.closed, 1, 'closed once copied');
-  h.refresh();
-  eq([h.drawn.length, h.refreshes.length, h.reported], [0, 0, []], 'never offered to the presenter, never reported as a frame');
-  eq(sums(h.v.counts()), { frames: 0, dropped: 0 }, "nor counted: core counts the frame it painted");
-  // The next picture of the surface is a delta the same decoder takes.
-  h.send(1, DELTA, askedBack(6));
+  eq(frame.closed, 0, 'still kept: its show may come after the read');
+  h.v.show(3);
+  eq(h.drawn.length, 1, 'shown from the frame it was read from');
+  h.v.release(3);
+  eq(frame.closed, 1);
+  // A read of a decoded picture is answered at once, whatever waits in
+  // the queue: core waits on the read alone.
+  h.send(1, DELTA, keptChunk(4));
+  h.send(1, DELTA, keptChunk(5));
   h.decoders[0].answer(1280, 832);
-  h.copies[1].resolve(new Uint8Array(32));
-  await settled();
-  eq(h.pixels.map((p) => p[0]), [5, 6]);
-  eq(h.decoders.length, 1);
+  h.v.show(5);
+  h.v.read(readOf(4));
+  eq(h.copies.length, 2, 'copied though the show of 5 waits');
+  eq(h.reported.length, 2, 'the first two reported, the third still decoding');
 });
 
-testAsync('surfaceDecoders answers a picture asked back with no pixels, once, whenever none can come', async () => {
+testAsync('surfaceDecoders answers a read of a kept picture with no pixels, once, whenever none can come, and its show lets the queue go on', async () => {
   // Core draws nothing more of the remote desktop until the answer.
   const none = surfaces({ noDecoder: true });
-  none.send(1, KEYFRAME, askedBack(1));
-  eq(none.pixels, [[1, undefined]], 'a browser with no decoder');
+  const lost = none.send(1, KEYFRAME, keptChunk(1));
+  eq(none.reported, [lost], 'a browser with no decoder: reported');
+  none.v.read(readOf(1));
+  eq(none.pixels, [[1, undefined]], 'and its read answered with none');
+  none.v.show(1);
+  eq([none.drawn.length, none.v.bitmap({ x: 0, y: 0, width: 1, height: 1 }, () => {})], [0, true], 'shown as nothing');
 
   const h = surfaces({ maxAgeMs: 1000 });
-  h.send(1, DELTA, askedBack(2));
+  h.send(1, DELTA, keptChunk(2));
+  h.v.read(readOf(2));
   eq(h.pixels, [[2, undefined]], 'a delta before the first keyframe');
-  h.send(1, KEYFRAME_NO_PPS, askedBack(3));
+  h.send(1, KEYFRAME_NO_PPS, keptChunk(3));
+  h.v.read(readOf(3));
   eq(h.pixels[1], [3, undefined], 'a keyframe with nothing to configure from');
-  h.decoders[0].refuseConfig = true;
-  h.send(1, KEYFRAME, askedBack(4));
-  eq(h.pixels[2], [4, undefined], 'a keyframe configure() threw on');
-  h.decoders[0].refuseConfig = false;
-  h.send(1, KEYFRAME, askedBack(5));
-  h.decoders[0].refuseDecode = true;
-  h.send(1, DELTA, askedBack(6));
-  eq(h.pixels[3], [6, undefined], 'a chunk decode() threw on');
-  h.decoders[0].refuseDecode = false;
-  eq(h.pixels.length, 4, 'the keyframe the decoder took is still awaited');
-  // The decoder never answers it: the sweep does.
+  h.send(1, KEYFRAME, keptChunk(5));
+  h.v.read(readOf(5));
+  h.v.show(5);
+  const after = [];
+  h.v.bitmap({ x: 0, y: 0, width: 1, height: 1 }, () => after.push('after'));
+  eq([h.pixels.length, after], [2, []], 'the keyframe the decoder took is still awaited');
+  // The decoder never answers it: the sweep does, and the queue goes on.
   h.v.sweep(2000);
-  eq(h.pixels[4], [5, undefined], 'a chunk the decoder never answered');
+  eq([h.pixels[2], after, h.drawn.length], [[5, undefined], ['after'], 0], 'a chunk the decoder never answered');
   // A decoder that fails with one in it, and a session that drops them all.
-  h.send(1, DELTA, askedBack(7));
+  h.send(1, DELTA, keptChunk(7));
+  h.v.read(readOf(7));
   h.decoders[0].fail(new Error('decode error'));
-  eq(h.pixels[5], [7, undefined], 'lost with its decoder');
-  h.send(1, KEYFRAME, askedBack(8));
+  eq(h.pixels[3], [7, undefined], 'lost with its decoder');
+  h.send(1, KEYFRAME, keptChunk(8));
+  h.v.read(readOf(8));
+  h.v.show(8);
+  h.v.bitmap({ x: 0, y: 0, width: 1, height: 1 }, () => after.push('dropped'));
   h.v.dropAll();
-  eq(h.pixels[6], [8, undefined], 'dropped at a resize');
+  eq([h.pixels[4], h.v.queued()], [[8, undefined], false], 'dropped at a resize, and what waited with it');
+  eq(after, ['after'], 'a bitmap of the desktop before the resize is not drawn');
   h.v.close();
-  h.send(1, KEYFRAME, askedBack(9));
-  eq(h.pixels[7], [9, undefined], 'after the session');
-  eq(h.reported, [], 'none of them reported as a frame as well');
-  eq(h.pixels.length, 8);
+  h.send(1, KEYFRAME, keptChunk(9));
+  h.v.read(readOf(9));
+  eq(h.pixels[5], [9, undefined], 'after the session');
+  eq(h.pixels.length, 6);
+  h.v.read(readOf(42));
+  eq(h.pixels[6], [42, undefined], 'a ticket the page never had');
 });
 
-testAsync('surfaceDecoders answers a picture whose copy fails or never ends with no pixels, once, and says a failure once', async () => {
+testAsync('surfaceDecoders answers a read whose copy fails or never ends with no pixels, once, says a failure once, and still shows the picture', async () => {
   const h = surfaces({ maxAgeMs: 1000 });
-  h.send(1, KEYFRAME, askedBack(1));
+  h.send(1, KEYFRAME, keptChunk(1));
   const first = h.decoders[0].answer(1280, 832);
+  h.v.read(readOf(1));
   h.copies[0].reject(new TypeError('no RGBA'));
   await settled();
   eq(h.pixels, [[1, undefined]]);
-  eq(first.closed, 1);
   eq(h.warned.length, 1);
+  eq(first.closed, 0, 'kept until its release');
+  h.v.show(1);
+  eq(h.drawn.length, 1);
   // A copy that hangs is given up by the sweep, and its late end answers
   // nothing more.
-  h.send(1, DELTA, askedBack(2));
+  h.send(1, DELTA, keptChunk(2));
   h.clock = 100;
-  const second = h.decoders[0].answer(1280, 832);
+  h.decoders[0].answer(1280, 832);
+  h.v.read(readOf(2));
   h.v.sweep(900);
   eq(h.pixels.length, 1, 'not yet too old');
   h.v.sweep(1200);
@@ -8823,10 +8907,10 @@ testAsync('surfaceDecoders answers a picture whose copy fails or never ends with
   h.copies[1].resolve(new Uint8Array(32));
   await settled();
   eq(h.pixels.length, 2, 'answered once');
-  eq(second.closed, 1, 'and its frame closed when the copy ended');
   // A copy that fails again is not said again.
-  h.send(1, DELTA, askedBack(3));
+  h.send(1, DELTA, keptChunk(3));
   h.decoders[0].answer(1280, 832);
+  h.v.read(readOf(3));
   h.copies[2].reject(new TypeError('no RGBA'));
   await settled();
   eq(h.pixels[2], [3, undefined]);
@@ -8834,18 +8918,28 @@ testAsync('surfaceDecoders answers a picture whose copy fails or never ends with
 
   // A copyPixels that throws outright is the same failure.
   const t = surfaces({ copyThrows: true });
-  t.send(1, KEYFRAME, askedBack(4));
-  const frame = t.decoders[0].answer(1280, 832);
+  t.send(1, KEYFRAME, keptChunk(4));
+  t.decoders[0].answer(1280, 832);
+  t.v.read(readOf(4));
   eq(t.pixels, [[4, undefined]]);
-  eq(frame.closed, 1);
 });
 
-test('surfaceDecoders draws a picture it is not asked back as before, on a surface whose last picture was asked back', () => {
-  // The keyframe fed again after a decoder fallback carries no readback:
-  // it is decoded for the pictures after it, reported nowhere, and its
-  // empty list of rectangles paints nothing.
+test('surfaceDecoders closes a kept picture released before it decodes as soon as it does', () => {
+  // A picture of a surface that is shown nowhere (unmapped) has no show,
+  // and core may let it go while the decoder still has it.
   const h = surfaces();
-  h.send(1, KEYFRAME, { rects: [], readback: undefined });
+  h.send(1, KEYFRAME, keptChunk(4));
+  h.v.release(4);
+  const frame = h.decoders[0].answer(1280, 832);
+  eq([frame.closed, h.drawn.length, h.reported.length], [1, 0, 1], 'closed at once, drawn nowhere, reported');
+});
+
+test('surfaceDecoders draws a picture it is not keeping as before, such as the keyframe fed again after a fallback', () => {
+  // The keyframe fed again after a decoder fallback keeps nothing and
+  // names no rectangle: it is decoded for the pictures after it, reported
+  // nowhere, and its empty list of rectangles paints nothing.
+  const h = surfaces();
+  h.send(1, KEYFRAME, { rects: [], kept: undefined });
   h.decoders[0].answer(1280, 832);
   eq([h.pixels, h.copies.length], [[], 0]);
   h.refresh();

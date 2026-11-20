@@ -167,25 +167,47 @@ pub struct H264NalEvent {
     /// gives a list, empty for a stream that names none, which paints
     /// nothing.
     pub regions: Option<Vec<PictureRegion>>,
-    /// Set when core wants this picture's pixels back instead of the
-    /// frontend drawing it ([`Readback`]): its surface is one core
-    /// composes, and what follows on the graphics channel waits for them
-    /// (`docs/design/2026-11-17-a-video-among-the-desktop.md`). Such an
-    /// event has no region to paint. `None` for every picture the frontend
-    /// draws itself, and always for a session without
+    /// Set when the frontend is to keep this picture for core under the
+    /// ticket it names (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`):
+    /// its surface is one core composes. The frontend decodes it as any
+    /// other and keeps the decoded picture, draws it in its
+    /// [`regions`](Self::regions) only at [`PictureStep::Show`] of the
+    /// ticket, in its place among the bitmaps, hands core its pixels when a
+    /// [`Readback`] asks for them, and lets it go at
+    /// [`PictureStep::Release`]. `None` for every picture the frontend
+    /// draws as it decodes it, and always for a session without
     /// `LoginOptions::ack_frames_when_decoded`.
-    pub readback: Option<Readback>,
+    pub kept: Option<u32>,
 }
 
-/// What core asks back of a decoded picture
-/// ([`H264NalEvent::readback`]): the pixels of one rectangle of it, whose
+/// What a frontend keeping a picture for core ([`H264NalEvent::kept`]) is
+/// told to do with it, in the order of the bitmaps around it
+/// (`RdpEvent::Pictures`): core composes the surface, and the frontend
+/// holds what core never decoded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PictureStep {
+    /// Draw the kept picture of this ticket in its regions, now: after the
+    /// bitmaps before this step and before those after it. A picture the
+    /// decoder gave nothing for draws nothing.
+    Show(u32),
+    /// Core no longer needs the kept picture of this ticket: nothing of it
+    /// is left on its surface that a later picture, a paint or a read has
+    /// not taken over. The frontend closes it.
+    Release(u32),
+}
+
+/// What core asks of a kept picture ([`H264NalEvent::kept`],
+/// `RdpEvent::PictureRead`): the pixels of one rectangle of it, whose
 /// corner is on even coordinates, the chroma grid of a 4:2:0 picture, red
 /// first, four bytes each, answered with
 /// [`RdpSession::picture_pixels`](crate::RdpSession::picture_pixels) under
-/// the same ticket, once, whether or not the decoder gave any.
+/// the same ticket, once, whether or not the decoder gave any. Core asks
+/// only when a command takes pixels from what is kept of the picture, and
+/// dispatches nothing more of the graphics channel until the answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Readback {
-    /// What the answer is given under.
+    /// The kept picture's ticket, which the answer is given under.
     pub ticket: u32,
     /// The rectangle's leftmost column, in the picture's own pixels.
     pub left: u16,
@@ -268,18 +290,37 @@ impl H264NalEvent {
             data,
             frame_id: 0,
             regions: None,
-            readback: None,
+            kept: None,
         }
     }
 }
 
 /// The most decompressed bytes of the graphics channel kept behind a
-/// picture whose pixels core waits for
-/// ([`RdpgfxHandler::picture_pixels`]). A server sends a few frames past
-/// its last acknowledgement and no more, and none is acknowledged while
-/// one waits, so a frontend that answers never comes near this; past it
-/// the picture is given up as lost.
+/// read of a kept picture's pixels ([`RdpgfxHandler::picture_pixels`]). A
+/// server sends a few frames past its last acknowledgement and no more,
+/// and none is acknowledged while one waits, so a frontend that answers
+/// never comes near this; past it the picture is given up as lost.
 const MAX_QUEUED_BYTES: usize = 64 * 1024 * 1024;
+
+/// The most pictures one surface keeps in the frontend's hands
+/// ([`H264NalEvent::kept`]). A Windows server names the same rectangle in
+/// every picture of a video, so each lets the one before it go and a
+/// surface keeps one; Windows 10 also codes a small rectangle beside its
+/// video, two (the scroll recordings of 2026-11-17). Past the bound the
+/// oldest is read and let go, so a frontend never holds more decoded
+/// frames than this a surface.
+const MAX_KEPT_PICTURES: usize = 4;
+
+/// The most rectangles what is left of a kept picture is kept as, exactly
+/// (`regions::Regions::exact`): a picture comes as at most
+/// [`MAX_PICTURE_REGIONS`] of them, and each paint over it can cut one into
+/// four. Past the bound it is let go, and what was left of it is nothing
+/// core holds (`Surface::take_from_kept`): a region made coarser would put
+/// the picture over what core painted since, and one kept exactly however
+/// it is cut would let a message of many small paints make work without
+/// bound. A Windows server's next picture covers the last, which lets it go
+/// long before.
+const MAX_KEPT_RECTS: usize = 2 * MAX_PICTURE_REGIONS;
 
 /// The most bytes of bitmaps an open frame holds for its END_FRAME
 /// ([`RdpgfxHandler::frame_bitmaps`]): two 4K monitors repainted whole, with
@@ -299,18 +340,23 @@ struct QueuedMessage {
     begun: bool,
 }
 
-/// A picture whose pixels core waits for.
+/// A kept picture whose pixels core waits for.
 struct Waiting {
     ticket: u32,
     surface: u16,
-    frame_id: u32,
-    /// The rectangle asked back, in the surface's pixels.
+    /// The rectangle asked, in the surface's pixels: the bound of what is
+    /// kept of the picture, its corner on the chroma grid.
     left: usize,
     top: usize,
     width: usize,
     height: usize,
-    /// The picture's regions within it: what its pixels are put on.
-    regions: Vec<SurfaceRect>,
+}
+
+/// A picture the frontend keeps for core ([`H264NalEvent::kept`]): its
+/// ticket and what of its surface is still its.
+struct Kept {
+    ticket: u32,
+    region: regions::Regions,
 }
 
 /// How many frames of H.264 may wait for their decode report before the
@@ -540,14 +586,70 @@ struct Surface {
     /// the whole surface, as gnome-remote-desktop's first does, loses the
     /// whole (`pixels_held`).
     frontend: regions::Regions,
+    /// The pictures the frontend keeps for core on this surface, oldest
+    /// first, each with what of the surface is still its: out of what the
+    /// buffer holds, as `frontend` is, but known, and read from the
+    /// frontend before a command takes from it
+    /// (`RdpgfxHandler::read_before`). Their regions do not meet.
+    kept: Vec<Kept>,
+    /// The kept pictures nothing is left of since the handler last looked:
+    /// to be let go (`PictureStep::Release`).
+    released: Vec<u32>,
 }
 
 impl Surface {
     /// Whether `data` holds what the server put on the `w` x `h` pixels at
     /// (`x`, `y`): the surface holds its pixels and none of them is the
-    /// frontend's.
+    /// frontend's, kept or not.
     fn holds(&self, x: usize, y: usize, w: usize, h: usize) -> bool {
-        self.pixels_held && !self.frontend.meets(surface_rect(x, y, w, h))
+        let rect = surface_rect(x, y, w, h);
+        self.pixels_held
+            && !self.frontend.meets(rect)
+            && !self.kept.iter().any(|k| k.region.meets(rect))
+    }
+
+    /// The oldest kept picture that holds a pixel of `rect`, if any.
+    fn kept_in(&self, rect: regions::Rect) -> Option<u32> {
+        self.kept
+            .iter()
+            .find(|k| k.region.meets(rect))
+            .map(|k| k.ticket)
+    }
+
+    /// `rect` is no kept picture's any more: core painted it or lost it.
+    /// A picture nothing is left of is released, and so is one cut into
+    /// more than `MAX_KEPT_RECTS` pieces, what was left of it nothing core
+    /// holds (`frontend`), as a lost picture's rectangles are.
+    fn take_from_kept(&mut self, rect: regions::Rect) {
+        for k in &mut self.kept {
+            k.region.subtract(rect);
+        }
+        let (released, frontend) = (&mut self.released, &mut self.frontend);
+        self.kept.retain(|k| {
+            if k.region.len() > MAX_KEPT_RECTS {
+                for &piece in k.region.rects() {
+                    frontend.add(piece);
+                }
+            } else if !k.region.is_empty() {
+                return true;
+            }
+            released.push(k.ticket);
+            false
+        });
+    }
+
+    /// Core painted `rect`: what the buffer holds there is what the server
+    /// put, whatever picture of the frontend's, kept or not, was there.
+    fn paint_over(&mut self, rect: regions::Rect) {
+        self.frontend.subtract(rect);
+        self.take_from_kept(rect);
+    }
+
+    /// What lies in `rect` is nothing core saw (`frontend`), nor any kept
+    /// picture's: a copy or a cache entry without pixels landed there.
+    fn lose(&mut self, rect: regions::Rect) {
+        self.frontend.add(rect);
+        self.take_from_kept(rect);
     }
 
     /// The bytes the surface's pixels take, held or not: what the surfaces'
@@ -966,18 +1068,35 @@ pub struct RdpgfxHandler {
     frame_held_bytes: usize,
     frame_held_budget: usize,
     frame_held_said: bool,
-    /// The messages not yet dispatched whole: the one a picture's wait
-    /// stopped in the middle of, and those that came after
+    /// The steps of the kept pictures the open frame shows and lets go
+    /// (`PictureStep`), held with its bitmaps for its END_FRAME, each at
+    /// the number of `frame_bitmaps` before it.
+    frame_steps: Vec<(usize, PictureStep)>,
+    /// The steps the command being dispatched made, which go after what it
+    /// painted (`place_command_steps`).
+    command_steps: Vec<PictureStep>,
+    /// The steps handed on by this call of [`process`](Self::process) or
+    /// [`picture_pixels`](Self::picture_pixels), each at the number of the
+    /// call's bitmaps before it ([`take_picture_steps`](Self::take_picture_steps)).
+    steps: Vec<(usize, PictureStep)>,
+    /// The read this call asked, if it asked one
+    /// ([`take_picture_read`](Self::take_picture_read)).
+    read: Option<Readback>,
+    /// Whether this channel has kept a picture: until it has, no surface
+    /// is looked at for pictures to release after each command.
+    any_kept: bool,
+    /// The messages not yet dispatched whole: the one a read stopped in
+    /// the middle of, and those that came after
     /// ([`picture_pixels`](Self::picture_pixels)).
     queued: VecDeque<QueuedMessage>,
     /// How many bytes `queued` holds, at most `MAX_QUEUED_BYTES` while a
-    /// picture is waited for.
+    /// read is waited for.
     queued_bytes: usize,
-    /// The picture whose pixels are awaited: nothing is dispatched while
-    /// there is one.
+    /// The kept picture whose pixels are awaited: nothing is dispatched
+    /// while there is one.
     waiting: Option<Waiting>,
-    /// The ticket the next picture asked back is given: the session's
-    /// count, shared with the graphics handler that follows this one
+    /// The ticket the next kept picture is given: the session's count,
+    /// shared with the graphics handler that follows this one
     /// ([`share_tickets`](Self::share_tickets)), so an answer to a channel
     /// that has gone is never taken for one this channel waits for.
     next_ticket: Rc<Cell<u32>>,
@@ -1042,6 +1161,11 @@ impl RdpgfxHandler {
             frame_held_bytes: 0,
             frame_held_budget: MAX_FRAME_HELD_BYTES,
             frame_held_said: false,
+            frame_steps: Vec::new(),
+            command_steps: Vec::new(),
+            steps: Vec::new(),
+            read: None,
+            any_kept: false,
             queued: VecDeque::new(),
             queued_bytes: 0,
             waiting: None,
@@ -1139,6 +1263,8 @@ impl RdpgfxHandler {
     /// history is no longer the server's, so no later picture would be the
     /// one sent. The session cannot go on showing pictures.
     pub fn process(&mut self, data: &[u8]) -> Result<GfxOutput, RdpError> {
+        self.steps.clear();
+        self.read = None;
         // Decompressed as it comes, whatever waits: ZGFX's history is in
         // the order the messages were sent.
         let decompressed = self.zgfx.decompress(data)?;
@@ -1150,35 +1276,46 @@ impl RdpgfxHandler {
         Ok((bitmaps, h264_nals, responses, reset))
     }
 
-    /// The pixels of the picture asked back under `ticket`
-    /// ([`H264NalEvent::readback`]): `width` x `height` of them, red first,
-    /// four bytes each, or `None` where the decoder gave none (the picture
-    /// was dropped, refused or lost). They are put on the picture's
-    /// regions of its surface, and what waited behind the picture is
-    /// dispatched, as far as the next picture asked back: the output is as
-    /// [`process`](Self::process)'s. A ticket that is not waited for, or
-    /// pixels of another size, change nothing but the wait's end.
+    /// The pixels of the kept picture a [`Readback`] asked for under
+    /// `ticket`: `width` x `height` of them, red first, four bytes each, or
+    /// `None` where the decoder gave none (the picture was dropped, refused
+    /// or lost). They are put on what is kept of the picture on its
+    /// surface, which is core's from then on, and nothing is drawn of them:
+    /// the frontend shows the picture itself. Then what waited is
+    /// dispatched, the command that asked first, as far as the next read:
+    /// the output is as [`process`](Self::process)'s, with its steps and
+    /// read. A ticket that is not waited for, or pixels of another size,
+    /// change nothing but the wait's end.
     pub fn picture_pixels(&mut self, ticket: u32, pixels: Option<&[u8]>) -> GfxOutput {
         let Some(waiting) = self.waiting.take_if(|w| w.ticket == ticket) else {
             log::trace!("[rdpgfx] pixels for picture {ticket}, which is not waited for");
             return (vec![], vec![], vec![], None);
         };
-        let mut bitmaps = Vec::new();
-        // A picture is part of its frame, and waits for its end as any
-        // paint of the frame does (3.3.5.12).
-        if self.frame_open {
-            let mut painted = Vec::new();
-            self.put_picture(&waiting, pixels, &mut painted);
-            self.hold_for_the_frame(painted, &mut bitmaps);
-        } else {
-            self.put_picture(&waiting, pixels, &mut bitmaps);
-        }
-        // Reported as any decoded picture is: its frame is acknowledged
-        // once it has ended and every picture of it is in.
-        self.frame_decoded(waiting.frame_id);
-        let (more, h264_nals, responses) = self.run();
-        bitmaps.extend(more);
+        self.steps.clear();
+        self.read = None;
+        self.put_read(&waiting, pixels);
+        // The picture's release goes before whatever the dispatch below
+        // paints, and in the open frame after whatever showed it.
+        self.place_command_steps(if self.frame_open { None } else { Some(0) });
+        let (bitmaps, h264_nals, responses) = self.run();
         (bitmaps, h264_nals, responses, self.last_reset.take())
+    }
+
+    /// The steps of the kept pictures this call showed and let go, each at
+    /// the number of the call's bitmaps before it: what the frontend does
+    /// with them goes between those bitmaps, in this order. Called after
+    /// each [`process`](Self::process) and
+    /// [`picture_pixels`](Self::picture_pixels), whose next call forgets
+    /// them.
+    pub fn take_picture_steps(&mut self) -> Vec<(usize, PictureStep)> {
+        std::mem::take(&mut self.steps)
+    }
+
+    /// The read this call asked, if it asked one: nothing more of the
+    /// channel is dispatched until its answer
+    /// ([`picture_pixels`](Self::picture_pixels)).
+    pub fn take_picture_read(&mut self) -> Option<Readback> {
+        self.read.take()
     }
 
     /// Count this channel's tickets on `tickets`, the session's count, as
@@ -1187,47 +1324,61 @@ impl RdpgfxHandler {
         self.next_ticket = tickets;
     }
 
-    /// Whether a picture's pixels are awaited: nothing of the channel is
-    /// dispatched until [`picture_pixels`](Self::picture_pixels) brings
+    /// Whether a kept picture's pixels are awaited: nothing of the channel
+    /// is dispatched until [`picture_pixels`](Self::picture_pixels) brings
     /// them.
     pub fn awaits_picture(&self) -> bool {
         self.waiting.is_some()
     }
 
-    /// Put `pixels`, the browser's red-first answer for `waiting`, on the
-    /// regions of the surface the picture was coded for, blue first as a
-    /// surface holds them, and hand them on as bitmaps where the surface
-    /// shows. Without pixels the regions are no longer what the buffer
-    /// says (`Surface::frontend`): a copy out of them draws nothing.
-    fn put_picture(&mut self, waiting: &Waiting, pixels: Option<&[u8]>, bitmaps: &mut Vec<Bitmap>) {
+    /// Put `pixels`, the browser's red-first answer for `waiting`, on what
+    /// is kept of the picture, blue first as a surface holds them, which
+    /// takes it from the picture to core (`Surface::paint_over`). Without
+    /// pixels, what was kept of it is nothing core holds
+    /// (`Surface::frontend`): a copy out of it draws nothing. Either way
+    /// nothing is left of the picture, which is released.
+    fn put_read(&mut self, waiting: &Waiting, pixels: Option<&[u8]>) {
+        let Some(s) = self.surfaces.get_mut(&waiting.surface) else {
+            return;
+        };
+        let Some(at) = s.kept.iter().position(|k| k.ticket == waiting.ticket) else {
+            return;
+        };
         let expected = waiting
             .width
             .saturating_mul(waiting.height)
             .saturating_mul(4);
         let Some(pixels) = pixels.filter(|p| p.len() == expected && expected > 0) else {
             log::debug!(
-                "[rdpgfx] no pixels came back for the picture of surface {} in frame {}",
-                waiting.surface,
-                waiting.frame_id
+                "[rdpgfx] no pixels came back for the picture kept on surface {}",
+                waiting.surface
             );
-            self.lose_rects(waiting.surface, &waiting.regions);
+            let gone = s.kept.remove(at);
+            for &rect in gone.region.rects() {
+                s.frontend.add(rect);
+            }
+            s.released.push(gone.ticket);
             return;
         };
-        let Some(s) = self.surfaces.get_mut(&waiting.surface) else {
-            return;
-        };
-        for &(x, y, w, h) in &waiting.regions {
-            let (Ok(left), Ok(top)) = (usize::try_from(x), usize::try_from(y)) else {
+        let rects = s.kept[at].region.rects().to_vec();
+        for (x0, y0, x1, y1) in rects {
+            let (Ok(left), Ok(top), Ok(right), Ok(bottom)) = (
+                usize::try_from(x0),
+                usize::try_from(y0),
+                usize::try_from(x1),
+                usize::try_from(y1),
+            ) else {
                 continue;
             };
-            // The region lies in the rectangle asked back, by how it was
-            // made; one that does not is left out rather than read past.
+            // The rectangle lies in the one asked, by how that was made; one
+            // that does not is left out rather than read past.
             let (Some(from_x), Some(from_y)) =
                 (left.checked_sub(waiting.left), top.checked_sub(waiting.top))
             else {
                 continue;
             };
-            if from_x + w > waiting.width || from_y + h > waiting.height {
+            let (w, h) = (right.saturating_sub(left), bottom.saturating_sub(top));
+            if w == 0 || h == 0 || from_x + w > waiting.width || from_y + h > waiting.height {
                 continue;
             }
             // Red first as the browser gives them, blue first as a surface
@@ -1240,10 +1391,17 @@ impl RdpgfxHandler {
                     *to = [from[2], from[1], from[0], 0xFF];
                 }
             }
-            blit_into_surface(s, x, y, w, h, &region);
+            blit_into_surface(s, x0, y0, w, h, &region);
         }
-        self.emit_painted(waiting.surface, &waiting.regions, None, bitmaps);
-        self.frame_painted |= !bitmaps.is_empty();
+        // Whatever the blits left of it (a rectangle past the one asked),
+        // the picture is done with.
+        if let Some(at) = s.kept.iter().position(|k| k.ticket == waiting.ticket) {
+            let gone = s.kept.remove(at);
+            for &rect in gone.region.rects() {
+                s.frontend.add(rect);
+            }
+            s.released.push(gone.ticket);
+        }
     }
 
     /// The pictures of bitmaps that ended since this was last called, and
@@ -1283,7 +1441,7 @@ impl RdpgfxHandler {
     // ── PDU dispatcher ─────────────────────────────────────────────────────────
 
     /// Dispatch a decompressed message: behind whatever waits, and as far
-    /// as a picture asked back lets it go
+    /// as a read lets it go
     /// ([`picture_pixels`](Self::picture_pixels) goes on from there).
     fn dispatch_message(
         &mut self,
@@ -1299,8 +1457,8 @@ impl RdpgfxHandler {
         });
         if self.queued_bytes > MAX_QUEUED_BYTES {
             if let Some(waiting) = self.waiting.take() {
-                // The frontend owes an answer for every picture; one that
-                // never comes must not hold the session's graphics for ever.
+                // The frontend owes an answer for every read; one that never
+                // comes must not hold the session's graphics for ever.
                 if !std::mem::replace(&mut self.gave_up_said, true) {
                     log::warn!(
                         "[rdpgfx] no pixels came back for a picture of surface {} while {} bytes \
@@ -1309,8 +1467,8 @@ impl RdpgfxHandler {
                         self.queued_bytes
                     );
                 }
-                self.lose_rects(waiting.surface, &waiting.regions);
-                self.frame_decoded(waiting.frame_id);
+                self.put_read(&waiting, None);
+                self.place_command_steps(if self.frame_open { None } else { Some(0) });
             }
         }
         self.run()
@@ -1323,8 +1481,8 @@ impl RdpgfxHandler {
         self.dispatch_message(data.to_vec())
     }
 
-    /// Dispatch what is queued, message after message, until a picture is
-    /// asked back or nothing is left.
+    /// Dispatch what is queued, message after message, until a read is
+    /// asked or nothing is left.
     fn run(&mut self) -> (Vec<Bitmap>, Vec<H264NalEvent>, Vec<Vec<u8>>) {
         let mut bitmaps = Vec::new();
         let mut h264_nals = Vec::new();
@@ -1339,7 +1497,7 @@ impl RdpgfxHandler {
                 self.paint.start_message();
             }
             if !self.dispatch_from(&mut message, &mut bitmaps, &mut h264_nals, &mut outgoing) {
-                // A picture is waited for: the rest of the message with it.
+                // A read is waited for: the rest of the message with it.
                 self.queued.push_front(message);
                 break;
             }
@@ -1363,8 +1521,10 @@ impl RdpgfxHandler {
         (bitmaps, h264_nals, outgoing)
     }
 
-    /// Dispatch `message`'s PDUs from where it stands. False when a picture
-    /// asked back stopped it before its end.
+    /// Dispatch `message`'s PDUs from where it stands. False when a read
+    /// stopped it before its end: before a command that takes from a kept
+    /// picture, which runs once the pixels are in, or after a command that
+    /// kept one picture too many.
     fn dispatch_from(
         &mut self,
         message: &mut QueuedMessage,
@@ -1391,6 +1551,15 @@ impl RdpgfxHandler {
                 break;
             }
             let body = &data[offset + GFX_HEADER_SIZE..offset + pdu_len];
+            // A command that takes pixels a kept picture holds waits for
+            // them, and runs once they are core's.
+            if let Some((surface, ticket)) = self.read_before(cmd_id, body) {
+                self.ask_read(surface, ticket);
+                if self.waiting.is_some() {
+                    message.offset = offset;
+                    return false;
+                }
+            }
             // What a command paints in an open frame waits for the frame's
             // end (3.3.5.12); the two that bound a frame hand on what it
             // held themselves.
@@ -1400,11 +1569,13 @@ impl RdpgfxHandler {
                 self.dispatch_one(cmd_id, body, &mut painted, h264_nals, outgoing);
                 self.frame_painted |= !painted.is_empty();
                 self.hold_for_the_frame(painted, bitmaps);
+                self.place_command_steps(None);
             } else {
                 let sent = bitmaps.len();
                 self.dispatch_one(cmd_id, body, bitmaps, h264_nals, outgoing);
                 // What a frame's bounds hand on was counted with its frame.
                 self.frame_painted |= !bounds_a_frame && bitmaps.len() > sent;
+                self.place_command_steps(Some(bitmaps.len()));
             }
             offset += pdu_len;
             if self.waiting.is_some() {
@@ -1438,10 +1609,108 @@ impl RdpgfxHandler {
         }
     }
 
-    /// Hand on everything the open frame painted, into `bitmaps`.
+    /// Hand on everything the open frame painted, into `bitmaps`, the
+    /// call's, and its steps among them.
     fn let_go_of_the_frame(&mut self, bitmaps: &mut Vec<Bitmap>) {
+        let at = bitmaps.len();
+        self.steps
+            .extend(self.frame_steps.drain(..).map(|(i, step)| (at + i, step)));
         bitmaps.append(&mut self.frame_bitmaps);
         self.frame_held_bytes = 0;
+    }
+
+    /// The steps of the command just dispatched, after what it painted:
+    /// with `None`, into the open frame's at the end of its bitmaps; with
+    /// `Some(at)`, into the call's at `at`, the number of its bitmaps
+    /// before them. A picture a paint, a loss or a read left nothing of is
+    /// let go here (`Surface::released`).
+    fn place_command_steps(&mut self, at: Option<usize>) {
+        if self.any_kept {
+            for s in self.surfaces.values_mut() {
+                self.command_steps
+                    .extend(s.released.drain(..).map(PictureStep::Release));
+            }
+        }
+        if self.command_steps.is_empty() {
+            return;
+        }
+        let steps = std::mem::take(&mut self.command_steps);
+        match at {
+            None => {
+                let at = self.frame_bitmaps.len();
+                self.frame_steps
+                    .extend(steps.into_iter().map(|step| (at, step)));
+            }
+            Some(at) => self.steps.extend(steps.into_iter().map(|step| (at, step))),
+        }
+    }
+
+    /// The surface and kept picture a command is about to take pixels
+    /// from, if it is: SurfaceToSurface's source (MS-RDPEGFX 2.2.2.5),
+    /// SurfaceToCache's source (2.2.2.6), and a ClearCodec stream's
+    /// rectangle (2.2.4.1), whose layers paint over what the surface
+    /// holds there. The rectangle is clipped as the command clips it.
+    fn read_before(&self, cmd_id: u16, body: &[u8]) -> Option<(u16, u32)> {
+        if !self.any_kept {
+            return None;
+        }
+        let u16_at = |at: usize| -> Option<u16> {
+            Some(u16::from_le_bytes(*body.get(at..)?.first_chunk()?))
+        };
+        // Where each command carries its surface and its rectangle's
+        // corners: left, top, right, bottom.
+        let (surface, rect_at) = match cmd_id {
+            CMDID_SURFACE_TO_SURFACE => (u16_at(0)?, 4),
+            CMDID_SURFACE_TO_CACHE => (u16_at(0)?, 12),
+            CMDID_WIRE_TO_SURFACE_1 if u16_at(2)? == CODEC_CLEARCODEC => (u16_at(0)?, 5),
+            _ => return None,
+        };
+        let s = self.surfaces.get(&surface)?;
+        let (x, y, w, h) = clip_rect_to_surface(
+            s,
+            u16_at(rect_at)?,
+            u16_at(rect_at + 2)?,
+            u16_at(rect_at + 4)?,
+            u16_at(rect_at + 6)?,
+        );
+        s.kept_in(surface_rect(x, y, w, h))
+            .map(|ticket| (surface, ticket))
+    }
+
+    /// Ask for the pixels of what is kept of the picture `ticket` on
+    /// `surf_id`, the bound of it with its corner on the chroma grid
+    /// (2026-11-17's measurement: a 4:2:0 picture is copied from its
+    /// chroma grid alone, WebCodecs' Verify Rect Offset Alignment, and
+    /// Chrome 158 asked for an odd corner copies from the even one before
+    /// it without a word), and wait for them.
+    fn ask_read(&mut self, surf_id: u16, ticket: u32) {
+        let Some((left, top, right, bottom)) = self
+            .surfaces
+            .get(&surf_id)
+            .and_then(|s| s.kept.iter().find(|k| k.ticket == ticket))
+            .and_then(|k| k.region.bounds())
+        else {
+            return;
+        };
+        let (left, top) = (left - left % 2, top - top % 2);
+        // Within a surface, whose sides are u16.
+        let side = |v: i32| u16::try_from(v).unwrap_or(0);
+        let read = Readback {
+            ticket,
+            left: side(left),
+            top: side(top),
+            width: side(right - left),
+            height: side(bottom - top),
+        };
+        self.waiting = Some(Waiting {
+            ticket,
+            surface: surf_id,
+            left: usize::from(read.left),
+            top: usize::from(read.top),
+            width: usize::from(read.width),
+            height: usize::from(read.height),
+        });
+        self.read = Some(read);
     }
 
     /// Whether an event of `surface` (the surface `surf_id`) made now waits
@@ -1816,6 +2085,7 @@ impl RdpgfxHandler {
         if self.surfaces.contains_key(&id) {
             self.held.let_go(&self.surfaces, |s| s == id, h264_nals);
             self.place_unmapped_of(|s| s == id, h264_nals);
+            self.release_kept_of(id);
         }
         #[cfg(any(test, feature = "testing"))]
         self.tap(WireEvent::Surface { id, width, height });
@@ -1835,8 +2105,21 @@ impl RdpgfxHandler {
                 shown_on: None,
                 frontend_pictures: false,
                 frontend: regions::Regions::default(),
+                kept: Vec::new(),
+                released: Vec::new(),
             },
         );
+    }
+
+    /// Let go of every picture kept on `surf_id`, which is going: the
+    /// command's steps say so (`PictureStep::Release`).
+    fn release_kept_of(&mut self, surf_id: u16) {
+        if let Some(s) = self.surfaces.get_mut(&surf_id) {
+            let kept = std::mem::take(&mut s.kept);
+            s.released.extend(kept.into_iter().map(|k| k.ticket));
+            self.command_steps
+                .extend(s.released.drain(..).map(PictureStep::Release));
+        }
     }
 
     fn on_delete_surface(&mut self, data: &[u8], h264_nals: &mut Vec<H264NalEvent>) {
@@ -1858,6 +2141,7 @@ impl RdpgfxHandler {
         self.held.let_go(&self.surfaces, |s| s == id, h264_nals);
         self.place_unmapped_of(|s| s == id, h264_nals);
         self.progressive.remove(&id);
+        self.release_kept_of(id);
         if let Some(gone) = self.surfaces.remove(&id) {
             self.surface_bytes = self.surface_bytes.saturating_sub(gone.bytes());
         }
@@ -2100,6 +2384,8 @@ impl RdpgfxHandler {
         self.surface_bytes = 0;
         // What an open frame painted was of surfaces gone now, and of the
         // desktop before this one: none of it is copied to the new output.
+        // The pictures kept on them go with the desktop: the frontend
+        // forgets every decoder and what it kept at the reset's new size.
         if !self.frame_bitmaps.is_empty() {
             log::trace!(
                 "[rdpgfx] RESET_GRAPHICS in frame {} drops the {} bitmaps it painted",
@@ -2108,6 +2394,7 @@ impl RdpgfxHandler {
             );
         }
         self.frame_bitmaps.clear();
+        self.frame_steps.clear();
         self.frame_held_bytes = 0;
         // frames_decoded is kept: totalFramesDecoded counts the frames
         // decoded "since the connection was initiated" (2.2.2.13), and a
@@ -3004,8 +3291,8 @@ impl RdpgfxHandler {
     }
 
     /// One H.264 picture of `surf_id`, to the frontend that decodes it: to
-    /// be drawn there, or, on a surface core composes, to be decoded there
-    /// and its pixels read back ([`reads_back`](Self::reads_back)).
+    /// be drawn there as it decodes, or, on a surface core composes, kept
+    /// there for core ([`keeps`](Self::keeps)).
     fn take_picture(
         &mut self,
         nals: &mut Vec<H264NalEvent>,
@@ -3013,8 +3300,8 @@ impl RdpgfxHandler {
         data: Vec<u8>,
         regions: &[AvcRect],
     ) {
-        if self.reads_back(surf_id) {
-            self.read_back(nals, surf_id, data, regions);
+        if self.keeps(surf_id) {
+            self.keep_picture(nals, surf_id, data, regions);
             return;
         }
         if let Some(s) = self.surfaces.get_mut(&surf_id) {
@@ -3024,14 +3311,14 @@ impl RdpgfxHandler {
         self.push_nal(nals, surf_id, data, regions);
     }
 
-    /// Whether a picture on `surf_id` is read back into core rather than
-    /// drawn by the frontend
-    /// (`docs/design/2026-11-17-a-video-among-the-desktop.md`): the frontend
-    /// decodes, and the surface holds something core painted. A surface
-    /// that has had nothing but H.264 is the frontend's to draw, whatever
-    /// its pictures name: gnome-remote-desktop's are such, and name the
-    /// monitor's part of a surface padded past it.
-    fn reads_back(&self, surf_id: u16) -> bool {
+    /// Whether a picture on `surf_id` is kept by the frontend for core
+    /// rather than drawn by it as it decodes
+    /// (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`):
+    /// the frontend decodes, and the surface holds something core painted.
+    /// A surface that has had nothing but H.264 is the frontend's to draw,
+    /// whatever its pictures name: gnome-remote-desktop's are such, and
+    /// name the monitor's part of a surface padded past it.
+    fn keeps(&self, surf_id: u16) -> bool {
         self.ack_when_decoded
             && self
                 .surfaces
@@ -3039,22 +3326,22 @@ impl RdpgfxHandler {
                 .is_some_and(|s| !s.data.is_empty())
     }
 
-    /// Hand `data` on to be decoded and its pixels read back: the event
-    /// names no region to paint and the rectangle that bounds `regions` on
-    /// the surface, and the channel waits
-    /// ([`picture_pixels`](Self::picture_pixels)). A picture with no region
-    /// on its surface is decoded and nothing more: a decoder needs every
-    /// access unit of its stream.
-    fn read_back(
+    /// Hand `data` on to be decoded and kept under a ticket
+    /// ([`H264NalEvent::kept`]): what of the surface its `regions` name is
+    /// that ticket's from now (`Surface::kept`), and no older picture's,
+    /// one left with nothing let go; on a mapped surface it is shown here,
+    /// in its place among what the command's frame paints
+    /// (`PictureStep::Show`). Nothing waits for it, unless the surface
+    /// keeps one picture too many, whose oldest is then read. A picture
+    /// with no region on its surface is decoded and nothing more: a
+    /// decoder needs every access unit of its stream.
+    fn keep_picture(
         &mut self,
         nals: &mut Vec<H264NalEvent>,
         surf_id: u16,
         data: Vec<u8>,
         regions: &[AvcRect],
     ) {
-        let Some(s) = self.surfaces.get_mut(&surf_id) else {
-            return;
-        };
         if annexb::nal_units(&data).next().is_none() {
             if !std::mem::replace(&mut self.empty_picture_said, true) {
                 log::warn!(
@@ -3064,83 +3351,68 @@ impl RdpgfxHandler {
             }
             return;
         }
+        // A surface's events are one stream, decoded in the order sent: one
+        // of it still held for its copy goes first.
+        let surfaces = &self.surfaces;
+        self.held
+            .let_go(surfaces, |surface| surface == surf_id, nals);
+        let ticket = self.next_ticket.get();
+        let Some(s) = self.surfaces.get_mut(&surf_id) else {
+            return;
+        };
         // A surface that was the frontend's whole becomes core's piece by
         // piece: held is what core has painted since it lost the whole
-        // (`Surface::lose_whole`), and each picture read back and each
-        // bitmap gives a part more.
+        // (`Surface::lose_whole`), and each bitmap and each kept picture
+        // gives a part more.
         s.pixels_held = true;
         s.frontend_pictures = false;
-        let on_surface: Vec<SurfaceRect> = regions
-            .iter()
-            .filter_map(|r| {
-                let (right, bottom) = (r.right.min(s.width), r.bottom.min(s.height));
-                (right > r.left && bottom > r.top).then(|| {
-                    (
-                        i32::from(r.left),
-                        i32::from(r.top),
-                        usize::from(right - r.left),
-                        usize::from(bottom - r.top),
-                    )
-                })
-            })
-            .collect();
+        let (width, height) = (i32::from(s.width), i32::from(s.height));
+        // The rectangles the event hands on, at most MAX_PICTURE_REGIONS of
+        // them: what the frontend draws is what the picture keeps.
+        let named = picture_regions(regions);
+        let mut region = regions::Regions::exact();
+        for r in &named {
+            region.add((
+                i32::from(r.left),
+                i32::from(r.top),
+                i32::from(r.right).min(width),
+                i32::from(r.bottom).min(height),
+            ));
+        }
+        // What the picture names is known again, and no older picture's.
+        for &rect in region.rects() {
+            s.frontend.subtract(rect);
+            s.take_from_kept(rect);
+        }
+        let keeps = !region.is_empty();
+        if keeps {
+            s.kept.push(Kept { ticket, region });
+            self.next_ticket.set(ticket.wrapping_add(1));
+            self.any_kept = true;
+        }
+        let shown = keeps && s.mapped;
+        let oldest = (s.kept.len() > MAX_KEPT_PICTURES)
+            .then(|| s.kept.first().map(|k| k.ticket))
+            .flatten();
         let data = crate::avc::sps::stream_with_rdp_colour(&data).unwrap_or(data);
         let mut nal = H264NalEvent::new(data);
         nal.surface_id = surf_id;
         (nal.dest_left, nal.dest_top) = (s.output_x, s.output_y);
         (nal.visible_width, nal.visible_height) = (u32::from(s.width), u32::from(s.height));
         nal.frame_id = self.current_frame;
-        nal.regions = Some(Vec::new());
+        nal.regions = Some(if keeps { named } else { Vec::new() });
+        nal.kept = keeps.then_some(ticket);
         self.frame_nals = self.frame_nals.saturating_add(1);
-        let bounds = on_surface.iter().fold(
-            None,
-            |bounds: Option<(i32, i32, i32, i32)>, &(x, y, w, h)| {
-                let (right, bottom) = (
-                    x.saturating_add(i32::try_from(w).unwrap_or(i32::MAX)),
-                    y.saturating_add(i32::try_from(h).unwrap_or(i32::MAX)),
-                );
-                Some(bounds.map_or((x, y, right, bottom), |b| {
-                    (b.0.min(x), b.1.min(y), b.2.max(right), b.3.max(bottom))
-                }))
-            },
-        );
-        // A surface's events are one stream, decoded in the order sent: one
-        // of it still held for its copy goes first.
-        let surfaces = &self.surfaces;
-        self.held
-            .let_go(surfaces, |surface| surface == surf_id, nals);
-        if let Some((left, top, right, bottom)) = bounds {
-            // An even corner: H.264's pictures are 4:2:0, and a rectangle of
-            // one is copied from a corner on its chroma grid alone. WebCodecs
-            // makes any other a TypeError (Verify Rect Offset Alignment,
-            // among VideoFrame's algorithms), and Chrome 158 instead copies
-            // from the even corner before it without a word (measured
-            // 2026-11-17, I420 and NV12), which would put a picture a pixel
-            // out of place.
-            let (left, top) = (left - left % 2, top - top % 2);
-            // Within a surface, whose sides are u16.
-            let side = |v: i32| u16::try_from(v).unwrap_or(0);
-            let ticket = self.next_ticket.get();
-            self.next_ticket.set(ticket.wrapping_add(1));
-            nal.readback = Some(Readback {
-                ticket,
-                left: side(left),
-                top: side(top),
-                width: side(right - left),
-                height: side(bottom - top),
-            });
-            self.waiting = Some(Waiting {
-                ticket,
-                surface: surf_id,
-                frame_id: self.current_frame,
-                left: usize::from(side(left)),
-                top: usize::from(side(top)),
-                width: usize::from(side(right - left)),
-                height: usize::from(side(bottom - top)),
-                regions: on_surface,
-            });
+        if shown {
+            self.command_steps.push(PictureStep::Show(ticket));
+            // A frame that shows a kept picture is a picture core counts;
+            // the frontend does not count it (`Painted`).
+            self.frame_painted = true;
         }
         nals.push(nal);
+        if let Some(oldest) = oldest {
+            self.ask_read(surf_id, oldest);
+        }
     }
 
     /// The frontend paints `regions` of `surf_id` from an H.264 picture
@@ -3168,8 +3440,9 @@ impl RdpgfxHandler {
     /// `rects` of `surf_id` are no longer what its buffer says: a copy or a
     /// cache entry without pixels landed there, drawing nothing
     /// (`Surface::frontend`, which a rectangle core never saw joins as one
-    /// the frontend painted does). Rectangles that take the whole surface
-    /// lose the whole (`Surface::pixels_held`).
+    /// the frontend painted does), and no kept picture's either
+    /// (`Surface::lose`). Rectangles that take the whole surface lose the
+    /// whole (`Surface::pixels_held`).
     fn lose_rects(&mut self, surf_id: u16, rects: &[SurfaceRect]) {
         let Some(s) = self.surfaces.get_mut(&surf_id) else {
             return;
@@ -3180,8 +3453,7 @@ impl RdpgfxHandler {
                 at.saturating_add(i32::try_from(len).unwrap_or(i32::MAX))
                     .min(most)
             };
-            s.frontend
-                .add((x.max(0), y.max(0), side(x, w, width), side(y, h, height)));
+            s.lose((x.max(0), y.max(0), side(x, w, width), side(y, h, height)));
         }
         if s.frontend.holds_whole((0, 0, width, height)) {
             s.pixels_held = false;
@@ -3259,19 +3531,33 @@ pub(crate) mod tests {
         avc420_wts1_with(surface, rect, &[rect], &IDR)
     }
 
-    /// A page scrolled while Windows codes its video as H.264
-    /// (`docs/design/2026-11-17-a-video-among-the-desktop.md`): the
-    /// picture is on a surface core paints, so for a frontend that decodes
-    /// its pixels are asked back, and everything after it waits for them:
-    /// the copy that takes from the video's rectangle, the frame's end,
-    /// and the message that came meanwhile.
-    #[test]
-    fn a_picture_on_a_painted_surface_is_read_back_and_what_follows_waits() {
-        let mut gfx = RdpgfxHandler::new();
-        gfx.set_ack_frames_when_decoded(true);
+    /// A Windows server's desktop with a painted surface: one 64 x 64
+    /// surface mapped at the origin, painted whole with 0x33.
+    fn painted_surface() -> Vec<u8> {
         let mut stream = create_surface(0, 64, 64);
         stream.extend(map_surface(0, 0, 0));
         stream.extend(wts1_uncompressed(0, (0, 0, 64, 64), 0x33));
+        stream
+    }
+
+    /// The browser's handler, which decodes H.264 and keeps pictures.
+    fn keeping() -> RdpgfxHandler {
+        let mut gfx = RdpgfxHandler::new();
+        gfx.set_ack_frames_when_decoded(true);
+        gfx
+    }
+
+    /// A page scrolled while Windows codes its video as H.264
+    /// (`docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md`): the
+    /// picture is on a surface core paints, so for a frontend that decodes it
+    /// is handed on at once with a ticket, kept there and shown in its frame;
+    /// only the copy that takes from the video's rectangle waits, for the
+    /// picture's pixels, and what came after it with it.
+    #[test]
+    fn a_picture_on_a_painted_surface_is_kept_shown_in_its_frame_and_read_where_a_copy_takes_from_it(
+    ) {
+        let mut gfx = keeping();
+        let mut stream = painted_surface();
         stream.extend(start_frame(7));
         stream.extend(avc420_wts1_with(
             0,
@@ -3283,119 +3569,167 @@ pub(crate) mod tests {
         stream.extend(surface_to_surface(0, 0, (16, 16, 24, 24), (0, 0)));
         stream.extend(end_frame(7));
         let (bitmaps, nals, outgoing) = gfx.dispatch_pdus(&stream);
-        assert_eq!(bitmaps.len(), 1, "what came before the picture is drawn");
-        assert_eq!(nals.len(), 1);
-        let asked = nals[0].readback.expect("the picture is asked back");
-        assert_eq!(
-            (asked.left, asked.top, asked.width, asked.height),
-            (16, 16, 32, 32)
+        assert_eq!(bitmaps.len(), 1, "what came before the frame is drawn");
+        assert!(
+            gfx.take_picture_steps().is_empty(),
+            "the picture is shown with its frame"
         );
+        assert_eq!(nals.len(), 1);
+        let ticket = nals[0].kept.expect("the picture is kept");
         assert_eq!(
             nals[0].regions,
-            Some(vec![]),
-            "and is not the frontend's to paint"
+            Some(vec![PictureRegion {
+                left: 16,
+                top: 16,
+                right: 48,
+                bottom: 48
+            }]),
+            "and drawn where its stream says"
+        );
+        let read = gfx.take_picture_read().expect("the copy takes from it");
+        assert_eq!(
+            (read.ticket, read.left, read.top, read.width, read.height),
+            (ticket, 16, 16, 32, 32)
         );
         assert!(gfx.awaits_picture() && gfx.frame_open());
-        assert!(
-            outgoing.is_empty(),
-            "its frame is not acknowledged before it is drawn"
-        );
+        assert!(outgoing.is_empty());
 
-        // What comes meanwhile waits behind it.
+        // What comes meanwhile waits behind the copy.
         let (bitmaps, nals, outgoing) =
             gfx.dispatch_pdus(&solid_fill(0, (9, 9, 9), &[(60, 60, 64, 64)]));
         assert!(bitmaps.is_empty() && nals.is_empty() && outgoing.is_empty());
+        assert!(gfx.take_picture_read().is_none(), "asked once");
 
+        // The page decoded the picture; its frame is acknowledged at its end.
+        gfx.frame_decoded(7);
         // The decoder's pixels, red first as a browser gives them.
         let pixels = [10u8, 20, 30, 255].repeat(32 * 32);
-        let (bitmaps, nals, outgoing, _) = gfx.picture_pixels(asked.ticket, Some(&pixels));
+        let (bitmaps, nals, outgoing, _) = gfx.picture_pixels(ticket, Some(&pixels));
         assert_eq!(
             bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
-            [
-                (16, 16, 47, 47, 32, 32),
-                (0, 0, 7, 7, 8, 8),
-                (60, 60, 63, 63, 4, 4)
-            ],
-            "the picture, the copy out of it, and the message that waited"
+            [(0, 0, 7, 7, 8, 8), (60, 60, 63, 63, 4, 4)],
+            "the copy out of the video, then the message that waited; nothing \
+             of the picture, which the frontend shows"
         );
         assert_eq!(
             bitmaps[0].data,
-            [30u8, 20, 10, 255].repeat(32 * 32),
-            "blue first"
+            [30u8, 20, 10, 255].repeat(8 * 8),
+            "the copy carries the video's pixels, blue first"
         );
         assert_eq!(
-            bitmaps[1].data,
-            [30u8, 20, 10, 255].repeat(8 * 8),
-            "the copy carries the video's pixels"
+            gfx.take_picture_steps(),
+            [
+                (0, PictureStep::Show(ticket)),
+                (0, PictureStep::Release(ticket))
+            ],
+            "shown before the copy lands, let go once its pixels are core's"
         );
         assert!(nals.is_empty());
         assert_eq!(
             outgoing.iter().map(|a| ack_of(a)).collect::<Vec<_>>(),
             [(7, 1)],
-            "the frame, drawn whole"
+            "the frame"
         );
         assert!(!gfx.awaits_picture() && !gfx.frame_open());
-        // The surface is core's all through: nothing is said of it.
-        assert!(surface(&gfx, 0).pixels_held && !surface(&gfx, 0).frontend_pictures);
+        let s = surface(&gfx, 0);
+        assert!(s.pixels_held && s.kept.is_empty() && !s.frontend_pictures);
+        assert_eq!(
+            px(s, 20, 20),
+            [30, 20, 10, 255],
+            "the picture's pixels are core's"
+        );
 
         // A ticket nobody waits for changes nothing.
-        let (bitmaps, nals, outgoing, _) = gfx.picture_pixels(asked.ticket, Some(&pixels));
+        let (bitmaps, nals, outgoing, _) = gfx.picture_pixels(ticket, Some(&pixels));
         assert!(bitmaps.is_empty() && nals.is_empty() && outgoing.is_empty());
     }
 
-    /// The rectangle asked back starts on even coordinates whatever the
-    /// stream's regions do: a 4:2:0 picture is copied from its chroma grid
-    /// alone, and a browser asked for an odd corner copies from the one
-    /// before it. Each pixel that comes back lands where it belongs, none a
-    /// pixel off.
+    /// A video nothing takes from, as one filling the screen: each picture
+    /// is kept and shown with its frame, lets the one before it go as it
+    /// covers it, and nothing ever waits. Each frame is acknowledged once
+    /// decoded and counted as a picture.
     #[test]
-    fn the_rectangle_asked_back_starts_on_the_pictures_chroma_grid() {
-        let mut gfx = RdpgfxHandler::new();
-        gfx.set_ack_frames_when_decoded(true);
-        let mut stream = create_surface(0, 64, 64);
-        stream.extend(map_surface(0, 0, 0));
-        stream.extend(wts1_uncompressed(0, (0, 0, 64, 64), 0x33));
+    fn a_video_nothing_takes_from_is_never_read_and_each_picture_lets_the_one_before_go() {
+        let mut gfx = keeping();
+        gfx.dispatch_pdus(&painted_surface());
+        gfx.take_painted();
+        let mut before = None;
+        for frame in 1..=3u32 {
+            let mut stream = start_frame(frame);
+            stream.extend(avc420_wts1_with(0, (0, 0, 64, 64), &[(0, 0, 64, 64)], &IDR));
+            stream.extend(end_frame(frame));
+            let (bitmaps, nals, outgoing) = gfx.dispatch_pdus(&stream);
+            assert!(bitmaps.is_empty() && !gfx.awaits_picture());
+            assert!(gfx.take_picture_read().is_none(), "frame {frame}");
+            let ticket = nals[0].kept.expect("kept");
+            let mut want = vec![(0, PictureStep::Show(ticket))];
+            if let Some(before) = before {
+                want.push((0, PictureStep::Release(before)));
+            }
+            assert_eq!(gfx.take_picture_steps(), want, "frame {frame}");
+            assert!(outgoing.is_empty(), "acknowledged once decoded");
+            gfx.frame_decoded(frame);
+            assert_eq!(
+                gfx.take_ready_acks()
+                    .iter()
+                    .map(|a| ack_of(a))
+                    .collect::<Vec<_>>(),
+                [(frame, frame)]
+            );
+            assert_eq!(gfx.take_painted().pictures, 1, "a frame shown is a picture");
+            before = Some(ticket);
+        }
+        assert_eq!(surface(&gfx, 0).kept.len(), 1, "the last picture alone");
+    }
+
+    /// The rectangle read starts on even coordinates whatever the stream's
+    /// regions do: a 4:2:0 picture is copied from its chroma grid alone, and
+    /// a browser asked for an odd corner copies from the one before it. Each
+    /// pixel that comes back lands where it belongs, none a pixel off.
+    #[test]
+    fn the_rectangle_read_starts_on_the_pictures_chroma_grid() {
+        let mut gfx = keeping();
+        let mut stream = painted_surface();
         stream.extend(avc420_wts1_with(
             0,
             (0, 0, 64, 64),
             &[(17, 19, 21, 23)],
             &IDR,
         ));
+        stream.extend(surface_to_surface(0, 0, (17, 19, 21, 23), (40, 40)));
         let (_, nals, _) = gfx.dispatch_pdus(&stream);
-        let asked = nals[0].readback.unwrap();
+        let read = gfx.take_picture_read().expect("read");
+        assert_eq!(Some(read.ticket), nals[0].kept);
         assert_eq!(
-            (asked.left, asked.top, asked.width, asked.height),
+            (read.left, read.top, read.width, read.height),
             (16, 18, 5, 5)
         );
-        // Each pixel says where in the asked rectangle it is.
+        // Each pixel says where in the rectangle read it is.
         let mut pixels = Vec::new();
         for row in 0..5u8 {
             for col in 0..5u8 {
                 pixels.extend_from_slice(&[col * 10, row * 10, 7, 255]);
             }
         }
-        let (bitmaps, _, _, _) = gfx.picture_pixels(asked.ticket, Some(&pixels));
+        let (bitmaps, _, _, _) = gfx.picture_pixels(read.ticket, Some(&pixels));
         assert_eq!(
             bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
-            [(17, 19, 20, 22, 4, 4)]
+            [(40, 40, 43, 43, 4, 4)]
         );
-        // The region's corner is the asked rectangle's (1, 1); blue first.
+        // The region's corner is the rectangle read's (1, 1); blue first.
         assert_eq!(bitmaps[0].data[..8], [7, 10, 10, 255, 7, 10, 20, 255]);
         assert_eq!(bitmaps[0].data[16..20], [7, 20, 10, 255], "the next row");
     }
 
     /// A picture the decoder gave nothing for (dropped, refused, lost) is
-    /// answered without pixels: its rectangle is then nothing core holds,
-    /// a copy out of it draws nothing, and the channel goes on. Pixels of
-    /// another size than asked are no pixels.
+    /// answered without pixels: what was kept of it is then nothing core
+    /// holds, a copy out of it draws nothing, the picture is let go, and the
+    /// channel goes on. Pixels of another size than asked are no pixels.
     #[test]
     fn a_picture_that_never_decoded_leaves_its_rectangle_unheld_and_the_rest_goes_on() {
         for wrong_size in [false, true] {
-            let mut gfx = RdpgfxHandler::new();
-            gfx.set_ack_frames_when_decoded(true);
-            let mut stream = create_surface(0, 64, 64);
-            stream.extend(map_surface(0, 0, 0));
-            stream.extend(wts1_uncompressed(0, (0, 0, 64, 64), 0x33));
+            let mut gfx = keeping();
+            let mut stream = painted_surface();
             stream.extend(avc420_wts1_with(
                 0,
                 (0, 0, 64, 64),
@@ -3404,45 +3738,49 @@ pub(crate) mod tests {
             ));
             stream.extend(surface_to_surface(0, 0, (16, 16, 24, 24), (0, 0)));
             stream.extend(surface_to_surface(0, 0, (0, 56, 8, 64), (56, 56)));
-            let (_, nals, _) = gfx.dispatch_pdus(&stream);
-            let asked = nals[0].readback.unwrap();
+            gfx.dispatch_pdus(&stream);
+            let read = gfx.take_picture_read().expect("read");
             let short = [1u8; 12];
             let (bitmaps, _, _, _) =
-                gfx.picture_pixels(asked.ticket, wrong_size.then_some(&short[..]));
+                gfx.picture_pixels(read.ticket, wrong_size.then_some(&short[..]));
             assert_eq!(
                 bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
                 [(56, 56, 63, 63, 8, 8)],
                 "the copy from beside the video alone, wrong_size={wrong_size}"
             );
             assert!(!gfx.awaits_picture());
+            assert!(
+                gfx.take_picture_steps()
+                    .contains(&(0, PictureStep::Release(read.ticket))),
+                "let go, wrong_size={wrong_size}"
+            );
+            assert!(surface(&gfx, 0).kept.is_empty());
         }
     }
 
-    /// Who is not asked: a frontend that decodes nothing, which would
-    /// never answer; and a surface that has had nothing but H.264, which
-    /// is the frontend's to draw, as gnome-remote-desktop's are, whatever
-    /// part of it a picture names.
+    /// Who keeps nothing: a frontend that decodes nothing, which would
+    /// never answer a read; and a surface that has had nothing but H.264,
+    /// which is the frontend's to draw, as gnome-remote-desktop's are,
+    /// whatever part of it a picture names.
     #[test]
-    fn a_frontend_that_decodes_nothing_and_a_surface_of_h264_alone_are_not_asked() {
+    fn a_frontend_that_decodes_nothing_and_a_surface_of_h264_alone_keep_nothing() {
         let painted_then_video = || {
-            let mut stream = create_surface(0, 64, 64);
-            stream.extend(map_surface(0, 0, 0));
-            stream.extend(wts1_uncompressed(0, (0, 0, 64, 64), 0x33));
+            let mut stream = painted_surface();
             stream.extend(avc420_wts1_with(
                 0,
                 (0, 0, 64, 64),
                 &[(16, 16, 48, 48)],
                 &IDR,
             ));
+            stream.extend(surface_to_surface(0, 0, (16, 16, 24, 24), (0, 0)));
             stream
         };
         let mut gfx = RdpgfxHandler::new();
         let (_, nals, _) = gfx.dispatch_pdus(&painted_then_video());
-        assert_eq!(nals[0].readback, None, "the live harness decodes nothing");
-        assert!(!gfx.awaits_picture());
+        assert_eq!(nals[0].kept, None, "the live harness decodes nothing");
+        assert!(!gfx.awaits_picture() && gfx.take_picture_read().is_none());
 
-        let mut gfx = RdpgfxHandler::new();
-        gfx.set_ack_frames_when_decoded(true);
+        let mut gfx = keeping();
         let mut stream = create_surface(0, 64, 128);
         stream.extend(map_surface(0, 0, 0));
         // The monitor's 64 x 100 of a surface padded to 128 rows.
@@ -3453,13 +3791,13 @@ pub(crate) mod tests {
             &IDR,
         ));
         let (_, nals, _) = gfx.dispatch_pdus(&stream);
-        assert_eq!(nals[0].readback, None);
+        assert_eq!(nals[0].kept, None);
         assert_eq!(nals[0].regions.as_ref().map(Vec::len), Some(1));
         assert!(!gfx.awaits_picture() && surface(&gfx, 0).frontend_pictures);
 
-        // Once core paints such a surface, its next picture is asked back.
-        // What nobody painted, the padding under the monitor, is the black
-        // a surface begins as, and a copy of it is drawn.
+        // Once core paints such a surface, its next picture is kept. What
+        // nobody painted, the padding under the monitor, is the black a
+        // surface begins as, and a copy of it is drawn.
         let mut stream = wts1_uncompressed(0, (0, 0, 8, 8), 0x55);
         stream.extend(avc420_wts1_with(
             0,
@@ -3470,41 +3808,37 @@ pub(crate) mod tests {
         stream.extend(surface_to_surface(0, 0, (0, 0, 8, 8), (40, 110)));
         stream.extend(surface_to_surface(0, 0, (0, 104, 8, 112), (40, 120)));
         let (_, nals, _) = gfx.dispatch_pdus(&stream);
-        let asked = nals[0].readback.expect("asked back now");
-        assert_eq!((asked.width, asked.height), (64, 100));
+        let ticket = nals[0].kept.expect("kept now");
+        let read = gfx.take_picture_read().expect("the copy takes from it");
+        assert_eq!((read.ticket, read.width, read.height), (ticket, 64, 100));
         let pixels = [1u8, 2, 3, 255].repeat(64 * 100);
-        let (bitmaps, _, _, _) = gfx.picture_pixels(asked.ticket, Some(&pixels));
+        let (bitmaps, _, _, _) = gfx.picture_pixels(read.ticket, Some(&pixels));
         assert_eq!(
             bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
-            [
-                (0, 0, 63, 99, 64, 100),
-                (40, 110, 47, 117, 8, 8),
-                (40, 120, 47, 127, 8, 8)
-            ],
+            [(40, 110, 47, 117, 8, 8), (40, 120, 47, 127, 8, 8)],
         );
         assert_eq!(
-            bitmaps[1].data,
+            bitmaps[0].data,
             [3u8, 2, 1, 255].repeat(8 * 8),
             "the picture's"
         );
-        assert_eq!(bitmaps[2].data, vec![0u8; 8 * 8 * 4], "the padding's black");
+        assert_eq!(bitmaps[1].data, vec![0u8; 8 * 8 * 4], "the padding's black");
     }
 
     /// A surface whose every picture named the whole of it was the
     /// frontend's whole, as gnome-remote-desktop's are. Should a server
-    /// then paint it in another codec, its next picture is asked back and
-    /// the surface comes back to core piece by piece: core holds what it
-    /// has painted since and what is read back, and a copy out of the rest
-    /// still draws nothing.
+    /// then paint it in another codec, its next picture is kept and the
+    /// surface comes back to core piece by piece: core holds what it has
+    /// painted since and what is read, a copy out of a kept picture reads
+    /// it, and a copy out of the rest still draws nothing.
     #[test]
     fn a_surface_that_was_the_frontends_whole_comes_back_piece_by_piece() {
-        let mut gfx = RdpgfxHandler::new();
-        gfx.set_ack_frames_when_decoded(true);
+        let mut gfx = keeping();
         let mut stream = create_surface(0, 64, 64);
         stream.extend(map_surface(0, 0, 0));
         stream.extend(avc420_wts1_with(0, (0, 0, 64, 64), &[(0, 0, 64, 64)], &IDR));
         let (_, nals, _) = gfx.dispatch_pdus(&stream);
-        assert_eq!(nals[0].readback, None);
+        assert_eq!(nals[0].kept, None);
         assert!(!surface(&gfx, 0).pixels_held);
 
         let mut stream = wts1_uncompressed(0, (0, 0, 8, 8), 0x55);
@@ -3517,42 +3851,40 @@ pub(crate) mod tests {
         stream.extend(surface_to_surface(0, 0, (0, 0, 8, 8), (40, 0)));
         stream.extend(surface_to_surface(0, 0, (16, 16, 24, 24), (0, 8)));
         stream.extend(surface_to_surface(0, 0, (56, 56, 64, 64), (0, 56)));
-        let (_, nals, _) = gfx.dispatch_pdus(&stream);
-        let asked = nals[0]
-            .readback
-            .expect("asked back once core has painted it");
-        let pixels = [1u8, 2, 3, 255].repeat(32 * 32);
-        let (bitmaps, _, _, _) = gfx.picture_pixels(asked.ticket, Some(&pixels));
+        let (bitmaps, nals, _) = gfx.dispatch_pdus(&stream);
+        assert!(nals[0].kept.is_some(), "kept once core has painted it");
         assert_eq!(
             bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
-            [
-                (16, 16, 47, 47, 32, 32),
-                (40, 0, 47, 7, 8, 8),
-                (0, 8, 7, 15, 8, 8)
-            ],
-            "the picture, a copy of what core painted, a copy out of the picture; \
-             nothing for the corner that is still the frontend's"
+            [(0, 0, 7, 7, 8, 8), (40, 0, 47, 7, 8, 8)],
+            "what core painted, and a copy of it, before the copy that reads"
+        );
+        let read = gfx.take_picture_read().expect("read");
+        let pixels = [1u8, 2, 3, 255].repeat(32 * 32);
+        let (bitmaps, _, _, _) = gfx.picture_pixels(read.ticket, Some(&pixels));
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [(0, 8, 7, 15, 8, 8)],
+            "a copy out of the picture; nothing for the corner that is still \
+             the frontend's"
         );
         assert!(surface(&gfx, 0).pixels_held && !surface(&gfx, 0).frontend_pictures);
     }
 
     /// A frontend that never answers must not hold the session's graphics
-    /// for ever: past `MAX_QUEUED_BYTES` of waiting channel the picture is
+    /// for ever: past `MAX_QUEUED_BYTES` of waiting channel the read is
     /// given up as lost, said once, and what waited is dispatched.
     #[test]
-    fn a_picture_never_answered_is_given_up_once_too_much_waits_behind_it() {
+    fn a_read_never_answered_is_given_up_once_too_much_waits_behind_it() {
         crate::test_log::install();
-        let mut gfx = RdpgfxHandler::new();
-        gfx.set_ack_frames_when_decoded(true);
-        let mut stream = create_surface(0, 64, 64);
-        stream.extend(map_surface(0, 0, 0));
-        stream.extend(wts1_uncompressed(0, (0, 0, 64, 64), 0x33));
+        let mut gfx = keeping();
+        let mut stream = painted_surface();
         stream.extend(avc420_wts1_with(
             0,
             (0, 0, 64, 64),
             &[(16, 16, 48, 48)],
             &IDR,
         ));
+        stream.extend(surface_to_surface(0, 0, (16, 16, 24, 24), (0, 0)));
         gfx.dispatch_pdus(&stream);
         assert!(gfx.awaits_picture());
         let fill = solid_fill(0, (9, 9, 9), &[(60, 60, 64, 64)]);
@@ -3569,12 +3901,206 @@ pub(crate) mod tests {
             "the fills that waited are drawn: {}",
             bitmaps.len()
         );
+        assert!(surface(&gfx, 0).kept.is_empty(), "the picture let go");
         let said: Vec<String> = crate::test_log::records()
             .into_iter()
             .filter(|(_, line)| line.contains("no pixels came back for a picture"))
             .map(|(_, line)| line)
             .collect();
         assert_eq!(said.len(), 1, "{said:#?}");
+    }
+
+    /// A ClearCodec stream's layers paint over what the surface holds, and
+    /// a pixel no layer covers goes back as it was: over a kept picture, the
+    /// picture's pixel, so the stream waits for a read as a copy does.
+    #[test]
+    fn a_clearcodec_stream_over_a_kept_picture_reads_it_first() {
+        let mut gfx = keeping();
+        let mut stream = painted_surface();
+        stream.extend(avc420_wts1_with(
+            0,
+            (0, 0, 64, 64),
+            &[(16, 16, 48, 48)],
+            &IDR,
+        ));
+        // Three of a 2 x 2 rectangle's four pixels.
+        stream.extend(wts1(
+            0,
+            CODEC_CLEARCODEC,
+            (20, 20, 22, 22),
+            &clear_run(0, [1, 2, 3], 3),
+        ));
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&stream);
+        assert_eq!(bitmaps.len(), 1, "the painted surface alone");
+        let read = gfx.take_picture_read().expect("the stream reads first");
+        let pixels = [10u8, 20, 30, 255].repeat(32 * 32);
+        let (bitmaps, _, _, _) = gfx.picture_pixels(read.ticket, Some(&pixels));
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [(20, 20, 21, 21, 2, 2)]
+        );
+        let painted = [1, 2, 3, 0xFF];
+        assert_eq!(
+            bitmaps[0].data,
+            [painted, painted, painted, [30, 20, 10, 0xFF]].concat(),
+            "the fourth pixel is the picture's"
+        );
+    }
+
+    /// A cache entry taken from a kept picture holds its pixels: the
+    /// SurfaceToCache waits for a read, and the entry draws them.
+    #[test]
+    fn a_cache_entry_taken_from_a_kept_picture_reads_it_first() {
+        let mut gfx = keeping();
+        let mut stream = painted_surface();
+        stream.extend(avc420_wts1_with(
+            0,
+            (0, 0, 64, 64),
+            &[(16, 16, 48, 48)],
+            &IDR,
+        ));
+        stream.extend(surface_to_cache(0, 1, (24, 24, 32, 32)));
+        stream.extend(cache_to_surface(1, 0, &[(0, 0)]));
+        gfx.dispatch_pdus(&stream);
+        let read = gfx.take_picture_read().expect("the entry reads first");
+        let pixels = [10u8, 20, 30, 255].repeat(32 * 32);
+        let (bitmaps, _, _, _) = gfx.picture_pixels(read.ticket, Some(&pixels));
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [(0, 0, 7, 7, 8, 8)]
+        );
+        assert_eq!(bitmaps[0].data, [30u8, 20, 10, 255].repeat(8 * 8));
+    }
+
+    /// A surface keeps at most `MAX_KEPT_PICTURES`: one picture more and
+    /// its oldest is read and let go, so a frontend never holds more
+    /// decoded frames than that a surface.
+    #[test]
+    fn past_the_kept_pictures_bound_the_oldest_is_read_and_let_go() {
+        let mut gfx = keeping();
+        gfx.dispatch_pdus(&painted_surface());
+        let mut tickets = Vec::new();
+        for i in 0..=MAX_KEPT_PICTURES as u16 {
+            let at = i * 8;
+            let (_, nals, _) = gfx.dispatch_pdus(&avc420_wts1_with(
+                0,
+                (0, 0, 64, 64),
+                &[(at, 0, at + 8, 8)],
+                &IDR,
+            ));
+            tickets.push(nals[0].kept.expect("kept"));
+            let read = gfx.take_picture_read();
+            if usize::from(i) < MAX_KEPT_PICTURES {
+                assert!(read.is_none(), "picture {i}");
+            } else {
+                let read = read.expect("one too many");
+                assert_eq!((read.ticket, read.left, read.width), (tickets[0], 0, 8));
+                assert!(gfx.awaits_picture());
+                let pixels = [1u8, 2, 3, 255].repeat(8 * 8);
+                gfx.picture_pixels(read.ticket, Some(&pixels));
+                assert_eq!(
+                    gfx.take_picture_steps(),
+                    [(0, PictureStep::Release(tickets[0]))]
+                );
+                assert_eq!(px(surface(&gfx, 0), 3, 3), [3, 2, 1, 255]);
+            }
+        }
+        assert_eq!(surface(&gfx, 0).kept.len(), MAX_KEPT_PICTURES);
+    }
+
+    /// A surface that goes lets go of what it kept; a ResetGraphics forgets
+    /// the open frame's steps with its bitmaps, the frontend forgetting
+    /// every decoder at the new size.
+    #[test]
+    fn a_deleted_surface_lets_its_pictures_go_and_a_reset_forgets_the_frames_steps() {
+        let mut gfx = keeping();
+        let mut stream = painted_surface();
+        stream.extend(avc420_wts1_with(0, (0, 0, 64, 64), &[(0, 0, 8, 8)], &IDR));
+        let (_, nals, _) = gfx.dispatch_pdus(&stream);
+        let ticket = nals[0].kept.expect("kept");
+        assert_eq!(gfx.take_picture_steps(), [(1, PictureStep::Show(ticket))]);
+        gfx.dispatch_pdus(&pdu(CMDID_DELETE_SURFACE, &0u16.to_le_bytes()));
+        assert_eq!(
+            gfx.take_picture_steps(),
+            [(0, PictureStep::Release(ticket))]
+        );
+
+        let mut gfx = keeping();
+        gfx.dispatch_pdus(&painted_surface());
+        let mut stream = start_frame(3);
+        stream.extend(avc420_wts1_with(0, (0, 0, 64, 64), &[(0, 0, 8, 8)], &IDR));
+        stream.extend(reset_graphics_with(64, 64, &[]));
+        stream.extend(end_frame(3));
+        gfx.dispatch_pdus(&stream);
+        assert!(gfx.take_picture_steps().is_empty());
+    }
+
+    /// A kept picture's region is kept exactly: a read puts its pixels
+    /// where it says, so a region made coarser would put the picture over
+    /// what core painted since. Cut into more than `MAX_KEPT_RECTS` pieces,
+    /// the picture is let go and what was left of it is nothing core holds,
+    /// as a lost picture's rectangles are; core's own paints keep their
+    /// pixels, and the work a message's many small paints make is bounded.
+    #[test]
+    fn a_kept_picture_cut_into_too_many_pieces_is_let_go_and_never_put_over_what_core_painted() {
+        let mut gfx = keeping();
+        let mut stream = painted_surface();
+        stream.extend(avc420_wts1_with(0, (0, 0, 64, 64), &[(0, 0, 64, 64)], &IDR));
+        let (_, nals, _) = gfx.dispatch_pdus(&stream);
+        let ticket = nals[0].kept.expect("kept");
+        // Fills of one pixel in every other column of every other row: the
+        // picture is cut into ever more pieces, past the bound.
+        let holes: Vec<(u16, u16, u16, u16)> = (0..32u16)
+            .flat_map(|y| (0..32u16).map(move |x| (x * 2, y * 2, x * 2 + 1, y * 2 + 1)))
+            .collect();
+        let (bitmaps, _, _) = gfx.dispatch_pdus(&solid_fill(0, (9, 8, 7), &holes));
+        assert_eq!(bitmaps.len(), holes.len(), "each fill drawn");
+        assert!(
+            gfx.take_picture_steps()
+                .contains(&(holes.len(), PictureStep::Release(ticket))),
+            "let go after the fill"
+        );
+        let s = surface(&gfx, 0);
+        assert!(s.kept.is_empty() && !gfx.awaits_picture());
+        assert_eq!(px(s, 0, 0), [7, 8, 9, 0xFF], "core's fill is core's");
+        // A copy out of what was left of the picture reads nothing and draws
+        // nothing: core does not hold it. Nor does a copy of a fill among
+        // it: what core does not hold is itself kept as at most
+        // `regions::MAX_RECTS` rectangles, past which it says core holds
+        // less than it does, so it draws nothing rather than anything of
+        // the picture.
+        for rect in [(1, 1, 2, 2), (0, 0, 1, 1)] {
+            let (bitmaps, _, _) = gfx.dispatch_pdus(&surface_to_surface(0, 0, rect, (40, 40)));
+            assert!(
+                gfx.take_picture_read().is_none() && bitmaps.is_empty(),
+                "{rect:?}"
+            );
+        }
+    }
+
+    /// An unmapped surface is shown nowhere: a picture kept on it is shown
+    /// by no step, and is read when a copy takes it to where it shows.
+    #[test]
+    fn a_picture_kept_on_an_unmapped_surface_is_shown_by_no_step_and_read_when_copied() {
+        let mut gfx = keeping();
+        let mut stream = create_surface(0, 64, 64);
+        stream.extend(map_surface(0, 0, 0));
+        stream.extend(create_surface(1, 64, 64));
+        stream.extend(wts1_uncompressed(1, (0, 0, 64, 64), 0x33));
+        stream.extend(avc420_wts1_with(1, (0, 0, 64, 64), &[(0, 0, 16, 16)], &IDR));
+        let (_, nals, _) = gfx.dispatch_pdus(&stream);
+        let ticket = nals[0].kept.expect("kept");
+        assert!(gfx.take_picture_steps().is_empty(), "shown nowhere");
+        let (_, _, _) = gfx.dispatch_pdus(&surface_to_surface(1, 0, (0, 0, 8, 8), (8, 8)));
+        let read = gfx.take_picture_read().expect("copied where it shows");
+        assert_eq!(read.ticket, ticket);
+        let pixels = [10u8, 20, 30, 255].repeat(16 * 16);
+        let (bitmaps, _, _, _) = gfx.picture_pixels(ticket, Some(&pixels));
+        assert_eq!(
+            bitmaps.iter().map(rect_of).collect::<Vec<_>>(),
+            [(8, 8, 15, 15, 8, 8)]
+        );
+        assert_eq!(bitmaps[0].data, [30u8, 20, 10, 255].repeat(8 * 8));
     }
 
     /// A Windows server's surface is both: a video's rectangle in H.264,

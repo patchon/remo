@@ -5,13 +5,14 @@ use crate::avc::annexb_to_avcc;
 use crate::events::EndStatus;
 use crate::events::{
     audio_args, audio_codec_str, bitmap_args, clip_fields, clipboard_fields, h264_fields,
-    part_fields, picture_rects, readback_fields, ClipboardReport, JsScalar,
+    kept_field, part_fields, picture_read_fields, picture_rects, picture_step_fields,
+    ClipboardReport, JsScalar,
 };
 use js_sys::{Array, Object, Reflect, Uint8Array, Uint8ClampedArray};
 use remo_core::bitmap::Bitmap;
 use remo_core::display::monitors::{DesktopPart, PictureClip};
 use remo_core::protocol::rdpsnd::AudioFormat;
-use remo_core::{ClipboardImage, H264NalEvent, PointerEvent};
+use remo_core::{ClipboardImage, H264NalEvent, PictureStep, PointerEvent, Readback};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::Clamped;
 use web_sys::ImageData;
@@ -259,15 +260,31 @@ pub fn deliver_h264(callback: &js_sys::Function, nal: H264NalEvent, clip: Option
         }
         set(&chunk, "rects", &list);
     }
-    // A picture core asks back (`readback`): the page decodes it, copies
-    // the rectangle named and answers `picture_pixels` under the ticket,
-    // drawing nothing of it. The key is left out of every other chunk.
-    if let Some(asked) = readback_fields(&nal) {
-        set(&chunk, "readback", &object(&asked));
+    // A picture the page keeps for core (`kept`, its ticket): the page
+    // decodes it and draws it at its `onPicture` step, not as it decodes.
+    // The key is left out of every other chunk.
+    if let Some((key, ticket)) = kept_field(&nal) {
+        set(&chunk, key, &scalar(ticket));
     }
     let avcc = annexb_to_avcc(nal.data);
     set(&chunk, "data", &Uint8Array::from(avcc.as_slice()).into());
     let _ = callback.call1(&JsValue::NULL, &chunk);
+}
+
+/// `onPicture({ kind, ticket })`: one step of the pictures the page keeps
+/// for core ([`picture_step_fields`]), in its place among the `onBitmap`
+/// calls around it. A step this build does not know is not called.
+pub fn deliver_picture_step(callback: &js_sys::Function, step: PictureStep) {
+    if let Some(fields) = picture_step_fields(step) {
+        let _ = callback.call1(&JsValue::NULL, &object(&fields).into());
+    }
+}
+
+/// `onPicture({ kind: 'read', ticket, x, y, width, height })`: core asks
+/// for the pixels of a kept picture ([`picture_read_fields`]), and the
+/// graphics channel waits for the page's `picture_pixels`.
+pub fn deliver_picture_read(callback: &js_sys::Function, read: &Readback) {
+    let _ = callback.call1(&JsValue::NULL, &object(&picture_read_fields(read)).into());
 }
 
 /// `onAudio(rate, channels, bits, data, codec)`: one block from `rdpsnd`.
