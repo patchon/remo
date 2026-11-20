@@ -685,6 +685,14 @@ pub enum Said {
         /// When its last byte was handed to the socket.
         at: SystemTime,
     },
+    /// Every PDU of the connection has gone out, the last flushed: the
+    /// picture it ends with stands until the client leaves (`Ended`).
+    Played {
+        /// Which connection.
+        play: usize,
+        /// How many PDUs it was sent.
+        sent: usize,
+    },
     /// The connection is over.
     Ended {
         /// Which connection.
@@ -853,6 +861,9 @@ async fn play_one(
     }
     if writer.flush().await.is_err() {
         return (sent, Some("the client left".to_owned()));
+    }
+    if said.send(Said::Played { play: index, sent }).is_err() {
+        return (sent, Some("nobody is listening to the replay".to_owned()));
     }
     // The last picture stands until the client leaves.
     let _ = left.await;

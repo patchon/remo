@@ -5,6 +5,7 @@ hold (docs/design/2026-11-17-the-test-suite.md, 2 to 5).
 
     python3 tools/suite/replay.py run RECORDING... [--speed N|max] [--bound LUMA,CHROMA]
     python3 tools/suite/replay.py lag RECORDING... [--budget-ms N] [--delay-ms N]
+    python3 tools/suite/replay.py cost RECORDING... [--cpu-slowdown N]
     python3 tools/suite/replay.py oracle RECORDING...
     python3 tools/suite/replay.py view RECORDING [--port 9300]
 
@@ -27,6 +28,17 @@ own share of a picture's delay, on loopback: the proxy, the TLS, core's
 decoding, the browser's and the drawing. A recording whose scene drew no
 clock (`NAME.scene.json` says where it is) has nothing to time.
 
+`cost` plays each recording through at its recorded pace and says what the
+page spent on it: its main thread sampled meanwhile (DevTools' Profiler),
+and second by second the time it was busy and the pictures Statistics
+counts shown, then what was still to show when the server's last bytes had
+gone (the replay server's `played`). It times no picture, so it reads any
+recording, H.264 included, where `lag` reads only the pictures core
+decodes. With `--cpu-slowdown N` Chrome runs the page N times slower
+(DevTools' CPU throttling), a slower computer. The benchmark behind a
+change to what a picture costs the page
+(docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md, 4).
+
 `view` plays one without stopping, behind a proxy on loopback, for a person's
 own browser: remo itself as the viewer of a recording.
 
@@ -46,6 +58,8 @@ The pure parts are doctested (`make test_tools`):
     ('ended', {'play': 0, 'sent': 85, 'why': 'the client left at a hold'})
     >>> said('ended 0 85 -')[1]['why'] is None
     True
+    >>> said('played 1 24427')
+    ('played', {'play': 1, 'sent': 24427})
     >>> said('listening 127.0.0.1:3390')
     ('listening', {'address': '127.0.0.1:3390'})
     >>> said('warning play 0: core stopped')[0]
@@ -74,6 +88,17 @@ at 1108; the second was on screen, as something no older than itself, from
     '150,46,8,16'
     >>> clock_of([{'what': 'begun'}]) is None
     True
+
+What `cost` reads of Statistics, and how it splits a profile into seconds:
+
+    >>> shown_count([{'title': 'Video', 'rows': [{'key': 'Pictures', 'value': '490 shown, 28 a second, 3 skipped'}]}])
+    490
+    >>> shown_count([{'title': 'Video', 'rows': [{'key': 'Pictures', 'value': '—'}]}]), shown_count([])
+    (None, None)
+    >>> nodes = [{'id': 1, 'callFrame': {'functionName': 'onBitmap'}}, {'id': 2, 'callFrame': {'functionName': '(idle)'}},
+    ...          {'id': 3, 'callFrame': {'functionName': '(program)'}}]
+    >>> busy_by_second({'nodes': nodes, 'samples': [1, 2, 3, 1, 2], 'timeDeltas': [400000, 500000, 50000, 600000, 100000]})
+    [450.0, 600.0]
 """
 import argparse
 import base64
@@ -131,6 +156,8 @@ def said(line):
                       'millis': int(parts[3]), 'pdus': int(parts[4]), 'h264': parts[5] == 'h264'}
     if word == 'hold':
         return word, {'play': int(parts[0]), 'index': int(parts[1]), 'kind': parts[2], 'millis': int(parts[3])}
+    if word == 'played':
+        return word, {'play': int(parts[0]), 'sent': int(parts[1])}
     if word == 'ended':
         why = rest.split(' ', 2)[2] if len(parts) > 2 else '-'
         return word, {'play': int(parts[0]), 'sent': int(parts[1]), 'why': None if why == '-' else why}
@@ -898,6 +925,127 @@ def lag_one(recording, out, budget_ms, delay_ms=0, profile=False):
     return report
 
 
+def shown_count(groups):
+    """The pictures Statistics' Video section counts shown, as
+    `window.remoStatistics()` gives the sections (store.mjs' picturesText:
+    "N shown, R a second, M skipped"), or None before it counts any."""
+    for group in groups or []:
+        if group.get('title') != 'Video':
+            continue
+        for row in group.get('rows', []):
+            if row.get('key') == 'Pictures':
+                words = str(row.get('value', '')).split(' shown', 1)
+                return int(words[0]) if len(words) == 2 and words[0].isdigit() else None
+    return None
+
+
+def busy_by_second(profile):
+    """How many milliseconds of each second of a CPU profile the thread was
+    busy: every sample but an idle one, each counted in the second it was
+    taken (DevTools' Profiler.Profile: the node each sample was in and the
+    microseconds since the sample before), the first second the profile's
+    start."""
+    idle = {node['id'] for node in profile.get('nodes', [])
+            if node.get('callFrame', {}).get('functionName') == '(idle)'}
+    seconds, at = [], 0
+    for node, micros in zip(profile.get('samples', []), profile.get('timeDeltas', [])):
+        at += micros
+        second = int(at // 1_000_000)
+        while len(seconds) <= second:
+            seconds.append(0.0)
+        if node not in idle:
+            seconds[second] += micros / 1000
+    return [round(ms, 1) for ms in seconds]
+
+
+# How long the page is watched after the server's last bytes: what it shows
+# then is what it had still to show.
+COST_TAIL_S = 5
+
+
+def cost_one(recording, out, slowdown=1):
+    """Replay `recording` through at its own pace, the page's main thread
+    sampled, with Chrome's CPU `slowdown` times slower, and say what the
+    page spent: each second's busy time and pictures shown, and what it
+    showed after the server's last bytes."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    scratch = tempfile.mkdtemp(prefix='remo-suite-')
+    report = {'recording': recording, 'cpu_slowdown': slowdown}
+    replay = proxy = cdp = None
+    try:
+        replay = Replay(recording, os.path.join(out, 'replay.log'), holds=False)
+        report['meta'] = replay.meta
+        proxy_port = free_port()
+        proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115  # closed with the process
+        proxy = subprocess.Popen(
+            [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
+             '--allow', f'127.0.0.1:{replay.port}', '--server-pin', PIN], stdout=proxy_log, stderr=proxy_log)
+        cdp, page = start_page(scratch, out, replay.meta, replay.port, proxy_port)
+        if slowdown != 1:
+            page.call('Emulation.setCPUThrottlingRate', {'rate': slowdown})
+        page.call('Profiler.enable')
+        page.call('Profiler.start')
+        shown, ended, began = [], None, time.monotonic()
+        next_read = began
+        while True:
+            now = time.monotonic()
+            if now >= next_read:
+                shown.append(shown_count(page.evaluate(br.STATISTICS_JS)))
+                next_read += 1
+            if ended is not None:
+                if now - ended >= COST_TAIL_S:
+                    break
+                time.sleep(max(0.0, next_read - time.monotonic()))
+                continue
+            try:
+                word, fields = replay.next(max(0.01, next_read - time.monotonic()))
+            except TimeoutError:
+                continue
+            if word == 'ended' and replay.last(fields):
+                raise RuntimeError(f"the replay ended early: {fields['why'] or 'the page left'}")
+            if word == 'played' and replay.last(fields):
+                ended = time.monotonic()
+                report['shown_when_ended'] = shown_count(page.evaluate(br.STATISTICS_JS))
+        sampled = page.call('Profiler.stop', timeout=120)['profile']
+        with open(os.path.join(out, 'page.cpuprofile'), 'w') as f:
+            json.dump(sampled, f)
+        busy = busy_by_second(sampled)
+        counts = [n if n is not None else 0 for n in shown]
+        per_second = [b - a for a, b in zip(counts, counts[1:])]
+        report['seconds'] = [{'busy_ms': busy[i] if i < len(busy) else None, 'shown': n}
+                             for i, n in enumerate(per_second)]
+        playing = [s for s in report['seconds'] if s['shown'] > 0 and s['busy_ms'] is not None]
+        report['pictures'] = counts[-1] - counts[0] if counts else 0
+        report['playing_seconds'] = len(playing)
+        report['busy_ms_a_picture'] = (round(sum(s['busy_ms'] for s in playing) / sum(s['shown'] for s in playing), 1)
+                                       if playing else None)
+        report['shown_a_second_median'] = percentile(sorted(s['shown'] for s in playing), 50)
+        report['busy_ms_a_second_median'] = percentile(sorted(s['busy_ms'] for s in playing), 50)
+        report['shown_after_end'] = (counts[-1] - report['shown_when_ended']
+                                     if report.get('shown_when_ended') is not None and counts else None)
+        top, whole, idle = self_times(sampled)
+        report['profile'] = {'whole_ms': whole, 'idle_ms': idle,
+                             'self_ms': [{'ms': ms, 'function': name, 'where': where} for ms, name, where in top]}
+    except Exception as e:  # noqa: BLE001  # said in the report, and the run goes on to the next recording
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(f'{recording}: {report["error"]}')
+    finally:
+        if cdp:
+            cdp.close()
+        if proxy:
+            proxy.terminate()
+            proxy.wait(5)
+        if replay:
+            replay.close()
+        shutil.rmtree(scratch, ignore_errors=True)
+    with open(os.path.join(out, 'cost-report.json'), 'w') as f:
+        json.dump(report, f, indent=1)
+    for dirpath, _, names in os.walk(out):
+        for name in names:
+            os.chmod(os.path.join(dirpath, name), 0o600)
+    return report
+
+
 # Asked of the page at every animation frame while a recording plays at its pace: the whole
 # canvas, read through the page's own hook wherever it is drawn, its alpha set (a canvas holds
 # none where nothing was drawn), and its SHA-1 kept each time it changes with the moment. The
@@ -1167,6 +1315,12 @@ def main():
                          '(page.cpuprofile beside the report opens in DevTools)')
     lg.add_argument('--delay-ms', type=float, default=0,
                     help="delay the server's bytes this long on their way to the proxy, as a path would")
+    co = sub.add_parser('cost', help="replay recordings at their own pace and say what the page's main thread "
+                                     'spent a second and a picture')
+    co.add_argument('recordings', nargs='+')
+    co.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+    co.add_argument('--cpu-slowdown', type=float, default=1, metavar='N',
+                    help="run the page N times slower, as DevTools' CPU throttling does: a slower computer (1)")
     mo = sub.add_parser('motion', help='replay recordings at their own pace and hold every picture the page '
                                        "shows to FreeRDP's pictures at each frame's end")
     mo.add_argument('recordings', nargs='+')
@@ -1211,6 +1365,24 @@ def main():
                     report['counts_sent'], report['p50_ms'], report['p95_ms'], report['max_ms'],
                     report['over_budget'], report['budget_ms'], report['never_shown'])))
         print(f'{len(args.recordings) - failed} of {len(args.recordings)} recordings within the budget; the run is in {out}')
+        return 1 if failed else 0
+    if args.what == 'cost':
+        failed = 0
+        for recording in args.recordings:
+            name = os.path.relpath(os.path.abspath(recording), os.path.join(ROOT, 'recordings')).replace(os.sep, '-')
+            report = cost_one(recording, os.path.join(out, name.removesuffix('.rcap')), args.cpu_slowdown)
+            failed += 'error' in report
+            if 'error' in report:
+                print(f"FAIL  {recording}: {report['error']}")
+                continue
+            print('{}: {} pictures shown, {} a second at the median of the {} seconds that showed any; '
+                  'the main thread busy {} ms a second there, {} ms a picture; {} shown after the last bytes'.format(
+                      recording, report['pictures'], report['shown_a_second_median'], report['playing_seconds'],
+                      report['busy_ms_a_second_median'], report['busy_ms_a_picture'], report['shown_after_end']))
+            print('  each second, busy ms / shown: ' + ' '.join(
+                f"{s['busy_ms']:.0f}/{s['shown']}" if s['busy_ms'] is not None else f"-/{s['shown']}"
+                for s in report['seconds']))
+        print(f'the run is in {out}')
         return 1 if failed else 0
     if args.what == 'motion':
         failed = checked = 0

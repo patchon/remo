@@ -307,6 +307,38 @@ const SCENES = {
     await wait(1600);
   },
 
+  // A video filling the screen, as a video site's full screen does: the whole desktop one
+  // video, which a server that codes video apart codes as one picture a frame. The clock
+  // strip lies over it at its usual place and counts the scene's frames while it plays.
+  async fullvideo(root) {
+    const strip = el('canvas', { id: 'strip', width: (STRIP.bits + 5) * STRIP.cell, height: STRIP.cell });
+    strip.style.cssText = 'position: fixed; z-index: 2;';
+    drawStrip(strip, 0);
+    const video = el('video', { src: '/media/natural.webm', muted: true, loop: true, playsInline: true, preload: 'auto' });
+    video.style.cssText = 'position: fixed; left: 0; top: 0; width: 100%; height: 100%; aspect-ratio: auto; border-radius: 0; object-fit: fill;';
+    root.append(video, strip);
+    const moving = { on: false };
+    let count = 0;
+    const tick = () => {
+      if (moving.on) drawStrip(strip, ++count & 0xFFFF);
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+    await new Promise((resolve) => {
+      if (video.readyState >= 2) resolve(); else video.addEventListener('loadeddata', resolve, { once: true });
+      setTimeout(resolve, 5000);
+    });
+    say('rest', { name: 'before it plays' });
+    await wait(1600);
+    moving.on = true;
+    await video.play().catch((e) => say('video refused', { why: String(e) }));
+    await wait(15000);
+    video.pause();
+    moving.on = false;
+    say('rest', { name: 'paused' });
+    await wait(1600);
+  },
+
   // What reaches the guest of a pointer and a keyboard: every press, release, wheel step and key
   // is said as the page got it, with where, and a press is marked on the page where it landed: a
   // cross one pixel wide in the button's colour, its own pixel black. So a client's pointer is

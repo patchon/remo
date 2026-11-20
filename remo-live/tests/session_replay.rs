@@ -848,6 +848,15 @@ async fn a_recording_replays_to_remos_own_client_and_stops_at_its_holds() {
         ],
         "each hold in turn, the key frame's picture seen by the first"
     );
+    // Every PDU has gone out by the last hold, and the replay says so
+    // before the client leaves.
+    assert_eq!(
+        said.recv().await,
+        Some(Said::Played {
+            play: 0,
+            sent: pdus.len()
+        })
+    );
     drop(client);
     assert_eq!(
         said.recv().await,

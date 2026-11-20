@@ -21,8 +21,9 @@
 //! connection (`h264` once an H.264 picture is among what was sent, from
 //! where two correct clients agree only to within a bound), `listening
 //! ADDRESS`, then
-//! `accepted N PEER`, `hold N INDEX KIND MILLIS` each time it stops, and
-//! `ended N SENT WHY`. A line `go` on standard input releases a hold; with
+//! `accepted N PEER`, `hold N INDEX KIND MILLIS` each time it stops,
+//! `played N SENT` once the last PDU has gone out, and `ended N SENT WHY`
+//! when the client leaves. A line `go` on standard input releases a hold; with
 //! `--no-holds` it plays through and stops nowhere.
 //!
 //! With `--clock X,Y,CELL,BITS`, where the recording's scene drew the
@@ -261,6 +262,7 @@ async fn main() {
                     .map_or(0, |d| d.as_micros());
                 println!("clock {play} {pdu} {count} {micros}");
             }
+            Said::Played { play, sent } => println!("played {play} {sent}"),
             Said::Ended { play, sent, why } => {
                 println!("ended {play} {sent} {}", why.as_deref().unwrap_or("-"));
             }
