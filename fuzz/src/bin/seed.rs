@@ -15,7 +15,9 @@
 //!   test-side Interleaved RLE and planar encoders, with the order mix
 //!   `benches/rle.rs` uses.
 //! - `rdpgfx_dispatch` — `remo-core/tests/core_rdpgfx_wire/mod.rs`, the
-//!   hand-built RDPGFX PDUs the rdpgfx integration tests are written from.
+//!   hand-built RDPGFX PDUs the rdpgfx integration tests are written from,
+//!   and a stream in each bitmap codec from the builders the codecs' own
+//!   targets use (below).
 //! - `ts_request` — `remo-core/tests/nla_support/mod.rs`, which carries
 //!   the MS-NLMP 4.2.4.3 CHALLENGE_MESSAGE and a server-side TSRequest
 //!   builder, plus `remo_core::testing::ts_request`.
@@ -274,6 +276,13 @@ fn seed_rle() {
 
 // ── rdpgfx_dispatch ─────────────────────────────────────────────────────
 
+/// The bitmap codecs' ids in a WireToSurface command (MS-RDPEGFX 2.2.2.1,
+/// 2.2.2.2): RDPGFX_CODECID_CLEARCODEC, RDPGFX_CODECID_PLANAR and
+/// RDPGFX_CODECID_CAPROGRESSIVE, which only WireToSurface2 carries.
+const CODEC_CLEARCODEC: u16 = 0x0008;
+const CODEC_PLANAR: u16 = 0x000A;
+const CODEC_PROGRESSIVE: u16 = 0x0009;
+
 fn seed_rdpgfx() {
     use rdpgfx_wire::*;
     let d = dir("rdpgfx_dispatch");
@@ -323,6 +332,42 @@ fn seed_rdpgfx() {
         s.extend(map_surface(1, 0, 0));
         s.extend(wts1(1, CODEC_AVC444, (0, 0, 64, 64), &body));
         write(&d, &format!("avc444_{name}.bin"), &s);
+    }
+
+    // A stream in each bitmap codec core decodes (CLAUDE.md, Bitmap codecs
+    // in the graphics channel), each in a frame on a mapped surface, so that
+    // a mutation of this target's raw bytes starts inside a decoder too. The
+    // codec's own targets (`gfx_clear`, `gfx_planar`, `gfx_progressive`)
+    // build their commands well formed; here the command around the stream
+    // is the mutator's as well.
+    // The specification's example is a stream from the middle of a session,
+    // its seqNumber 13; a channel's first is 0 (2.2.4.1), and core refuses
+    // one out of its sequence.
+    let mut clear = clearcodec_example::EXAMPLE_2;
+    clear[1] = 0;
+    for (name, size, wire) in [
+        (
+            "clearcodec",
+            (78, 17),
+            wts1(1, CODEC_CLEARCODEC, (0, 0, 78, 17), &clear),
+        ),
+        (
+            "planar",
+            (16, 8),
+            wts1(1, CODEC_PLANAR, (0, 0, 16, 8), &planar_picture(false)),
+        ),
+        (
+            "progressive",
+            (64, 64),
+            wts2(1, CODEC_PROGRESSIVE, &progressive_frame()),
+        ),
+    ] {
+        let mut s = create_surface(1, size.0, size.1);
+        s.extend(map_surface(1, 0, 0));
+        s.extend(start_frame(3));
+        s.extend(wire);
+        s.extend(end_frame(3));
+        write(&d, &format!("{name}.bin"), &s);
     }
 
     // Each command alone, so the mutator has a short input per code path to
