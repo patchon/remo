@@ -26,6 +26,7 @@ const MAX_ANSWER: usize = 4 + 20 + 32 * (18 + 65_535) + 8;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     let mut pcm_only = RdpsndHandler::new();
     let mut with_opus = RdpsndHandler::new();
     with_opus.set_announce_opus(true);

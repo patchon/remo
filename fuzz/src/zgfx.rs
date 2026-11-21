@@ -24,6 +24,7 @@ const MAX_PAYLOAD_OUTPUT: usize = 64 * 1024 * 1024;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     let mut ctx = ZgfxContext::new();
     let mut lost = false;
     for _ in 0..2 {

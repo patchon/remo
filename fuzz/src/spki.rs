@@ -14,6 +14,7 @@
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     if let Some(key) = remo_spki::subject_public_key(data) {
         // The key is a slice of the certificate minus at least the outer
         // SEQUENCE header and the unused-bits octet, so it can never be as

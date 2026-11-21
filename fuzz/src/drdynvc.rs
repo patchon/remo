@@ -21,6 +21,7 @@ const MAX_OUTGOING: usize = 5 + 4 + 20 + 32 * (18 + 65_535) + 8;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     let Some((&first, mut rest)) = data.split_first() else {
         return;
     };

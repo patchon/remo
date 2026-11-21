@@ -15,6 +15,7 @@ use remo_core::RdpSession;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     let mut inbox = connection_confirm(Some(PROTOCOL_SSL));
     inbox.extend_from_slice(data);
     // A read past the input is the peer hanging up, not a wait.

@@ -8,6 +8,7 @@ use remo_core::ServerRedirection;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     if let Ok(redirect) = ServerRedirection::parse(data) {
         // The reads a redirected login makes, and the Debug that prints
         // lengths and never a field's bytes; the value then drops and wipes

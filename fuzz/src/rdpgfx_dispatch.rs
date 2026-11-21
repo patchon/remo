@@ -35,6 +35,7 @@ const MAX_SEGMENT: usize = 65_535;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     if data.is_empty() {
         return;
     }
