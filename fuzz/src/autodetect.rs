@@ -21,6 +21,7 @@ const MAX_ANSWER: usize = 10 + 8;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     let mut autodetect = AutoDetect::new();
     let start = Instant::now();
     for (i, pdu) in chunks(data).enumerate() {

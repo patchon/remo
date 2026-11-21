@@ -30,6 +30,7 @@ fn bpp_bytes(bpp: usize) -> usize {
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     let Some((head, stream)) = data.split_at_checked(3) else {
         return;
     };

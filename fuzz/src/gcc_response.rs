@@ -12,6 +12,7 @@ use remo_core::testing::{block_on, Scripted};
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     let mut mcs = McsClient::new(X224::new(Tpkt::new(Scripted::new(data).hung_up())));
     // Every outcome is expected: the target asserts only that the read
     // returns, and returns without panicking, whatever the server sent.

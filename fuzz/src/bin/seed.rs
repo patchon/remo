@@ -49,19 +49,49 @@
 //!   target's u16 length.
 //! - `rdstls` — `rdstls_capabilities` and `rdstls_response`, accepted and
 //!   refused, and the whole login after an accepted sign-in.
+//! - `gfx_ops` — the commands of the browser's path through the graphics
+//!   channel, written with `remo_fuzz::gfx_ops::Ops` over the codecs'
+//!   writers below: a picture kept, shown, read back and reported, five
+//!   on one surface, a read whose surface goes, an unmapped surface's
+//!   picture placed by a copy, the cache and ClearCodec reading a picture,
+//!   every codec on one surface, AVC444, a reset among kept pictures.
+//! - `gfx_clear` — `remo-core/tests/core_codecs_support/clearcodec_example.rs`,
+//!   the specification's example, and `clearcodec_stream.rs`'s layers: a
+//!   residual, bands of V-bars, a raw subcodec, a glyph stored and hit.
+//! - `gfx_planar` — `rle_encode.rs`'s planar encoder, with and without its
+//!   alpha plane.
+//! - `gfx_progressive` — `progressive_stream.rs`'s blocks: a frame as a
+//!   Windows server sends it, Reduce-Extrapolate, a first pass and its
+//!   upgrade, two regions sharing a tile, a difference tile, four tiles.
+//! - `avc_sps` — `sps_examples.rs`'s parameter sets, alone and in access
+//!   units.
+//! - `frame_name` — target names as a browser asks for them, the longest
+//!   from `remo_tls::longest_frame_name`.
+//! - `session_all` — `session`'s frames, and the clipboard's (MS-RDPECLIP
+//!   section 4's dumps as `remo_core::testing` carries them), rdpdr's
+//!   (MS-RDPEFS 2.2.2.2 and its neighbours), a Heartbeat PDU (MS-RDPBCGR
+//!   2.2.16.1) and the auto-detect requests on the message channel.
 //!
 //! Run through `make fuzz_seed`, in the container, where every run of this
 //! crate's binaries goes (the host's stable toolchain lints and tests the
 //! crate, `make check_fuzz`, and runs nothing of it).
 
-// The four included modules are shared by several test binaries and each
-// user takes a different subset of them.
+// The included modules are shared by several test binaries and each user
+// takes a different subset of them.
+#[path = "../../../remo-core/tests/core_codecs_support/clearcodec_example.rs"]
+mod clearcodec_example;
+#[path = "../../../remo-core/tests/core_codecs_support/clearcodec_stream.rs"]
+mod clearcodec_stream;
 #[path = "../../../remo-core/tests/nla_support/mod.rs"]
 mod nla_support;
+#[path = "../../../remo-core/tests/core_codecs_support/progressive_stream.rs"]
+mod progressive_stream;
 #[path = "../../../remo-core/tests/core_rdpgfx_wire/mod.rs"]
 mod rdpgfx_wire;
 #[path = "../../../remo-core/tests/core_codecs_support/rle_encode.rs"]
 mod rle_encode;
+#[path = "../../../remo-core/tests/core_codecs_support/sps_examples.rs"]
+mod sps_examples;
 #[path = "../../../remo-core/tests/core_codecs_support/zgfx_encode.rs"]
 mod zgfx_encode;
 
@@ -590,8 +620,49 @@ fn seed_cliprdr() {
         png.extend_from_slice(&0xAE42_6082u32.to_be_bytes());
         png
     };
+    // A 2x1 JPEG as far as core reads one (ITU-T T.81 B.2.1 and B.2.2):
+    // SOI, an APP0 segment it steps over, then a baseline frame header of 8
+    // bits, 1 line, 2 samples a line and one component.
+    let jpeg_2x1 = vec![
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x04, 0x4A, 0x46, 0xFF, 0xC0, 0x00, 0x0B, 0x08, 0x00, 0x01,
+        0x00, 0x02, 0x01, 0x01, 0x11, 0x00, 0xFF, 0xD9,
+    ];
+    // A GIF89a of a 2x2 logical screen whose first image is 1x1 at (2, 0),
+    // past the screen, so the picture is their union (GIF89a 17, 18, 20).
+    let gif_union = {
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&2u16.to_le_bytes());
+        gif.extend_from_slice(&2u16.to_le_bytes());
+        gif.extend_from_slice(&[0, 0, 0]);
+        gif.push(0x2C);
+        for v in [2u16, 0, 1, 1] {
+            gif.extend_from_slice(&v.to_le_bytes());
+        }
+        gif.extend_from_slice(&[0, 2, 2, 0x4C, 0x01, 0x00, 0x3B]);
+        gif
+    };
+    // A 1x1 CF_DIBV5 (a BITMAPV5HEADER of 124 bytes, BI_BITFIELDS with an
+    // alpha mask) for the list that names format 17.
+    let dibv5_1x1 = {
+        let mut dib = Vec::new();
+        for field in [124u32, 1, 1] {
+            dib.extend_from_slice(&field.to_le_bytes());
+        }
+        dib.extend_from_slice(&1u16.to_le_bytes());
+        dib.extend_from_slice(&32u16.to_le_bytes());
+        dib.extend_from_slice(&3u32.to_le_bytes()); // BI_BITFIELDS
+        dib.extend_from_slice(&4u32.to_le_bytes());
+        dib.extend_from_slice(&[0; 16]);
+        for mask in [0x00FF_0000u32, 0x0000_FF00, 0x0000_00FF, 0xFF00_0000] {
+            dib.extend_from_slice(&mask.to_le_bytes());
+        }
+        dib.resize(124, 0);
+        dib.extend_from_slice(&[0x10, 0x20, 0x30, 0x80]);
+        dib
+    };
+    let fail = [0x05, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00];
 
-    let scenarios: [(&str, Vec<u8>); 17] = [
+    let scenarios: [(&str, Vec<u8>); 21] = [
         // 4.1.1's capabilities, long names and the file bits.
         ("init_4_1_1", init(&RDPECLIP_4_1_1).concat()),
         ("init_grd", grd.clone()),
@@ -724,6 +795,55 @@ fn seed_cliprdr() {
                 key(KEY),
                 server(&long_list(&[(13, ""), (0xD011, "image/png")])),
                 server(&response(&png_1x1)),
+            ]
+            .concat(),
+        ),
+        // A JPEG and a GIF, which core reads the size of and passes on
+        // (docs/design/2026-10-25-clipboard-image-formats.md).
+        (
+            "image_jpeg",
+            [
+                grd.clone(),
+                key(KEY),
+                server(&long_list(&[
+                    (13, ""),
+                    (0xD012, "image/jpeg"),
+                    (0xD013, "JFIF"),
+                ])),
+                server(&response(&jpeg_2x1)),
+            ]
+            .concat(),
+        ),
+        (
+            "image_gif",
+            [
+                grd.clone(),
+                key(KEY),
+                server(&long_list(&[(0xD014, "image/gif"), (0xD015, "GIF")])),
+                server(&response(&gif_union)),
+            ]
+            .concat(),
+        ),
+        (
+            "image_dibv5",
+            [
+                grd.clone(),
+                key(KEY),
+                server(&long_list(&[(17, "")])),
+                server(&response(&dibv5_1x1)),
+            ]
+            .concat(),
+        ),
+        // A list naming CF_DIBV5 and CF_DIB whose first answer fails: the
+        // next format is asked for, as xrdp needs (SC-28).
+        (
+            "image_dibv5_failed_then_dib",
+            [
+                grd.clone(),
+                key(KEY),
+                server(&long_list(&[(17, ""), (8, "")])),
+                server(&fail),
+                server(&response(&dib_2x2)),
             ]
             .concat(),
         ),
@@ -909,6 +1029,25 @@ fn seed_policy_frame() {
     match ServerTls::default().policy_frame(&remo_tls::longest_frame_name()) {
         Ok(frame) => write(&d, "roots_longest_name.bin", &frame.bytes),
         Err(e) => println!("no roots seed: {e:?}"),
+    }
+}
+
+// ── frame_name ──────────────────────────────────────────────────────────
+
+/// Target names as a browser asks for them: a name, an address of each
+/// family, a name in punycode, the longest a frame carries, and one the
+/// rule refuses (an address rustls takes as no server name).
+fn seed_frame_name() {
+    let d = dir("frame_name");
+    for (name, target) in [
+        ("name", "rdp.example".to_string()),
+        ("ipv4", "127.0.0.1".to_string()),
+        ("ipv6", "::1".to_string()),
+        ("punycode", "xn--bcher-kva.example".to_string()),
+        ("longest", remo_tls::longest_frame_name()),
+        ("refused_short_address", "127.1".to_string()),
+    ] {
+        write(&d, &format!("{name}.bin"), target.as_bytes());
     }
 }
 
@@ -1164,6 +1303,478 @@ fn seed_rdstls() {
     write(&d, "accepted_then_login.bin", &script.complete()[skip..]);
 }
 
+// ── the graphics targets of 2026-11-21 ───────────────────────────────────
+
+/// A Progressive frame as a Windows server sends one (MS-RDPEGFX 2.2.4.2):
+/// sync, context, frame begin, a region of one simple tile whose three
+/// components are the specification's RLGR1 example, frame end. Every
+/// component has bytes: FreeRDP's decoder gives up a tile with an empty one
+/// and still counts the stream as decoded (FZ-4 of
+/// `docs/audit/2026-11-21-fuzz-campaign.md`), so a seed with one is no seed
+/// for holding core to it.
+fn progressive_frame() -> Vec<u8> {
+    use progressive_stream::*;
+    let e = &RLGR1_EXAMPLE;
+    [
+        sync(),
+        context(0, 0),
+        frame_begin(0, 1),
+        region((0, 0, 64, 64), 6, 0, &[simple(0, 0, 0, [e, e, e])]),
+        frame_end(),
+    ]
+    .concat()
+}
+
+/// A stream of `regions` as an encoder frames them: an
+/// RFX_PROGRESSIVE_FRAME_BEGIN that counts them before, a FRAME_END after
+/// (MS-RDPEGFX 2.2.4.2.1.2, 2.2.4.2.1.3). FreeRDP's decoder ignores a
+/// region no frame begin precedes (FZ-4), which core paints.
+fn progressive_framed(regions: &[Vec<u8>]) -> Vec<u8> {
+    use progressive_stream::*;
+    let mut stream = frame_begin(0, u16::try_from(regions.len()).unwrap_or(u16::MAX));
+    stream.extend(regions.concat());
+    stream.extend(frame_end());
+    stream
+}
+
+/// A 16 x 8 picture in Planar, its alpha plane left out or not.
+fn planar_picture(no_alpha: bool) -> Vec<u8> {
+    rle_encode::encode_planar(
+        &rle_encode::synthetic_pixels(16 * 8 * 4, 7),
+        16,
+        8,
+        no_alpha,
+    )
+}
+
+fn seed_gfx_ops() {
+    use remo_fuzz::gfx_ops::{Ops, Picture};
+    let d = dir("gfx_ops");
+    let painted = |o: &mut Ops| {
+        o.create(1, 64, 64)
+            .map(1, 0, 0)
+            .fill(1, (0x10, 0x20, 0x30), &[(0, 0, 64, 64)])
+            .flush();
+    };
+
+    // A picture on a surface core painted: kept, shown at its END_FRAME,
+    // read back where a copy takes from it, its frame reported decoded
+    // (docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md); and
+    // the same commands in the live harness's mode, where nothing is kept.
+    for (browser, name) in [(true, "kept_read.bin"), (false, "kept_read_live.bin")] {
+        let mut o = Ops::new(browser);
+        painted(&mut o);
+        o.start(1)
+            .avc420(1, (0, 0, 64, 64), &[(0, 0, 32, 32)], &Picture::Idr)
+            .end(1)
+            .flush()
+            .copy(1, 1, (0, 0, 16, 16), &[(40, 40)])
+            .flush()
+            .answer(0)
+            .report(0)
+            .flush();
+        write(&d, name, &o.into_bytes());
+    }
+
+    // Five pictures on one surface: the oldest read and let go; then its
+    // surface deleted while the read is awaited, and answered after.
+    for (gone, name) in [
+        (false, "five_pictures.bin"),
+        (true, "read_of_a_gone_surface.bin"),
+    ] {
+        let mut o = Ops::new(true);
+        painted(&mut o);
+        for f in 1..=5u8 {
+            o.start(f)
+                .avc420(1, (0, 0, 64, 64), &[(0, 0, 8 * f, 8 * f)], &Picture::PSlice)
+                .end(f)
+                .flush();
+        }
+        if gone {
+            o.delete(1).flush();
+        }
+        o.answer(0).answer(1).flush();
+        write(&d, name, &o.into_bytes());
+    }
+
+    // An unmapped surface's picture, placed by the copy into a mapped one.
+    let mut o = Ops::new(true);
+    o.create(2, 64, 64)
+        .fill(2, (9, 9, 9), &[(0, 0, 64, 64)])
+        .create(1, 64, 64)
+        .map(1, 0, 0)
+        .start(1)
+        .avc420(2, (0, 0, 64, 64), &[(0, 0, 64, 64)], &Picture::Idr)
+        .copy(2, 1, (0, 0, 64, 64), &[(0, 0)])
+        .end(1)
+        .flush()
+        .answer(0)
+        .flush();
+    write(&d, "unmapped_copy.bin", &o.into_bytes());
+
+    // The cache and a ClearCodec stream, whose layers paint over the
+    // surface, each reading a kept picture.
+    let mut o = Ops::new(true);
+    painted(&mut o);
+    o.avc420(1, (0, 0, 64, 64), &[(0, 0, 48, 48)], &Picture::Idr)
+        .to_cache(1, 0, (0, 0, 32, 32))
+        .from_cache(0, 1, &[(32, 32)])
+        .flush()
+        .answer(0)
+        .clear(1, (0, 0, 78, 17), &clearcodec_example::EXAMPLE_2)
+        .flush()
+        .answer(2)
+        .flush();
+    write(&d, "cache_and_clear_read_a_picture.bin", &o.into_bytes());
+
+    // Every codec core decodes, onto one surface.
+    let mut o = Ops::new(false);
+    o.create_wide(1, 256, 256)
+        .map(1, 0, 0)
+        .clear(1, (0, 0, 78, 17), &clearcodec_example::EXAMPLE_2)
+        .planar(1, (0, 0, 16, 8), &planar_picture(true))
+        .progressive(1, 0, &progressive_frame())
+        .flush();
+    write(&d, "every_codec.bin", &o.into_bytes());
+
+    // AVC444 and AVC444v2, each LC (MS-RDPEGFX 2.2.4.5).
+    for v2 in [false, true] {
+        for lc in 0..3u8 {
+            let mut o = Ops::new(true);
+            painted(&mut o);
+            o.avc444(
+                lc,
+                v2,
+                1,
+                (0, 0, 64, 64),
+                &[(0, 0, 64, 64)],
+                &Picture::Idr,
+                &Picture::PSlice,
+            )
+            .flush();
+            let version = if v2 { 2 } else { 1 };
+            write(
+                &d,
+                &format!("avc444_v{version}_lc{lc}.bin"),
+                &o.into_bytes(),
+            );
+        }
+    }
+
+    // A ResetGraphics among kept pictures, and the desktop made again.
+    let mut o = Ops::new(true);
+    painted(&mut o);
+    o.avc420(1, (0, 0, 64, 64), &[(0, 0, 64, 64)], &Picture::Idr)
+        .flush()
+        .reset(1024, 768, &[(0, 0, 128, 96)])
+        .flush();
+    painted(&mut o);
+    write(&d, "reset_among_kept_pictures.bin", &o.into_bytes());
+
+    // What a server sends once or never: a capability set, a cache import
+    // reply, an encoding context deleted, an eviction, and a client's PDU.
+    let mut o = Ops::new(true);
+    o.caps(10, 0x40)
+        .import_reply(&[1, 2, 3])
+        .delete_context(1, 0)
+        .evict(3)
+        .raw(0x0D, &[0; 12])
+        .flush();
+    write(&d, "sent_once.bin", &o.into_bytes());
+}
+
+fn seed_gfx_clear() {
+    use clearcodec_stream::{band, stream, subcodec};
+    use remo_fuzz::gfx_ops::Streams;
+    let d = dir("gfx_clear");
+    // The first byte: a 256 x 256 surface (bits 1 and 2), and with bit 0 in
+    // the browser's mode, with bit 4 over a fill.
+    let one = |head: u8, rect: (u16, u16, u16, u16), s: &[u8]| {
+        let mut st = Streams::new(head, None);
+        st.rect(0x03, rect, s);
+        st.into_bytes()
+    };
+    write(
+        &d,
+        "example.bin",
+        &one(0x02, (0, 0, 78, 17), &clearcodec_example::EXAMPLE_2),
+    );
+    write(
+        &d,
+        "example_browser_over_a_fill.bin",
+        &one(0x13, (0, 0, 78, 17), &clearcodec_example::EXAMPLE_2),
+    );
+    // A residual run of 64 pixels (2.2.4.1.1.1).
+    write(
+        &d,
+        "residual.bin",
+        &one(
+            0x02,
+            (0, 0, 8, 8),
+            &stream(0, 0, None, [&[0x10, 0x20, 0x30, 0x40], &[], &[]]),
+        ),
+    );
+    // A band of two Short V-Bar misses over its background (2.2.4.1.1.2).
+    let mut bands = band((0, 1), (1, 3), [10, 20, 30]);
+    bands.extend_from_slice(&[0x01, 0x02, 0xA1, 0xA2, 0xA3]);
+    bands.extend_from_slice(&[0x00, 0x02, 0xB1, 0xB2, 0xB3, 0xC1, 0xC2, 0xC3]);
+    write(
+        &d,
+        "bands.bin",
+        &one(0x02, (0, 0, 4, 5), &stream(0, 0, None, [&[], &bands, &[]])),
+    );
+    // A raw subcodec (2.2.4.1.1.3).
+    let raw: Vec<u8> = (1..=12).collect();
+    write(
+        &d,
+        "subcodec_raw.bin",
+        &one(
+            0x02,
+            (0, 0, 4, 4),
+            &stream(0, 0, None, [&[], &[], &subcodec((1, 1, 2, 2), 0, &raw)]),
+        ),
+    );
+    // A glyph stored (CLEARCODEC_FLAG_GLYPH_INDEX), then hit
+    // (CLEARCODEC_FLAG_GLYPH_HIT), each stream its sequence number.
+    let mut st = Streams::new(0x02, None);
+    st.rect(
+        0x01,
+        (0, 0, 8, 8),
+        &stream(0x01, 0, Some(7), [&[0x10, 0x20, 0x30, 0x40], &[], &[]]),
+    )
+    .rect(
+        0x02,
+        (8, 8, 16, 16),
+        &stream(0x03, 1, Some(7), [&[], &[], &[]]),
+    );
+    write(&d, "glyph_stored_and_hit.bin", &st.into_bytes());
+}
+
+fn seed_gfx_planar() {
+    use remo_fuzz::gfx_ops::Streams;
+    let d = dir("gfx_planar");
+    for (no_alpha, name) in [(true, "no_alpha.bin"), (false, "alpha.bin")] {
+        let mut st = Streams::new(0x02, None);
+        st.rect(0x03, (0, 0, 16, 8), &planar_picture(no_alpha));
+        write(&d, name, &st.into_bytes());
+    }
+    // Twice onto the second surface, copied and read back in the browser's
+    // mode.
+    let mut st = Streams::new(0x1B, None);
+    st.rect(0x25, (0, 0, 16, 8), &planar_picture(true)).rect(
+        0x42,
+        (8, 8, 24, 16),
+        &planar_picture(false),
+    );
+    write(&d, "browser_copied.bin", &st.into_bytes());
+}
+
+fn seed_gfx_progressive() {
+    use progressive_stream::*;
+    use remo_fuzz::gfx_ops::Streams;
+    let d = dir("gfx_progressive");
+    let one = |head: u8, s: &[u8]| {
+        let mut st = Streams::new(head, None);
+        st.context(0x03, 0, s);
+        st.into_bytes()
+    };
+    write(&d, "frame.bin", &one(0x02, &progressive_frame()));
+    write(&d, "frame_browser.bin", &one(0x13, &progressive_frame()));
+    // Reduce-Extrapolate (RFX_DWT_REDUCE_EXTRAPOLATE, 2.2.4.2.1.5.1).
+    let e = &RLGR1_EXAMPLE;
+    let framed = |r: Vec<u8>| progressive_framed(&[r]);
+    write(
+        &d,
+        "reduce_extrapolate.bin",
+        &one(
+            0x02,
+            &framed(region((0, 0, 64, 64), 6, 1, &[simple(0, 0, 0, [e, e, e])])),
+        ),
+    );
+    // A first pass at bit position 2, then its upgrade to full quality
+    // (2.2.4.2.1.5.4, 2.2.4.2.1.5.5): the decoder's test's luma, in every
+    // component.
+    let (srl, raw): (&[u8], &[u8]) = (&[0b1001_0000], &[0b1101_0000, 0b1000_0000]);
+    let up = upgrade(0, 0, 0xFF, [srl, raw, srl, raw, srl, raw]);
+    let mut st = Streams::new(0x02, None);
+    st.context(0x01, 0, &framed(region_at(2, &[first(0, 0, 0, [e, e, e])])))
+        .context(0x02, 0, &framed(region_at(2, &[up])));
+    write(&d, "first_then_upgrade.bin", &st.into_bytes());
+    // Two regions of one frame, the second's rectangle on the first's tile
+    // with no tile of its own (2.2.4.2.1.5).
+    let mut st = Streams::new(0x02, None);
+    st.context(
+        0x01,
+        0,
+        &framed(region((0, 0, 64, 64), 6, 0, &[simple(0, 0, 0, [e, e, e])])),
+    )
+    .context(0x02, 0, &framed(region((16, 16, 48, 48), 6, 0, &[])));
+    write(&d, "shared_tile.bin", &st.into_bytes());
+    // A tile, then a difference tile over it (RFX_TILE_DIFFERENCE).
+    let mut st = Streams::new(0x02, None);
+    st.context(
+        0x00,
+        0,
+        &framed(region((0, 0, 64, 64), 6, 0, &[simple(0, 0, 0, [e, e, e])])),
+    )
+    .context(
+        0x00,
+        0,
+        &framed(region((0, 0, 64, 64), 6, 0, &[simple(0, 0, 1, [e, e, e])])),
+    );
+    write(&d, "difference.bin", &st.into_bytes());
+    // Four tiles over two by two places.
+    let tiles: Vec<Vec<u8>> = [(0, 0), (1, 0), (0, 1), (1, 1)]
+        .iter()
+        .map(|&(x, y)| simple(x, y, 0, [e, e, e]))
+        .collect();
+    write(
+        &d,
+        "four_tiles.bin",
+        &one(0x02, &framed(region((0, 0, 128, 128), 6, 0, &tiles))),
+    );
+}
+
+fn seed_avc_sps() {
+    use sps_examples::*;
+    let d = dir("avc_sps");
+    for (name, sps) in [
+        ("windows", &WINDOWS[..]),
+        ("windows_saying_bt709", &WINDOWS_SAYING_BT709[..]),
+        ("no_vui", &NO_VUI[..]),
+        ("empty_vui", &EMPTY_VUI[..]),
+        ("vui_saying_bt709", &VUI_SAYING_BT709[..]),
+    ] {
+        write(&d, &format!("{name}.bin"), sps);
+        // As an access unit: the parameter set, then a key frame's slice.
+        let unit = [&[0, 0, 0, 1][..], sps, &rdpgfx_wire::IDR].concat();
+        write(&d, &format!("{name}_access_unit.bin"), &unit);
+    }
+}
+
+fn seed_session_all() {
+    use rdpgfx_wire::*;
+    use remo_core::testing::{
+        autodetect_request, gfx_channel_open, gfx_h264_key_frame, gfx_reset_graphics,
+        gfx_zgfx_payload, mcs_indication, rdpsnd_formats, static_channel, CLIPRDR_CHANNEL,
+        GRD_CLIPRDR_CAPS, MSG_CHANNEL, RDPECLIP_4_1_2, RDPECLIP_4_2_1, RDPECLIP_4_4_2,
+    };
+    let d = dir("session_all");
+    /// The id `session_all`'s login gives `rdpdr`, which it names last.
+    const RDPDR_CHANNEL: u16 = 1008;
+    // The target's first byte: frames acknowledged once decoded, a read
+    // answered with pixels, clipboard images and files, a clock; then the
+    // stream in pieces, each behind its u16 length.
+    let input = |first: u8, pieces: &[Vec<u8>]| {
+        let mut v = vec![first];
+        for p in pieces {
+            v.extend_from_slice(&u16::try_from(p.len()).expect("a piece").to_le_bytes());
+            v.extend_from_slice(p);
+        }
+        v
+    };
+    // A picture kept on a surface core painted, and read back by a copy.
+    let pictures = zgfx_raw(
+        &[
+            create_surface(1, 64, 64),
+            map_surface(1, 0, 0),
+            solid_fill(1, (1, 2, 3), &[(0, 0, 64, 64)]),
+            start_frame(1),
+            wts1(
+                1,
+                CODEC_AVC420,
+                (0, 0, 64, 64),
+                &encode_avc420(&[(0, 0, 32, 32)], &IDR),
+            ),
+            end_frame(1),
+            surface_to_surface(1, 1, (0, 0, 16, 16), &[(40, 40)]),
+        ]
+        .concat(),
+    );
+    write(
+        &d,
+        "kept_picture_read.bin",
+        &input(0x1F, &[gfx_channel_open(), gfx_zgfx_payload(&pictures)]),
+    );
+    write(
+        &d,
+        "graphics_reset_h264.bin",
+        &input(
+            0x01,
+            &[
+                gfx_channel_open(),
+                gfx_reset_graphics(1024, 768),
+                gfx_h264_key_frame(),
+            ],
+        ),
+    );
+    // The clipboard's capabilities, Monitor Ready, a Format List and a
+    // Format Data Response (MS-RDPECLIP 4).
+    write(
+        &d,
+        "clipboard.bin",
+        &input(
+            0x1C,
+            &[
+                static_channel(CLIPRDR_CHANNEL, &GRD_CLIPRDR_CAPS),
+                static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_2),
+                static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_2_1),
+                static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_4_2),
+            ],
+        ),
+    );
+    // rdpdr's initialization (MS-RDPEFS 3.2.5.1): Server Announce Request
+    // (2.2.2.2) at version 1.12, Server Core Capability Request (2.2.2.7)
+    // with a General Capability Set, Server Client ID Confirm (2.2.2.6),
+    // Server User Logged On (2.2.2.5).
+    let rdpdr = |packet: u16, body: &[u8]| {
+        let mut v = 0x4472u16.to_le_bytes().to_vec();
+        v.extend_from_slice(&packet.to_le_bytes());
+        v.extend_from_slice(body);
+        static_channel(RDPDR_CHANNEL, &v)
+    };
+    let mut general = 1u16.to_le_bytes().to_vec();
+    general.extend_from_slice(&44u16.to_le_bytes());
+    general.extend_from_slice(&2u32.to_le_bytes());
+    general.extend_from_slice(&[0; 36]);
+    let mut caps = 1u16.to_le_bytes().to_vec();
+    caps.extend_from_slice(&[0, 0]);
+    caps.extend_from_slice(&general);
+    write(
+        &d,
+        "rdpdr.bin",
+        &input(
+            0x00,
+            &[
+                rdpdr(0x496E, &[1, 0, 12, 0, 7, 0, 0, 0]),
+                rdpdr(0x5350, &caps),
+                rdpdr(0x4343, &[1, 0, 12, 0, 7, 0, 0, 0]),
+                rdpdr(0x554C, &[]),
+            ],
+        ),
+    );
+    // A Heartbeat PDU (MS-RDPBCGR 2.2.16.1: SEC_HEARTBEAT, a period of a
+    // second, a warning after 8 and a reconnect after 20 missed), the
+    // connect-time measurement's requests as `autodetect`'s seeds have them
+    // and a continuous round trip (2.2.14.1), on the message channel.
+    write(
+        &d,
+        "message_channel.bin",
+        &input(
+            0x00,
+            &[
+                mcs_indication(MSG_CHANNEL, &[0x00, 0x20, 0, 0, 0, 1, 8, 20]),
+                mcs_indication(MSG_CHANNEL, &autodetect_request(1, 0x1001, None)),
+                mcs_indication(MSG_CHANNEL, &autodetect_request(2, 0x1014, None)),
+                mcs_indication(MSG_CHANNEL, &autodetect_request(3, 0x0002, Some(64))),
+                mcs_indication(MSG_CHANNEL, &autodetect_request(4, 0x002B, Some(0))),
+                mcs_indication(MSG_CHANNEL, &autodetect_request(5, 0x0001, None)),
+            ],
+        ),
+    );
+    write(&d, "audio_formats.bin", &input(0x00, &[rdpsnd_formats()]));
+}
+
 fn main() {
     seed_policy_frame();
     seed_redirection();
@@ -1183,4 +1794,11 @@ fn main() {
     seed_spki();
     seed_cliprdr();
     seed_rdpsnd();
+    seed_gfx_ops();
+    seed_gfx_clear();
+    seed_gfx_planar();
+    seed_gfx_progressive();
+    seed_avc_sps();
+    seed_session_all();
+    seed_frame_name();
 }

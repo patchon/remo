@@ -945,51 +945,16 @@ fn paint(
     }
 }
 
+// The writers of the blocks, which the fuzz targets' seeds use too.
+#[cfg(test)]
+#[path = "../../../../tests/core_codecs_support/progressive_stream.rs"]
+mod builders;
+
 #[cfg(test)]
 mod tests {
+    use super::builders::{block, first, region, region_at, simple, upgrade, RLGR1_EXAMPLE};
     use super::*;
     use proptest::prelude::*;
-
-    /// A block: its type, its length with the header's six bytes, its body.
-    fn block(kind: u16, body: &[u8]) -> Vec<u8> {
-        let mut b = kind.to_le_bytes().to_vec();
-        b.extend_from_slice(&(body.len() as u32 + 6).to_le_bytes());
-        b.extend_from_slice(body);
-        b
-    }
-
-    /// A region of one rectangle, one quantisation table of `quant` in
-    /// every band, and `tiles`.
-    fn region(rect: (u16, u16, u16, u16), quant: u8, flags: u8, tiles: &[Vec<u8>]) -> Vec<u8> {
-        let tile_bytes: Vec<u8> = tiles.concat();
-        let mut b = vec![0x40];
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&[1, 0, flags]);
-        b.extend_from_slice(&(tiles.len() as u16).to_le_bytes());
-        b.extend_from_slice(&(tile_bytes.len() as u32).to_le_bytes());
-        for v in [rect.0, rect.1, rect.2, rect.3] {
-            b.extend_from_slice(&v.to_le_bytes());
-        }
-        b.extend_from_slice(&[quant << 4 | quant; 5]);
-        b.extend_from_slice(&tile_bytes);
-        block(BLOCK_REGION, &b)
-    }
-
-    /// A simple tile at (`x`, `y`) whose three components are `data`.
-    fn simple(x: u16, y: u16, flags: u8, data: [&[u8]; 3]) -> Vec<u8> {
-        let mut b = vec![0, 0, 0];
-        b.extend_from_slice(&x.to_le_bytes());
-        b.extend_from_slice(&y.to_le_bytes());
-        b.push(flags);
-        for d in data {
-            b.extend_from_slice(&(d.len() as u16).to_le_bytes());
-        }
-        b.extend_from_slice(&0u16.to_le_bytes());
-        for d in data {
-            b.extend_from_slice(d);
-        }
-        block(BLOCK_TILE_SIMPLE, &b)
-    }
 
     #[test]
     fn the_quantisation_values_are_read_in_the_progressive_order() {
@@ -1043,7 +1008,7 @@ mod tests {
     /// the picture before.
     #[test]
     fn a_regions_rectangles_are_painted_from_the_tiles_of_the_frames_earlier_regions_too() {
-        let luma = [0xA8, 0x62, 0x6D, 0xFF, 0xF7, 0x00];
+        let luma = RLGR1_EXAMPLE;
         // Tile (0, 0) under a rectangle of its left 16 columns; then, in
         // another stream, tile (1, 0) under one that begins in tile (0, 0).
         let first = region((0, 0, 16, 64), 6, 0, &[simple(0, 0, 0, [&luma, &[], &[]])]);
@@ -1121,7 +1086,7 @@ mod tests {
     /// region that carried it, whatever the region that shares it uses.
     #[test]
     fn a_shared_tile_keeps_the_transform_it_was_decoded_with() {
-        let luma = [0xA8, 0x62, 0x6D, 0xFF, 0xF7, 0x00];
+        let luma = RLGR1_EXAMPLE;
         for (own, sharing) in [
             (0, REGION_REDUCE_EXTRAPOLATE),
             (REGION_REDUCE_EXTRAPOLATE, 0),
@@ -1172,7 +1137,7 @@ mod tests {
         // MS-RDPEGFX 4.1.2.1.1's RLGR1 stream as the luma: -2 first, then
         // eight zeros, then 1, 3, 1, -7, 6, all in HL1. With a quantisation
         // value of 6 each is shifted by five.
-        let luma = [0xA8, 0x62, 0x6D, 0xFF, 0xF7, 0x00];
+        let luma = RLGR1_EXAMPLE;
         for extrapolate in [0, REGION_REDUCE_EXTRAPOLATE] {
             let mut codec = Progressive::default();
             let held = |codec: &Progressive| {
@@ -1228,44 +1193,13 @@ mod tests {
         assert_eq!([srl.read(3), srl.read(3)], [0, 0]);
     }
 
-    /// A first-pass tile: `simple` with the quality byte after its flags.
-    fn first(x: u16, y: u16, quality: u8, data: [&[u8]; 3]) -> Vec<u8> {
-        let mut b = vec![0, 0, 0];
-        b.extend_from_slice(&x.to_le_bytes());
-        b.extend_from_slice(&y.to_le_bytes());
-        b.extend_from_slice(&[0, quality]);
-        for d in data {
-            b.extend_from_slice(&(d.len() as u16).to_le_bytes());
-        }
-        b.extend_from_slice(&0u16.to_le_bytes());
-        for d in data {
-            b.extend_from_slice(d);
-        }
-        block(BLOCK_TILE_FIRST, &b)
-    }
-
-    /// A region over one tile with one quantisation table of 6s and one
-    /// quality table whose every bit position is `at`.
-    fn region_at(at: u8, tiles: &[Vec<u8>]) -> Vec<u8> {
-        let tile_bytes: Vec<u8> = tiles.concat();
-        let mut b = vec![0x40, 1, 0, 1, 1, 0];
-        b.extend_from_slice(&(tiles.len() as u16).to_le_bytes());
-        b.extend_from_slice(&(tile_bytes.len() as u32).to_le_bytes());
-        b.extend_from_slice(&[0, 0, 0, 0, 64, 0, 64, 0]);
-        b.extend_from_slice(&[0x66; 5]);
-        b.push(0);
-        b.extend_from_slice(&[at << 4 | at; 15]);
-        b.extend_from_slice(&tile_bytes);
-        block(BLOCK_REGION, &b)
-    }
-
     #[test]
     fn an_upgrade_adds_bits_to_what_the_first_pass_left_by_each_coefficients_sign() {
         // The first pass: MS-RDPEGFX 4.1.2.1.1's stream as the luma, -2 at
         // the first coefficient, zeros to the ninth, then 1, 3, 1, -7, 6, at
         // bit position 2: each value stands for four times itself, and with
         // the quantisation of 6 is shifted by 2 + 5.
-        let luma = [0xA8, 0x62, 0x6D, 0xFF, 0xF7, 0x00];
+        let luma = RLGR1_EXAMPLE;
         let mut codec = Progressive::default();
         codec
             .decode(&region_at(2, &[first(0, 0, 0, [&luma, &[], &[]])]), 64, 64)
@@ -1283,20 +1217,15 @@ mod tests {
         // one bit of run 0, sign 0, "1"), then zeros to the stream's end.
         let raw = [0b1101_0000, 0b1000_0000];
         let srl = [0b1001_0000];
-        let mut b = vec![0, 0, 0, 0, 0, 0, 0, 0xFF];
-        for len in [srl.len() as u16, raw.len() as u16, 0, 0, 0, 0] {
-            b.extend_from_slice(&len.to_le_bytes());
-        }
-        b.extend_from_slice(&srl);
-        b.extend_from_slice(&raw);
+        let up = upgrade(0, 0, 0xFF, [&srl, &raw, &[], &[], &[], &[]]);
         let painted = codec
-            .decode(&region_at(2, &[block(BLOCK_TILE_UPGRADE, &b)]), 64, 64)
+            .decode(&region_at(2, std::slice::from_ref(&up)), 64, 64)
             .unwrap();
         assert_eq!(painted.len(), 1);
         assert_eq!(held(&codec), [-11 << 5, 1 << 5, 5 << 5, -30 << 5]);
         // A second upgrade to the same position has no bits to read.
         codec
-            .decode(&region_at(2, &[block(BLOCK_TILE_UPGRADE, &b)]), 64, 64)
+            .decode(&region_at(2, std::slice::from_ref(&up)), 64, 64)
             .unwrap();
         assert_eq!(held(&codec), [-11 << 5, 1 << 5, 5 << 5, -30 << 5]);
     }

@@ -12,10 +12,16 @@
 //! so a fix that came undone fails the gate rather than the next fuzz run.
 
 pub mod autodetect;
+pub mod avc_sps;
 pub mod cliprdr;
 pub mod drdynvc;
 pub mod fastpath;
+pub mod frame_name;
+mod frontend;
 pub mod gcc_response;
+pub mod gfx_ops;
+mod gfx_support;
+mod logging;
 pub mod login;
 pub mod policy_frame;
 pub mod rdpedisp;
@@ -25,6 +31,7 @@ pub mod rdstls;
 pub mod redirection;
 pub mod rle;
 pub mod session;
+pub mod session_all;
 mod session_support;
 pub mod spki;
 pub mod ts_request;
@@ -36,10 +43,16 @@ pub mod zgfx;
 pub fn driver(name: &str) -> Option<fn(&[u8])> {
     Some(match name {
         "autodetect" => autodetect::run,
+        "avc_sps" => avc_sps::run,
         "cliprdr" => cliprdr::run,
         "drdynvc" => drdynvc::run,
         "fastpath" => fastpath::run,
+        "frame_name" => frame_name::run,
         "gcc_response" => gcc_response::run,
+        "gfx_clear" => gfx_ops::clear,
+        "gfx_ops" => gfx_ops::run,
+        "gfx_planar" => gfx_ops::planar,
+        "gfx_progressive" => gfx_ops::progressive,
         "login" => login::run,
         "policy_frame" => policy_frame::run,
         "rdpedisp" => rdpedisp::run,
@@ -49,6 +62,7 @@ pub fn driver(name: &str) -> Option<fn(&[u8])> {
         "redirection" => redirection::run,
         "rle" => rle::run,
         "session" => session::run,
+        "session_all" => session_all::run,
         "spki" => spki::run,
         "ts_request" => ts_request::run,
         "x224_confirm" => x224_confirm::run,

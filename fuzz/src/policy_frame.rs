@@ -9,6 +9,7 @@ use remo_tls::PolicyFrame;
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     if let Ok(frame) = PolicyFrame::parse(data) {
         // What the browser reads off an accepted frame, each total: the name
         // is a slice of the input, the counts agree with the pins.

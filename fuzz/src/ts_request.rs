@@ -45,6 +45,7 @@ impl NtlmRng for CountingRng {
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
+    crate::logging::all();
     // Hung up: a read that runs past the end of the script fails with
     // RdpError::Closed rather than parking. Without this a truncated
     // TSRequest — the most interesting input there is — would leave the

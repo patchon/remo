@@ -94,7 +94,6 @@
 //!   of data, has SHOW_PROTOCOL, and belongs to a message of at most the cap
 //!   and its CLIPRDR_HEADER (MS-RDPBCGR 3.1.5.2.1; MS-RDPECLIP 2.2.1).
 
-use log::{LevelFilter, Log, Metadata, Record};
 use remo_core::testing::{
     block_on, mcs_indication, options, poll_once, sent_on_channel, server_chunks, Inbox, Script,
     Scripted, Sent, CLIPRDR_CHANNEL, DRDYNVC_CHANNEL,
@@ -105,9 +104,8 @@ use remo_core::{
     MAX_CLIPBOARD_TEXT_BYTES, MAX_FILE_RANGE_BYTES,
 };
 use std::cell::{Cell, RefCell};
-use std::fmt::{self, Write as _};
 use std::rc::Rc;
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 use std::task::Poll;
 use std::time::Duration;
 
@@ -151,39 +149,6 @@ const MAX_OFFER: usize = 2 * MAX_CLIPBOARD_TEXT_BYTES;
 /// which a frontend breaking `LoginOptions::clock`'s rule could make, is a
 /// step back and not held at zero.
 const CLOCK_START: Duration = Duration::from_secs(1_000);
-
-/// A logger that formats every record and keeps none. With no logger the
-/// `log` macros evaluate none of their arguments, and an argument that slices
-/// wire bytes, or a hand-written `Debug`, would then never run here.
-///
-/// It is installed with a bare `log::set_logger`, which CLAUDE.md's logging
-/// conventions rule out, because the rule's reason does not reach it:
-/// `remo_log`'s cap on third-party libraries is there to keep what they
-/// print of a payload out of a log, and this logger keeps no record at all,
-/// so the cap would have nothing to hold back. A logger here that wrote a
-/// record anywhere would go through `remo_log::install` instead.
-struct Discard;
-
-impl Log for Discard {
-    fn enabled(&self, _: &Metadata) -> bool {
-        true
-    }
-
-    fn log(&self, record: &Record) {
-        struct Sink;
-        impl fmt::Write for Sink {
-            fn write_str(&mut self, _: &str) -> fmt::Result {
-                Ok(())
-            }
-        }
-        let _ = Sink.write_fmt(*record.args());
-    }
-
-    fn flush(&self) {}
-}
-
-static DISCARD: Discard = Discard;
-static LOGGER: Once = Once::new();
 
 /// The scripted server's login, the same for every input: only what follows
 /// it is fuzzed.
@@ -529,12 +494,9 @@ fn step(run: &mut Run, input: &mut Input) -> Option<()> {
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
-    LOGGER.call_once(|| {
-        let _ = log::set_logger(&DISCARD);
-    });
     // The login is the same for every input and nothing in it is fuzzed, so
-    // its records are not worth formatting.
-    log::set_max_level(LevelFilter::Off);
+    // its records are not worth formatting (`crate::logging`).
+    crate::logging::none();
     let mut input = Input(data);
     let Some(first) = input.u8() else {
         return;
@@ -560,7 +522,7 @@ pub fn run(data: &[u8]) {
     o.clipboard_files = (first / 12) % 2 == 1;
     o.clock = clock;
     let rdp = block_on(RdpSession::login(transport, &o)).expect("the scripted login");
-    log::set_max_level(LevelFilter::Trace);
+    crate::logging::all();
 
     let mut run = Run {
         rdp,

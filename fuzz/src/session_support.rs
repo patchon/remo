@@ -27,10 +27,14 @@ fn login_script() -> &'static [u8] {
 /// into. A read past what the server has sent parks (the session waiting
 /// for the server), never fails: every frame the targets push is whole.
 pub(crate) fn ready_session() -> (RdpSession<Scripted>, Inbox) {
+    // The login is the same for every input: its records are not worth
+    // formatting, and every record after it is.
+    crate::logging::none();
     let inbox: Inbox = Rc::new(RefCell::new(login_script().iter().copied().collect()));
     let sent: Sent = Rc::default();
     let transport = Scripted::over(inbox.clone(), sent);
     let rdp = block_on(RdpSession::login(transport, &options())).expect("the scripted login");
+    crate::logging::all();
     (rdp, inbox)
 }
 
@@ -43,17 +47,18 @@ pub(crate) fn push(inbox: &Inbox, bytes: &[u8]) {
 /// calls it a spin: a server stream of tens of kilobytes is a few hundred
 /// PDUs, and a session that answers for ever on an empty inbox is a
 /// finding.
-const EVENT_CAP: usize = 100_000;
+pub(crate) const EVENT_CAP: usize = 100_000;
 
-/// Every event the session has until it waits for the server again. `false`
-/// once the session has ended with an error, which a malformed stream may
-/// bring (a lost ZGFX stream, an ultimatum, a PDU it refuses) and which is
-/// no finding; a panic is.
+/// Every event the session has until it waits for the server again, each
+/// converted as the browser converts it (`crate::frontend`). `false` once
+/// the session has ended with an error, which a malformed stream may bring
+/// (a lost ZGFX stream, an ultimatum, a PDU it refuses) and which is no
+/// finding; a panic is.
 pub(crate) fn settle(rdp: &mut RdpSession<Scripted>) -> bool {
     for _ in 0..EVENT_CAP {
         let mut next = Box::pin(rdp.recv_event());
         match poll_once(&mut next) {
-            Poll::Ready(Ok(_)) => {}
+            Poll::Ready(Ok(event)) => crate::frontend::deliver(&event),
             Poll::Ready(Err(_)) => return false,
             Poll::Pending => return true,
         }

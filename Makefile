@@ -542,7 +542,7 @@ uninstall:
 #   make fuzz_clean                    drop the image and the two named volumes
 #   make fuzz FUZZ_MEMORY_TOTAL=32G FUZZ_CPUS=8   the total every fuzz container shares
 FUZZ_IMAGE   ?= remo-fuzz
-FUZZ_TARGETS := zgfx rle rdpgfx_dispatch ts_request spki cliprdr rdpsnd drdynvc policy_frame redirection login x224_confirm gcc_response fastpath session autodetect rdpedisp rdstls
+FUZZ_TARGETS := zgfx rle rdpgfx_dispatch ts_request spki cliprdr rdpsnd drdynvc policy_frame redirection login x224_confirm gcc_response fastpath session autodetect rdpedisp rdstls gfx_ops gfx_clear gfx_planar gfx_progressive avc_sps session_all frame_name
 # ZGFX is docs/audit/inventory.md section 4's first entry and the first thing
 # a byte off the graphics channel touches, so a bare `make fuzz` runs that one.
 TARGET       ?= zgfx

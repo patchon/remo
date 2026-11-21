@@ -483,25 +483,16 @@ impl ClearCodec {
 #[path = "../../../tests/core_codecs_support/clearcodec_example.rs"]
 mod example;
 
+// The writers of a stream's parts, which the fuzz targets' seeds use too.
+#[cfg(test)]
+#[path = "../../../tests/core_codecs_support/clearcodec_stream.rs"]
+mod builders;
+
 #[cfg(test)]
 mod tests {
+    use super::builders::{band, stream, subcodec};
     use super::*;
     use proptest::prelude::*;
-
-    /// A stream's two header bytes and its three layers.
-    fn stream(flags: u8, seq: u8, glyph: Option<u16>, layers: [&[u8]; 3]) -> Vec<u8> {
-        let mut s = vec![flags, seq];
-        if let Some(index) = glyph {
-            s.extend_from_slice(&index.to_le_bytes());
-        }
-        for layer in layers {
-            s.extend_from_slice(&(layer.len() as u32).to_le_bytes());
-        }
-        for layer in layers {
-            s.extend_from_slice(layer);
-        }
-        s
-    }
 
     /// A canvas of `pixels` pixels, each `fill`.
     fn canvas(pixels: usize, fill: [u8; 4]) -> Vec<u8> {
@@ -610,16 +601,6 @@ mod tests {
         assert_eq!(pixel(&out, 2, 1, 1), [7, 7, 7, 7]);
     }
 
-    /// A band's 11-byte header.
-    fn band(x: (u16, u16), y: (u16, u16), background: [u8; 3]) -> Vec<u8> {
-        let mut b = Vec::new();
-        for v in [x.0, x.1, y.0, y.1] {
-            b.extend_from_slice(&v.to_le_bytes());
-        }
-        b.extend_from_slice(&background);
-        b
-    }
-
     #[test]
     fn a_band_is_built_from_short_v_bars_and_then_fetched_from_both_storages() {
         // A band three rows high over two columns. Each column is a Short
@@ -726,18 +707,6 @@ mod tests {
                 .decode(&stream(0, 0, None, [&[], &bands, &[]]), 100, 100, &mut out)
                 .is_err());
         }
-    }
-
-    /// A subcodec's 13-byte header and its bitmap.
-    fn subcodec(rect: (u16, u16, u16, u16), id: u8, bitmap: &[u8]) -> Vec<u8> {
-        let mut s = Vec::new();
-        for v in [rect.0, rect.1, rect.2, rect.3] {
-            s.extend_from_slice(&v.to_le_bytes());
-        }
-        s.extend_from_slice(&(bitmap.len() as u32).to_le_bytes());
-        s.push(id);
-        s.extend_from_slice(bitmap);
-        s
     }
 
     #[test]
