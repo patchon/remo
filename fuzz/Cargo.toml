@@ -240,3 +240,52 @@ path = "src/bin/seed.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "avc_sps"
+path = "fuzz_targets/avc_sps.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gfx_ops"
+path = "fuzz_targets/gfx_ops.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gfx_clear"
+path = "fuzz_targets/gfx_clear.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gfx_planar"
+path = "fuzz_targets/gfx_planar.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gfx_progressive"
+path = "fuzz_targets/gfx_progressive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "session_all"
+path = "fuzz_targets/session_all.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "frame_name"
+path = "fuzz_targets/frame_name.rs"
+test = false
+doc = false
+bench = false
