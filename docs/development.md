@@ -252,6 +252,7 @@ make fuzz                        # zgfx, 60 seconds
 make fuzz TARGET=rle TIME=300    # one target, five minutes
 make fuzz_all TIME=300           # every target in turn
 make fuzz FUZZ_MEMORY=8g         # a smaller container (podman's --memory, 16g unless set)
+make fuzz FUZZ_MEMORY_TOTAL=32G FUZZ_CPUS=8   # what every fuzz container shares (a quarter of the memory, half the processors unless set)
 make fuzz_seed                   # rewrite fuzz/seeds/ from the tree's own fixtures
 make fuzz_list                   # what cargo-fuzz sees
 make fuzz_image_rebuild          # rebuild the image after editing fuzz/Containerfile
@@ -266,6 +267,17 @@ run replays every crash found so far before it mutates anything. Each
 container runs under podman's `--memory` (`FUZZ_MEMORY`, 16g unless set), so a
 target or a build that allocates without bound ends alone rather than with the
 host; libFuzzer's own 2 GiB `-rss_limit_mb` stands inside it.
+
+Every container of fuzz work is started by `tools/fuzz_run.sh`, which is
+`podman run` under one total for all of them: on a computer whose podman is
+local it puts the container in `remo-fuzz.slice` of your systemd user
+manager, held to `FUZZ_MEMORY_TOTAL` with no swap and to `FUZZ_CPUS`
+processors, and marks it the first to go when the whole computer runs short
+(`--oom-score-adj=1000`). Several runs at once, or a script of your own that
+starts many, share that total, so call the script wherever you would call
+`podman run` for fuzz work, for a program you feed a fuzzer's output too. A
+total that cannot be set starts nothing. On a Mac the `podman machine`'s own
+memory is the bound.
 
 A crash writes its reproducer to `fuzz/artifacts/<target>/`, which **is**
 tracked, because that file is the finding. Shrink it with `cargo fuzz tmin`,

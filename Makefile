@@ -540,6 +540,7 @@ uninstall:
 #   make fuzz_list                     what cargo-fuzz sees
 #   make fuzz_image_rebuild            after editing fuzz/Containerfile
 #   make fuzz_clean                    drop the image and the two named volumes
+#   make fuzz FUZZ_MEMORY_TOTAL=32G FUZZ_CPUS=8   the total every fuzz container shares
 FUZZ_IMAGE   ?= remo-fuzz
 FUZZ_TARGETS := zgfx rle rdpgfx_dispatch ts_request spki cliprdr rdpsnd drdynvc policy_frame redirection login x224_confirm gcc_response fastpath session autodetect rdpedisp rdstls
 # ZGFX is docs/audit/inventory.md section 4's first entry and the first thing
@@ -588,7 +589,14 @@ FUZZ_MOUNTS := \
 # mutation run of 2026-10-30). libFuzzer's own -rss_limit_mb (2 GiB) stands
 # inside it.
 FUZZ_MEMORY ?= 16g
-FUZZ_RUN := podman run --rm --memory=$(FUZZ_MEMORY) $(FUZZ_MOUNTS) -w /work/fuzz $(FUZZ_IMAGE)
+# And all of them together: tools/fuzz_run.sh is `podman run` under the one
+# total everything a fuzz run starts shares, FUZZ_MEMORY_TOTAL (a quarter of
+# the machine's memory unless set) and FUZZ_CPUS (half its processors), which
+# it reads from the environment, where make puts a variable given on its
+# command line. A cap a container did not hold their sum, and a container
+# started without one had none (docs/audit/2026-11-21-fuzz-campaign-oom.md).
+# Never `podman run` itself for fuzz work, here or in a campaign's script.
+FUZZ_RUN := tools/fuzz_run.sh --rm --memory=$(FUZZ_MEMORY) $(FUZZ_MOUNTS) -w /work/fuzz $(FUZZ_IMAGE)
 
 # Refuse an unknown target at parse time rather than after the image build.
 ifneq ($(filter fuzz,$(MAKECMDGOALS)),)

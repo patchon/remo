@@ -104,7 +104,8 @@ python3 tools/suite/replay.py cost [--cpu-slowdown N] [--server-suite aes-256-gc
 make suite_motion [SUITE_RECORDINGS=<files>]   # every recording with no H.264 replayed at its pace, and every picture the page shows while it moves held to FreeRDP's pictures at a frame's end (podman, Chrome); not part of check
 make suite_view CAPTURE=<file>             # play one recording for your own browser, in remo itself
 make live_clipboard                        # the clipboard against grd as the test account (RDP_TEST_* and LIVE_CLIPBOARD_* env, see docs/test-server.md); not part of check
-make fuzz [TARGET=<t>] [TIME=<s>] [FUZZ_MEMORY=<size>]   # one cargo-fuzz target in a podman container (default zgfx, 60s, 16g)
+make fuzz [TARGET=<t>] [TIME=<s>] [FUZZ_MEMORY=<size>] [FUZZ_MEMORY_TOTAL=<size>] [FUZZ_CPUS=<n>]   # one cargo-fuzz target in a podman container (default zgfx, 60s, 16g), under the total every fuzz container shares (a quarter of the memory, half the processors)
+tools/fuzz_run.sh <podman run arguments>   # podman run for any container of fuzz work, under that total (Fuzzing)
 make fuzz_all [TIME=<s>]                   # every target in turn; does not stop at the first crash
 make fuzz_seed / fuzz_list / fuzz_clean    # regenerate seeds / list targets / drop image and volumes
 make preflight                             # check the wasm32 C compiler and lld before building
