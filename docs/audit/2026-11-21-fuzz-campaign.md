@@ -67,8 +67,49 @@ proxy answered each time it was asked, the last at the run's end.
 | `x224_confirm` | 136,284,384 | 447 | 1293 | 111 | 0/0/0 |
 | `zgfx` | 40,793,342 | 322 | 1045 | 159 | 0/0/0 |
 
-Not done: the coverage report of the first run was not made again, so
-which lines of core no target reached is not known from this run.
+## What the corpora reach
+
+After the run, each target's corpus (what the six hours left, the seeds,
+and for a target fed from recordings its captures: 40,674 inputs over the
+25 targets) through a build with coverage counters and no sanitizer
+(`cargo fuzz coverage`, under the total), merged into one report of the
+workspace's own sources. A line is counted to the nearest `fn` above it.
+
+Of the 16,987 lines of `remo-core`, `remo-tls` and `remo-spki` the targets
+compile in, 13,681 ran, 80 in 100. What reads the graphics channel is
+reached nearly whole: `rdpgfx/mod.rs` 95 in 100 of its lines, ClearCodec
+and Progressive 98, RLGR, the regions, the cache and the PDU reader every
+line, Planar's decoder (`core/rle.rs`) all but one, ZGFX 95, the
+parameter set's rewrite all but one.
+
+Most of what did not run is not a reader of the server's bytes: what the
+client sends (input events, the display-control and monitor builders,
+Client Core Data's monitor blocks, NTLM's and RDSTLS's builders), the
+display geometry, `Debug` implementations, and the `testing` harness's
+unused parts. What did not run and does read them:
+
+| Lines | Function | Reads |
+|---:|---|---|
+| 35 | `connection_sequence` (`client/login.rs`) | the login's branches no script takes |
+| 24 | `parse_dib` (`cliprdr/dib.rs`) | a remote image as a DIB |
+| 23 | `on_file_response` (`cliprdr/handler.rs`) | a remote file's size or range |
+| 16 | `parse_surface_bits_cmd` (`client/surface.rs`) | a legacy Surface Bits command |
+| 15 | `on_data_request` (`cliprdr/handler.rs`) | the remote's request for our copy |
+| 12 | `gif_size` (`cliprdr/gif.rs`) | a remote GIF's dimensions |
+| 11 | `authenticate` (`nla/cssp.rs`) | CredSSP's answers |
+| 11 | `on_create_surface` (`rdpgfx/mod.rs`) | a surface past the bounds |
+| 10 | `on_end_frame` (`rdpgfx/mod.rs`) | a frame's end |
+| 9 | `handle_data_first` (`drdynvc.rs`) | a dynamic channel's first chunk |
+| 9 | `put_read`, 9 `dispatch_message`, 8 `emit_painted` (`rdpgfx/mod.rs`) | a read's pixels, a queued message, the budget's end |
+| 9 | `wait_for_fontmap` (`client/login.rs`) | the activation's last wait |
+| 5 | `jpeg_size` (`cliprdr/jpeg.rs`) | a remote JPEG's dimensions |
+
+Which lines of each, and every other function, is in the report
+(`recordings/fuzz/run/coverage/missed.txt`, made by `coverage.sh` and
+`coverage-missed.py` there). Not read line by line: whether each of these
+is a branch a target could reach with a seed, or one its driver's set-up
+rules out. `ideas.md` has the list as where a next seed or target would
+pay.
 
 ## Findings
 
