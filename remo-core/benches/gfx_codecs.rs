@@ -39,20 +39,16 @@ use wire::*;
 #[path = "../tests/core_codecs_support/clearcodec_example.rs"]
 mod example;
 
+#[path = "../tests/core_codecs_support/progressive_stream.rs"]
+mod progressive;
+use progressive::block;
+
 /// MS-RDPEGFX 2.2.2.1: the codecIds benchmarked.
 const CLEARCODEC: u16 = 0x0008;
 const PROGRESSIVE: u16 = 0x0009;
 
 const W: u16 = 1280;
 const H: u16 = 800;
-
-/// A Progressive block (2.2.4.2.1): its type, its length with the header.
-fn block(kind: u16, body: &[u8]) -> Vec<u8> {
-    let mut b = kind.to_le_bytes().to_vec();
-    b.extend_from_slice(&(body.len() as u32 + 6).to_le_bytes());
-    b.extend_from_slice(body);
-    b
-}
 
 /// Bytes that look like nothing, the same on every run.
 fn noise(len: usize, mut seed: u32) -> Vec<u8> {
