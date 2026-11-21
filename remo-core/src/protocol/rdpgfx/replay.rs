@@ -149,6 +149,23 @@ struct Decoders {
 /// What core decodes one stream to, hashed as the oracle hashes it, or
 /// `None` for a stream core does not decode.
 fn decoded(decoders: &mut Decoders, stream: &Stream) -> Option<String> {
+    decoded_and_kept(decoders, stream, None).ok()
+}
+
+/// [`decoded`], with the pixels hashed written to `keep` as well: for
+/// finding where they differ from FreeRDP's. They are the remote screen's,
+/// so `keep` is a path beside the capture, under `recordings/`. A stream
+/// core refuses is its reason, which names sizes and counts alone.
+fn decoded_and_kept(
+    decoders: &mut Decoders,
+    stream: &Stream,
+    keep: Option<&std::path::Path>,
+) -> Result<String, String> {
+    let kept = |pixels: &[u8]| {
+        if let Some(path) = keep {
+            std::fs::write(path, pixels).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        }
+    };
     let (width, height) = (usize::from(stream.width), usize::from(stream.height));
     match stream.codec {
         // Onto black, as the oracle's rectangle begins.
@@ -156,21 +173,28 @@ fn decoded(decoders: &mut Decoders, stream: &Stream) -> Option<String> {
             let mut canvas = vec![0u8; width * height * 4];
             decoders
                 .clear
-                .decode(&stream.bytes, width, height, &mut canvas)
-                .ok()?;
-            Some(hash_bgr(&canvas))
+                .decode(&stream.bytes, width, height, &mut canvas)?;
+            kept(&canvas);
+            Ok(hash_bgr(&canvas))
         }
         PLANAR => {
-            let pixels = super::planar_pixels(&stream.bytes, width, height)?;
-            Some(hash_bgr(&pixels))
+            let pixels =
+                super::planar_pixels(&stream.bytes, width, height).ok_or("planar: refused")?;
+            kept(&pixels);
+            Ok(hash_bgr(&pixels))
         }
         // The whole surface after the stream, as the oracle hashes it.
         _ => {
-            let surface = decoders.surfaces.get_mut(&stream.surface)?;
-            let painted = surface
-                .decoder
-                .decode_in_frame(&stream.bytes, surface.width, surface.height, decoders.frame)
-                .ok()?;
+            let surface = decoders
+                .surfaces
+                .get_mut(&stream.surface)
+                .ok_or("progressive: a surface the capture did not make")?;
+            let painted = surface.decoder.decode_in_frame(
+                &stream.bytes,
+                surface.width,
+                surface.height,
+                decoders.frame,
+            )?;
             for p in painted {
                 for row in 0..p.height {
                     let at = ((p.y + row) * surface.width + p.x) * 4;
@@ -178,7 +202,8 @@ fn decoded(decoders: &mut Decoders, stream: &Stream) -> Option<String> {
                         .copy_from_slice(&p.pixels[row * p.width * 4..(row + 1) * p.width * 4]);
                 }
             }
-            Some(hash_bgr(&surface.pixels))
+            kept(&surface.pixels);
+            Ok(hash_bgr(&surface.pixels))
         }
     }
 }
@@ -318,4 +343,191 @@ fn recordings_decode_as_freerdp_decodes_them() {
         !differs,
         "streams core does not decode as FreeRDP does:{report}"
     );
+}
+
+/// The kinds of answer the two decoders can give one fuzzed stream.
+fn kind(got: Option<&str>, want: &str) -> &'static str {
+    match (got, want == "refused") {
+        (Some(got), false) if got == want => "same",
+        (Some(_), false) => "decoded differently",
+        (None, true) => "both refused",
+        (Some(_), true) => "core decodes, FreeRDP refuses",
+        (None, false) => "FreeRDP decodes, core refuses",
+    }
+}
+
+/// The fuzz targets' graphics inputs, each made a capture of the messages
+/// it sends (the fuzzing campaign of 2026-11-21), against what FreeRDP
+/// decodes each stream to, `tools/gfx_oracle` over each capture: every
+/// stream sorted by whether the two decode it and to what, and the first
+/// of each kind named. A capture's decoders keep state from stream to stream
+/// (ClearCodec's storages, Progressive's tiles), so after the first stream
+/// the two treat differently every later one of that capture may differ
+/// for that reason alone: the first of each capture is tallied apart, and
+/// those are the ones named. FreeRDP paints a Progressive stream's tiles as
+/// it reads them, so one it then refuses may have painted, where core
+/// refuses a stream whole: the first differences with no stream refused
+/// before them in their capture are tallied apart again, and named first.
+/// A report, not a check: a stream made by a fuzzer that the two treat
+/// differently is read before it is anyone's fault. It is written beside
+/// the captures as `report.txt`, counts and sizes alone, since core's
+/// sources print nothing (`tests/no_direct_output.rs`). With
+/// `REMO_GFX_DUMP` naming a directory, the pixels core decoded each stream
+/// to are written there as `<capture>.<stream>.core`.
+#[test]
+#[ignore = "needs captures made of fuzz inputs and their .expected: REMO_GFX_DIFF"]
+fn fuzzed_streams_against_freerdp() {
+    let dir = std::env::var("REMO_GFX_DIFF").expect("REMO_GFX_DIFF: a directory");
+    let dump = std::env::var("REMO_GFX_DUMP").ok();
+    let mut names: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{dir}: {e}"))
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| path.extension().is_some_and(|x| x == "gfx"))
+        .collect();
+    names.sort();
+    let mut tally: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut first: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut reasons: BTreeMap<String, usize> = BTreeMap::new();
+    let mut unrefused: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let mut unrefused_named: Vec<String> = Vec::new();
+    let mut examples: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+    let (mut captures, mut skipped) = (0, 0);
+    for path in names {
+        let Ok(expected) = std::fs::read_to_string(path.with_extension("gfx.expected")) else {
+            skipped += 1;
+            continue;
+        };
+        let file = std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let name = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+        let Ok(heard) = heard(&file) else {
+            skipped += 1;
+            continue;
+        };
+        let lines: Vec<&str> = expected.lines().collect();
+        let count = heard
+            .iter()
+            .filter(|h| matches!(h, Heard::Stream(_)))
+            .count();
+        if lines.len() != count {
+            skipped += 1;
+            continue;
+        }
+        captures += 1;
+        let mut decoders = Decoders {
+            clear: super::clear::ClearCodec::new(),
+            surfaces: std::collections::HashMap::new(),
+            frame: 0,
+        };
+        let mut index = 0usize;
+        let mut agreed = true;
+        let mut refused_before = false;
+        for item in &heard {
+            let stream = match item {
+                Heard::Surface { id, width, height } => {
+                    let (width, height) = (usize::from(*width), usize::from(*height));
+                    decoders.surfaces.insert(
+                        *id,
+                        ProgressiveSurface {
+                            decoder: super::progressive::Progressive::default(),
+                            width,
+                            height,
+                            pixels: vec![0; width * height * 4],
+                        },
+                    );
+                    continue;
+                }
+                Heard::DeleteSurface { id } => {
+                    decoders.surfaces.remove(id);
+                    continue;
+                }
+                Heard::Reset => {
+                    decoders.surfaces.clear();
+                    continue;
+                }
+                Heard::Frame { id } => {
+                    decoders.frame = *id;
+                    continue;
+                }
+                Heard::Stream(stream) => stream,
+            };
+            let codec = oracle_name(stream.codec);
+            let want = lines[index]
+                .strip_prefix(&format!("{index} {codec} "))
+                .unwrap_or("");
+            let keep = dump
+                .as_ref()
+                .map(|d| std::path::Path::new(d).join(format!("{name}.{index}.core")));
+            let got = decoded_and_kept(&mut decoders, stream, keep.as_deref());
+            let k = kind(got.as_deref().ok(), want);
+            *tally.entry((codec, k)).or_default() += 1;
+            let differs = k != "same" && k != "both refused";
+            let said = examples.entry(k).or_default();
+            if differs && agreed && !refused_before {
+                *unrefused.entry((codec, k)).or_default() += 1;
+                if k == "decoded differently" && unrefused_named.len() < 64 {
+                    unrefused_named.push(format!(
+                        "{name} stream {index}: {codec}, {} bytes",
+                        stream.bytes.len()
+                    ));
+                }
+            }
+            if differs && agreed {
+                *first.entry((codec, k)).or_default() += 1;
+                if let Err(why) = &got {
+                    // The reason with its numbers left out, so that one
+                    // rule's refusals are counted together.
+                    let rule: String = why
+                        .chars()
+                        .map(|c| if c.is_ascii_digit() { '#' } else { c })
+                        .collect();
+                    *reasons.entry(format!("{codec}: {rule}")).or_default() += 1;
+                }
+            }
+            if differs && agreed && said.len() < 12 {
+                said.push(format!(
+                    "{name} stream {index}: {codec} {}x{} on surface {}, {} bytes",
+                    stream.width,
+                    stream.height,
+                    stream.surface,
+                    stream.bytes.len()
+                ));
+            }
+            agreed &= !differs;
+            refused_before |= want == "refused" || got.is_err();
+            index += 1;
+        }
+    }
+    let mut report = format!("{captures} captures compared, {skipped} skipped\n");
+    for ((codec, k), n) in &tally {
+        let _ = writeln!(report, "  {codec}: {k}: {n}");
+    }
+    report.push_str("the first the two treat differently in a capture:\n");
+    for ((codec, k), n) in &first {
+        let _ = writeln!(report, "  {codec}: {k}: {n}");
+    }
+    report.push_str("of those, with no stream refused before them in the capture:\n");
+    for ((codec, k), n) in &unrefused {
+        let _ = writeln!(report, "  {codec}: {k}: {n}");
+    }
+    for s in &unrefused_named {
+        let _ = writeln!(report, "    {s}");
+    }
+    report.push_str("why core refused the first FreeRDP decodes:\n");
+    let mut by_count: Vec<_> = reasons.iter().collect();
+    by_count.sort_by(|a, b| b.1.cmp(a.1));
+    for (rule, n) in by_count.iter().take(16) {
+        let _ = writeln!(report, "  {n} {rule}");
+    }
+    for (k, said) in &examples {
+        if *k != "same" && *k != "both refused" {
+            let _ = writeln!(report, "{k}:");
+            for s in said {
+                let _ = writeln!(report, "  {s}");
+            }
+        }
+    }
+    let out = std::path::Path::new(&dir).join("report.txt");
+    std::fs::write(&out, report).unwrap_or_else(|e| panic!("{}: {e}", out.display()));
 }
