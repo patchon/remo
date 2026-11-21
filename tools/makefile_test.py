@@ -778,5 +778,134 @@ class Sweep(unittest.TestCase):
         self.assertFalse(os.path.exists(os.path.join(s.tree, 'target')), result.stdout)
 
 
+class FuzzCap(unittest.TestCase):
+    """docs/audit/2026-11-21-fuzz-campaign-oom.md: every container of fuzz
+    work shares one total and is the first to go. A campaign's containers had
+    caps of 289 GiB between them on a host of 251, one beside them had none,
+    and the kernel killed the desktop and the deployed proxy before any of
+    them. So tools/fuzz_run.sh starts each: the slice's limits first, then
+    the container in the slice, or nothing."""
+
+    SLICE = 'remo-fuzz.slice'
+    REMOTE = 'if [ "$1" = info ]; then echo true; fi'
+
+    def scratch(self, podman='', systemctl=''):
+        s = Scratch(self)
+        os.mkdir(os.path.join(s.tree, 'tools'))
+        shutil.copy(os.path.join(ROOT, 'tools', 'fuzz_run.sh'), os.path.join(s.tree, 'tools'))
+        s.stub('podman', podman)
+        s.stub('systemctl', systemctl)
+        return s
+
+    def calls(self, s, program, verb):
+        return [line.split() for line in s.logged() if line.startswith('%s %s' % (program, verb))]
+
+    def run_script(self, s, *args, **variables):
+        env = clean_env()
+        env['PATH'] = s.bin + os.pathsep + env.get('PATH', '')
+        env.update(variables)
+        return subprocess.run([os.path.join(s.tree, 'tools', 'fuzz_run.sh')] + list(args),
+                              env=env, capture_output=True, text=True, timeout=60)
+
+    def half_the_processors(self):
+        return max(1, os.sysconf('SC_NPROCESSORS_ONLN') // 2)
+
+    def test_make_fuzz_sets_the_total_and_starts_its_container_under_it(self):
+        s = self.scratch()
+        result = s.make('fuzz', 'TIME=1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(s, 'systemctl', ''),
+                         [['systemctl', '--user', 'set-property', '--runtime', self.SLICE, 'MemoryMax=25%',
+                           'MemorySwapMax=0', 'CPUQuota=%d%%' % (self.half_the_processors() * 100)]])
+        runs = self.calls(s, 'podman', 'run')
+        self.assertEqual(len(runs), 1, s.logged())
+        self.assertEqual(runs[0][2:4], ['--cgroup-parent=' + self.SLICE, '--oom-score-adj=1000'])
+        # Its own bound stays, inside the total.
+        self.assertIn('--memory=16g', runs[0])
+        image = runs[0].index('remo-fuzz')
+        self.assertEqual(runs[0][image + 1:image + 4], ['cargo', 'fuzz', 'run'], runs[0])
+        # The limits are there before the container is.
+        log = s.logged()
+        self.assertLess(log.index(' '.join(self.calls(s, 'systemctl', '')[0])), log.index(' '.join(runs[0])))
+
+    def test_every_recipe_that_runs_the_fuzz_image_goes_through_it(self):
+        for target in ('fuzz_seed', 'fuzz_list'):
+            with self.subTest(target):
+                s = self.scratch()
+                result = s.make(target)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                runs = self.calls(s, 'podman', 'run')
+                self.assertEqual(len(runs), 1, s.logged())
+                self.assertIn('--cgroup-parent=' + self.SLICE, runs[0])
+                self.assertEqual(len(self.calls(s, 'systemctl', '--user set-property')), 1, s.logged())
+
+    def test_the_total_and_the_processors_are_the_callers_to_set(self):
+        s = self.scratch()
+        result = s.make('fuzz', 'TIME=1', 'FUZZ_MEMORY_TOTAL=8g', 'FUZZ_CPUS=3')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(s, 'systemctl', '')[0][5:], ['MemoryMax=8g', 'MemorySwapMax=0', 'CPUQuota=300%'])
+
+    def test_a_slice_that_cannot_be_set_starts_nothing(self):
+        s = self.scratch(systemctl='exit 1')
+        result = s.make('fuzz', 'TIME=1')
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.calls(s, 'podman', 'run'), [], s.logged())
+        self.assertIn('nothing is started', result.stderr)
+
+    def test_no_systemctl_starts_nothing(self):
+        s = self.scratch()
+        os.remove(os.path.join(s.bin, 'systemctl'))
+        env = clean_env()
+        # Only the stubs and what the script itself needs: no systemctl.
+        tools = os.path.join(s.base, 'tools')
+        os.mkdir(tools)
+        for name in ('sh', 'getconf'):
+            os.symlink(shutil.which(name), os.path.join(tools, name))
+        env['PATH'] = s.bin + os.pathsep + tools
+        result = subprocess.run([os.path.join(s.tree, 'tools', 'fuzz_run.sh'), '--rm', 'image'],
+                                env=env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(self.calls(s, 'podman', 'run'), [], s.logged())
+        self.assertIn('nothing is started', result.stderr)
+
+    def test_processors_that_are_no_count_start_nothing(self):
+        for cpus in ('0', 'half', '1.5', '-2'):
+            with self.subTest(cpus):
+                s = self.scratch()
+                result = self.run_script(s, '--rm', 'image', FUZZ_CPUS=cpus)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertEqual(self.calls(s, 'podman', 'run'), [], s.logged())
+                self.assertEqual(self.calls(s, 'systemctl', ''), [], s.logged())
+
+    def test_a_campaigns_own_container_takes_the_same_way(self):
+        # Any image and any arguments: FreeRDP's oracle over a fuzz corpus
+        # was the container with no cap at all.
+        s = self.scratch()
+        result = self.run_script(s, '--rm', '--name', 'oracle', '-v', '/a dir:/d:z', 'localhost/oracle', 'sh', '-c', 'a  b')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(self.calls(s, 'systemctl', '--user set-property')), 1, s.logged())
+        self.assertEqual([line for line in s.logged() if line.startswith('podman run')],
+                         ['podman run --cgroup-parent=%s --oom-score-adj=1000 --rm --name oracle '
+                          '-v /a dir:/d:z localhost/oracle sh -c a  b' % self.SLICE])
+
+    def test_a_remote_podman_is_bounded_by_its_machine(self):
+        # A Mac's podman machine: the slice would be the Mac's, which has
+        # none, and the machine's memory is what the containers share.
+        s = self.scratch(podman=self.REMOTE)
+        result = s.make('fuzz', 'TIME=1')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.calls(s, 'systemctl', ''), [], s.logged())
+        runs = self.calls(s, 'podman', 'run')
+        self.assertEqual(len(runs), 1, s.logged())
+        self.assertEqual(runs[0][2:4], ['--oom-score-adj=1000', '--rm'])
+        self.assertNotIn('--cgroup-parent=' + self.SLICE, runs[0])
+
+    def test_no_arguments_is_a_usage_error(self):
+        s = self.scratch()
+        result = self.run_script(s)
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(s.logged(), [])
+
+
 if __name__ == '__main__':
     unittest.main()
