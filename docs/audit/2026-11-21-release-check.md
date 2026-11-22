@@ -7,7 +7,8 @@ person. Asked for by the maintainer for the night ("is there anything you
 can do over the night to get us closer to our first release").
 
 Status: **RC-1 to RC-5 are corrected, in the commits this file came with
-(2026-11-22); RC-6 to RC-8 are open.**
+(2026-11-22); RC-6 and RC-7 are corrected since (2026-11-22); RC-8's cause is
+found, the guest's own, and the lab's guest is corrected (its section below).**
 The results are of the runs named beside them. A line that is a reading and
 not a measurement says so.
 
@@ -23,9 +24,120 @@ ignores; the scripts that made them are beside them.
 | RC-3 | The README sent a reader to Logs through "the connection's name on the session bar", which has opened nothing since 2026-11-12; said 18 fuzz targets where there are 25; named, for a server that sends no video, the legacy path's codecs alone; and said Fedora 45 packages Rust 1.99. | `readme.md` | Corrected. |
 | RC-4 | The development guide listed seven browser suites (there are eight, `webcrypto_browser`), nine benches of core's (ten, `gfx_codecs`), eighteen fuzz targets (25), and said nothing of the test suite. | `docs/development.md` | Corrected, with a section on the suite's targets. |
 | RC-5 | The proxy's README said the relay ignores every text message. It acts on three of the page's: the note on how the session before ended, the debug lines under `--log-browser-debug`, and the ping it answers. | `remo-proxy/readme.md`, How a session ends | Corrected. |
-| RC-6 | `rustix` 1.1.5 has an advisory, RUSTSEC-2026-0486 (unsound, its xattr functions). It is in the lock through `proptest`'s `tempfile` alone, a dev-dependency: nothing that ships compiles it in. `cargo audit` finds no vulnerability in either lock (1555 advisories, 266 and 71 crates). | `Cargo.lock` | Open, and no hurry: `cargo update -p rustix` in a commit of its own. |
-| RC-7 | The README's sample of one whole session's log is of 2026-11-07. The page has since come to fetch more files (the robot's pictures), so a session today writes more `http` lines than the sample shows. Its lines' shapes were not compared with today's. | `readme.md`, Logging | Open: recorded again against testhost's own server at the next desk check, or left as an example. |
-| RC-8 | The sound check fails on gnome-remote-desktop on Fedora in about half its runs: 7 of the 13 runs that played, the night of 2026-11-21, where the same check passed 7 of 7 on gnome-remote-desktop on Ubuntu and once each on Windows 10, 11, Server 2025 and xrdp. In a failing run the tone jumps about a third of a cycle once, somewhere in its three seconds, on both sides at once and by the same time, so 13 to 79 % of a side's power is at its frequency where the check asks 90. **The jump is in the Opus packets the server sent**: the 152 packets the page handed its decoder, kept by a copy of the harness and decoded by ffmpeg, have the same jump at the same 20 ms block as what the page played, in each of three failing runs, and none in a passing one; every run has 152 packets 20 ms apart, 36872 bytes, nothing dropped and no gap. So the page plays what it is sent, and the fault is on the guest's side of the encoder: its browser's playing, its PipeWire or gnome-remote-desktop's capture. Which of those was not looked for, nor whether a person hears it (a click once in three seconds would be the guess, not measured). | The lab's Fedora guest; `sound-dump-*.json`, `analyse_sound.py` and `probe-tree/` in the run's directory | Open, and not remo's to correct: the check stays as it is, and fails there about every other run until the guest's side is looked at. |
+| RC-6 | `rustix` 1.1.5 has an advisory, RUSTSEC-2026-0486 (unsound, its xattr functions). It is in the lock through `proptest`'s `tempfile` alone, a dev-dependency: nothing that ships compiles it in. `cargo audit` finds no vulnerability in either lock (1555 advisories, 266 and 71 crates). | `Cargo.lock` | Corrected 2026-11-22: `cargo update -p rustix`, to 1.1.6, the advisory's patched version. Cargo 1.99 also moved four Windows-only entries from `windows-sys` 0.61.2 to 0.52.0, both already in the lock; nothing built here or shipped compiles either. |
+| RC-7 | The README's sample of one whole session's log was of 2026-11-07. The page has since come to fetch more files (the robot's pictures), so a session today writes more `http` lines than the sample showed. | `readme.md`, Logging | Corrected 2026-11-22: recorded again against testhost's own server with the command the README gives, a proxy of `d0253cb` and `tools/perf_session.py` signing the test account in and out. Six more `http` lines, and the websocket layer's `start_send error` line at a browser's close is gone; every other line has the shape it had. |
+| RC-8 | The sound check fails on gnome-remote-desktop on Fedora in about half its runs: 7 of the 13 runs that played, the night of 2026-11-21, where the same check passed 7 of 7 on gnome-remote-desktop on Ubuntu and once each on Windows 10, 11, Server 2025 and xrdp. The tone has holes of 256 samples of silence, which are in the Opus packets the server sent and in the guest's own sound output before gnome-remote-desktop captures it. | The lab's Fedora guest (GRD-SW) | Cause found 2026-11-22, below: gnome-remote-desktop makes the guest's audio run in cycles of 256 samples, a remote session's audio threads get no real-time priority, and on this guest they miss cycles. Not remo's to correct; the check stays as it is. The lab's guest is given that priority since 2026-11-22 (the lab's template), and the check passes there: 7 of the 7 runs that played. Open: whether to report it upstream. |
+
+## RC-8: holes in the sound from GNOME on Fedora
+
+Looked into on 2026-11-22 at the maintainer's word. Every run named here is
+one `sound` check on the lab's guest through the lab's own script, with a
+copy of the harness that keeps the Opus packets and the samples, and, in the
+guest, the default sink recorded off its monitor by a stream of its own
+(`pw-record`) and `pw-top`'s table read as fast as it comes; the scripts and
+every log are in the run's directory under `rc8/`. The recorder and the
+table are load of their own in the guest: with them the check failed 11 of
+12 times as the guest is, without them 7 of 13 at night and 3 of 8 by day.
+
+**What a failing run has.** The tone has one to five holes, each 256 samples
+of silence (5.3 ms). After most of them it goes on where it stopped: the
+phase of both sides steps as 256 samples put in would make it (-125 degrees
+at 440 Hz and +110 at 880, measured -122 to -127 and +108 to +113), and the
+tone ends 256 samples late a hole. The night's "jump of a third of a cycle"
+was this. The holes are in the guest's own recording of its sink at the same
+places, so they are there before gnome-remote-desktop captures anything: the
+page plays what it is sent, and gnome-remote-desktop sends what the guest
+played. A few holes differ between the two recordings of one run (silence in
+the tone's place with no step, or 256 samples lost): each capture misses
+cycles of its own too.
+
+**Where 256 comes from.** gnome-remote-desktop's capture stream sets
+`node.force-quantum` to 256 (`src/grd-rdp-audio-output-stream.c`, line 274
+in 51.0, the same line in 46.3; read off the running node too), so while a
+client takes sound the guest's whole audio graph runs in cycles of 256
+samples, where PipeWire's own setting in a virtual machine is a minimum of
+1024 (`clock.min-quantum`, read off both guests). A node that does not
+finish inside a cycle misses it, and `pw-top` counts that as an error: in
+the 12 runs as the guest is, Firefox's stream counted 1 to 17 errors during
+the 3 s tone, gnome-remote-desktop's and the recorder's 2 to 10 each.
+
+**No real-time priority in a remote session.** Every audio thread of the
+account's desktop is an ordinary thread (`TS`), on both GNOME guests. The
+real-time kit's journal has grants for the sign-in window's account alone;
+the desktop a remote login makes is `Remote=yes` to logind, and polkit's
+defaults for the real-time kit's two actions are `allow_any` no. PipeWire
+says nothing about it. The group whose members get the priority by their
+limits (`pipewire`, `25-pw-rlimits.conf`) has no members. That polkit is why
+is a reading of its defaults, not a refusal seen.
+
+**What changes it**, on the Fedora guest, the conditions alternated. With
+the probe's recorder and table running in the guest:
+
+| Condition | Runs | Errors Firefox's stream counted | Holes in the guest's own recording |
+|---|---|---|---|
+| As the guest is | 12 | 1 to 17 a run | 11 runs of 12, up to 5 a run |
+| 1024-sample cycles forced (`clock.force-quantum`) | 6 | 0 in every run | none in 6 |
+| GNOME's file indexer kept stopped | 4 | 0, 6, 7, 0 | 0, 1, 1, 1 |
+| The tone 45 s after the scene began | 4 | 2, 4, 0, 0 | 1, 2, 0, 0 |
+| Real-time priority by hand (`chrt`, round robin 20, PipeWire's data loops) | 4 | 0, 0, 2, 0 | 0, 0, 0, 1 |
+
+And without them, nothing running in the guest but the priority's own loop,
+eight pairs, read off what the page was sent:
+
+| Condition | Runs | The tone not whole (a hole, or samples lost) | The check failed |
+|---|---|---|---|
+| As the guest is | 8 | 5 | 3 |
+| Real-time priority by hand | 8 | 1 | 1 |
+
+While the tone plays as the guest is, its four processors are 42 to 97 %
+busy, 75 at the middle of 40 readings (Firefox starting, the file indexer,
+GNOME's own start, and the probe's tools); with the indexer stopped 47, and
+45 s on 52. The four runs with the priority by hand and the tools read 39,
+so that row is also a quieter guest's; the eight pairs without the tools
+were alternated for that reason, and their load was not read. On the Ubuntu
+guest, under the same 256-sample cycles and with no real-time priority
+either, the processors were 41 % busy at the middle, no node counted an
+error in 4 runs and the tone was whole.
+
+**So:** the cause is the three together, a cycle of 256 samples asked for by
+gnome-remote-desktop, audio threads that are given no real-time priority in
+a remote session, and a guest too busy to run them in time without it. The
+cycle made 1024 removed the holes; the other two, each taken away, thinned
+them.
+
+**Not found, and not measured:**
+
+- Why the Ubuntu guest keeps to 256 samples where the Fedora guest, settled
+  and half idle, still misses a cycle now and then: the kernel (6.8 against
+  7.2), PipeWire (1.0.5 against 1.6.11) and a third desktop left running on
+  the Fedora guest by another account all differ, and none was tested.
+- Whether a person hears it. 5 ms of silence in a tone is a click; in speech
+  or music it was not listened to.
+- testhost's own gnome-remote-desktop, which runs the same line on hardware:
+  not measured.
+- With 1024 forced against gnome-remote-desktop's own 256, what it sent was
+  wrong in another way (142 packets, and in the run looked at the tone 4.7 %
+  low from 0.64 s on, the same bytes in two runs). The forcing's own doing, not looked into: it
+  showed that the sink is whole at 1024, and is no remedy as made.
+- The by-hand priority reached a thread within 0.4 s of its start, so a
+  stream's first cycles ran without it, and Firefox's own audio thread was
+  not seen to take it; the holes left under it may be that, or not.
+
+**What was done** (2026-11-22, the maintainer's word): the lab's Fedora
+guest has its account in the `pipewire` group, by the lab's template, and the sign-in account the lab's password script makes gets
+the same there. PipeWire's own limits give that group real-time priority
+(`25-pw-rlimits.conf`, rtprio 70), so the session's data loops run `FF` at 55
+and 60 without the real-time kit. Tried by hand on the running guest first: 8
+checks of 8 passed, the tone whole in each. Then the guest rebuilt from the
+template: of 8 checks, the first on the fresh guest ended before any sound
+(`the press did not reach it`, as one did the night before, not looked
+into), and the 7 that played passed, the tone whole in each. The Ubuntu
+guest is left as it is.
+
+**Still open**, the maintainer's to decide: whether to report to
+gnome-remote-desktop that a forced quantum of 256 leaves holes where the
+session's PipeWire has no real-time priority, which a remote session has
+not unless its account is given it as above.
 
 ## What was checked and held
 
