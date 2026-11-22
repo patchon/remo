@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (2026-11-08)
+## 0.1.0 (2026-11-22)
 
 The first release of remo: Remote Desktop in the browser, made of
 remo-client, the app in the browser, and remo-proxy, the program that serves
