@@ -695,48 +695,52 @@ WebSocket), a sign-out, and the proxy stopped. Run as
 `RUST_LOG=debug remo-proxy --listen 127.0.0.1:9620 --allow 127.0.0.1:3389 --server-pin sha256//AbC...=`:
 
 ```
-2026-11-07T19:56:55.777Z INFO  remo_proxy: allowing target 127.0.0.1/32:3389
-2026-11-07T19:56:55.777Z INFO  remo_proxy: no --allowed-origin given: /ws accepts only an Origin equal to the Host the request was sent to
-2026-11-07T19:56:55.777Z INFO  remo_proxy: at most 512 concurrent connections and 64 sessions, each given 10s to reach its target and ended after 600s without data
-2026-11-07T19:56:55.778Z INFO  remo_proxy: listening on http://127.0.0.1:9620
-2026-11-07T19:57:03.992Z INFO  remo_proxy: http "GET" "/" -> 200 for 127.0.0.1:36828 in 30.5µs
-2026-11-07T19:57:04.077Z INFO  remo_proxy: http "GET" "/pkg/rdp_wasm.js" -> 200 for 127.0.0.1:36848 in 33.3µs
-2026-11-07T19:57:04.077Z INFO  remo_proxy: http "GET" "/store.mjs" -> 200 for 127.0.0.1:36866 in 10.5µs
-2026-11-07T19:57:04.077Z INFO  remo_proxy: http "GET" "/input.mjs" -> 200 for 127.0.0.1:36856 in 8.1µs
-2026-11-07T19:57:04.094Z INFO  remo_proxy: http "GET" "/pkg/rdp_wasm_bg.wasm" -> 200 for 127.0.0.1:36856 in 19.8µs
-2026-11-07T19:57:04.103Z INFO  remo_proxy: http "GET" "/favicon.ico" -> 200 for 127.0.0.1:36866 in 18.2µs
-2026-11-07T19:57:04.126Z INFO  remo_proxy: http "GET" "/proxy.json" -> 200 for 127.0.0.1:36856 in 12.1µs
-2026-11-07T19:57:04.126Z INFO  remo_proxy: http "GET" "/version.json" -> 200 for 127.0.0.1:36866 in 12.4µs
-2026-11-07T19:57:04.133Z INFO  remo_proxy: http "GET" "/video-worker.mjs" -> 200 for 127.0.0.1:36866 in 21.2µs
-2026-11-07T19:57:04.144Z INFO  remo_proxy: http "GET" "/input.mjs" -> 200 for 127.0.0.1:36866 in 19.5µs
-2026-11-07T19:57:04.159Z INFO  remo_proxy: websocket client 127.0.0.1:36880 connected, requesting target="127.0.0.1:3389"
-2026-11-07T19:57:04.159Z INFO  remo_proxy: http "GET" "/ws" -> 101 for 127.0.0.1:36880 in 127.1µs
-2026-11-07T19:57:04.160Z INFO  remo_proxy: session opened: 127.0.0.1:36880 -> "127.0.0.1:3389"
-2026-11-07T19:57:04.160Z DEBUG remo_proxy: [127.0.0.1:36880 -> "127.0.0.1:3389"] policy sent: Pins, 1 entries, 51 bytes
-2026-11-07T19:57:07.092Z DEBUG tungstenite::protocol: Received close frame: None
-2026-11-07T19:57:07.092Z DEBUG tungstenite::protocol: Replying to close with Frame { header: FrameHeader { is_final: true, rsv1: false, rsv2: false, rsv3: false, opcode: Control(Close), mask: None }, payload: b"" }
-2026-11-07T19:57:07.092Z DEBUG remo_proxy: [127.0.0.1:36880 -> "127.0.0.1:3389"] browser closed the websocket
-2026-11-07T19:57:07.092Z DEBUG tokio_tungstenite: websocket start_send error: WebSocket protocol error: Sending after closing is not allowed
-2026-11-07T19:57:07.092Z INFO  remo_proxy: session closed: 127.0.0.1:36880 -> "127.0.0.1:3389" (browser side ended, close frame without a code, browser -> server 39 frames / 4845 bytes, server -> browser 52 frames / 353332 bytes)
-2026-11-07T19:57:07.097Z INFO  remo_proxy: websocket client 127.0.0.1:36894 connected, requesting target="127.0.0.1:3389"
-2026-11-07T19:57:07.097Z INFO  remo_proxy: http "GET" "/ws" -> 101 for 127.0.0.1:36894 in 74.7µs
-2026-11-07T19:57:07.097Z INFO  remo_proxy: session opened: 127.0.0.1:36894 -> "127.0.0.1:3389"
-2026-11-07T19:57:07.098Z DEBUG remo_proxy: [127.0.0.1:36894 -> "127.0.0.1:3389"] policy sent: Pins, 1 entries, 51 bytes
-2026-11-07T19:57:16.334Z DEBUG tungstenite::protocol: Received close frame: None
-2026-11-07T19:57:16.334Z DEBUG tungstenite::protocol: Replying to close with Frame { header: FrameHeader { is_final: true, rsv1: false, rsv2: false, rsv3: false, opcode: Control(Close), mask: None }, payload: b"" }
-2026-11-07T19:57:16.334Z DEBUG remo_proxy: [127.0.0.1:36894 -> "127.0.0.1:3389"] browser closed the websocket
-2026-11-07T19:57:16.335Z DEBUG tokio_tungstenite: websocket start_send error: WebSocket protocol error: Sending after closing is not allowed
-2026-11-07T19:57:16.335Z INFO  remo_proxy: session closed: 127.0.0.1:36894 -> "127.0.0.1:3389" (browser side ended, close frame without a code, browser -> server 231 frames / 13155 bytes, server -> browser 266 frames / 408895 bytes)
-2026-11-07T19:57:16.336Z INFO  remo_proxy: websocket client 127.0.0.1:59160 connected, requesting target="127.0.0.1:3389"
-2026-11-07T19:57:16.336Z INFO  remo_proxy: http "GET" "/ws" -> 101 for 127.0.0.1:59160 in 109.1µs
-2026-11-07T19:57:16.337Z INFO  remo_proxy: session opened: 127.0.0.1:59160 -> "127.0.0.1:3389"
-2026-11-07T19:57:16.337Z DEBUG remo_proxy: [127.0.0.1:59160 -> "127.0.0.1:3389"] policy sent: Pins, 1 entries, 51 bytes
-2026-11-07T19:57:46.395Z DEBUG remo_proxy: [127.0.0.1:59160 -> "127.0.0.1:3389"] server closed the connection
-2026-11-07T19:57:46.396Z DEBUG tungstenite::protocol: Received close frame: Some(CloseFrame { code: Normal, reason: Utf8Bytes(b"server side ended") })
-2026-11-07T19:57:46.396Z INFO  remo_proxy: session closed: 127.0.0.1:59160 -> "127.0.0.1:3389" (server side ended, browser -> server 631 frames / 29571 bytes, server -> browser 819 frames / 1127669 bytes)
-2026-11-07T19:57:46.408Z INFO  remo_proxy: http "GET" "/favicon.ico" -> 200 for 127.0.0.1:60770 in 20.8µs
-2026-11-07T19:57:52.101Z INFO  remo_proxy: http "GET" "/sw.js" -> 200 for 127.0.0.1:60770 in 17.0µs
-2026-11-07T20:00:06.206Z INFO  remo_proxy: stopping on SIGTERM: open sessions end with the process
+2026-11-22T09:27:03.248Z INFO  remo_proxy: allowing target 127.0.0.1/32:3389
+2026-11-22T09:27:03.248Z INFO  remo_proxy: no --allowed-origin given: /ws accepts only an Origin equal to the Host the request was sent to
+2026-11-22T09:27:03.248Z INFO  remo_proxy: at most 512 concurrent connections and 64 sessions, each given 10s to reach its target and ended after 600s without data
+2026-11-22T09:27:03.249Z INFO  remo_proxy: listening on http://127.0.0.1:9620
+2026-11-22T09:27:04.596Z INFO  remo_proxy: http "GET" "/" -> 200 for 127.0.0.1:49434 in 38.4µs
+2026-11-22T09:27:04.609Z INFO  remo_proxy: http "GET" "/robot-at-laptop.webp" -> 200 for 127.0.0.1:49434 in 23.6µs
+2026-11-22T09:27:04.609Z INFO  remo_proxy: http "GET" "/robot-peeking.webp" -> 200 for 127.0.0.1:49450 in 4.2µs
+2026-11-22T09:27:04.615Z INFO  remo_proxy: http "GET" "/robot-saved.webp" -> 200 for 127.0.0.1:49450 in 16.9µs
+2026-11-22T09:27:04.615Z INFO  remo_proxy: http "GET" "/robot-error.webp" -> 200 for 127.0.0.1:49434 in 4.1µs
+2026-11-22T09:27:04.626Z INFO  remo_proxy: http "GET" "/robot-flying.webp" -> 200 for 127.0.0.1:49434 in 59.0µs
+2026-11-22T09:27:04.627Z INFO  remo_proxy: http "GET" "/robot-reconnecting.webp" -> 200 for 127.0.0.1:49450 in 4.7µs
+2026-11-22T09:27:04.674Z INFO  remo_proxy: http "GET" "/pkg/rdp_wasm.js" -> 200 for 127.0.0.1:49450 in 21.8µs
+2026-11-22T09:27:04.675Z INFO  remo_proxy: http "GET" "/input.mjs" -> 200 for 127.0.0.1:49434 in 7.9µs
+2026-11-22T09:27:04.675Z INFO  remo_proxy: http "GET" "/store.mjs" -> 200 for 127.0.0.1:49454 in 7.0µs
+2026-11-22T09:27:04.702Z INFO  remo_proxy: http "GET" "/pkg/rdp_wasm_bg.wasm" -> 200 for 127.0.0.1:49434 in 23.5µs
+2026-11-22T09:27:04.711Z INFO  remo_proxy: http "GET" "/favicon.ico" -> 200 for 127.0.0.1:49454 in 39.8µs
+2026-11-22T09:27:04.740Z INFO  remo_proxy: http "GET" "/proxy.json" -> 200 for 127.0.0.1:49434 in 13.1µs
+2026-11-22T09:27:04.741Z INFO  remo_proxy: http "GET" "/version.json" -> 200 for 127.0.0.1:49454 in 14.1µs
+2026-11-22T09:27:04.749Z INFO  remo_proxy: http "GET" "/video-worker.mjs" -> 200 for 127.0.0.1:49454 in 23.3µs
+2026-11-22T09:27:04.764Z INFO  remo_proxy: http "GET" "/input.mjs" -> 200 for 127.0.0.1:49454 in 21.0µs
+2026-11-22T09:27:04.834Z INFO  remo_proxy: websocket client 127.0.0.1:49460 connected, requesting target="127.0.0.1:3389"
+2026-11-22T09:27:04.835Z INFO  remo_proxy: http "GET" "/ws" -> 101 for 127.0.0.1:49460 in 114.5µs
+2026-11-22T09:27:04.835Z INFO  remo_proxy: session opened: 127.0.0.1:49460 -> "127.0.0.1:3389"
+2026-11-22T09:27:04.835Z DEBUG remo_proxy: [127.0.0.1:49460 -> "127.0.0.1:3389"] policy sent: Pins, 1 entries, 51 bytes
+2026-11-22T09:27:07.573Z DEBUG tungstenite::protocol: Received close frame: None
+2026-11-22T09:27:07.573Z DEBUG tungstenite::protocol: Replying to close with Frame { header: FrameHeader { is_final: true, rsv1: false, rsv2: false, rsv3: false, opcode: Control(Close), mask: None }, payload: b"" }
+2026-11-22T09:27:07.573Z DEBUG remo_proxy: [127.0.0.1:49460 -> "127.0.0.1:3389"] browser closed the websocket
+2026-11-22T09:27:07.573Z INFO  remo_proxy: session closed: 127.0.0.1:49460 -> "127.0.0.1:3389" (browser side ended, close frame without a code, browser -> server 39 frames / 4853 bytes, server -> browser 65 frames / 353332 bytes)
+2026-11-22T09:27:07.577Z INFO  remo_proxy: websocket client 127.0.0.1:49462 connected, requesting target="127.0.0.1:3389"
+2026-11-22T09:27:07.577Z INFO  remo_proxy: http "GET" "/ws" -> 101 for 127.0.0.1:49462 in 128.6µs
+2026-11-22T09:27:07.578Z INFO  remo_proxy: session opened: 127.0.0.1:49462 -> "127.0.0.1:3389"
+2026-11-22T09:27:07.578Z DEBUG remo_proxy: [127.0.0.1:49462 -> "127.0.0.1:3389"] policy sent: Pins, 1 entries, 51 bytes
+2026-11-22T09:27:19.896Z DEBUG tungstenite::protocol: Received close frame: None
+2026-11-22T09:27:19.896Z DEBUG tungstenite::protocol: Replying to close with Frame { header: FrameHeader { is_final: true, rsv1: false, rsv2: false, rsv3: false, opcode: Control(Close), mask: None }, payload: b"" }
+2026-11-22T09:27:19.896Z DEBUG remo_proxy: [127.0.0.1:49462 -> "127.0.0.1:3389"] browser closed the websocket
+2026-11-22T09:27:19.896Z INFO  remo_proxy: session closed: 127.0.0.1:49462 -> "127.0.0.1:3389" (browser side ended, close frame without a code, browser -> server 234 frames / 13261 bytes, server -> browser 267 frames / 408859 bytes)
+2026-11-22T09:27:19.899Z INFO  remo_proxy: websocket client 127.0.0.1:48130 connected, requesting target="127.0.0.1:3389"
+2026-11-22T09:27:19.899Z INFO  remo_proxy: http "GET" "/ws" -> 101 for 127.0.0.1:48130 in 160.6µs
+2026-11-22T09:27:19.899Z INFO  remo_proxy: session opened: 127.0.0.1:48130 -> "127.0.0.1:3389"
+2026-11-22T09:27:19.900Z DEBUG remo_proxy: [127.0.0.1:48130 -> "127.0.0.1:3389"] policy sent: Pins, 1 entries, 51 bytes
+2026-11-22T09:28:13.265Z DEBUG remo_proxy: [127.0.0.1:48130 -> "127.0.0.1:3389"] server closed the connection
+2026-11-22T09:28:13.265Z DEBUG tungstenite::protocol: Received close frame: Some(CloseFrame { code: Normal, reason: Utf8Bytes(b"server side ended") })
+2026-11-22T09:28:13.265Z INFO  remo_proxy: session closed: 127.0.0.1:48130 -> "127.0.0.1:3389" (server side ended, browser -> server 1456 frames / 69149 bytes, server -> browser 2463 frames / 2045827 bytes)
+2026-11-22T09:28:13.274Z INFO  remo_proxy: http "GET" "/favicon.ico" -> 200 for 127.0.0.1:59852 in 16.7µs
+2026-11-22T09:28:19.207Z INFO  remo_proxy: http "GET" "/sw.js" -> 200 for 127.0.0.1:59852 in 22.2µs
+2026-11-22T09:28:22.354Z INFO  remo_proxy: stopping on SIGTERM: open sessions end with the process
 ```
 
 ## Deployment
