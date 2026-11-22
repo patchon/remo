@@ -249,7 +249,12 @@ it`. It did not happen again and was not looked into.
   deployed page is what they work in every day, which is test enough for
   this release, and no release waits for a check in Safari or Firefox
   (CLAUDE.md, Browser page).
-- The macOS gate, which is a Mac's own `make check`.
+- The macOS gate, which is a Mac's own `make check`. Run since, on
+  2026-11-22, on `e2b418f` in a scratch copy of the commit: `make
+  preflight`, the locked fetches of the workspace and the fuzz crate and
+  `make check_timed` pass on macOS 26.7.1 on Apple Silicon with Rust
+  1.99.1, no suite failing. The Mac's own default toolchain was 1.98.1,
+  under the manifests' `rust-version`, so 1.99.1 was installed beside it.
 - GitHub's workflow, which runs only when started by hand.
 - The README's Container steps against the registry: the image there is
   of `c3d31d1` (RC-9), not of master, so `podman run … ghcr.io/patchon/remo`
