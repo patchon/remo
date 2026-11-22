@@ -145,8 +145,11 @@ instead of the real one, and the real computer would refuse it.
   hardware as a setting, and back to software on its own if hardware decoding fails*.
 
 - **Works with servers that don’t send video**. *Some servers send each
-  changed part of the screen as a picture instead. remo supports those as well:
-  interleaved RLE at 15, 16 and 24 bits per pixel, planar at 32, and
+  changed part of the screen as a picture instead. remo decodes those itself:
+  ClearCodec, Planar and RemoteFX Progressive in the graphics pipeline, which
+  is what Windows as installed, xrdp and a gnome-remote-desktop without a
+  hardware encoder send, and on the older path interleaved RLE at 15, 16 and
+  24 bits per pixel, planar at 32, and
   [NSCodec](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/543fd1f1-8074-4122-8944-1017261810ca).*
 
 ### Clipboard and Files
@@ -449,7 +452,7 @@ up to date, your own certificate, and giving `remo-proxy`'s flags directly.
 
 | Tool | Needed for |
 |---|---|
-| Rust 1.99 or newer: `cargo`, `rustc` | Everything. Fedora 44 and 45 package 1.99; elsewhere rustup works. |
+| Rust 1.99 or newer: `cargo`, `rustc` | Everything. Fedora 44 packages 1.99 and Fedora 45 1.100; elsewhere rustup works. |
 | The `wasm32-unknown-unknown` standard library | remo-client. `rust-std-static-wasm32-unknown-unknown` on Fedora, or `rustup target add wasm32-unknown-unknown`. |
 | [wasm-pack](https://crates.io/crates/wasm-pack) 0.15 | remo-client. The Makefile finds it in `~/.cargo/bin` on its own. |
 | A clang that targets wasm32 | ring's C code in remo-client. Fedora's `clang` can; on macOS, `brew install llvm`, which the Makefile finds. |
@@ -682,7 +685,7 @@ Every way to choose what is logged:
 | `--show-dial-steps` | a proxy flag | Sends the browser every step of reaching the server, read in remo-client's Logs |
 | `--log-browser-debug` | a proxy flag | Writes remo-client's debug lines, when a user sends them from Logs or Statistics, to the proxy's log at `info` |
 | Browser notes | always | At each session's start after the first since remo-client was opened, after a reconnect for example, remo-client sends a line saying how the session before ended (how long it was up, why it ended, its video numbers), written at `info`, at most 4 a session; never a password, clipboard content, the user name or anything the server sent |
-| remo-client's Logs | remo-client: Settings → Logs before connecting; in a session, the connection's name on the session bar → Logs | Every line of remo-client at `debug` and above, of the last attempt and the session, with Copy |
+| remo-client's Logs | remo-client: Settings → Logs before connecting; in a session, Settings on the session bar → Logs | Every line of remo-client at `debug` and above, of the last attempt and the session, with Copy |
 | `?log=<level>` | remo's address | The same lines in the browser console too, at that level, `trace` included |
 
 One whole session at `debug`: remo-client loaded, a sign-in at
@@ -828,7 +831,7 @@ make serve RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=   #
 make serve_debug RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=   # the same with a debug proxy
 make serve_tls LISTEN=0.0.0.0 RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=   # HTTPS on port 9000 for other machines, with a self-signed certificate it makes on first use
 make live_login                            # sign in to a real server: RDP_HOST, RDP_PORT, RDP_USER, RDP_PASSWORD and RDP_SERVER_PIN set (docs/development.md)
-make fuzz TARGET=zgfx TIME=300             # one of the 18 fuzz targets, in podman
+make fuzz TARGET=zgfx TIME=300             # one of the 25 fuzz targets, in podman
 ```
 
 | Crate | What it is |

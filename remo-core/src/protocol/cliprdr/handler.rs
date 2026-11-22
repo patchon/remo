@@ -4017,7 +4017,7 @@ mod tests {
             ("a short response", response("older")[..12].to_vec()),
         ] {
             let mut h = abandoned_with_a_list_waiting();
-            let out = h.on_message(owed.clone(), at(5_100));
+            let out = h.on_message(owed, at(5_100));
             assert!(out.events.is_empty() && out.messages.is_empty(), "{what}");
             let out = h.on_message(response("newer"), at(5_200));
             assert_eq!(remote_text(&out).as_deref(), Some("newer"), "after {what}");

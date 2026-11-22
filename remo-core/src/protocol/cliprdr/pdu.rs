@@ -1611,10 +1611,7 @@ mod tests {
                 0,
                 &[1, 0, 0, 0, 0x09, 0x00, length, 0x00, 0, 0, 0, 0],
             );
-            assert!(
-                Pdu::parse(tiny.clone(), true).is_err(),
-                "lengthCapability {length}"
-            );
+            assert!(Pdu::parse(tiny, true).is_err(), "lengthCapability {length}");
         }
         // Two sets announced, one present.
         let mut body = RDPECLIP_4_1_1[8..].to_vec();

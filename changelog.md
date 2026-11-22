@@ -15,8 +15,10 @@ it and carries its connection to the RDP server.
   signature alone, and signs in with CredSSP and NTLMv2 tied to that
   certificate.
 - **The picture** as H.264 through the browser's own decoder (WebCodecs),
-  in a background worker, falling back to software on its own; and RLE,
-  planar and NSCodec bitmaps for servers that send no video.
+  in a background worker, falling back to software on its own; and for
+  servers that send no video, ClearCodec, Planar and RemoteFX Progressive in
+  the graphics pipeline, and RLE, planar and NSCodec bitmaps on the older
+  path, decoded by remo itself.
 - **Two monitors** in one window, or in Chrome and Edge a window on each of
   two screens; the desktop follows the window's size, at full resolution on a
   high-DPI screen if you want.
@@ -35,16 +37,28 @@ it and carries its connection to the RDP server.
 - **One container image**, `ghcr.io/patchon/remo`, started with one command
   and a pin, or a binary built from source and run as a systemd service.
 
+### Tested with
+
+- gnome-remote-desktop 51 on Fedora 45 every day, with H.264 encoded with
+  NVENC; and in a lab of virtual machines gnome-remote-desktop 51 on Fedora
+  45 and 46 on Ubuntu 24.04 without a hardware encoder, xrdp 0.10.1 on
+  Debian 13, Windows 10 and 11, and Windows Server 2016, 2019 and 2025.
+- Chrome, on desktops and on Android. Edge runs the same engine. Firefox
+  and Safari are best effort: nothing is tested in them.
+
+The README's Compatibility says what each server does differently.
+
 ### Known limits
 
-- Tested against gnome-remote-desktop 51 on Fedora 45, with H.264 encoded with
-  NVENC. grd sends H.264 only with a hardware encoder (an
-  NVIDIA card, or VA-API on Intel or AMD); without one it sends RemoteFX
-  Progressive, which remo does not decode yet, so no picture shows. Windows
-  servers are built to the specifications and not yet tested.
-- Not decoded: the graphics pipeline's RemoteFX, Progressive, ClearCodec,
-  Planar and Alpha codecs; an area a server sends in one of them is not
-  drawn.
+- Not decoded: the graphics pipeline's Alpha and RemoteFX codecs, Planar's
+  YCoCg forms, and the second view of AVC444, whose pictures are shown at
+  4:2:0 colour. No server tested sends the first three; an area sent in one
+  of them is not drawn.
+- A Windows server without the May 2018 updates is refused, and so are
+  Windows Server 2012 R2 and Windows 8.1, which offer none of the ciphers
+  remo takes.
+- A server that does not ask for the password inside CredSSP, as xrdp, gets
+  none from remo: you type it at the server's own sign-in window.
 - A Windows server that asks the client for a Remote Desktop licence is
   refused.
 - Not supported: drive, printer, smart card and USB redirection, the

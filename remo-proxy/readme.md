@@ -782,7 +782,13 @@ the target was doing. `unexpected message` is a frame the relay cannot read
 frame that is not RDP's: a first message that does not start as a TPKT
 header does, or a second sent before the target's first byte has passed. A
 text or a ping frame is none of these: the relay ignores it and says so at
-`trace`. `target is not RDP` is a target whose first byte is not a TPKT's,
+`trace`, but for three texts of the page's own, each only once the target's
+first byte has passed, none of them relayed to the target or counted as
+activity: a note on how the session before ended (`NOTE: `, written to the
+log at `info`, at most 4 a session and 300 bytes of each), the page's debug
+lines under `--log-browser-debug` (`DEBUG: `), and a ping (`PING: <n>`),
+which the relay answers with `PONG: <n>` in order with what it relays, so
+the page can time the path to the proxy and back. `target is not RDP` is a target whose first byte is not a TPKT's,
 of which nothing reaches the page. The shape check of "Target allowlist"
 ends a session with one of these two, with a `warn` line naming the session
 and the side, never the bytes. The one reason about TLS is `no root
