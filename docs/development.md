@@ -178,6 +178,28 @@ against gnome-remote-desktop as a test account. Both are ignored tests in
 decodes no video. [docs/test-server.md](test-server.md) has the server
 and the variables each one reads.
 
+### The test suite
+
+What the page draws, plays and takes as input is held to something that knows
+the answer, on recordings of real servers and live against them
+([docs/design/2026-11-17-the-test-suite.md](design/2026-11-17-the-test-suite.md)).
+None of it is part of the gate, since a recording is the remote screen and
+none is in the tree: recordings live under `recordings/`, which git ignores.
+The replays need podman and Chrome.
+
+```sh
+make suite_record                # record a real server's whole session (live_login's variables, SESSION_RECORD_OUT)
+make suite_replay                # every recording replayed to the page as it ships, its canvas held to FreeRDP's picture
+make suite_decoders              # each recording's ClearCodec, Planar and Progressive streams held to FreeRDP's decoders
+make suite_motion                # every picture the page shows while a scene moves, held to FreeRDP's frames
+make suite_lag                   # what the page takes to show each picture, held to the budget
+make suite_view CAPTURE=<file>   # play one recording in your own browser
+```
+
+`tools/suite/live.py` is the live half: the page signs in to a real server
+and each press, key, sound, desktop size, clipboard copy and reconnect is held
+to what the guest's own side says.
+
 ### Browser tests
 
 `remo-wasm`'s glue — `WsTransport`, the callbacks into JS, the browser
@@ -194,8 +216,8 @@ On a Mac, put `CC_wasm32_unknown_unknown=$(brew --prefix llvm)/bin/clang` in
 front as well: the build compiles ring's C for wasm32, and this runs outside
 the Makefile, which would set it (Prerequisites).
 
-They are the seven `*_browser.rs` suites under `remo-wasm/tests` (cancel,
-canvas, deliver, desk, logger, options, transport). They are deliberately **not** part of
+They are the eight `*_browser.rs` suites under `remo-wasm/tests` (cancel,
+canvas, deliver, desk, logger, options, transport, webcrypto). They are deliberately **not** part of
 `make check`, which only compiles them: the gate has to keep working on a
 machine with no browser installed, so run them by hand when you touch what
 they exercise, `remo-wasm/src/{deliver,transport,timer,options,canvas}.rs`
@@ -213,7 +235,7 @@ before and after numbers go in its commit message (CLAUDE.md, Working
 rules); run both on the same machine, back to back.
 
 ```sh
-REMO_ALLOW_MISSING_ASSETS=1 cargo bench -p remo-core     # annexb, bitmap, input, legacy_bitmap, ntlm, rdpgfx, rle, tpkt, zgfx
+REMO_ALLOW_MISSING_ASSETS=1 cargo bench -p remo-core     # annexb, bitmap, gfx_codecs, input, legacy_bitmap, ntlm, rdpgfx, rle, tpkt, zgfx
 REMO_ALLOW_MISSING_ASSETS=1 cargo bench -p remo-proxy    # relay
 cargo bench -p remo-wasm                                    # avc, transport
 
@@ -240,7 +262,10 @@ walker, the clipboard handler (`cliprdr`, whose input's first byte picks
 the control-character mode), and since 2026-10-31 every parser of the
 connection sequence and the session (the X.224 confirm, the GCC response,
 the whole login, RDSTLS, fast-path updates, auto-detect, display control
-and a ready session's whole stream). They live in `fuzz/`, which is **not** a workspace member, because
+and a ready session's whole stream), and since 2026-11-21 the graphics
+channel a command at a time and each of its bitmap codecs alone, the H.264
+parameter set's rewrite, the proxy's rule for a target's name, and a session
+with every channel the browser names. They live in `fuzz/`, which is **not** a workspace member, because
 libFuzzer needs a nightly `-Z sanitizer=address` and this tree builds on
 stable. The toolchain is therefore containerised and podman is the only thing
 you need installed. Each target is a thin libFuzzer entry to a driver in
@@ -291,9 +316,10 @@ lint policy, and every tracked crash replayed through its target. Section 4 of
 [docs/audit/inventory.md](audit/inventory.md) specifies sixteen
 cargo-fuzz targets, with the entry point and corpus source for each (two of
 them since gone with the code they named), plus property tests for the page's
-JS helpers. Eighteen targets exist today, which `make fuzz_list` names and
+JS helpers. Twenty-five targets exist today, which `make fuzz_list` names and
 `CLAUDE.md`'s Fuzzing section describes: the table's, less the two gone with
 their code, and `cliprdr`, `rdpsnd`, `drdynvc`, `policy_frame`, `redirection`,
 `login`, `x224_confirm`, `gcc_response`, `fastpath`, `session`, `autodetect`,
-`rdpedisp` and `rdstls`, which came after it.
+`rdpedisp`, `rdstls`, `gfx_ops`, `gfx_clear`, `gfx_planar`, `gfx_progressive`,
+`avc_sps`, `session_all` and `frame_name`, which came after it.
 
