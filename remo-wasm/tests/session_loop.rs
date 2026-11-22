@@ -3475,7 +3475,7 @@ fn a_desktop_size_asked_of_a_session_with_monitors_is_not_held() {
             laid_out(window_mode_login()),
             input_rx,
             login_tx,
-            page.clone(),
+            page,
         ));
         assert!(
             poll_once(&mut task).is_pending(),

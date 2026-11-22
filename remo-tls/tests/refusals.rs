@@ -151,9 +151,7 @@ both!(
         )
         .await;
         let whole = ca_refusal("certificate expired: verification time ", CERT_PIN);
-        let (start, end) = whole.split_at(
-            whole.find("; the server's key is").unwrap(),
-        );
+        let (start, end) = whole.split_at(whole.find("; the server's key is").unwrap());
         for message in &said {
             assert!(message.starts_with(start), "{via:?}: {message}");
             assert!(
