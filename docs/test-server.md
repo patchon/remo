@@ -916,7 +916,7 @@ python3 tools/browser_repro.py --url "http://localhost:9000/?log=debug" \
 - **What headless cannot show**, which is a Mac desk's: a real Cmd+V, whose
   paste event no DevTools command stands in for; a promise write resolved
   seconds after its keydown; a write refused for want of activation, since
-  every DevTools key activates; Safari; and Use all screens, which headless
+  every DevTools key activates; and Use all screens, which headless
   Chrome refuses (one screen).
 - **Before anything else**, the lists above still pass on the same build: the
   harness's plain run, and "Two monitors in this window".
