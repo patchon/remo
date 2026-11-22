@@ -245,7 +245,10 @@ it`. It did not happen again and was not looked into.
 ## Not checked
 
 - Nothing a person has to do: the deployed page with real input, a
-  session in Safari, a phone.
+  session in Safari, a phone. The maintainer's word of 2026-11-22: the
+  deployed page is what they work in every day, which is test enough for
+  this release, and no release waits for a check in Safari or Firefox
+  (CLAUDE.md, Browser page).
 - The macOS gate, which is a Mac's own `make check`.
 - GitHub's workflow, which runs only when started by hand.
 - The README's Container steps against the registry: the image there is

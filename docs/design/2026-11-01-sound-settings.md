@@ -286,7 +286,9 @@ a block, started on the session's `AudioContext` through the volume gain.
   reconnect's context at once, the page having been used, so nothing changes
   there. Dropping rather than queueing also keeps `applyAudio`'s promise of
   no burst at a resume. The desk check is Safari's: sound on, a forced
-  automatic reconnect, then a press, and sound again.
+  automatic reconnect, then a press, and sound again. It was not run, and
+  since 2026-11-22 is not owed: no change waits for a check in Safari
+  (CLAUDE.md, Browser page).
 - **Where a block starts** is one rule, `audioSlot` in `input.mjs` (R2-13 in
   the same audit): straight after what is queued while anything is, a late
   block putting in no silence; a lookahead (`AUDIO_LOOKAHEAD_MS`, 150 ms)

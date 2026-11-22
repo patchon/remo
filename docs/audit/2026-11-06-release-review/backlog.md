@@ -143,7 +143,7 @@ Tracks share no file (CLAUDE.md, Parallel agents): `clip` (core clipboard), `gfx
 | P-03 | The settings window's sidebar is named "More options", while the gear that opens it says Settings | page | fixed |
 | P-04 | cliprdr_allocs: count allocations per thread and drop the SERIAL lock | clip | fixed |
 | P-05 | input.test.mjs: scan the page text once and memoise functions() | page | fixed |
-| P-06 | A suspended AudioContext keeps every packet, and Safari may stay silent after a reconnect | dup R2-12 | NEEDS DECISION, settled by one Safari desk check; BEFORE RELEASE if the check shows a suspended context · marginal on Chrome and Firefox, unknown on Safari |
+| P-06 | A suspended AudioContext keeps every packet, and Safari may stay silent after a reconnect | dup R2-12 | NEEDS DECISION, settled by one Safari desk check; BEFORE RELEASE if the check shows a suspended context · marginal on Chrome and Firefox, unknown on Safari. Closed 2026-11-22 with the check not run: R2-12 is fixed, and no release waits for a check in Safari (the maintainer's word; CLAUDE.md, Browser page) |
 | P-07 | Dead code in index.html's module script | page | fixed |
 | P-08 | CSS rules nothing can match | page | fixed |
 | P-09 | snapBar is used only by tests | page | fixed |
