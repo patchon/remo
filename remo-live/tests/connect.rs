@@ -34,6 +34,7 @@ fn config_for(addr: SocketAddr) -> LiveConfig {
         server_pin: Vec::new(),
         clipboard: None,
         clipboard_controls: ClipboardControls::Strip,
+        clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
     }
 }
 
@@ -362,7 +363,14 @@ fn every_login_is_given_the_runs_control_character_mode() {
         cfg.clipboard = Some(ClipboardDirection::Both);
         cfg.clipboard_controls = mode;
         let redirect = redirect_to(None, Some(b"tok=1"));
+        cfg.clipboard_text_limit = 1 << 20;
         assert_eq!(login_options(&cfg, None).clipboard_controls, mode);
+        // The text limit goes with it, into a redirected login too.
+        assert_eq!(login_options(&cfg, None).clipboard_text_limit, 1 << 20);
+        assert_eq!(
+            login_options(&cfg, Some(&redirect)).clipboard_text_limit,
+            1 << 20
+        );
         assert_eq!(
             login_options(&cfg, Some(&redirect)).clipboard_controls,
             mode

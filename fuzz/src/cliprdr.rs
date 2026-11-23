@@ -101,7 +101,7 @@ use remo_core::testing::{
 use remo_core::{
     ClipboardControls, ClipboardDirection, ClipboardEvent, ClipboardFile, ClipboardFileOffer,
     ClipboardOffer, ClipboardText, Clock, NotCopied, RdpEvent, RdpSession, MAX_CLIPBOARD_FILES,
-    MAX_CLIPBOARD_TEXT_BYTES, MAX_FILE_RANGE_BYTES,
+    MAX_FILE_RANGE_BYTES,
 };
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -141,9 +141,16 @@ const CHANNEL_FLAG_SHOW_PROTOCOL: u32 = 0x10;
 /// CLIPRDR_HEADER (MS-RDPECLIP 2.2.1): msgType, msgFlags and dataLen.
 const CLIPRDR_HEADER: usize = 8;
 
+/// The largest text the target's session takes either way
+/// (`LoginOptions::clipboard_text_limit`): a megabyte, what every session
+/// took until the limit became the connection's, and under the 2 MiB a
+/// login has unless it says otherwise, so that the option is what holds a
+/// text here and a run costs what it did.
+const TEXT_LIMIT: usize = 1 << 20;
+
 /// How far a repeated offer may reach: past the cap, to the refusal, and no
 /// further, since a larger text only costs the run time.
-const MAX_OFFER: usize = 2 * MAX_CLIPBOARD_TEXT_BYTES;
+const MAX_OFFER: usize = 2 * TEXT_LIMIT;
 
 /// Where the frontend's clock starts: far enough from zero that a step back,
 /// which a frontend breaking `LoginOptions::clock`'s rule could make, is a
@@ -251,7 +258,7 @@ impl Run {
                 }
             }
             ClipboardEvent::NotCopied(NotCopied::TooLarge { bytes }) => assert!(
-                *bytes > MAX_CLIPBOARD_TEXT_BYTES,
+                *bytes > TEXT_LIMIT,
                 "a remote copy of {bytes} bytes refused as past the cap"
             ),
             // A file list past the entry cap is said by its count; until
@@ -318,7 +325,7 @@ impl Run {
             // its header and stream id.
             let length = usize::try_from(chunk.length).unwrap_or(usize::MAX);
             assert!(
-                length <= MAX_CLIPBOARD_TEXT_BYTES + CLIPRDR_HEADER + 4,
+                length <= TEXT_LIMIT + CLIPRDR_HEADER + 4,
                 "a message of {length} bytes sent"
             );
         }
@@ -330,7 +337,7 @@ impl Run {
         if self.direction.allows_to_remote() {
             if let ClipboardOffer::TooLarge { bytes } = outcome {
                 assert!(
-                    bytes > MAX_CLIPBOARD_TEXT_BYTES,
+                    bytes > TEXT_LIMIT,
                     "an offer of {bytes} bytes refused as past the cap"
                 );
             }
@@ -518,6 +525,7 @@ pub fn run(data: &[u8]) {
     o.audio = false;
     o.clipboard = Some(ClipboardDirection::Both);
     o.clipboard_controls = controls;
+    o.clipboard_text_limit = TEXT_LIMIT;
     o.clipboard_images = (first / 6) % 2 == 1;
     o.clipboard_files = (first / 12) % 2 == 1;
     o.clock = clock;

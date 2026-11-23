@@ -4496,6 +4496,12 @@ export function pasteChord(e, mac) {
   return mac === true ? e.metaKey === true && e.ctrlKey !== true : e.ctrlKey === true && e.metaKey !== true;
 }
 
+/// From how many UTF-16 units on the wasm takes a text in pieces, a task
+/// each, and answers `true` from `share_clipboard_text`: a slice on the
+/// wire at the least, 64,000 bytes at two a unit (the wasm's
+/// `paste::in_pieces`, which remo-wasm's `page_spellings` holds this to).
+export const OFFER_PIECES_UNITS = 32000;
+
 /// Whether `text` fits the clipboard's cap, `{ bytes, over }`. `measure` is
 /// the wasm's `clipboard_text_bytes`, core's rule, and `max` its
 /// `max_clipboard_text_bytes()`. Two bounds on core's size, neither a
@@ -4515,9 +4521,19 @@ export function pasteChord(e, mac) {
 ///   the page for (docs/design/2026-11-23-a-paste-in-slices.md, 4).
 /// Only a text between the two, within the cap but for its line breaks, is
 /// measured, and its bytes are then core's own.
+///
+/// A text of `OFFER_PIECES_UNITS` or more that the first bound lets through
+/// is neither counted for line breaks nor measured, `{ bytes, over: false,
+/// pieces: true }` with the first bound as its bytes: the wasm takes it a
+/// piece a task and core measures it as the pieces come
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 12), where counting its
+/// line breaks here was 6 ms of the paste event's task at 8 MiB, the task
+/// the browser's own hand-over of the text has held already. Past the cap
+/// by its line breaks, it is core's refusal, which the page hears.
 export function clipboardOfferSize(text, measure, max) {
   const bound = 2 * (text.length + 1);
   if (!(bound <= max)) return { bytes: bound, over: true };
+  if (text.length >= OFFER_PIECES_UNITS) return { bytes: bound, over: false, pieces: true };
   let feeds = 0;
   for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) feeds++;
   const most = bound + 2 * feeds;
@@ -5966,8 +5982,12 @@ function fileList(files) {
 /// What an offer of this computer's holds: a text's length, an image's
 /// size, files' names; a clear's, the empty text that leaves nothing to
 /// paste (docs/design/2026-10-24-file-transfer-settings.md, 4), nothing.
+/// A text the wasm takes in pieces (`large`) is not counted here, a pass
+/// over megabytes in the paste event's own task: its size is the offer's
+/// own report of its bytes, kept when it is sent (remoteClip's `offer`).
 function offeredWhat(e) {
   if (e.clear === true) return { kind: 'empty' };
+  if (e.large === true) return { kind: 'text' };
   if (typeof e.text === 'string') return { kind: 'text', chars: characters(e.text) };
   if (e.image && typeof e.image === 'object') {
     return e.image.width > 0 && e.image.height > 0
@@ -6036,8 +6056,11 @@ export function remoteClip(record, event) {
       if (!r.queue.length) return same;
       const [head, ...queue] = r.queue;
       if (e.outcome !== 'sent') return { ...r, queue, settled: { seq: head.seq, sent: false } };
+      // A large text's size is what the wasm says it was on the wire.
+      const sized = head.what.kind === 'text' && !Number.isInteger(head.what.chars) && Number.isInteger(e.bytes)
+        ? { bytes: e.bytes } : {};
       return {
-        ...r, queue, known: { ...head.what, from: 'local', seq: head.seq },
+        ...r, queue, known: { ...head.what, ...sized, from: 'local', seq: head.seq },
         owed: [...r.owed, { seq: head.seq, before: r.known }], settled: { seq: head.seq, sent: true },
       };
     }
@@ -6138,7 +6161,8 @@ export function remoteAhead(state, event) {
 /// sentence the clipboard popover says it in, what Ctrl+V on the remote
 /// desktop would paste (docs/design/2026-10-24-one-clipboard-box.md, 2),
 /// with no comma (docs/design/2026-10-24-file-transfer-settings.md, 1):
-/// its kind, its size where the page knows it (characters of text, an
+/// its kind, its size where the page knows it (characters of text, or a
+/// large text of this computer's by its size on the wire, an
 /// image's width × height, folders and files counted apart), then where it
 /// came from, copied on the remote desktop or from this computer. "Nothing
 /// yet" before anything is known, "Empty" for a list of no formats and
@@ -6151,7 +6175,12 @@ export function clipboardSummary(record) {
   const from = k.from === 'local' ? 'from this computer' : 'copied on the remote desktop';
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   let what = 'Something this page cannot show';
-  if (k.kind === 'text') what = Number.isInteger(k.chars) ? count(k.chars, 'character', 'characters') + ' of text' : 'Text';
+  if (k.kind === 'text') {
+    // A large text of this computer's by its size on the wire, which is
+    // what Largest text is counted in.
+    what = Number.isInteger(k.chars) ? count(k.chars, 'character', 'characters') + ' of text'
+      : Number.isInteger(k.bytes) ? `${formatBytes(k.bytes)} of text` : 'Text';
+  }
   else if (k.kind === 'image') what = k.width > 0 && k.height > 0 ? `A ${k.width} × ${k.height} image` : 'An image';
   else if (k.kind === 'files') {
     const list = Array.isArray(k.files) ? k.files : null;
@@ -6323,7 +6352,7 @@ export function remoteImageText(event, held = false) {
 /// Keys are the record's shape (`{ view, code, down, repeat }`), what the
 /// gate hands on, and `send(k)` passes one on. `offer(text)` is the
 /// controller's `share_clipboard_text`, `measure` and `max` are as for
-/// `clipboardOfferSize`, `refused(bytes)` hears of a text over the cap, and
+/// `clipboardOfferSize`, `max` the number or a function that answers it now, `refused(bytes)` hears of a text over the cap, and
 /// `timers` is `{ set, clear }`, as `debounce` takes it.
 /// - `chord(keys)`, at the paste chord's keydown, holds what the gate
 ///   handed on for it and answers whether to leave the keydown to the
@@ -6495,7 +6524,8 @@ export function pasteHold({
       if (typeof text !== 'string' || text === '') { letGo(); return; }
       let size;
       try {
-        size = clipboardOfferSize(text, measure, max);
+        // The cap as it is now: the session's own, which its window changes.
+        size = clipboardOfferSize(text, measure, typeof max === 'function' ? max() : max);
       } catch (_) {
         letGo();
         return;

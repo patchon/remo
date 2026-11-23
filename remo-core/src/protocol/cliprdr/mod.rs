@@ -94,23 +94,45 @@ pub const MAX_FILE_RANGE_BYTES: u32 = 1 << 20;
 /// holds what the page may read for them to 8 MiB.
 pub(crate) const MAX_PENDING_RANGES: usize = 8;
 
-/// The largest text that crosses either way, in bytes as CF_UNICODETEXT
-/// encodes it ([`unicode_text_len`]): 1 MiB, about 524,000 characters.
+/// The largest text that crosses either way unless the login says otherwise
+/// ([`LoginOptions::clipboard_text_limit`](crate::LoginOptions::clipboard_text_limit)),
+/// in bytes as CF_UNICODETEXT encodes it ([`unicode_text_len`]): 2 MiB,
+/// about a million characters.
 ///
-/// This client's number, not the specification's: MS-RDPECLIP 2.2.1's
-/// `dataLen` is a UINT32, and a server could otherwise announce a copy the
-/// client would have to buffer whole before it could refuse it. An offer past
-/// it is [`ClipboardOffer::TooLarge`] and a remote text past it is
-/// [`NotCopied::TooLarge`], each logged when it bites.
-pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 1 << 20;
+/// A limit at all is this client's, not the specification's: MS-RDPECLIP
+/// 2.2.1's `dataLen` is a UINT32, and a server could otherwise announce a
+/// copy the client would have to buffer whole before it could refuse it. An
+/// offer past the session's limit is [`ClipboardOffer::TooLarge`] and a
+/// remote text past it is [`NotCopied::TooLarge`], each logged when it
+/// bites. It was 1 MiB for every session until 2026-11-23, when a person
+/// with more to paste asked what the number was for
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 1 and 14).
+pub const DEFAULT_CLIPBOARD_TEXT_BYTES: usize = 2 << 20;
 
-/// The most one reassembled `cliprdr` message may hold:
-/// [`MAX_CLIPBOARD_TEXT_BYTES`] of text behind its 8-byte CLIPRDR_HEADER
-/// (MS-RDPECLIP 2.2.1), and the four bytes that product note <1> says
-/// Windows Server 2003 to 2012 R2 append to every clipboard PDU without
-/// counting them in `dataLen`. A chain announcing more is dropped at its first
-/// chunk.
-pub const MAX_CLIPRDR_MESSAGE_LEN: usize = MAX_CLIPBOARD_TEXT_BYTES + 8 + 4;
+/// The most a session's text limit can be: 32 MiB, the image's cap
+/// ([`MAX_CLIPBOARD_IMAGE_BYTES`]), which gnome-remote-desktop 46 and 51
+/// and Windows 11 and Server 2025 take whole both ways (the same design,
+/// 2). A limit asked for past it is this.
+pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 32 << 20;
+
+/// The most one reassembled `cliprdr` message may hold while no copy is
+/// awaited: a megabyte behind its 8-byte CLIPRDR_HEADER (MS-RDPECLIP
+/// 2.2.1), and the four bytes that product note <1> says Windows Server
+/// 2003 to 2012 R2 append to every clipboard PDU without counting them in
+/// `dataLen`. What a server sends unasked is a Format List, a request or a
+/// file list's answer, none of which is near it
+/// ([`MAX_CLIPBOARD_FILES`] entries of 592 bytes are 606 KiB). A chain
+/// announcing more is dropped at its first chunk.
+pub const MAX_CLIPRDR_MESSAGE_LEN: usize = (1 << 20) + 8 + 4;
+
+/// The most one reassembled `cliprdr` message may hold while a text is
+/// awaited under a limit of `limit` bytes: the text behind the 8-byte
+/// CLIPRDR_HEADER and product note <1>'s four bytes, as for
+/// [`MAX_CLIPRDR_MESSAGE_LEN`]. The channel's reassembly takes a message
+/// this large only while a text's answer is in flight or owed.
+pub const fn cliprdr_text_message_len(limit: usize) -> usize {
+    limit.saturating_add(8 + 4)
+}
 
 /// The largest image that crosses either way: 32 MiB, as a PNG's bytes or a
 /// DIB's on the wire, and as the RGBA a DIB or a PNG's declared size decodes
@@ -1159,9 +1181,15 @@ mod tests {
 
     #[test]
     fn the_limits_are_the_designs_numbers() {
-        assert_eq!(MAX_CLIPBOARD_TEXT_BYTES, 1_048_576);
+        assert_eq!(DEFAULT_CLIPBOARD_TEXT_BYTES, 2_097_152);
+        assert_eq!(MAX_CLIPBOARD_TEXT_BYTES, 33_554_432);
         // The 8-byte CLIPRDR_HEADER and MS-RDPECLIP note <1>'s four bytes.
-        assert_eq!(MAX_CLIPRDR_MESSAGE_LEN, MAX_CLIPBOARD_TEXT_BYTES + 12);
+        assert_eq!(MAX_CLIPRDR_MESSAGE_LEN, 1_048_576 + 12);
+        assert_eq!(cliprdr_text_message_len(2_097_152), 2_097_164);
+        assert_eq!(cliprdr_text_message_len(usize::MAX), usize::MAX);
+        // A file list at its most is within what a message with no copy
+        // may hold: 4 bytes and 592 an entry (MS-RDPECLIP 2.2.5.2.3).
+        const { assert!(8 + 4 + 592 * MAX_CLIPBOARD_FILES <= MAX_CLIPRDR_MESSAGE_LEN) };
         assert_eq!(CLIPBOARD_REQUEST_TIMEOUT, Duration::from_secs(5));
         assert_eq!(COPY_INTENT_WINDOW, Duration::from_secs(2));
         assert_eq!(ECHO_WINDOW, Duration::from_secs(1));

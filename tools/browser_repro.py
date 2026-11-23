@@ -914,9 +914,11 @@ def connect(page, args, password):
     # remembered says: shared the way --clipboard asks, or off.
     if getattr(args, "clipboard", None) is not None:
         share = args.clipboard != "off"
+        limit = getattr(args, "clipboard_limit", None)
         page.evaluate(CARD_CLIPBOARD_JS % (
             json.dumps(share), json.dumps(args.clipboard if share else "both"),
-            json.dumps(args.clipboard_controls), json.dumps(bool(args.clipboard_auto))))
+            json.dumps(args.clipboard_controls), json.dumps(bool(args.clipboard_auto)),
+            json.dumps(None if limit is None else str(limit))))
     # Play remote audio, the card's switch, for a session with sound.
     if getattr(args, "audio", False):
         page.evaluate(
@@ -1550,9 +1552,11 @@ NO_CLIPBOARD_MARKER = "No clipboard"
 CLIPBOARD_NOT_STARTED_MARKER = "Clipboard not started"
 
 # The card's clipboard settings, set as a user would and each change event
-# fired, so the page shows and hides what it would.
+# fired, so the page shows and hides what it would. `limit` is Largest
+# text, in MiB as the page's control holds it ("2", "8" or "32"), or null to
+# leave it as the connection has it.
 CARD_CLIPBOARD_JS = r"""
-((share, direction, controls, auto) => {
+((share, direction, controls, auto, limit) => {
   const set = (id, prop, value) => {
     const el = document.getElementById(id);
     if (!el) return false;
@@ -1562,8 +1566,9 @@ CARD_CLIPBOARD_JS = r"""
   };
   return set('shareClipboard', 'checked', share) && set('clipboardDirection', 'value', direction)
     && (controls === null || set('clipboardControls', 'value', controls))
+    && (limit === null || set('clipboardLimit', 'value', limit))
     && set('clipboardAuto', 'checked', auto);
-})(%s, %s, %s, %s)
+})(%s, %s, %s, %s, %s)
 """
 
 # A saved connection written as one from before the control-character

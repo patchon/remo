@@ -647,6 +647,12 @@ pub enum ClipboardReport {
     /// Only when core forgot one or the other; a fetch in flight ends before
     /// it, as a `not-copied` or a `file-failed`.
     OfferDropped,
+    /// A large text the page offered was given up before its pieces were
+    /// all in, a newer offer having come: `{ kind: 'offer', outcome:
+    /// 'given-up', bytes: 0, image: false, files: false, clear: false }`, an
+    /// offer that was not sent, in its place among the offers' reports,
+    /// ahead of the newer one's.
+    OfferGivenUp,
     /// A clipboard message of this client's past one slice, a pasted text's
     /// answer to the server's request above all, has begun to leave in
     /// slices: `{ kind: 'leaving' }`, its kind alone. Said by the session
@@ -798,6 +804,14 @@ pub fn clipboard_fields(report: &ClipboardReport) -> Vec<(&'static str, JsScalar
             ("ok", JsScalar::Bool(*ok)),
         ],
         ClipboardReport::OfferDropped => vec![("kind", JsScalar::Text("offer-dropped"))],
+        ClipboardReport::OfferGivenUp => vec![
+            ("kind", JsScalar::Text("offer")),
+            ("outcome", JsScalar::Text("given-up")),
+            ("bytes", byte_count(0)),
+            ("image", JsScalar::Bool(false)),
+            ("files", JsScalar::Bool(false)),
+            ("clear", JsScalar::Bool(false)),
+        ],
         ClipboardReport::Leaving => vec![("kind", JsScalar::Text("leaving"))],
         ClipboardReport::Left => vec![("kind", JsScalar::Text("left"))],
         ClipboardReport::Started => vec![("kind", JsScalar::Text("started"))],
@@ -1344,6 +1358,23 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// A large text given up is an offer that was not sent, with the
+    /// fields every offer's report has.
+    #[test]
+    fn a_text_given_up_is_an_offer_not_sent() {
+        assert_eq!(
+            clipboard_fields(&ClipboardReport::OfferGivenUp),
+            [
+                ("kind", JsScalar::Text("offer")),
+                ("outcome", JsScalar::Text("given-up")),
+                ("bytes", JsScalar::Number(0.0)),
+                ("image", JsScalar::Bool(false)),
+                ("files", JsScalar::Bool(false)),
+                ("clear", JsScalar::Bool(false)),
+            ]
+        );
     }
 
     /// A text beginning to leave in slices, and its last slice gone, are

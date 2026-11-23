@@ -1094,6 +1094,7 @@ mod tests {
             monitors: Some(desk.monitors()),
             clipboard: None,
             clipboard_controls: ClipboardControls::Strip,
+            clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
             rejoin: None,
         }
         .session_login()

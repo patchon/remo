@@ -12,7 +12,9 @@
     clippy::cast_possible_wrap
 )]
 
-use remo_core::protocol::cliprdr::{MAX_CLIPRDR_IMAGE_MESSAGE_LEN, MAX_CLIPRDR_MESSAGE_LEN};
+use remo_core::protocol::cliprdr::{
+    cliprdr_text_message_len, MAX_CLIPRDR_IMAGE_MESSAGE_LEN, MAX_CLIPRDR_MESSAGE_LEN,
+};
 use remo_core::protocol::redirection::ServerRedirection;
 use remo_core::testing::{
     block_on, fastpath_bitmap, marker_forms, options, poll_once, sent_on_channel, server_chunks,
@@ -24,12 +26,16 @@ use remo_core::{
     ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardEvent, ClipboardFile,
     ClipboardFileOffer, ClipboardImage, ClipboardImageOffer, ClipboardOffer, ClipboardText, Clock,
     FileFetch, LoginOptions, NotCopied, RdpEvent, RdpSession, RedirectBudget,
-    MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_TEXT_BYTES,
+    DEFAULT_CLIPBOARD_TEXT_BYTES, MAX_CLIPBOARD_IMAGE_BYTES,
 };
 use std::cell::Cell;
 use std::rc::Rc;
 use std::task::Poll;
 use std::time::Duration;
+
+/// The most a reassembled message may hold while a text is awaited in a
+/// session with the limit a login has unless it says otherwise.
+const TEXT_MESSAGE_LEN: usize = cliprdr_text_message_len(DEFAULT_CLIPBOARD_TEXT_BYTES);
 
 // ── a capture of this thread's log records ───────────────────────────────
 
@@ -907,7 +913,7 @@ fn a_failed_response_is_failed() {
 fn past_the_cap(bytes: usize) -> String {
     format!(
         "[cliprdr] remote clipboard text of {bytes} bytes is past the \
-         {MAX_CLIPBOARD_TEXT_BYTES}-byte cap, not copied"
+         {DEFAULT_CLIPBOARD_TEXT_BYTES}-byte cap, not copied"
     )
 }
 
@@ -924,7 +930,7 @@ fn a_response_over_the_cap_is_too_large_and_one_warning() {
     s.server_sends(&list(&[13]));
     assert!(s.events().is_empty());
     s.sent();
-    let data = vec![0x41; MAX_CLIPRDR_MESSAGE_LEN - 8 + 2];
+    let data = vec![0x41; TEXT_MESSAGE_LEN - 8 + 2];
     let big = pdu(0x0005, 0x0001, &data);
     s.server.push(&server_chunks(CLIPRDR_CHANNEL, &big, 16_256));
     assert_eq!(
@@ -956,9 +962,9 @@ fn a_chain_over_the_cap_with_no_request_is_one_warning() {
 fn a_response_just_past_the_text_cap_is_too_large() {
     let mut s = both();
     s.init();
-    let data = vec![0x41; MAX_CLIPBOARD_TEXT_BYTES + 2];
+    let data = vec![0x41; DEFAULT_CLIPBOARD_TEXT_BYTES + 2];
     let answer = pdu(0x0005, 0x0001, &data);
-    assert!(answer.len() <= MAX_CLIPRDR_MESSAGE_LEN);
+    assert!(answer.len() <= TEXT_MESSAGE_LEN);
     s.press();
     s.server_sends(&list(&[13]));
     assert!(s.events().is_empty());
@@ -968,7 +974,7 @@ fn a_response_just_past_the_text_cap_is_too_large() {
     assert_eq!(
         not_copied(&s.events()),
         [NotCopied::TooLarge {
-            bytes: MAX_CLIPBOARD_TEXT_BYTES + 2
+            bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 2
         }]
     );
 }
@@ -1103,7 +1109,7 @@ fn what_cut_an_answer_is_not_the_answer_to_the_request_its_loss_sends() {
 
     let mut s = second_waiting();
     s.server
-        .push(&chunk(MAX_CLIPRDR_MESSAGE_LEN as u32 + 1, 0x01, &cutting));
+        .push(&chunk(TEXT_MESSAGE_LEN as u32 + 1, 0x01, &cutting));
     cut_sends_the_second_request(&mut s);
     answers_the_second(&mut s);
 
@@ -1450,7 +1456,7 @@ fn the_rest_of_a_dropped_answer_keeps_the_next_request_waiting() {
     assert!(s.events().is_empty());
     assert_eq!(s.sent(), [OK.to_vec()], "the second waits behind the first");
 
-    let data = vec![0x41; MAX_CLIPRDR_MESSAGE_LEN - 8 + 2];
+    let data = vec![0x41; TEXT_MESSAGE_LEN - 8 + 2];
     let chunks = in_grd_chunks(&pdu(0x0005, 0x0001, &data));
     assert!(chunks.len() > 60);
     let mut events = Vec::new();
@@ -1960,11 +1966,11 @@ fn empty_and_oversized_offers_are_refused_and_send_nothing() {
     s.init();
     assert_eq!(s.offer(""), ClipboardOffer::Empty);
     assert_eq!(s.offer("\0after a NUL"), ClipboardOffer::Empty);
-    let big = "a".repeat(MAX_CLIPBOARD_TEXT_BYTES / 2);
+    let big = "a".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES / 2);
     assert_eq!(
         s.offer(&big),
         ClipboardOffer::TooLarge {
-            bytes: MAX_CLIPBOARD_TEXT_BYTES + 2
+            bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 2
         }
     );
     assert!(s.chunks().is_empty());
@@ -2524,7 +2530,7 @@ fn with_images_on_a_text_answer_past_the_text_cap_is_still_dropped() {
     s.server_sends(&list(&[13]));
     s.events();
     s.sent();
-    let data = vec![0x41; MAX_CLIPRDR_MESSAGE_LEN - 8 + 2];
+    let data = vec![0x41; TEXT_MESSAGE_LEN - 8 + 2];
     s.server.push(&server_chunks(
         CLIPRDR_CHANNEL,
         &data_response(&data),
@@ -2874,4 +2880,51 @@ fn without_the_channel_the_file_methods_have_nothing_to_do() {
     block_on(s.rdp.file_range(1, vec![0])).unwrap();
     block_on(s.rdp.file_range_failed(1)).unwrap();
     assert!(s.sent().is_empty());
+}
+
+// ── the text limit ──────────────────────────────────────────────────────
+
+/// The limit is the login's (`LoginOptions::clipboard_text_limit`): 2 MiB
+/// unless it says otherwise, kept by a redirected login, held to the
+/// ceiling, and changed mid-session by `set_clipboard_text_limit`, from
+/// where an offer is measured against the new one. A session with no
+/// clipboard has none to change.
+#[test]
+fn the_text_limit_is_the_logins_and_changes_mid_session() {
+    assert_eq!(options().clipboard_text_limit, DEFAULT_CLIPBOARD_TEXT_BYTES);
+    let mut o = options();
+    o.clipboard = Some(ClipboardDirection::Both);
+    o.clipboard_text_limit = 8 << 20;
+    assert_eq!(
+        o.follow(&remo_core::ServerRedirection::default())
+            .clipboard_text_limit,
+        8 << 20
+    );
+
+    let mut s = both();
+    s.init();
+    assert_eq!(
+        s.rdp.clipboard_text_limit(),
+        Some(DEFAULT_CLIPBOARD_TEXT_BYTES)
+    );
+    let big = "a".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES / 2);
+    assert_eq!(
+        s.offer(&big),
+        ClipboardOffer::TooLarge {
+            bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 2
+        }
+    );
+    assert!(s.rdp.set_clipboard_text_limit(8 << 20));
+    assert_eq!(s.rdp.clipboard_text_limit(), Some(8 << 20));
+    assert_eq!(s.offer(&big), ClipboardOffer::Sent);
+    assert!(s.rdp.set_clipboard_text_limit(usize::MAX));
+    assert_eq!(
+        s.rdp.clipboard_text_limit(),
+        Some(remo_core::MAX_CLIPBOARD_TEXT_BYTES)
+    );
+
+    let (_server, transport) = Harness::new(&Script::with_nla().complete());
+    let mut none = block_on(RdpSession::login(transport, &options())).unwrap();
+    assert!(!none.set_clipboard_text_limit(8 << 20));
+    assert_eq!(none.clipboard_text_limit(), None);
 }

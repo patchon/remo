@@ -479,6 +479,7 @@ pub fn login_options(config: &LiveConfig, redirect: Option<&ServerRedirection>) 
     );
     options.clipboard = config.clipboard;
     options.clipboard_controls = config.clipboard_controls;
+    options.clipboard_text_limit = config.clipboard_text_limit;
     options.clipboard_images = config.clipboard.is_some();
     if options.clipboard.is_some() {
         // Core times the clipboard's request timeout, copy intent and echo
@@ -1334,6 +1335,7 @@ mod tests {
             server_pin,
             clipboard: None,
             clipboard_controls: remo_core::ClipboardControls::Strip,
+            clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
         }
     }
 

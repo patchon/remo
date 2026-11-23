@@ -20,18 +20,24 @@
     clippy::cast_possible_wrap
 )]
 
-use remo_core::protocol::cliprdr::{MAX_CLIPRDR_IMAGE_MESSAGE_LEN, MAX_CLIPRDR_MESSAGE_LEN};
+use remo_core::protocol::cliprdr::{
+    cliprdr_text_message_len, MAX_CLIPRDR_IMAGE_MESSAGE_LEN, MAX_CLIPRDR_MESSAGE_LEN,
+};
 use remo_core::testing::{
     block_on, mcs_indication, options, poll_once, sent_on_channel, server_chunks, static_channel,
     Harness, Script, Scripted, CLIPRDR_CHANNEL, GRD_CLIPRDR_CAPS, RDPECLIP_4_1_2, RDPECLIP_4_1_6,
 };
 use remo_core::{
     ClipboardDirection, ClipboardEvent, ClipboardImage, ClipboardOffer, ClipboardText, NotCopied,
-    RdpEvent, RdpSession, MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_TEXT_BYTES,
+    RdpEvent, RdpSession, DEFAULT_CLIPBOARD_TEXT_BYTES, MAX_CLIPBOARD_IMAGE_BYTES,
 };
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::task::Poll;
+
+/// The most a reassembled message may hold while a text is awaited in a
+/// session with the limit a login has unless it says otherwise.
+const TEXT_MESSAGE_LEN: usize = cliprdr_text_message_len(DEFAULT_CLIPBOARD_TEXT_BYTES);
 
 // ── the allocator ──────────────────────────────────────────────────────────
 
@@ -216,10 +222,10 @@ const ASCII_RESPONSE_PEAK: usize = 153;
 /// `hundredths` of the cliprdr reassembly cap.
 fn assert_peak_within(peak: usize, hundredths: usize, what: &str) {
     assert!(
-        peak * 100 <= hundredths * MAX_CLIPRDR_MESSAGE_LEN,
+        peak * 100 <= hundredths * TEXT_MESSAGE_LEN,
         "{peak} bytes live at once for {what}, {} hundredths of the \
-         {MAX_CLIPRDR_MESSAGE_LEN}-byte cap, where {hundredths} are allowed",
-        (peak * 100).div_ceil(MAX_CLIPRDR_MESSAGE_LEN)
+         {TEXT_MESSAGE_LEN}-byte cap, where {hundredths} are allowed",
+        (peak * 100).div_ceil(TEXT_MESSAGE_LEN)
     );
 }
 
@@ -236,7 +242,7 @@ fn response_peak(units: &[u16]) -> (Vec<ClipboardEvent>, usize) {
     server.drain_sent();
     let data: Vec<u8> = units.iter().copied().flat_map(u16::to_le_bytes).collect();
     let answer = pdu(0x0005, 0x0001, &data);
-    assert!(answer.len() <= MAX_CLIPRDR_MESSAGE_LEN);
+    assert!(answer.len() <= TEXT_MESSAGE_LEN);
     server.push(&server_chunks(CLIPRDR_CHANNEL, &answer, GRD_CHUNK));
     drop((data, answer));
     peak_during(|| events(&mut rdp))
@@ -247,8 +253,8 @@ fn response_peak(units: &[u16]) -> (Vec<ClipboardEvent>, usize) {
 /// first NUL or the end and the handler holds only the data's length to the
 /// cap, so a response without one is a unit longer than one with it.
 fn euros_at_the_cap() -> Vec<u16> {
-    let units = vec!['€' as u16; MAX_CLIPBOARD_TEXT_BYTES / 2];
-    assert_eq!(2 * units.len(), MAX_CLIPBOARD_TEXT_BYTES);
+    let units = vec!['€' as u16; DEFAULT_CLIPBOARD_TEXT_BYTES / 2];
+    assert_eq!(2 * units.len(), DEFAULT_CLIPBOARD_TEXT_BYTES);
     units
 }
 
@@ -279,7 +285,7 @@ fn a_chain_announcing_4_gib_allocates_nothing_near_it() {
     }
     let (got, peak) = peak_during(|| events(&mut rdp));
     assert!(
-        peak < MAX_CLIPRDR_MESSAGE_LEN / 8,
+        peak < TEXT_MESSAGE_LEN / 8,
         "{peak} bytes live at once for a chain that was never buffered"
     );
     assert!(matches!(
@@ -336,7 +342,7 @@ fn a_response_at_the_cap_the_mode_shortens_costs_a_small_multiple_of_it() {
 /// or half a cap more here.
 #[test]
 fn a_response_at_the_cap_holds_its_text_at_its_own_size() {
-    let units = vec![u16::from(b'a'); MAX_CLIPBOARD_TEXT_BYTES / 2];
+    let units = vec![u16::from(b'a'); DEFAULT_CLIPBOARD_TEXT_BYTES / 2];
     let (got, peak) = response_peak(&units);
     match &got[..] {
         [ClipboardEvent::RemoteText(text)] => assert_eq!(text.len(), units.len()),
@@ -404,7 +410,7 @@ fn an_offer_past_the_cap_is_refused_before_it_is_copied() {
     // a CR, before its size was checked, so a large local clipboard was
     // held twice to be refused.
     let (mut rdp, _server) = ready();
-    let text = ClipboardText::from("ab\r\n".repeat(MAX_CLIPBOARD_TEXT_BYTES));
+    let text = ClipboardText::from("ab\r\n".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES));
     let (outcome, peak) = peak_during(|| block_on(rdp.share_clipboard_text(&text)).unwrap());
     assert!(
         matches!(outcome, ClipboardOffer::TooLarge { .. }),
@@ -517,12 +523,16 @@ fn with_images_on_a_text_chain_past_the_text_cap_allocates_nothing_near_it() {
     ));
     events(&mut rdp);
     server.drain_sent();
-    let answer = pdu(0x0005, 0x0001, &vec![0x41; 2 * MAX_CLIPBOARD_TEXT_BYTES]);
+    let answer = pdu(
+        0x0005,
+        0x0001,
+        &vec![0x41; 2 * DEFAULT_CLIPBOARD_TEXT_BYTES],
+    );
     server.push(&server_chunks(CLIPRDR_CHANNEL, &answer, GRD_CHUNK));
     drop(answer);
     let (got, peak) = peak_during(|| events(&mut rdp));
     assert!(
-        peak < MAX_CLIPRDR_MESSAGE_LEN / 8,
+        peak < TEXT_MESSAGE_LEN / 8,
         "{peak} bytes live at once for a text chain that was never buffered"
     );
     assert!(matches!(

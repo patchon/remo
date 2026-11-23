@@ -96,13 +96,16 @@ impl ClipboardChannel {
         id: u16,
         direction: ClipboardDirection,
         controls: ClipboardControls,
+        text_limit: usize,
         images: bool,
         files: bool,
         in_slices: bool,
     ) -> Self {
+        let mut handler = CliprdrHandler::new(direction, controls, images, files);
+        handler.set_text_limit(text_limit);
         ClipboardChannel {
             id,
-            handler: CliprdrHandler::new(direction, controls, images, files),
+            handler,
             reassembly: Reassembly::new("cliprdr", MAX_CLIPRDR_MESSAGE_LEN),
             outbox: in_slices.then(Outbox::default),
         }
@@ -1442,6 +1445,34 @@ impl<T: Transport> RdpSession<T> {
         };
         clipboard.handler.set_controls(controls);
         true
+    }
+
+    /// Change the largest text that crosses either way, in bytes as
+    /// CF_UNICODETEXT carries it, held to
+    /// [`MAX_CLIPBOARD_TEXT_BYTES`](crate::MAX_CLIPBOARD_TEXT_BYTES): the
+    /// next offer is measured against it, and the next text delivered, an
+    /// answer already asked for included. No PDU carries it, and nothing
+    /// already offered or delivered changes.
+    ///
+    /// `false`, and nothing changed, when the session has no clipboard
+    /// channel.
+    #[must_use]
+    pub fn set_clipboard_text_limit(&mut self, bytes: usize) -> bool {
+        let Some(clipboard) = self.clipboard.as_mut() else {
+            return false;
+        };
+        clipboard.handler.set_text_limit(bytes);
+        true
+    }
+
+    /// The largest text that crosses either way in this session, in bytes
+    /// as CF_UNICODETEXT carries it; `None` for a session with no clipboard
+    /// channel.
+    #[must_use]
+    pub fn clipboard_text_limit(&self) -> Option<usize> {
+        self.clipboard
+            .as_ref()
+            .map(|clipboard| clipboard.handler.text_limit())
     }
 
     /// What the server concluded of the network in its latest Network

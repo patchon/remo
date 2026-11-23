@@ -107,6 +107,8 @@ async fn a_newer_offer_gives_a_large_text_up() {
     assert!(controller.share_clipboard_js_text(&JsString::from(text.as_str())));
     controller.share_clipboard_text("newer");
     let newer = ClipboardTextPieces::whole("newer", MAX_CLIPBOARD_TEXT_BYTES);
+    let given_up = rx.next().await.expect("the large text given up");
+    assert!(given_up == InputEvent::ClipboardTextGivenUp, "{given_up:?}");
     let queued = rx.next().await.expect("the newer offer");
     assert!(queued == InputEvent::ClipboardText { text: newer });
     // The large one's tasks run on and queue nothing.

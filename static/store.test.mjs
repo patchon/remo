@@ -670,7 +670,7 @@ const ENTRY_MOVED = Object.freeze({ reconnect: true, filesClearAfter: true, file
 
 /// A stored entry has exactly these keys, and a password is not among them.
 const CONNECTION_KEYS = [
-  'audio', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'colour',
+  'audio', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'clipboardLimit', 'colour',
   'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'name', 'port', 'reconnect',
   'rememberSound', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
 ];
@@ -679,7 +679,7 @@ function conn(over) {
   return Object.assign({
     id: 1, name: 'testhost', host: 'testhost', port: 3389, user: 'testuser',
     domain: '', display: '1280 × 800', audio: false, density: true,
-    clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip',
+    clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
     ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false, rememberSound: true,
   }, over || {});
 }
@@ -721,7 +721,7 @@ test('parseConnections repairs a field of the wrong type and keeps the entry', (
   eq(parseConnections(stored).items, [{
     id: 4, name: 'testhost', host: 'testhost', port: DEFAULT_PORT, user: '',
     domain: '', display: DEFAULT_DISPLAY, audio: false, density: true,
-    clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip',
+    clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
     ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true, rememberSound: true,
   }]);
 });
@@ -752,7 +752,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
       clipboardDirection: 'to-local', colour: 5 })];
   const d = store.newEntrySettings(items);
   eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
-    'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'],
+    'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'],
      'the settings, and no name, target, domain, colour or id');
   eq([d.display, d.audio, d.clipboard, d.clipboardDirection], ['1280 × 800', true, true, 'to-local'], "the last one's");
   const fresh = normaliseConnection({});
@@ -1116,6 +1116,35 @@ test('the clipboard fields survive a round trip, each value', () => {
   }
 });
 
+test('a large text given up for a newer offer is counted as no offer refused', () => {
+  const tally = store.clipboardTally({ measure: () => 0 });
+  tally.event({ kind: 'offer', outcome: 'given-up', bytes: 0, image: false, files: false, clear: false });
+  tally.event({ kind: 'offer', outcome: 'sent', bytes: 12 });
+  tally.event({ kind: 'offer', outcome: 'not-ready', bytes: 12 });
+  const c = tally.counts();
+  eq([c.offersSent, c.offersAlreadyThere, c.offersRefused], [1, 0, 1]);
+});
+
+test('the largest text is one of three sizes, 2 MiB unless the entry names another', () => {
+  // docs/design/2026-11-23-a-paste-in-slices.md, 14.
+  eq(store.CLIPBOARD_LIMITS, [2, 8, 32]);
+  eq(store.CLIPBOARD_LIMIT_OPTIONS, [{ value: '2', label: '2 MiB' }, { value: '8', label: '8 MiB' }, { value: '32', label: '32 MiB' }]);
+  eq(readBack({}).clipboardLimit, 2, 'an entry that predates the field');
+  for (const mib of [2, 8, 32]) {
+    eq(readBack({ clipboardLimit: mib }).clipboardLimit, mib);
+    eq(store.normaliseClipboardLimit(String(mib)), mib, "a control's value");
+    eq(store.clipboardLimitBytes(mib), mib * 1048576);
+    const list = { v: CONNECTIONS_VERSION, items: [conn({ clipboardLimit: mib })] };
+    eq(parseConnections(serialiseConnections(list)), list, `${mib} survives a round trip`);
+  }
+  for (const junk of [0, 1, 4, 16, 64, 2.5, -8, '', ' ', 'big', '2 MiB', true, null, undefined, [8], { mib: 8 }, NaN, Infinity]) {
+    eq(readBack({ clipboardLimit: junk }).clipboardLimit, 2, JSON.stringify(junk));
+    eq(store.clipboardLimitBytes(junk), 2 * 1048576, JSON.stringify(junk));
+  }
+  // A connection not yet saved starts with the last one's, as with every setting.
+  eq(store.newEntrySettings([conn({ usedAt: 5, clipboardLimit: 32 })]).clipboardLimit, 32);
+});
+
 test('the switch is on only for an explicit true, absent being off', () => {
   // It is the one control between a server and this computer's clipboard,
   // so a hand-edited 'false' or 'no' must not read as sharing, as only an
@@ -1315,6 +1344,9 @@ test("the clipboard's ? says how copies cross and where remote files go, and nam
     "Files copied on the remote desktop can't be pasted here, since a browser can't put files on this computer's clipboard. "
       + 'The clipboard button on the session bar brings them here to save. In Chrome you can also drag them into a folder. '
       + 'To send files there, drop them on the remote desktop.',
+    'Largest text is the most text one copy may hold, either way. A larger text is not copied, and the session bar says so. '
+      + 'A large text takes a moment to cross, and the paste waits for it. '
+      + 'Pasting more than 8 MiB at once can interrupt the sound from the remote desktop for a moment.',
   ];
   eq(store.clipboardHelp(true), words(true));
   for (const auto of [false, undefined, 'true']) {
@@ -2300,7 +2332,7 @@ test('nothing in Screens warns', () => {
 /// A session that shares the clipboard, as the page hands Statistics.
 function clipboardState(over) {
   return Object.assign({
-    channel: true, auto: false, direction: 'both', controls: 'strip',
+    channel: true, auto: false, direction: 'both', controls: 'strip', limit: 8,
     offersSent: 3, offersAlreadyThere: 1, offersRefused: 0,
     textsIn: 4, textsNotCopied: 1, bytesIn: 2048, bytesOut: 9890,
     imagesIn: 2, imagesOut: 1, imagesAlreadyThere: 0, imagesRefused: 1, imagesNotCopied: 1,
@@ -2325,7 +2357,7 @@ test('a session that shares the clipboard adds its section after Input, before S
 
 test('Clipboard reads the channel, the modes, the offers, the texts, the bytes and the writes', () => {
   eq(rowsOf(statisticsGroups(liveState({ clipboard: clipboardState() })), 'Clipboard'), [
-    'Channel=open', 'Mode=keys', 'Direction=both ways', 'Control characters=strip',
+    'Channel=open', 'Mode=keys', 'Direction=both ways', 'Control characters=strip', 'Largest text=8 MiB',
     'Offers=3 sent, 1 already there, 0 refused', 'Texts in=4, 1 not copied',
     'In / out=2.0 KiB / 9.7 KiB', 'Writes=3 made, 1 held, 1 dropped, 0 failed',
     'Images=2 in, 1 out, 0 already there, 1 refused, 1 not copied', 'Image in / out=3.0 MiB / 312.0 KiB',
@@ -2372,7 +2404,7 @@ test("Clipboard's channel row says what the session has, never what it asked for
 
 test('Clipboard says what it does not know, and warns only of a write the browser refused', () => {
   eq(rowsOf(statisticsGroups(liveState({ clipboard: {} })), 'Clipboard'), [
-    'Channel=—', 'Mode=—', 'Direction=—', 'Control characters=—', 'Offers=— sent, — already there, — refused',
+    'Channel=—', 'Mode=—', 'Direction=—', 'Control characters=—', 'Largest text=—', 'Offers=— sent, — already there, — refused',
     'Texts in=—, — not copied', 'In / out=— / —', 'Writes=— made, — held, — dropped, — failed',
     'Images=— in, — out, — already there, — refused, — not copied', 'Image in / out=— / —',
     'Image writes=— made, — held, — dropped, — failed',
@@ -2381,9 +2413,9 @@ test('Clipboard says what it does not know, and warns only of a write the browse
     .find((g) => g.title === 'Clipboard').rows;
   for (const r of rows({ made: 1, held: 0, dropped: 0, failed: 0 })) eq(r.warn, false, r.key);
   eq(rows({ made: 1, held: 0, dropped: 0, failed: 2 }).map((r) => r.warn),
-    [false, false, false, false, false, false, false, true, false, false, false]);
+    [false, false, false, false, false, false, false, false, true, false, false, false]);
   eq(rows({ made: 0, held: 0, dropped: 0, failed: 0, images: { made: 0, held: 0, dropped: 0, failed: 1 } }).map((r) => r.warn),
-    [false, false, false, false, false, false, false, false, false, false, true], 'an image the browser refused');
+    [false, false, false, false, false, false, false, false, false, false, false, true], 'an image the browser refused');
 });
 
 test('Clipboard never shows a text it is handed, in any field', () => {

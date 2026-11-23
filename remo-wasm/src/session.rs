@@ -1143,6 +1143,12 @@ async fn send_inputs<H: SessionHost>(
                     });
                 })
             }
+            // Said in its place among the offers, ahead of the one that
+            // replaced it.
+            InputEvent::ClipboardTextGivenUp => {
+                host.clipboard(ClipboardReport::OfferGivenUp);
+                Ok(())
+            }
             // A clear is an offer of the empty text, reported as an offer is,
             // with no bytes: nothing of the person's crosses.
             InputEvent::ClipboardClear => session.clear_clipboard().await.map(|outcome| {
@@ -1251,6 +1257,19 @@ async fn send_inputs<H: SessionHost>(
                     );
                 }
                 login.set_clipboard_controls(controls);
+                Ok(())
+            }
+            // Named at `info` when it takes, as the mode is: how much may
+            // cross is the person's choice.
+            InputEvent::ClipboardTextLimit { bytes } => {
+                if session.set_clipboard_text_limit(bytes) {
+                    log::info!("clipboard text limit: {bytes} bytes");
+                } else {
+                    log::warn!(
+                        "clipboard text limit not changed: the session has no clipboard channel"
+                    );
+                }
+                login.set_clipboard_text_limit(bytes);
                 Ok(())
             }
         };

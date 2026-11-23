@@ -115,6 +115,11 @@ fn events() -> impl Strategy<Value = InputEvent> {
             ClipboardControls::Keep,
         ])
         .prop_map(|controls| InputEvent::ClipboardControls { controls }),
+        // The sizes the page offers, each far past the texts above: a
+        // text queued after a limit it is past is queued counted and not
+        // kept, which is the controller's own test.
+        1 => prop::sample::select(vec![2usize << 20, 8 << 20, 32 << 20])
+            .prop_map(|bytes| InputEvent::ClipboardTextLimit { bytes }),
         1 => Just(InputEvent::ClipboardClear),
     ]
 }
@@ -192,9 +197,11 @@ fn send(controller: &RdpController, event: &InputEvent) {
             controller.queue_monitor_layout(monitors.clone())
         }
         InputEvent::ClipboardText { ref text } => {
+            // By the text's size, which is what a text past the limit in
+            // force when it was queued still has; no two of them share one.
             let offered = texts()
                 .into_iter()
-                .find(|offered| queued_text(offered) == *text)
+                .find(|offered| queued_text(offered).wire_len() == text.wire_len())
                 .expect("a text the strategy offered");
             controller.share_clipboard_text(offered)
         }
@@ -214,6 +221,10 @@ fn send(controller: &RdpController, event: &InputEvent) {
         }
         // And `set_clipboard_controls`'s, for the same reason.
         InputEvent::ClipboardControls { controls } => controller.queue_clipboard_controls(controls),
+        InputEvent::ClipboardTextLimit { bytes } => controller.queue_clipboard_text_limit(bytes),
+        // What a newer offer queues for a text still in pieces, which the
+        // controller's own test holds: the strategy makes none.
+        InputEvent::ClipboardTextGivenUp => unreachable!("the strategy makes none"),
         InputEvent::ClipboardClear => controller.clear_remote_clipboard(),
         // The file methods' too, once they have read the page's array or
         // bytes.

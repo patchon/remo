@@ -2896,7 +2896,16 @@
                     <span class="subtitle" id="clipboardAutoHint"></span></span>
                   <span class="toggle"><input type="checkbox" id="clipboardAuto" role="switch" /><span class="switch" aria-hidden="true"></span></span>
                 </label>
+                <!-- The largest text that crosses either way, a segmented
+                     choice drawn from its hidden select
+                     (docs/design/2026-11-23-a-paste-in-slices.md, 14). -->
+                <div class="prow" id="clipboardLimitRow">
+                  <span class="rowtext"><span class="title" id="clipboardLimitTitle">Largest text</span>
+                    <span class="subtitle">A larger text is not copied, either way</span></span>
+                  <div class="seg" id="clipboardLimitChoices" role="group" aria-labelledby="clipboardLimitTitle"></div>
+                </div>
               </div>
+              <select id="clipboardLimit" class="sel" hidden></select>
               <!-- Named by its own label: the heading's scope would be read into it. -->
               <h4 class="ghead" id="directionChoicesTitle">Direction <span class="scope" data-conn="card">This connection</span></h4>
               <div class="boxed choices" id="directionChoices" role="radiogroup" aria-label="Direction"></div>
@@ -3574,7 +3583,15 @@
             <span class="toggle"><input type="checkbox" id="barShareClipboard" role="switch" /><span class="switch" aria-hidden="true"></span></span>
           </label>
           <div class="choices" id="barDirectionChoices" role="radiogroup" aria-label="Direction"></div>
+          <!-- The session's largest text, the connection's: core takes a new
+               limit at once (docs/design/2026-11-23-a-paste-in-slices.md, 14). -->
+          <div class="prow" id="barClipboardLimitRow">
+            <span class="rowtext"><span class="title" id="barClipboardLimitTitle">Largest text</span>
+              <span class="subtitle">A larger text is not copied, either way</span></span>
+            <div class="seg" id="barClipboardLimitChoices" role="group" aria-labelledby="barClipboardLimitTitle"></div>
+          </div>
         </div>
+        <select id="barClipboardLimit" class="sel" hidden></select>
         <!-- What settles text that comes here, under the heading the
              window's group has (docs/design/2026-10-26-island.md, Clipboard),
              shown while text can come here. Control characters as two
@@ -3819,7 +3836,7 @@
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
-    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
+    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
              clipboardAutoOption, scopeChip, commitLink, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
@@ -3827,14 +3844,14 @@
              clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
              clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE,
-             clipboardOfferSize, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
+             clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
              sliderValueFromX, sliderGeometry, sliderKeyStep,
              spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
              presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
-    import { clipboard_text_bytes, max_clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
+    import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
 
     const canvas = document.getElementById('rdp-canvas');
     // The canvas's own context, for the page's own video path and the
@@ -3872,9 +3889,13 @@
       step(level, 'page', text);
       if (CONSOLE_LEVELS.indexOf(level) <= CONSOLE_LEVELS.indexOf(consoleLevel)) console[level](...parts);
     }
-    /// The clipboard's cap each way, core's (1 MiB): a paste past it is
-    /// refused before the wasm sees the text.
-    const MAX_CLIPBOARD_BYTES = max_clipboard_text_bytes();
+    /// The clipboard's cap each way, in bytes on the wire: the session's
+    /// Largest text (docs/design/2026-11-23-a-paste-in-slices.md, 14), read
+    /// when it is needed, since the session window changes it. A paste past
+    /// it is refused before the wasm sees the text.
+    function clipboardCap() {
+      return clipboardLimitBytes(sessionClipboard.limit);
+    }
     /// The image clipboard's cap each way, core's (32 MiB): a pasted image
     /// past it is refused before the wasm sees it
     /// (docs/design/2026-10-17-clipboard-images.md, D4).
@@ -8553,6 +8574,11 @@
     fillClipboardChoices(clipboardDirectionEl, CLIPBOARD_DIRECTION_OPTIONS);
     fillClipboardChoices(clipboardControlsEl, CLIPBOARD_CONTROLS_OPTIONS);
     const drawCardControls = controlsSwitches(clipboardControlsEl, 'clipboardControls');
+    // Largest text, a segmented choice over its hidden select
+    // (docs/design/2026-11-23-a-paste-in-slices.md, 14).
+    const clipboardLimitEl = document.getElementById('clipboardLimit');
+    fillClipboardChoices(clipboardLimitEl, CLIPBOARD_LIMIT_OPTIONS);
+    const drawCardLimit = segChoice(clipboardLimitEl, document.getElementById('clipboardLimitChoices'));
 
     /// A list of choices drawn from `select` into `box`, a radio a row named
     /// `name`, its option's title the row's own (a disabled choice says
@@ -8681,6 +8707,8 @@
         document.getElementById(id).hidden = !shareClipboardEl.checked;
       }
       document.getElementById('clipboardAutoRow').hidden = !shareClipboardEl.checked || !clipboardAutoShown;
+      document.getElementById('clipboardLimitRow').hidden = !shareClipboardEl.checked;
+      drawCardLimit();
       clipboardControlsRow.hidden = !clipboardControlsShown({
         clipboard: shareClipboardEl.checked, clipboardDirection: clipboardDirectionEl.value,
       });
@@ -8691,7 +8719,7 @@
       }
       drawCardControls();
     }
-    for (const el of [shareClipboardEl, clipboardDirectionEl, clipboardControlsEl]) {
+    for (const el of [shareClipboardEl, clipboardDirectionEl, clipboardControlsEl, clipboardLimitEl]) {
       el.addEventListener('change', showCardClipboard);
     }
 
@@ -8919,6 +8947,7 @@
       shareClipboardEl.checked = stored.clipboard;
       clipboardDirectionEl.value = stored.clipboardDirection;
       clipboardControlsEl.value = stored.clipboardControls;
+      clipboardLimitEl.value = String(stored.clipboardLimit);
       clipboardAutoEl.checked = stored.clipboardAuto;
       reconnectEl.checked = stored.reconnect;
       typingEl.value = stored.typing;
@@ -8938,6 +8967,7 @@
         volume: chosenVolume, startMuted: chosenStartMuted, rememberSound: rememberSoundEl.checked,
         clipboard: shareClipboardEl.checked, clipboardDirection: clipboardDirectionEl.value,
         clipboardControls: clipboardControlsEl.value, clipboardAuto: clipboardAutoEl.checked,
+        clipboardLimit: normaliseClipboardLimit(clipboardLimitEl.value),
         reconnect: reconnectEl.checked, typing: typingEl.value, ...cardFiles(),
       };
     }
@@ -8954,7 +8984,7 @@
     }
     for (const [el, key] of [[displayEl, 'display'], [densityEl, 'density'], [audioEl, 'audio'], [rememberSoundEl, 'rememberSound'],
       [shareClipboardEl, 'clipboard'], [clipboardDirectionEl, 'clipboardDirection'], [clipboardControlsEl, 'clipboardControls'],
-      [clipboardAutoEl, 'clipboardAuto'], [reconnectEl, 'reconnect'], [typingEl, 'typing']]) {
+      [clipboardLimitEl, 'clipboardLimit'], [clipboardAutoEl, 'clipboardAuto'], [reconnectEl, 'reconnect'], [typingEl, 'typing']]) {
       // In bar mode the three the card shares with a session are the
       // session's (holdCardControls).
       el.addEventListener('change', () => (cardHeld && key in cardHeld ? changeSession(key) : saveCardSettings(key)));
@@ -11175,7 +11205,7 @@
     // offer's `no-channel`. `autoEndUnsaid`: automatic mode ended while the
     // session had no channel, and the line saying so waits for a login
     // that has one (clipboardGrantChanged).
-    let sessionClipboard = { asked: false, channel: false, direction: CLIPBOARD_BOTH, controls: CONTROLS_STRIP, auto: false };
+    let sessionClipboard = { asked: false, channel: false, direction: CLIPBOARD_BOTH, controls: CONTROLS_STRIP, limit: CLIPBOARD_LIMITS[0], auto: false };
     const clipboardMarkerEl = document.getElementById('clipboardMarker');
     const barClipboardDirection = document.getElementById('barClipboardDirection');
     const barDirectionChoices = document.getElementById('barDirectionChoices');
@@ -11266,6 +11296,10 @@
     setBarWhy(clipboardMarkerEl, CLIPBOARD_MARKER_TITLE);
     clipboardMarkerWhy.textContent = CLIPBOARD_MARKER_TITLE;
     fillClipboardChoices(barClipboardControls, CLIPBOARD_CONTROLS_OPTIONS);
+    const barClipboardLimit = document.getElementById('barClipboardLimit');
+    const barClipboardLimitRow = document.getElementById('barClipboardLimitRow');
+    fillClipboardChoices(barClipboardLimit, CLIPBOARD_LIMIT_OPTIONS);
+    const drawBarLimit = segChoice(barClipboardLimit, document.getElementById('barClipboardLimitChoices'));
     const drawBarDirection = choiceList(barClipboardDirection, barDirectionChoices, 'barDirectionChoice');
     const drawBarControls = controlsSwitches(barClipboardControls, 'barClipboardControls');
 
@@ -11361,6 +11395,10 @@
       for (const el of barComingSettings) el.hidden = barClipboardControlsRow.hidden;
       barClipboardControls.value = s.controls;
       drawBarControls();
+      // Largest text, away with the choices while sharing is paused.
+      barClipboardLimitRow.hidden = paused;
+      barClipboardLimit.value = String(normaliseClipboardLimit(s.limit));
+      drawBarLimit();
     }
     /// The session's direction changed from the popover: sent, kept, and
     /// what was held for a gesture let go once text no longer comes here.
@@ -11428,6 +11466,24 @@
       showCard();
       showSessionClipboard();
       keepSessionChange({ clipboardControls: controls });
+    });
+    // The session's largest text: core holds the next offer and the next
+    // remote text to it at once, and the connection keeps it.
+    barClipboardLimit.addEventListener('change', () => {
+      const limit = normaliseClipboardLimit(barClipboardLimit.value);
+      if (!controller || !sessionClipboard.channel) { showSessionClipboard(); return; }
+      try {
+        controller.set_clipboard_text_limit(clipboardLimitBytes(limit));
+      } catch (e) {
+        pageLog('error', 'clipboard text limit not changed:', e);
+        showSessionClipboard();
+        return;
+      }
+      sessionClipboard = { ...sessionClipboard, limit };
+      clipboardLimitEl.value = String(limit);
+      showCard();
+      showSessionClipboard();
+      keepSessionChange({ clipboardLimit: limit });
     });
 
     /// Schedule one decoded buffer on the session's playback clock, through
@@ -12569,6 +12625,7 @@
       const clipboardShared = shareClipboardEl.checked;
       const clipboardDirection = clipboardDirectionEl.value;
       const clipboardControls = clipboardControlsEl.value;
+      const clipboardLimit = normaliseClipboardLimit(clipboardLimitEl.value);
       // An automatic reconnect brings back the session it lost, so one whose
       // sharing was switched off for the session (Paused, never stored)
       // comes back paused, keeping the direction it will resume, rather than
@@ -12692,7 +12749,7 @@
       // The channel as the login's report will say it, none until then.
       sessionClipboard = {
         asked: clipboardShared, channel: undefined, started: false, direction: askedDirection, controls: clipboardControls,
-        auto: clipboardDecision.run === 'auto', resume: resumeDirection,
+        limit: clipboardLimit, auto: clipboardDecision.run === 'auto', resume: resumeDirection,
       };
       clipboardEnded();
       clip = newClipboardSession();
@@ -12831,6 +12888,7 @@
         // width, height and scale in the wasm, which still checks them.
         monitors: sessionLayout,
         clipboard: clipboardShared ? askedDirection : 'off', clipboardControls,
+        clipboardTextLimit: clipboardLimitBytes(clipboardLimit),
         // A reconnect back into the session it lost, without the greeter.
         ...(attemptRejoins ? { rejoin: rejoinToken } : {}),
         onBitmap, onH264, onPicture, onAudio,
@@ -13154,7 +13212,7 @@
         send,
         offer: shareClipboardText,
         measure: clipboard_text_bytes,
-        max: MAX_CLIPBOARD_BYTES,
+        max: clipboardCap,
         refused: pasteRefused,
         offerImage: shareClipboardImage,
         refusedImage: pasteImageRefused,
@@ -13827,7 +13885,7 @@
         if (!offer || !offer.asking) return true;
         offer.asking = false;
         if (fetchWasStale(offer)) return true;
-        const line = clipboardEventText(event, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_IMAGE_BYTES);
+        const line = clipboardEventText(event, clipboardCap(), MAX_CLIPBOARD_IMAGE_BYTES);
         if (line) sayClipboard(line);
         if (offer.state === 'bringing') bringFailed();
         else if (offer.state === 'streaming') streamAnswered(offer, null);
@@ -13849,7 +13907,7 @@
         if (kind === 'file-data') {
           streamAnswered(offer, event.data instanceof Uint8Array ? event.data : new Uint8Array(0));
         } else {
-          const line = clipboardEventText(event, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_IMAGE_BYTES);
+          const line = clipboardEventText(event, clipboardCap(), MAX_CLIPBOARD_IMAGE_BYTES);
           if (line) sayClipboard(line);
           streamAnswered(offer, null);
         }
@@ -13876,7 +13934,7 @@
       }
       if (kind === 'file-failed') {
         if (!bringing) return true;
-        const line = clipboardEventText(event, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_IMAGE_BYTES);
+        const line = clipboardEventText(event, clipboardCap(), MAX_CLIPBOARD_IMAGE_BYTES);
         if (line) sayClipboard(line);
         bringFailed();
         return true;
@@ -13887,7 +13945,7 @@
       }
       if (kind === 'offer' && event.files === true) {
         clip.tally.event(event);
-        const line = clipboardEventText(event, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_IMAGE_BYTES);
+        const line = clipboardEventText(event, clipboardCap(), MAX_CLIPBOARD_IMAGE_BYTES);
         if (line) sayClipboard(line);
         // The offer this outcome settles, by the record's sequence: sent,
         // it is what the remote pulls now; refused, by the wasm (empty) or
@@ -14427,8 +14485,10 @@
     /// text has left (pasteHold's clipboard).
     function shareClipboardText(text) {
       if (!controller) return false;
-      // Measured there, never kept.
-      remoteClipSeen({ kind: 'offering', text });
+      // Measured there, never kept; a text the wasm takes in pieces not
+      // even that, its size the offer's own report.
+      const large = text.length >= OFFER_PIECES_UNITS;
+      remoteClipSeen({ kind: 'offering', ...(large ? { large } : { text }) });
       try { return controller.share_clipboard_text(text) === true; } catch (_) { return false; /* freed: the session is over */ }
     }
 
@@ -14458,7 +14518,7 @@
     /// counts it as an offer refused as too large.
     function pasteRefused(bytes) {
       clip.tally.event({ kind: 'offer', outcome: 'too-large', bytes });
-      sayClipboard(pasteRefusedText(bytes, MAX_CLIPBOARD_BYTES));
+      sayClipboard(pasteRefusedText(bytes, clipboardCap()));
     }
 
     /// The clipboard's last line in the status line, or ''.
@@ -14552,7 +14612,7 @@
       c.tally.event(event);
       // A remote image is said by what became of it (clipboardActions,
       // clipboardSettled), not here as it comes.
-      const line = clipboardEventText(event, MAX_CLIPBOARD_BYTES, MAX_CLIPBOARD_IMAGE_BYTES);
+      const line = clipboardEventText(event, clipboardCap(), MAX_CLIPBOARD_IMAGE_BYTES);
       if (line) sayClipboard(line);
       if (event && event.kind === 'offer' && event.outcome === 'sent') clipboardActions(c, c.writes.offered());
       clipboardActions(c, c.writes.remote(event, clipboardFocus()));
@@ -14845,7 +14905,7 @@
       if (!controller || typeof text !== 'string' || text === '') return;
       let size;
       try {
-        size = clipboardOfferSize(text, clipboard_text_bytes, MAX_CLIPBOARD_BYTES);
+        size = clipboardOfferSize(text, clipboard_text_bytes, clipboardCap());
       } catch (_) {
         return;
       }
@@ -14862,8 +14922,8 @@
     /// text.
     function clipboardNumbers() {
       if (!sessionClipboard.asked) return undefined;
-      const { channel, started, auto, direction, controls } = sessionClipboard;
-      return { channel, started, auto, direction, controls, ...clip.tally.counts(), writes: clip.writes.counts() };
+      const { channel, started, auto, direction, controls, limit } = sessionClipboard;
+      return { channel, started, auto, direction, controls, limit, ...clip.tally.counts(), writes: clip.writes.counts() };
     }
 
     // ── Mouse input ──────────────────────────────────────────────────────────

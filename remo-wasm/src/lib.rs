@@ -118,12 +118,20 @@ pub fn clipboard_text_bytes(text: &str) -> usize {
     remo_core::unicode_text_len(text)
 }
 
-/// The clipboard's cap each way, core's `MAX_CLIPBOARD_TEXT_BYTES` (1 MiB):
-/// an offer past it is refused as too large, and a remote copy past it is
-/// not copied.
+/// The most a connection's text limit can be, core's
+/// `MAX_CLIPBOARD_TEXT_BYTES` (32 MiB): the largest of the sizes the page
+/// offers, which a test holds it to.
 #[wasm_bindgen]
 pub fn max_clipboard_text_bytes() -> usize {
     remo_core::MAX_CLIPBOARD_TEXT_BYTES
+}
+
+/// The text limit of a connection that names none, core's
+/// `DEFAULT_CLIPBOARD_TEXT_BYTES` (2 MiB): an offer past a session's limit
+/// is refused as too large, and a remote copy past it is not copied.
+#[wasm_bindgen]
+pub fn default_clipboard_text_bytes() -> usize {
+    remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES
 }
 
 /// The image clipboard's cap each way, core's `MAX_CLIPBOARD_IMAGE_BYTES`
@@ -413,6 +421,7 @@ pub async fn connect(options: JsValue) -> Result<RdpController, JsValue> {
         log::error!("{e}");
         JsValue::from_str(&e)
     })?;
+    let text_limit = login.clipboard_text_limit;
     // Before the socket opens: a layout the spec forbids is the page's
     // mistake, and no connection is worth making for it.
     let login = login.session_login().map_err(|e| {
@@ -423,6 +432,7 @@ pub async fn connect(options: JsValue) -> Result<RdpController, JsValue> {
     // which every socket of this session (the first one and any the
     // redirects open) counts into and the page polls (WASM-06).
     let (controller, input_rx) = input::input_channel();
+    controller.keep_text_limit(text_limit);
     let queue = controller.traffic();
     // A proxy that accepts the TCP connection and then stalls must not leave
     // the page at "connecting" for ever (WASM-14).

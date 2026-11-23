@@ -1866,6 +1866,7 @@ fn request(width: u16, height: u16, scale: u32) -> LoginRequest {
         monitors: None,
         clipboard: None,
         clipboard_controls: ClipboardControls::Strip,
+        clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
         rejoin: None,
     }
 }
@@ -4512,6 +4513,60 @@ fn a_direction_set_without_the_channel_is_a_warning_and_names_none_at_the_next_l
     assert!(poll_once(&mut task).is_ready(), "the second leg hung up");
     assert!(!contains(&connect_initial(&second.sent()), b"cliprdr"));
     drop(controller);
+}
+
+/// A text limit the page sets mid-session holds the next offer and is what
+/// the redirected login holds one to: a session that connected with core's
+/// 2 MiB refuses a text just past it, takes it once the limit is 8 MiB, and
+/// takes it again after a redirect. The change is named at `info`, as the
+/// mode's is.
+#[test]
+fn a_text_limit_set_mid_session_holds_the_next_offer_and_a_redirected_login() {
+    captured_log::install();
+    let mut r = request(1280, 800, 0);
+    r.clipboard = Some(ClipboardDirection::Both);
+    let mut s = sharing_session(r);
+    let big = "a".repeat(remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES / 2);
+    let bytes = remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES + 2;
+    let outcomes = |page: &Page| -> Vec<ClipboardOffer> {
+        page.clipboard()
+            .into_iter()
+            .filter_map(|report| match report {
+                ClipboardReport::Offer { outcome, .. } => Some(outcome),
+                _ => None,
+            })
+            .collect()
+    };
+    s.controller.share_clipboard_text(&big);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(outcomes(&s.page), [ClipboardOffer::TooLarge { bytes }]);
+
+    s.controller.queue_clipboard_text_limit(8 << 20);
+    s.controller.share_clipboard_text(&big);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        outcomes(&s.page),
+        [ClipboardOffer::TooLarge { bytes }, ClipboardOffer::Sent]
+    );
+
+    let (second, next) = clipboard_leg(&[]);
+    s.page.queue(next);
+    s.server.push(&same_credentials_redirect());
+    assert!(poll_once(&mut s.task).is_pending(), "logged in again");
+    cliprdr_init(&second, &mut s.task);
+    s.controller.share_clipboard_text(&big);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(outcomes(&s.page).last(), Some(&ClipboardOffer::Sent));
+    assert_eq!(outcomes(&s.page).len(), 3);
+
+    let records = captured_log::records();
+    assert!(
+        records
+            .iter()
+            .any(|(level, line)| *level == log::Level::Info
+                && line == "clipboard text limit: 8388608 bytes"),
+        "{records:?}"
+    );
 }
 
 /// A control-character mode the page sets mid-session applies to the next

@@ -61,6 +61,30 @@ export function normaliseLightDark(value) {
 /// UTF-8 names, and RDP sends no Unix permissions for a tar to keep, so it
 /// writes 0644 and 0755 (the maintainer, 2026-10-27).
 export const FILE_ARCHIVE_OPTIONS = [{ value: 'zip', label: 'Zip' }, { value: 'tar', label: 'Tar' }];
+
+/// The largest text the clipboard carries either way, a connection's
+/// choice (docs/design/2026-11-23-a-paste-in-slices.md, 14), in mebibytes
+/// as the entry stores it: 2 unless chosen, which is core's
+/// `DEFAULT_CLIPBOARD_TEXT_BYTES`, and 32 the most, core's
+/// `MAX_CLIPBOARD_TEXT_BYTES`; remo-wasm's `page_spellings` holds the two
+/// to core's. A size is the text as it crosses, two bytes a character and
+/// two more a line break.
+export const CLIPBOARD_LIMITS = [2, 8, 32];
+export const CLIPBOARD_LIMIT_OPTIONS = CLIPBOARD_LIMITS.map((mib) => ({ value: String(mib), label: `${mib} MiB` }));
+
+/// A stored `clipboardLimit`, or a control's value, as one of
+/// `CLIPBOARD_LIMITS`: anything else, an entry saved before the setting
+/// among them, is the first, 2.
+export function normaliseClipboardLimit(value) {
+  const mib = typeof value === 'string' && value.trim() !== '' ? Number(value) : value;
+  return CLIPBOARD_LIMITS.includes(mib) ? mib : CLIPBOARD_LIMITS[0];
+}
+
+/// A limit in bytes, as `connect()`'s `clipboardTextLimit` and the
+/// controller's `set_clipboard_text_limit` take it.
+export function clipboardLimitBytes(value) {
+  return normaliseClipboardLimit(value) * 1024 * 1024;
+}
 export const FILE_ARCHIVES = FILE_ARCHIVE_OPTIONS.map((o) => o.value);
 
 /// What a browser that has never been here uses: follow the system, swap
@@ -1016,6 +1040,9 @@ export function clipboardHelp(auto) {
     "Files copied on the remote desktop can't be pasted here, since a browser can't put files on this computer's clipboard. "
       + 'The clipboard button on the session bar brings them here to save. In Chrome you can also drag them into a folder. '
       + 'To send files there, drop them on the remote desktop.',
+    'Largest text is the most text one copy may hold, either way. A larger text is not copied, and the session bar says so. '
+      + 'A large text takes a moment to cross, and the paste waits for it. '
+      + 'Pasting more than 8 MiB at once can interrupt the sound from the remote desktop for a moment.',
   ];
 }
 
@@ -1318,6 +1345,9 @@ export function normaliseConnection(raw) {
     // Kept whatever the switch and the direction say, so it comes back
     // with them.
     clipboardControls: normaliseClipboardControls(r.clipboardControls),
+    // The largest text that crosses either way, in MiB: 2 unless the
+    // entry names one of the sizes offered.
+    clipboardLimit: normaliseClipboardLimit(r.clipboardLimit),
     // Whether a lost connection is reconnected by itself
     // (docs/design/2026-10-19-reconnect.md), and how files copied on the
     // remote desktop come here (docs/design/2026-10-24-file-transfer-settings.md,
@@ -1408,6 +1438,7 @@ export function scopeChip(entry, unsaved = { name: 'New connection', title: 'Sav
 /// The settings a connection carries, as opposed to what names the
 /// computer (its name, target and domain), its colour and its use.
 const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
+  'clipboardLimit',
   'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'];
 
 /// `items` most recently used first, those never used after them in the
@@ -2335,6 +2366,7 @@ function clipboardRows(c) {
     row('Mode', typeof c.auto === 'boolean' ? (c.auto ? 'automatic (Chrome)' : 'keys') : '—'),
     row('Direction', DIRECTION_NAMES.get(c.direction) || '—'),
     row('Control characters', CLIPBOARD_CONTROLS.includes(c.controls) ? c.controls : '—'),
+    row('Largest text', CLIPBOARD_LIMITS.includes(c.limit) ? `${c.limit} MiB` : '—'),
     row('Offers', `${count(c.offersSent)} sent, ${count(c.offersAlreadyThere)} already there,`
       + ` ${count(c.offersRefused)} refused`),
     row('Texts in', `${count(c.textsIn)}, ${count(c.textsNotCopied)} not copied`),
@@ -2402,7 +2434,9 @@ export function clipboardTally({ measure } = {}) {
           c.bytesOut += size(ev.bytes);
         } else if (ev.outcome === 'already-there') {
           c.offersAlreadyThere++;
-        } else {
+        } else if (ev.outcome !== 'given-up') {
+          // A large text given up for a newer offer was refused by nothing:
+          // the newer one is counted by its own outcome.
           c.offersRefused++;
         }
       } else if (ev.kind === 'text') {

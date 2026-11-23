@@ -98,7 +98,7 @@ waits.
 
 | Kind | Formats | Size limit |
 |---|---|---|
-| Text | [`CF_UNICODETEXT`](https://learn.microsoft.com/en-us/windows/win32/dataxchg/standard-clipboard-formats) | 1 MiB each way |
+| Text | [`CF_UNICODETEXT`](https://learn.microsoft.com/en-us/windows/win32/dataxchg/standard-clipboard-formats) | 2 MiB each way, or 8 or 32 MiB as the connection's Largest text says |
 | Images | [PNG](https://www.w3.org/TR/png-3/), [JPEG](https://www.itu.int/rec/T-REC-T.81), [GIF](https://www.w3.org/Graphics/GIF/spec-gif89a.txt), [`CF_DIB`](https://learn.microsoft.com/en-us/windows/win32/dataxchg/standard-clipboard-formats), [`CF_DIBV5`](https://learn.microsoft.com/en-us/windows/win32/dataxchg/standard-clipboard-formats) | 32 MiB each way |
 | Files | [`FileGroupDescriptorW`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeclip/3570c2e4-cdd7-4460-8a7e-1a4595f5ebdc), [file contents](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeclip/cbc851d3-4e68-45f4-9292-26872a9209f2), folders | 256 MiB held in memory, more streamed to disk (below) |
 

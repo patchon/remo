@@ -527,6 +527,20 @@ that fault. The check was shown the fault before any fix: it fails as the
 page stood that day, on the task's length at full speed and on the tone as
 well at a quarter of the speed.
 
+The connection's Largest text is set to the smallest of the page's sizes
+that takes the paste (`largest_text_for`), since a text past the default
+2 MiB is otherwise refused. From about 6 MiB the browser's own hand-over
+of the text is past 50 ms by itself (58 ms at 8 MiB on the lab's host), so
+a larger paste is run with the budget it is to be held to
+(`--task-budget-ms`); the tone and the text are held at every size. Once
+the paste is judged, the session window's Largest text has to read the
+size the connection was given, and another size chosen there, by a press
+on its choice, has to be what the control and Statistics then say and
+what the wasm says it set, in the page's Logs (`largest_text_faults`).
+gnome-remote-desktop 46.3 on Ubuntu fails the tone's own check with a
+paste of 256 KiB or more whatever the page does, the sound broken where it
+is made (section 15 of `2026-11-23-a-paste-in-slices.md`).
+
 ## 18. The Linux guests: a sign-in that is typed, and a session of several connections
 
 A Windows server signs a client in at the login. The two Linux servers

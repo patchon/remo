@@ -99,8 +99,9 @@ pub use protocol::cliprdr::{
     unicode_text_len, ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardEvent,
     ClipboardFile, ClipboardFileList, ClipboardFileOffer, ClipboardImage, ClipboardImageOffer,
     ClipboardOffer, ClipboardText, ClipboardTextPieces, EncodedFormat, FileFailed, FileFetch,
-    NotCopied, ParseClipboardControlsError, ParseClipboardDirectionError, MAX_CLIPBOARD_FILES,
-    MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_TEXT_BYTES, MAX_FILE_RANGE_BYTES,
+    NotCopied, ParseClipboardControlsError, ParseClipboardDirectionError,
+    DEFAULT_CLIPBOARD_TEXT_BYTES, MAX_CLIPBOARD_FILES, MAX_CLIPBOARD_IMAGE_BYTES,
+    MAX_CLIPBOARD_TEXT_BYTES, MAX_FILE_RANGE_BYTES,
 };
 pub use protocol::pdu::error_info::ErrorInfo;
 pub use protocol::pdu::input::{KBDFLAGS_EXTENDED, KBDFLAGS_EXTENDED1};

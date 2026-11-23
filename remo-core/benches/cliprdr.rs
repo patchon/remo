@@ -14,8 +14,10 @@
 //! holds the thread longer than the sound buffered is heard
 //! (docs/design/2026-11-23-a-paste-in-slices.md).
 //!
-//! The text is at the cap, the largest a session takes, and has the shape a
-//! pasted text has rather than one that encodes evenly: lines of uneven
+//! The text is a megabyte on the wire, the largest a session took when the
+//! bench was first run (its cases were named `at_the_cap` until the limit
+//! became the connection's, 2 MiB unless set), and has the shape a pasted
+//! text has rather than one that encodes evenly: lines of uneven
 //! length ending in LF, each of which becomes CR-LF on the wire, most of them
 //! ASCII, some with characters of two and three UTF-8 bytes, and some with
 //! one outside the Basic Multilingual Plane, a surrogate pair in UTF-16. The
@@ -40,10 +42,7 @@ use remo_core::testing::{
     block_on, options, poll_once, static_channel, Harness, Script, Scripted, CLIPRDR_CHANNEL,
     GRD_CLIPRDR_CAPS, RDPECLIP_4_1_2, RDPECLIP_4_1_6,
 };
-use remo_core::{
-    unicode_text_len, ClipboardDirection, ClipboardOffer, ClipboardText, RdpSession,
-    MAX_CLIPBOARD_TEXT_BYTES,
-};
+use remo_core::{unicode_text_len, ClipboardDirection, ClipboardOffer, ClipboardText, RdpSession};
 use std::task::Poll;
 
 /// A text as near under `wire` bytes of CF_UNICODETEXT as whole lines get
@@ -74,15 +73,19 @@ fn pasted_text(wire: usize) -> String {
     text
 }
 
+/// How much the benches paste, on the wire: a megabyte, whatever a
+/// session's limit is, so that a run is comparable with the runs before it.
+const PASTED_BYTES: usize = 1 << 20;
+
 /// The text the benches paste, checked for the shape its documentation
-/// claims: at the cap to within a line, with line ends to convert, and with
+/// claims: a megabyte to within a line, with line ends to convert, and with
 /// characters of every UTF-16 and UTF-8 length.
-fn text_at_the_cap() -> ClipboardText {
-    let text = pasted_text(MAX_CLIPBOARD_TEXT_BYTES);
+fn megabyte() -> ClipboardText {
+    let text = pasted_text(PASTED_BYTES);
     let wire = unicode_text_len(&text);
     assert!(
-        wire <= MAX_CLIPBOARD_TEXT_BYTES && wire > MAX_CLIPBOARD_TEXT_BYTES - 400,
-        "{wire} bytes on the wire is not at the cap"
+        wire <= PASTED_BYTES && wire > PASTED_BYTES - 400,
+        "{wire} bytes on the wire is not a megabyte"
     );
     let units = text.encode_utf16().count();
     assert!(wire > 2 * (units + 1), "no line end was converted");
@@ -134,7 +137,7 @@ fn sent_bytes(server: &Harness) -> usize {
 }
 
 fn bench_paste_text(c: &mut Criterion) {
-    let text = text_at_the_cap();
+    let text = megabyte();
     let wire = unicode_text_len(text.as_str());
     let mut group = c.benchmark_group("paste_text");
     group.throughput(Throughput::Bytes(wire as u64));
@@ -142,7 +145,7 @@ fn bench_paste_text(c: &mut Criterion) {
     // The offer: measured, digested, kept as CF_UNICODETEXT, and its Format
     // List sent. Each offer replaces the one before.
     let (mut rdp, server) = ready();
-    group.bench_function("offer_at_the_cap", |b| {
+    group.bench_function("offer_1m", |b| {
         b.iter_batched(
             || server.drain_sent(),
             |_| {
@@ -168,7 +171,7 @@ fn bench_paste_text(c: &mut Criterion) {
         "the request was answered with {} bytes for a text of {wire}",
         sent_bytes(&server)
     );
-    group.bench_function("answer_at_the_cap", |b| {
+    group.bench_function("answer_1m", |b| {
         b.iter_batched(
             || {
                 server.drain_sent();

@@ -184,6 +184,15 @@ impl SessionLogin {
         }
     }
 
+    /// Make `bytes`, which the page chose mid-session, the largest text
+    /// every redirected login lets cross, by the direction's rule: only in
+    /// a session that asked for the clipboard at connect.
+    pub fn set_clipboard_text_limit(&mut self, bytes: usize) {
+        if self.options.clipboard.is_some() {
+            self.options.clipboard_text_limit = bytes;
+        }
+    }
+
     /// Make the options the next login runs with those that follow
     /// `redirect` (MS-RDPBCGR 2.2.13.1): [`LoginOptions::follow`] of these,
     /// which keeps the layout or desktop, the clipboard's settings and the
@@ -434,6 +443,11 @@ pub struct LoginRequest {
     /// it; read only when `clipboard` is `Some`. See
     /// `LoginOptions::clipboard_controls`.
     pub clipboard_controls: ClipboardControls,
+    /// The largest text that crosses either way, in bytes on the wire
+    /// (`connect()`'s `clipboardTextLimit`, core's default when the page
+    /// names none); read only when `clipboard` is `Some`. See
+    /// `LoginOptions::clipboard_text_limit`.
+    pub clipboard_text_limit: usize,
     /// The routing token of a lost session to rejoin, or `None` for a fresh
     /// connect: the first login is then `LoginOptions::rejoin` of the rest
     /// (docs/design/2026-10-21-rejoin-after-a-drop.md, D4).
@@ -531,6 +545,7 @@ impl LoginRequest {
         options.audio_opus = self.audio_opus;
         options.clipboard = self.clipboard;
         options.clipboard_controls = self.clipboard_controls;
+        options.clipboard_text_limit = self.clipboard_text_limit;
         // The page reads and writes `image/png` (the Clipboard API's
         // mandatory type), so images follow the clipboard switch and no
         // control of their own (D1 of docs/design/2026-10-17-clipboard-images.md).
@@ -588,6 +603,7 @@ mod tests {
             monitors: None,
             clipboard: None,
             clipboard_controls: ClipboardControls::Strip,
+            clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
             rejoin: None,
         }
     }
@@ -1103,6 +1119,31 @@ mod tests {
         let mut off = request(0).session_login().expect("no layout");
         off.set_clipboard_controls(ClipboardControls::Keep);
         assert_eq!(off.options().clipboard_controls, ClipboardControls::Strip);
+    }
+
+    /// The text limit the page names at connect is the login's, and one it
+    /// chooses mid-session is every redirected login's, in a session that
+    /// asked for the clipboard, as the mode is.
+    #[test]
+    fn the_text_limit_is_the_logins_and_a_change_the_next_logins() {
+        let mut r = request(0);
+        r.clipboard = Some(ClipboardDirection::Both);
+        r.clipboard_text_limit = 8 << 20;
+        let mut sharing = r.session_login().expect("no layout");
+        assert_eq!(sharing.options().clipboard_text_limit, 8 << 20);
+        sharing.set_clipboard_text_limit(32 << 20);
+        assert_eq!(sharing.options().clipboard_text_limit, 32 << 20);
+
+        let mut off = request(0).session_login().expect("no layout");
+        assert_eq!(
+            off.options().clipboard_text_limit,
+            remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES
+        );
+        off.set_clipboard_text_limit(8 << 20);
+        assert_eq!(
+            off.options().clipboard_text_limit,
+            remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES
+        );
     }
 
     /// The console names the clipboard's setting at connect, as the

@@ -20,7 +20,7 @@ use remo_core::testing::{
 };
 use remo_core::{
     unicode_text_len, ClipboardDirection, ClipboardEvent, ClipboardOffer, ClipboardText,
-    ClipboardTextPieces, RdpEvent, RdpSession, CLIPBOARD_SLICE_BYTES, MAX_CLIPBOARD_TEXT_BYTES,
+    ClipboardTextPieces, RdpEvent, RdpSession, CLIPBOARD_SLICE_BYTES, DEFAULT_CLIPBOARD_TEXT_BYTES,
 };
 use std::task::Poll;
 
@@ -138,7 +138,7 @@ fn a_slice_is_forty_chunks() {
 #[test]
 fn without_the_option_an_answer_leaves_whole_as_it_did() {
     let (mut rdp, server) = ready(false);
-    let text = text_of(MAX_CLIPBOARD_TEXT_BYTES);
+    let text = text_of(DEFAULT_CLIPBOARD_TEXT_BYTES);
     offered_and_asked(&mut rdp, &server, &text);
     assert_eq!(rdp.clipboard_slices_waiting(), 0);
     let sent = messages(&clipboard_chunks(&server));
@@ -153,7 +153,7 @@ fn without_the_option_an_answer_leaves_whole_as_it_did() {
 fn with_the_option_an_answer_waits_and_leaves_a_slice_a_call() {
     let (mut whole, whole_server) = ready(false);
     let (mut rdp, server) = ready(true);
-    let text = text_of(MAX_CLIPBOARD_TEXT_BYTES);
+    let text = text_of(DEFAULT_CLIPBOARD_TEXT_BYTES);
     offered_and_asked(&mut whole, &whole_server, &text);
     let expected = clipboard_chunks(&whole_server);
 
@@ -338,7 +338,7 @@ fn a_text_offered_in_pieces_crosses_as_the_text_whole() {
     until_it_waits(&mut whole);
 
     let (mut cut, cut_server) = ready(false);
-    let mut pieces = ClipboardTextPieces::new(MAX_CLIPBOARD_TEXT_BYTES, 0);
+    let mut pieces = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
     let mut rest = text.as_str();
     while !rest.is_empty() {
         // A cut every 4,999 bytes or so, at a character's boundary.

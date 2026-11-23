@@ -371,6 +371,18 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`], and changeable mid-session with
     /// `RdpSession::set_clipboard_controls`, since no PDU carries it.
     pub clipboard_controls: ClipboardControls,
+    /// The largest text that crosses either way, in bytes as CF_UNICODETEXT
+    /// carries it ([`unicode_text_len`](crate::unicode_text_len)); read only
+    /// when `clipboard` is `Some`.
+    /// [`DEFAULT_CLIPBOARD_TEXT_BYTES`](crate::DEFAULT_CLIPBOARD_TEXT_BYTES),
+    /// 2 MiB, in [`LoginOptions::new`], held to
+    /// [`MAX_CLIPBOARD_TEXT_BYTES`](crate::MAX_CLIPBOARD_TEXT_BYTES), 32 MiB,
+    /// and changeable mid-session with
+    /// `RdpSession::set_clipboard_text_limit`, since no PDU carries it. An
+    /// offer past it is `ClipboardOffer::TooLarge` and a remote text past
+    /// it `NotCopied::TooLarge`
+    /// (docs/design/2026-11-23-a-paste-in-slices.md, 14).
+    pub clipboard_text_limit: usize,
     /// Fetch and offer images too, as PNG and CF_DIB, not text alone
     /// (docs/design/2026-10-17-clipboard-images.md, D1); read only when
     /// `clipboard` is `Some`. Off in [`LoginOptions::new`]: a frontend that
@@ -458,6 +470,7 @@ impl LoginOptions {
             ack_frames_when_decoded: false,
             clipboard: None,
             clipboard_controls: ClipboardControls::Strip,
+            clipboard_text_limit: crate::DEFAULT_CLIPBOARD_TEXT_BYTES,
             clipboard_images: false,
             clipboard_files: false,
             clipboard_in_slices: false,
@@ -490,7 +503,8 @@ impl LoginOptions {
     /// ([`RdstlsCredentials::from_redirect`]), or none when it lacks them;
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
-    /// control-character mode, images, files and slices, and the clock are kept.
+    /// control-character mode, text limit, images, files and slices, and the
+    /// clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of

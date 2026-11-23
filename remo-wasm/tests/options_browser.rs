@@ -324,6 +324,81 @@ fn the_control_character_mode_is_one_of_three_spellings_and_anything_else_names_
     }
 }
 
+/// `clipboardTextLimit` is optional, core's 2 MiB when the page names none
+/// (`null` included), and otherwise a whole number of bytes from 1 to
+/// core's ceiling; anything else names the key and the range.
+#[wasm_bindgen_test]
+fn the_text_limit_is_a_number_of_bytes_within_the_ceiling_and_cores_default_when_absent() {
+    let Ok(opts) = ConnectOptions::from_js(&complete().into()) else {
+        panic!("a request with no limit reads");
+    };
+    assert_eq!(
+        opts.login.clipboard_text_limit,
+        remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES
+    );
+    let key = JsValue::from_str("clipboardTextLimit");
+    for (value, read) in [
+        (JsValue::NULL, 2 << 20),
+        (JsValue::from_f64(1.0), 1),
+        (JsValue::from_f64(8_388_608.0), 8 << 20),
+        (JsValue::from_f64(33_554_432.0), 32 << 20),
+    ] {
+        let o = complete();
+        Reflect::set(&o, &key, &value).unwrap();
+        let Ok(opts) = ConnectOptions::from_js(&o.into()) else {
+            panic!("{value:?} reads");
+        };
+        assert_eq!(opts.login.clipboard_text_limit, read, "{value:?}");
+    }
+    let range = "connect: `clipboardTextLimit` must be a whole number of bytes from 1 to 33554432";
+    for (bad, err) in [
+        (JsValue::from_f64(0.0), range),
+        (JsValue::from_f64(2.5), range),
+        (JsValue::from_f64(33_554_433.0), range),
+        (JsValue::from_f64(f64::NAN), range),
+        (
+            JsValue::from_str("8"),
+            "connect: `clipboardTextLimit` must be a number",
+        ),
+    ] {
+        let o = complete();
+        Reflect::set(&o, &key, &bad).unwrap();
+        assert_eq!(
+            ConnectOptions::from_js(&o.into()).err().as_deref(),
+            Some(err),
+            "{bad:?}"
+        );
+    }
+}
+
+/// A text limit is queued as its bytes; one out of range throws, naming the
+/// argument and the range, and queues nothing.
+#[wasm_bindgen_test]
+fn set_clipboard_text_limit_takes_bytes_within_the_ceiling_and_throws_for_any_other() {
+    let (controller, mut rx) = input_channel();
+    controller
+        .set_clipboard_text_limit(8_388_608.0)
+        .expect("a limit");
+    assert_eq!(
+        rx.try_recv().ok(),
+        Some(InputEvent::ClipboardTextLimit { bytes: 8 << 20 })
+    );
+    for bad in [0.0, 1.5, 33_554_433.0, f64::NAN] {
+        let err = controller
+            .set_clipboard_text_limit(bad)
+            .err()
+            .and_then(|e| e.as_string())
+            .unwrap_or_else(|| panic!("{bad}: a message"));
+        assert_eq!(
+            err,
+            "RdpController.set_clipboard_text_limit: `bytes` must be a whole number of bytes \
+             from 1 to 33554432",
+            "{bad}"
+        );
+        assert!(rx.try_recv().is_err(), "{bad}: nothing queued");
+    }
+}
+
 /// `onPicture`, what core says of the pictures the page keeps for it
 /// (docs/design/2026-11-20-a-picture-kept-where-it-was-decoded.md), is
 /// required as every callback is, and a function.

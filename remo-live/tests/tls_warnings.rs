@@ -85,6 +85,7 @@ async fn every_insecure_connection_warns() {
         server_pin: Vec::new(),
         clipboard: None,
         clipboard_controls: remo_core::ClipboardControls::Strip,
+        clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
     };
     let expected = format!("[tls] {INSECURE_SERVER_TLS_WARNING}");
     let local = tokio::task::LocalSet::new();

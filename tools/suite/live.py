@@ -866,9 +866,11 @@ class Live:
         self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
         self.stage = self.proxy = self.cdp = self.page = self.relay = None
 
-    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False):
+    def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False,
+             clipboard_limit=None):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
-        scene's `ready` event. With `delay_ms` or `stalls`, the page reaches the server through
+        scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
+        card's control holds it, or None for the page's own. With `delay_ms` or `stalls`, the page reaches the server through
         the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`)."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
@@ -928,7 +930,8 @@ class Live:
                 time.sleep(0.2)
         ns = argparse.Namespace(user=os.environ['RDP_USER'], host=host, port=port, domain='', display=None,
                                 width=width, height=height, expect_refusal=False, clipboard=clipboard,
-                                clipboard_controls=None, clipboard_auto=False, audio=audio)
+                                clipboard_controls=None, clipboard_auto=False, audio=audio,
+                                clipboard_limit=clipboard_limit)
         if not br.connect(page, ns, os.environ['RDP_PASSWORD']):
             raise RuntimeError(f'the page did not sign in: {page.status()}')
         self.type_sign_in(args.sign_in)
@@ -1104,6 +1107,87 @@ PASTE_LINES = (
 )
 
 
+LARGEST_TEXT_MIB = (2, 8, 32)
+
+# The session window's Largest text, read, and the size %d MiB chosen there as a person
+# would: `{ before, after, statistics }`, the control's value before and after the press and
+# what Statistics' Clipboard then says, or null where the page has no such control.
+LARGEST_TEXT_JS = r"""
+((mib) => {
+  const select = document.getElementById('barClipboardLimit');
+  const box = document.getElementById('barClipboardLimitChoices');
+  if (!select || !box) return null;
+  const before = select.value;
+  const button = Array.from(box.children).find((b) => b.textContent === mib + ' MiB');
+  if (button) button.click();
+  const clipboard = (window.remoStatistics() || []).find((g) => g.title === 'Clipboard');
+  const row = clipboard && clipboard.rows.find((r) => r.key === 'Largest text');
+  return { before, after: select.value, statistics: row ? row.value : null };
+})(%d)
+"""
+
+# Whether the page's Logs hold a line with this text: what the wasm said it did.
+LOGS_SAY_JS = "document.getElementById('detailsScroll').textContent.includes(%s)"
+
+
+def wait_until(holds, seconds):
+    """Whether `holds()` came true within `seconds`, asked every 50 ms.
+
+    >>> wait_until(lambda: True, 0)
+    True
+    >>> wait_until(lambda: False, 0.1)
+    False
+    """
+    deadline = time.monotonic() + seconds
+    while True:
+        if holds():
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def largest_text_faults(chose, other, shown, took_it):
+    """What is wrong with the session window's Largest text: `chose` the size
+    the connection was given at Connect, `other` the one then chosen in the
+    session, `shown` what LARGEST_TEXT_JS answered, `took_it` whether the
+    wasm said the new limit.
+
+    >>> largest_text_faults(8, 2, {'before': '8', 'after': '2', 'statistics': '2 MiB'}, True)
+    []
+    >>> largest_text_faults(8, 2, None, False)
+    ['the session window has no Largest text']
+    >>> largest_text_faults(8, 2, {'before': '2', 'after': '2', 'statistics': '2 MiB'}, True)
+    ["the session window's Largest text read 2 MiB, where the connection was given 8"]
+    >>> largest_text_faults(8, 2, {'before': '8', 'after': '8', 'statistics': '8 MiB'}, False)
+    ['Largest text chosen as 2 MiB in the session reads 8 there and 8 MiB in Statistics', 'core was not given the new limit, by the Logs']
+    """
+    if not shown:
+        return ['the session window has no Largest text']
+    faults = []
+    if shown.get('before') != str(chose):
+        faults.append(f"the session window's Largest text read {shown.get('before')} MiB, where the connection "
+                      f'was given {chose}')
+    if shown.get('after') != str(other) or shown.get('statistics') != f'{other} MiB':
+        faults.append(f"Largest text chosen as {other} MiB in the session reads {shown.get('after')} there and "
+                      f"{shown.get('statistics')} in Statistics")
+    if not took_it:
+        faults.append('core was not given the new limit, by the Logs')
+    return faults
+
+
+def largest_text_for(wire):
+    """The connection's Largest text that takes a paste of `wire` bytes: the
+    smallest of the page's three sizes (store.mjs's `CLIPBOARD_LIMITS`, in
+    MiB) it fits, and the largest for one past them all, which the page
+    then refuses.
+
+    >>> [largest_text_for(n) for n in (1, 1 << 20, 2 << 20, (2 << 20) + 2, 8 << 20, 32 << 20, 64 << 20)]
+    [2, 2, 2, 8, 8, 32, 32]
+    """
+    return next((mib for mib in LARGEST_TEXT_MIB if wire <= mib << 20), LARGEST_TEXT_MIB[-1])
+
+
 def text_wire_bytes(text):
     """What `text` is on the wire as CF_UNICODETEXT (MS-RDPECLIP 1.3.1.2, as
     core's `unicode_text_len` counts it): its UTF-16 units, a CR before each
@@ -1219,7 +1303,8 @@ def sound_check(args, out):
         # the harness's own write is in no measurement.
         pasting = args.paste_bytes > 0
         if pasting:
-            live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS + ';' + LONG_TASK_TAP_JS, clipboard='both')
+            live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS + ';' + LONG_TASK_TAP_JS, clipboard='both',
+                      clipboard_limit=largest_text_for(args.paste_bytes))
         else:
             live.open('sound', audio=True, before_load=SOUND_TAP_JS)
         page, stage = live.page, live.stage
@@ -1305,6 +1390,15 @@ def sound_check(args, out):
                 **paste_phases(page.evaluate('window.__remoPaste')),
             }
             report['faults'] += paste_faults(text, got, held, args.task_budget_ms)
+            # Last, the session window's Largest text: what the connection was given at Connect
+            # is what the session shows, and another size chosen there reaches core.
+            chose = largest_text_for(args.paste_bytes)
+            other = next(mib for mib in LARGEST_TEXT_MIB if mib != chose)
+            shown = page.evaluate(LARGEST_TEXT_JS % other)
+            took_it = wait_until(lambda: page.evaluate(LOGS_SAY_JS % json.dumps(
+                f'clipboard text limit: {other << 20} bytes')), 3.0)
+            report['largest_text'] = {'chosen': chose, 'shown': shown, 'changed_to': other, 'core_took_it': took_it}
+            report['faults'] += largest_text_faults(chose, other, shown, took_it)
         report['passed'] = not report['faults']
     except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
         report['error'] = f'{type(e).__name__}: {e}'
@@ -2704,7 +2798,8 @@ def main():
     snd.add_argument('--paste-bytes', type=int, default=0, metavar='BYTES',
                      help='paste a text of this many bytes on the wire into the guest two seconds into a tone '
                           'of ten: the tone has to go on whole, the guest to get the text, and no task of the '
-                          "page's main thread to take longer than the budget while it crosses")
+                          "page's main thread to take longer than the budget while it crosses; the "
+                          "connection's Largest text is set to the smallest size that takes it")
     snd.add_argument('--paste-ascii', action='store_true',
                      help="with --paste-bytes, paste ASCII alone: for a server whose own side hands a guest every "
                           'other character as a \\u escape (gnome-remote-desktop on FreeRDP 3.32.2 or later, '

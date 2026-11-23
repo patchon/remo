@@ -143,7 +143,7 @@ fn encode_onto(text: &str, mut after_cr: bool, bytes: &mut Vec<u8>) {
 /// assert_eq!(pieces.wire_len(), unicode_text_len("hunter2\r\nåäö"));
 /// assert_eq!(format!("{pieces:?}"), "ClipboardTextPieces(26 bytes on the wire)");
 /// ```
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone)]
 pub struct ClipboardTextPieces {
     /// The units so far as UTF-16LE, without the closing NUL. Emptied once
     /// the text is past `cap`, from where it is only counted.
@@ -265,6 +265,22 @@ impl ClipboardTextPieces {
         ClipboardBytes::from(self.bytes)
     }
 }
+
+/// Equal when they hold the same text so far, whatever cap each was made
+/// with: one past its cap holds none, and so equals only another that is
+/// past its own with the same count.
+impl PartialEq for ClipboardTextPieces {
+    fn eq(&self, other: &Self) -> bool {
+        self.units == other.units
+            && self.normal_len == other.normal_len
+            && self.after_cr == other.after_cr
+            && self.ended == other.ended
+            && self.over() == other.over()
+            && self.bytes == other.bytes
+    }
+}
+
+impl Eq for ClipboardTextPieces {}
 
 impl fmt::Debug for ClipboardTextPieces {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

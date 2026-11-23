@@ -170,9 +170,9 @@ In this order, each measured by section 5's three before the next.
    Decided from the measurements at 2, 8 and 32 MiB (section 10).
 4. **The paste follows the text** (section 13, built): the paste chord's
    keys are held until a large text has left.
-5. **The setting**: the largest text, the connection's, under Clipboard,
-   2 MiB unless chosen, 8 and 32 MiB the other choices, 32 MiB the bound a
-   server's message is held to whatever is chosen.
+5. **The setting** (section 14, built): the largest text, the
+   connection's, under Clipboard, 2 MiB unless chosen, 8 and 32 MiB the
+   other choices.
 
 What no step here changes: the browser's own `getData`, which hands the
 page a pasted text whole in one task (about 8 ms a MiB here, section 9),
@@ -453,8 +453,8 @@ is this table's "before"):
 | Windows 11 | as it is | 42.4 ms | 15.2 ms | 11.1 ms |
 
 No task of 50 ms or more in any of them, where the slowed run had one of
-66 to 68 ms. The tone whole and the text arrived whole in each. The larger sizes are
-measured with the setting (section 14).
+66 to 68 ms. The tone whole and the text arrived whole in each. The larger
+sizes are measured with the setting (section 14).
 
 ## 13. The paste follows the text
 
@@ -506,3 +506,112 @@ What it costs the person: after the paste chord nothing appears on the
 remote desktop until the text has crossed, where before the remote
 desktop pasted at once and, past a second or two of crossing, pasted
 nothing. Keys typed meanwhile wait behind the chord, in order.
+
+## 14. The setting, and what each size costs
+
+The maintainer's ask of 2026-11-23: let the person decide, under
+Clipboard, with 2 MiB unless chosen and up to 32 MiB.
+
+**Core.** `LoginOptions::clipboard_text_limit`, in bytes on the wire:
+`DEFAULT_CLIPBOARD_TEXT_BYTES`, 2 MiB, unless the login says otherwise,
+held to `MAX_CLIPBOARD_TEXT_BYTES`, 32 MiB, which is the image's cap and
+what section 2 measured the servers taking. Kept by a redirected login,
+and changed mid-session by `RdpSession::set_clipboard_text_limit`, since no
+PDU carries it: the next offer and the next remote text, an answer already
+asked for included, are held to the new one. The channel's reassembly took
+a text-sized message at all times; with a limit of up to 32 MiB it takes
+one only while a text's answer is in flight or owed, and a chain nothing
+asked for is still dropped at its first chunk past a megabyte, so the
+setting does not let a server have 32 MiB buffered by announcing it.
+
+**The wasm.** `connect()`'s `clipboardTextLimit`, optional, a whole number
+of bytes from 1 to the ceiling, and `RdpController.set_clipboard_text_limit`,
+which throws for any other. The controller keeps the limit for the texts it
+takes in pieces, so one past it is counted to its end and not kept.
+
+**The page.** `clipboardLimit` in the connection's entry, in MiB: 2, 8 or
+32 (`CLIPBOARD_LIMITS`), anything else 2, so an entry from before the
+setting has the default. Largest text is a row of the Sharing box, a
+segmented choice of the three, in the card window's Clipboard while Share
+clipboard is on and in the session window's, where a choice goes to core
+at once and is stored in the connection, as the direction and the mode
+are. Statistics' Clipboard says it. The Sharing ? says what it is, that a
+large text takes a moment to cross and the paste waits for it, and that
+more than 8 MiB at once can interrupt the sound.
+
+**What was left of the page's own in the paste's task.** With the offer in
+pieces, the first measurement at 8 MiB still had 20 ms of the page's own
+code beside `getData`, 36 ms on the slowed computer, and the tone there
+had a gap of 119 ms: the page counted the text's line breaks for its upper
+bound (6 ms by the profile) and its characters for the record of what was
+offered (7 ms, the regular expression over a string the browser hands over
+as two bytes a unit). Neither is needed for a text the wasm takes in
+pieces: core measures it as the pieces come and the page hears a refusal,
+and the record takes the size from the offer's own report, in bytes, which
+is also what the setting is counted in. A large text a newer offer
+replaced before its pieces were in is said by the wasm as an offer not
+sent (`given-up`), ahead of the newer one, so the page's record of its
+offers stays in step.
+
+After, 2026-11-23, gnome-remote-desktop 51.0, ASCII, the tone ten seconds
+and the paste two seconds in; section 10's table is the same runs before
+sections 12 to 14:
+
+| Paste | CPU | the paste event's task, before | after | of it `getData` | the tone, before | after | arrived, before | after |
+|---|---|---|---|---|---|---|---|---|
+| 2 MiB | as it is | 62 ms | 12.3 ms | 9.8 ms | whole | whole | 0.15 s | 0.12 s |
+| 2 MiB | 4 times slower | 116 ms | 24.7 ms | 20 ms | a gap of 136 ms | whole | 0.25 s | 0.19 s |
+| 8 MiB | as it is | 173 ms | 61.2 ms | 58 ms | a gap of 159 ms | whole | 0.43 s | 0.40 s |
+| 8 MiB | 4 times slower | 443 ms | 81.5 ms | 74.2 ms | a gap of 503 ms | whole | 0.89 s | 0.75 s |
+| 32 MiB | as it is | 521 ms | 169.3 ms | 166.9 ms | a gap of 565 ms | a gap of 159 ms | 1.51 s | 1.33 s |
+| 32 MiB | 4 times slower | 1,698 ms | 245.6 ms | 238.5 ms | a gap of 1,908 ms | gaps of 245, 101 and 112 ms | nothing | 2.78 s, whole |
+
+Windows 11, the same day: 2 MiB 20.8 ms, 18.7 of it `getData`, the tone
+whole, there 0.36 s after the paste; 8 MiB 70.4 ms (67.4), whole, 0.71 s;
+8 MiB four times slower 87.9 ms (81.2), whole, 1.78 s.
+
+So to 8 MiB the tone is whole on a computer a quarter as fast, and what
+the paste event's task holds is the browser's hand-over and 3 to 7 ms. At
+32 MiB the hand-over alone is past what the sound has buffered, and the
+tone drops for as long (section 11 says what would take that away); on
+the slowed computer two more gaps follow it, not looked into, and the
+text now arrives whole where it arrived as nothing.
+
+The check also holds the setting itself in a session: the session window
+shows the size Connect was given, and another chosen there reaches core
+(8 MiB to 2 MiB on the lab: the control, Statistics and the wasm's own
+line agree).
+
+The check's 50 ms for a task is the length from which a browser calls a
+task long, and from about 6 MiB the browser's `getData` passes it by
+itself. A larger paste is run with the budget it is to be held to
+(`--task-budget-ms`); what is held at every size is the tone and the text.
+
+Core's bench pastes a megabyte whatever the limit, so its numbers go on
+(`paste_text/offer_1m` and `answer_1m`, named `at_the_cap` until this):
+1.68 ms the offer, 349 us the answer.
+
+Not measured: a text coming here from the remote desktop, at any size
+past the megabyte it always could be. It is decoded, cleaned and handed to
+the page in one task, as it always was, and an 8 MiB copy on the remote
+desktop is likely to be heard here the way an 8 MiB paste was.
+
+## 15. What a guest adds itself
+
+On the lab's gnome-remote-desktop 46.3 (Ubuntu 24.04) the check fails with
+the tone no longer the tone: 64 % of what sounded at 440 Hz with 256 KiB
+pasted, 25 % with a megabyte, where 2 KiB leaves it whole. The page's
+blocks have no gap and its main thread no long task, and the same megabyte
+with the page as it was before section 12 gives the same, 21 %. What the
+page plays is what the server sent, so the sound is broken where it is
+made or sent: in the guest, while its browser takes a megabyte into a text
+field, or in the server's handling of it. Which of the two was not looked
+into, and nothing in this client changes it. gnome-remote-desktop 51.0 on
+Fedora 45 does not do it.
+
+It matters for what set this work off. The maintainer's sound stuttered
+at a paste of under a megabyte into a terminal on the remote desktop, and
+that session was not measured: the page's Statistics, Sound, Ran dry
+counts the gaps the page itself makes, and stays where it is through a
+stutter that comes with the sound. This document's changes take away the
+first kind. The second is the remote desktop's own.

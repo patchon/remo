@@ -582,6 +582,7 @@ impl<T: Transport> RdpSession<T> {
                 id,
                 direction,
                 options.clipboard_controls,
+                options.clipboard_text_limit,
                 options.clipboard_images,
                 options.clipboard_files,
                 options.clipboard_in_slices,
