@@ -384,6 +384,10 @@ pub fn outgoing(result: Result<RdpEvent, RdpError>) -> Outgoing {
         Ok(RdpEvent::Clipboard(ClipboardEvent::Started)) => {
             Outgoing::Clipboard(ClipboardReport::Started)
         }
+        // The session loop's to act on, not the page's: it reads how many
+        // slices wait at its next turn, which this event brings about
+        // (docs/design/2026-11-23-a-paste-in-slices.md, 6).
+        Ok(RdpEvent::Clipboard(ClipboardEvent::SlicesWaiting)) => Outgoing::Ignored,
         // `RdpEvent` has no `Debug`, and a later variant may carry what no
         // log line may print, as the clipboard's text is, so the line says
         // only that one was dropped. A `ClipboardEvent` core adds lands here

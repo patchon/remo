@@ -584,6 +584,7 @@ impl<T: Transport> RdpSession<T> {
                 options.clipboard_controls,
                 options.clipboard_images,
                 options.clipboard_files,
+                options.clipboard_in_slices,
             ))
         });
 

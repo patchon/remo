@@ -58,7 +58,13 @@ the budget meanwhile** (`--task-budget-ms`, 50: the page's own record of
 its long tasks, the thread its sound and its typing share).
 `--cpu-slowdown N` runs the page N times slower, as on a slower computer.
 `--paste-ascii` pastes ASCII alone, for a server whose own side escapes
-every other character on its way to the guest (SC-24).
+every other character on its way to the guest (SC-24). The report also
+says where the paste's own task went, by moments the page's clock is read
+at: from the chord's keydown to the paste event (the browser's), the
+page's handlers with the wasm's offer they queue, and how much of them the
+browser's `getData` took. `--profile` samples the page's main thread
+meanwhile and says where its time went by function, which slows the page:
+for where, not for how much.
 
 `sizes` signs in, has the guest's browser show the stage's `sizes` scene,
 and then asks for each desktop size the page offers, from its session
@@ -1038,8 +1044,52 @@ LONG_TASK_TAP_JS = """
     new PerformanceObserver((list) => { for (const e of list.getEntries()) tasks.push([e.startTime, e.duration]); })
       .observe({ entryTypes: ['longtask'] });
   } catch (_) { /* a browser that reports none: the check then says so */ }
+  // Where a paste's own task goes, on the page's clock: the paste chord's
+  // keydown reaching the page, the paste event reaching it (the browser has
+  // read the clipboard between the two), the page's handlers done, and the
+  // work they queued as microtasks done (the wasm's offer). The first and
+  // last listeners of each, so the page's own run between them.
+  const marks = window.__remoPaste = {};
+  addEventListener('keydown', (e) => { if (e.code === 'KeyV' && !e.repeat) marks.key = performance.now(); }, true);
+  addEventListener('paste', () => { marks.event = performance.now(); }, true);
+  // The browser's hand-over of the text inside the handlers: the first call
+  // of getData is where it reads the clipboard.
+  const getData = DataTransfer.prototype.getData;
+  DataTransfer.prototype.getData = function (...args) {
+    const began = performance.now();
+    try { return getData.apply(this, args); } finally { marks.getData = (marks.getData || 0) + performance.now() - began; }
+  };
+  addEventListener('paste', () => {
+    marks.handled = performance.now();
+    // After every microtask the handlers queued, the wasm's task among them.
+    setTimeout(() => { marks.next = performance.now(); }, 0);
+    Promise.resolve().then(() => Promise.resolve()).then(() => { marks.offered = performance.now(); });
+  });
 })()
 """
+
+
+def paste_phases(marks):
+    """Where a paste's own task went, in milliseconds, from the marks the tap
+    kept (`key`, `event`, `handled`, `offered`, each a moment on the page's
+    clock, or missing): the browser's own, from the chord's keydown to the
+    paste event; the page's handlers; and what they queued, the wasm's offer
+    among it. None for a part whose marks are missing.
+
+    >>> paste_phases({'key': 100.0, 'event': 126.4, 'handled': 139.0, 'offered': 147.2, 'getData': 9.04})
+    {'browser_ms': 26.4, 'handlers_ms': 12.6, 'get_data_ms': 9.0, 'queued_ms': 8.2}
+    >>> paste_phases({'key': 100.0})
+    {'browser_ms': None, 'handlers_ms': None, 'get_data_ms': None, 'queued_ms': None}
+    >>> paste_phases(None)
+    {'browser_ms': None, 'handlers_ms': None, 'get_data_ms': None, 'queued_ms': None}
+    """
+    marks = marks or {}
+
+    def between(a, b):
+        return round(marks[b] - marks[a], 1) if a in marks and b in marks else None
+    return {'browser_ms': between('key', 'event'), 'handlers_ms': between('event', 'handled'),
+            'get_data_ms': round(marks['getData'], 1) if 'getData' in marks else None,
+            'queued_ms': between('handled', 'offered')}
 # How long a pasted text is given to reach the guest's page.
 PASTE_WITHIN_S = 60
 # The lines a pasted text is made of, in turn: source text, a line with
@@ -1198,12 +1248,29 @@ def sound_check(args, out):
             # Two seconds of the tone alone, then the paste chord, which Chrome's paste command
             # turns into the page's paste event, as a person's Ctrl+V does.
             time.sleep(2.0)
+            if args.profile:
+                # The page's main thread sampled while the paste crosses (DevTools' profiler),
+                # which slows what it measures: for where the time goes, not for how much.
+                page.call('Profiler.enable')
+                page.call('Profiler.setSamplingInterval', {'interval': 1000})
+                page.call('Profiler.start')
             since = page.evaluate('performance.now()')
             began = time.monotonic()
             br.press_chord(page, ['Control'], 'KeyV', ['paste'])
             came = stage.wait_for(lambda said: any(e.get('what') == 'pasted' for e in said), PASTE_WITHIN_S)
             crossed = round(time.monotonic() - began, 2)
             until = page.evaluate('performance.now()')
+            if args.profile:
+                time.sleep(0.5)
+                sampled = page.call('Profiler.stop', timeout=120)['profile']
+                with open(os.path.join(out, 'paste.cpuprofile'), 'w') as f:
+                    json.dump(sampled, f)
+                import replay  # beside this file: a profile's times by function
+                top, whole, idle = replay.self_times(sampled, most=20)
+                report['profile'] = {'whole_ms': whole, 'idle_ms': idle,
+                                     'self_ms': [{'ms': ms, 'function': name, 'where': at} for ms, name, at in top]}
+                for ms, name, at in top:
+                    note(f'{ms:8.1f} ms  {name}  {at}')
             got = next((e for e in stage.said if e.get('what') == 'pasted'), None) if came else None
         if not stage.wait_for(lambda said: any(e.get('what') == 'silent' for e in said), playing['seconds'] + 10):
             raise RuntimeError('the scene did not say its tone ended')
@@ -1235,6 +1302,7 @@ def sound_check(args, out):
                 'bytes': text_wire_bytes(text), 'characters': len(text), 'crossed_s': crossed if came else None,
                 'whole': not paste_faults(text, got, 0, args.task_budget_ms), 'held_ms': held, 'long_tasks': count,
                 'budget_ms': args.task_budget_ms, 'cpu_slowdown': args.cpu_slowdown,
+                **paste_phases(page.evaluate('window.__remoPaste')),
             }
             report['faults'] += paste_faults(text, got, held, args.task_budget_ms)
         report['passed'] = not report['faults']
@@ -2644,6 +2712,10 @@ def main():
     snd.add_argument('--task-budget-ms', type=float, default=50, metavar='MS',
                      help="with --paste-bytes, the most one task of the page's main thread may take while the "
                           'paste crosses (50, from which the browser reports a task as long)')
+    snd.add_argument('--profile', action='store_true',
+                     help="with --paste-bytes, sample the page's main thread while the paste crosses and say "
+                          'where its time went, by function (paste.cpuprofile beside the report opens in '
+                          'DevTools); the sampling slows the page, so the times held are not a measurement')
     snd.add_argument('--cpu-slowdown', type=float, default=1, metavar='N',
                      help="run the page N times slower (Chrome's CPU throttling), as on a slower computer")
     snd.set_defaults(scale=1)
@@ -2662,8 +2734,10 @@ def main():
             heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
             heard.get('gaps_ms'), len(report['faults']))
         if report.get('paste'):
-            summary += '; a paste of {bytes} bytes crossed in {crossed_s} s, whole: {whole}, the main thread held {held_ms} ms at most'.format(
-                **report['paste'])
+            summary += ('; a paste of {bytes} bytes crossed in {crossed_s} s, whole: {whole}, the main thread held '
+                        '{held_ms} ms at most (its task: the browser {browser_ms} ms, the page\'s handlers '
+                        '{handlers_ms} ms, {get_data_ms} ms of it in getData, what they queued {queued_ms} ms)'
+                        ).format(**report['paste'])
     elif args.what == 'latency':
         report = latency_check(args, where)
         summary = '{} keys and presses, shown after {} ms at the median, {} at 95 in 100 (keys {}, presses {}), {} at most; {} faults'.format(

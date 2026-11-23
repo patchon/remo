@@ -44,6 +44,41 @@ pub async fn sleep(delay: Duration) {
     let _ = JsFuture::from(promise).await;
 }
 
+/// A future that completes in a later task of the page's event loop, so
+/// that whatever else is queued there runs first: a socket's message, a
+/// timer, a key, a frame (docs/design/2026-11-23-a-paste-in-slices.md, 6).
+///
+/// A task and not a microtask (HTML 8.1.7.3): awaiting a settled promise
+/// yields to nothing but other microtasks, and the event loop takes its
+/// next task only when they are all done. It is a message posted through a
+/// `MessageChannel` (HTML 9.4.1), which queues a task at once, where
+/// `setTimeout(0)` is clamped to 4 ms once nested (8.6) and a browser slows
+/// a hidden page's timers to one a second or less: files the remote
+/// desktop pulls go on while the tab is in the background, a slice a task.
+/// The promise's own `resolve` is the port's handler, so no Rust closure is
+/// handed to the page. Where no channel can be made it is a timer of 0 ms.
+pub async fn next_task() {
+    let Ok(channel) = web_sys::MessageChannel::new() else {
+        return sleep(Duration::ZERO).await;
+    };
+    let port: web_sys::MessagePort = channel.port1();
+    let promise = js_sys::Promise::new(&mut |resolve, _reject| {
+        port.set_onmessage(Some(&resolve));
+    });
+    if channel
+        .port2()
+        .post_message(&wasm_bindgen::JsValue::NULL)
+        .is_err()
+    {
+        port.set_onmessage(None);
+        return sleep(Duration::ZERO).await;
+    }
+    let _ = JsFuture::from(promise).await;
+    // Both ends let go of, so the pair is the collector's at once.
+    port.set_onmessage(None);
+    port.close();
+}
+
 /// `future`'s output, or `None` when `delay` passed first. The loser is
 /// dropped; for `WsTransport::connect` that drop is what closes a socket
 /// still CONNECTING (`socket::wait_open`'s guard, BR-2).

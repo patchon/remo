@@ -163,24 +163,239 @@ length at full speed, and on the tone as well at a quarter of the speed.
 
 In this order, each measured by section 5's three before the next.
 
-1. **The answer leaves in slices.** A clipboard message too large for one
-   send is queued in the session and leaves a slice at a time, the frontend
-   deciding when, so that the page's other work (sound, input, the picture)
-   runs between slices. A static channel's message must not have another
-   message of that channel among its chunks (MS-RDPBCGR 3.1.5.2.1), so
-   while one is leaving every other message of the clipboard's waits behind
-   it, in order. Input and the other channels go between slices: a paste no
-   longer holds typing.
-2. **A cheaper offer.** The text goes into the wasm once. It is measured,
-   made its normal form and encoded without a pass a byte at a time and
-   without a second measuring.
+1. **The answer leaves in slices** (section 7, built).
+2. **A cheaper offer** (section 8, built).
 3. **The offer in pieces**, only if 1 and 2 leave a task over the budget at
    a size the setting allows: the page hands a large text to the wasm a
-   piece a task, and core builds the offer as the pieces come.
+   piece a task, and core builds the offer as the pieces come. Decided
+   from the measurements at 2, 8 and 32 MiB (section 10).
 4. **The setting**: the largest text, the connection's, under Clipboard,
    2 MiB unless chosen, 8 and 32 MiB the other choices, 32 MiB the bound a
    server's message is held to whatever is chosen.
 
 What no step here changes: the browser's own `getData`, which hands the
-page a pasted text whole in one task (about 6 ms a MiB here), and whatever
-a server or a path adds.
+page a pasted text whole in one task (about 8 ms a MiB here, section 9),
+and whatever a server or a path adds.
+
+## 7. The answer in slices
+
+**Core.** A login that sets `LoginOptions::clipboard_in_slices` gets a
+session whose clipboard channel has an outbox (`client/channel.rs`,
+`Outbox`). A clipboard message past one slice waits there instead of being
+sent, and so does every message of the channel made while one waits,
+whatever its size: a static channel's message is its chunks in order
+(MS-RDPBCGR 3.1.5.2.1), so nothing else of that channel may come among
+them. `RdpSession::send_clipboard_slice` sends the next slice, and
+`clipboard_slices_waiting` says how many are left. A slice is at most 40
+chunks of one message, 64,000 bytes of it (`CLIPBOARD_SLICE_BYTES`): framed,
+40 chunks are 64,920 bytes, one send of at most a TPKT frame's 65,535, which
+in the browser is one websocket message. The chunks are cut a slice at a
+time by the one writer of the CHANNEL_PDU_HEADER (`chunks_of`), so a
+message waiting is held once and never as a second copy in chunks. What
+crosses is what crosses without the option, chunk for chunk
+(`tests/cliprdr_slices.rs`, and the outbox's property in `channel.rs`).
+
+Three things follow from the queue.
+
+- **A frontend waiting in `recv_event` has to hear of it.** The read that
+  takes the server's request makes no event, so the session would wait for
+  the server with the slices unsent, and the server for the slices. Core
+  says `ClipboardEvent::SlicesWaiting` when a message starts to wait with
+  none waiting before it, which ends that `recv_event`.
+- **An offer is not overtaken by the keys after it.** The page sends the
+  paste chord's keys straight after an offer. A Format List waiting behind
+  an earlier message's slices would reach the server after them, and the
+  remote desktop would paste what it had before. So the four offers (a
+  text, an image, files, a clear) first send what is waiting, whole and at
+  once, and then their list. It costs a pause only where a paste follows
+  another whose answer is still leaving.
+- **Input and the other channels go between slices.** A key pressed while
+  a megabyte leaves is sent at once.
+
+A frontend that does not set the option gets every message whole as it is
+made, as before: the live harness, and every test that does not ask.
+
+**The wasm.** The session loop (`session.rs`) sets the option for every
+login of a session that shares the clipboard, and owes the slices: while
+any wait it holds one breath (`SessionHost::breath`) beside its two arms,
+the input and the read, and sends one slice each time the breath comes. A
+breath is a turn of the page's event loop (`timer::next_task`): a message
+posted through a `MessageChannel`, which queues a task at once (HTML
+9.4.1). Not a settled promise, which yields only to other microtasks and
+lets no socket message, timer or key in. Not `setTimeout(0)`, which is
+clamped to 4 ms once nested (HTML 8.6) and which a browser slows to one a
+second or less in a hidden tab, where files the remote desktop pulls would
+crawl. One slice a breath, with no clock: a slice costs under a
+millisecond to frame and encrypt here, and a megabyte is 17 of them.
+
+## 8. A cheaper offer
+
+Section 4's first two thirds, in the order they were found.
+
+- **Core's encoder** (`cliprdr/text.rs`). The text was made CF_UNICODETEXT
+  by an iterator of bytes over an iterator of units over an iterator of
+  characters. It is now counted off its UTF-8 bytes in one pass
+  (`wire_unit_count`: the bytes that begin a character, the four-byte leads
+  once more, and an LF whose byte before is not a CR), and written into a
+  buffer of that size a run of plain ASCII at a time, in a loop the
+  compiler makes many bytes an instruction of (`widen`). The offer counts
+  once, where it counted twice. The rule as first written is kept in the
+  tests, and a property holds the count and the encoder to it unit for unit
+  for any text.
+- **The text measured without being copied** (`clipboardOfferSize`,
+  `input.mjs`). The page measured a text by handing it to the wasm, which
+  copied it in, and then handed it over again to be offered. The page had a
+  lower bound on core's size already, `2 x (length + 1)`. An upper bound is
+  as cheap, `2 x (length + its LFs + 1)`, since an LF made CR-LF is the
+  only thing that adds to a text. A text within the upper bound fits and is
+  not measured. Only one between the two is, within the cap but for its
+  line breaks.
+- **Loops that run once.** A loop of JavaScript over a megabyte, run once
+  a paste, runs in the browser's unoptimised tier for much of it. Two were
+  in the paste's task. wasm-bindgen's glue copies a `String` argument into
+  the wasm a byte at a time while it is ASCII: 14.5 ms for the megabyte's
+  text. The page's own count of the text's characters, for the clipboard's
+  record, walked it a character at a time: 15 ms in a fresh process. The
+  first is now the browser's own `TextEncoder` and one copy
+  (`input::string_of`, the wasm's `share_clipboard_text` taking the page's
+  string as it is), the second the regular expression engine counting
+  surrogate pairs (`characters`). Each is held to what it replaced: the
+  first in a browser (`tests/text_browser.rs`), the second by the walk for
+  any text.
+
+## 9. After
+
+Section 5's three, 2026-11-23, the same day and machines.
+
+| | before | after |
+|---|---|---|
+| core, the offer at the cap | 9.99 ms | 1.98 ms |
+| core, the answer at the cap (not in slices) | 350 µs | 358 µs |
+| the answer's framing and encryption | 710 µs | 713 µs |
+
+The page, live, a paste at the cap (the tone ten seconds, the paste two
+seconds in):
+
+| Server | CPU | main thread held, before | after | the tone, before | after |
+|---|---|---|---|---|---|
+| gnome-remote-desktop 51.0 (ASCII) | as it is | 77 ms | 35 to 37 ms | whole | whole |
+| gnome-remote-desktop 51.0 (ASCII) | 4 times slower | 176 ms | 66 to 68 ms | a gap of 201 ms | whole |
+| Windows 11 | as it is | 68 ms | 42 ms | whole | whole |
+| Windows 11 | 4 times slower | 154 ms | 74 ms | a gap of 105 ms | whole |
+
+The check passes at full speed on both. At a quarter of the speed the tone
+is whole and the one task is still over the check's 50 ms: whether that
+run is held to 50 ms or to the suite's 100 ms for a key to its picture is
+the maintainer's to say.
+
+Where the megabyte's one task goes now, by moments on the page's clock
+(gnome-remote-desktop, full speed, milliseconds from the paste event):
+the browser's `getData` to 8; the page's own code to 12; the text into the
+wasm to 18; the wasm's offer, the keys and the page's hearing of it to 35.
+The last is 17 ms on a session's first paste and 8.5 ms on every later one
+(four pastes in one session: 17.3, 8.4, 8.4, 8.7): WebAssembly code runs
+in the browser's baseline tier until it has been compiled again, and a
+loop entered once does not leave that tier before it ends.
+
+## 10. What a larger paste costs, measured
+
+A throwaway build of sections 7 and 8 with the limit at 32 MiB, the same
+check, gnome-remote-desktop 51.0, ASCII, 2026-11-23:
+
+| Paste | CPU | main thread held | of it in `getData` | the tone | crossed in |
+|---|---|---|---|---|---|
+| 2 MiB | as it is | 62 ms | 16 ms | whole | 0.15 s |
+| 2 MiB | 4 times slower | 116 ms | 19 ms | a gap of 136 ms | 0.25 s |
+| 8 MiB | as it is | 173 ms | 59 ms | a gap of 159 ms | 0.43 s |
+| 8 MiB | 4 times slower | 443 ms | 74 ms | a gap of 503 ms | 0.89 s |
+| 32 MiB | as it is | 521 ms | 166 ms | a gap of 565 ms | 1.51 s |
+| 32 MiB | 4 times slower | 1,698 ms | 243 ms | a gap of 1,908 ms | 2.71 s, and the guest got nothing |
+
+Two things follow.
+
+**The offer's one task is what is left.** The answer is in slices, so what
+holds the thread is the paste event's task: the browser's `getData` and,
+after it, the text into the wasm, its count and its encoding. The second
+part is what plan 3, the offer in pieces, spreads over tasks. With it the
+task would be `getData` and a first piece: under 20 ms at 2 MiB, about 60
+to 75 ms at 8 MiB, and 166 to 243 ms at 32 MiB, where the sound still
+drops for a moment for as long as the text is taken from the paste event
+(section 11 measures the other way to take it). Without it 2 MiB holds on this
+computer and drops on one a quarter as fast, and 8 MiB drops on this one.
+
+**A paste that takes long to cross can arrive as nothing.** The page sends
+the paste chord's keys straight after its offer. gnome-remote-desktop asks
+for an offered text as its list arrives, and the application pasted into
+then waits for the whole of it. At 32 MiB on the slowed computer the answer
+took 2.7 s to leave, and the guest's browser pasted an empty text: its
+patience ran out first. The same would happen over a slow path, where
+32 MiB takes far longer to cross than to prepare. A second paste, once the
+text has crossed, pastes it. Holding the V until the answer has left, for
+a server that asked for it at once, is what would make the first one
+right. Not built, and not measured on a Windows server, which asks only
+when an application pastes.
+
+## 11. The browser's own hand-over, and the ways round it
+
+What section 10 leaves at 32 MiB is one call the page cannot cut into
+pieces: `getData`, by which the paste event hands the text over, the whole
+of it, before it returns. A spike of 2026-11-23 measured that call beside
+the other ways a page has to the same text: a page of its own on
+localhost, headless Chrome 159, the clipboard permission granted, an ASCII
+text of each size put on the clipboard, three runs of each, the longest
+stretch the main thread ran no task while each way read it. Nothing of
+remo was in it.
+
+| Text on the wire | CPU | `getData` in a paste event | `navigator.clipboard.readText()` | `clipboard.read()`, its Blob read in a worker | the text posted to a worker |
+|---|---|---|---|---|---|
+| 2 MiB | as it is | 7 to 14 ms | 2 to 4 ms | 2 to 6 ms | 1 to 6 ms |
+| 8 MiB | as it is | 28 to 51 ms | 8 ms | 7 ms | 2 to 6 ms |
+| 32 MiB | as it is | 121 to 153 ms | 36 ms | 31 ms | 10 ms |
+| 2 MiB | 4 times slower | 20 ms | 8 ms | 7 to 11 ms | 3 to 11 ms |
+| 8 MiB | 4 times slower | 52 to 78 ms | 32 ms | 28 ms | 10 ms |
+| 32 MiB | 4 times slower | 216 to 258 ms | 131 ms | 109 ms | 42 ms |
+
+So, against the 150 ms of sound the page keeps scheduled:
+
+- **To 8 MiB the paste event is enough.** `getData` and the text's copy to
+  a worker are 88 ms together on the slowed computer, where the offer's
+  count, digest and encoding done in the paste event's task were 443. The
+  rest has to leave that task: in pieces (plan 3) or in a worker.
+- **At 32 MiB the paste event is at the bound by itself**, 121 to 153 ms
+  here and past it on a slower computer. The asynchronous read holds the
+  thread a quarter as long, 31 to 36 ms, and 109 to 131 ms slowed, and its
+  Blob goes to a worker with no copy on the main thread. It needs the
+  permission to read the clipboard, which the page has only where Sync
+  automatically was allowed; without it the page has the paste event alone.
+- **Nothing here is of a real desktop's clipboard**: headless Chrome keeps
+  a clipboard of its own, in its own process. A system clipboard that
+  fetches the text from another application as it is read may hold
+  `getData` for longer. Not measured, nor is Chrome on Windows or a Mac.
+
+The other way round is to take the sound off the thread a paste holds: the
+session's socket, TLS and core in a worker, and the sound played from an
+AudioWorklet that worker feeds. Then no task of the page's, a paste's, a
+pane's layout or a collection of garbage, is heard, at any size. It is a
+change to where the whole session runs, and a design of its own.
+
+Its one premise was measured the same day, in a page of its own again: a
+worker makes a tone 20 ms a block at the pace sound arrives, and hands
+each block both to the page's thread, which schedules it as the page does
+now (150 ms ahead, `audioSlot`'s rule), and straight to an AudioWorklet
+through a port, which plays once it has 150 ms in hand; then the page's
+thread is held in one task.
+
+| The page's thread held for | silence, scheduled from the page's thread | silence, fed from the worker to the worklet |
+|---|---|---|
+| 100 ms | none | none |
+| 200 ms | 184 ms | none |
+| 500 ms | 493 ms | none |
+| 1700 ms | 1688 ms | none |
+
+The same with the page's thread four times slower. What it does not say:
+the worker here does nothing but make the tone. In a session the worker
+would run core, so a task of core's that holds *it* is heard instead: an
+offer counted, digested and encoded in one go is such a task, and a screen
+of tiles decoded is another. The offer in pieces (plan 3) is needed there
+as here, and so is the V held until the answer has left, which is no
+matter of threads.

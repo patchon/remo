@@ -67,7 +67,16 @@ use pdu::{
     PDUTYPE2_FRAME_ACKNOWLEDGE,
 };
 
-use channel::{virtual_channel_chunks, Outcome, Reassembly, CHANNEL_CHUNK_LENGTH};
+use channel::{
+    virtual_channel_chunks, Outbox, Outcome, Reassembly, CHANNEL_CHUNK_LENGTH, SLICE_BYTES,
+};
+
+/// The most of one clipboard message a slice carries
+/// ([`RdpSession::send_clipboard_slice`]): 64,000 bytes, 40 of the static
+/// channel's chunks, which framed are one send of at most a TPKT frame's
+/// 65,535 bytes, in the browser one websocket message
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 6).
+pub const CLIPBOARD_SLICE_BYTES: usize = SLICE_BYTES;
 
 /// The `cliprdr` static channel of a session that shares the clipboard
 /// (MS-RDPECLIP): its id, the handler that holds the channel's state, and
@@ -76,6 +85,10 @@ struct ClipboardChannel {
     id: u16,
     handler: CliprdrHandler,
     reassembly: Reassembly,
+    /// The messages waiting to leave a slice at a time, for a frontend that
+    /// asked for that ([`LoginOptions::clipboard_in_slices`]); `None` sends
+    /// every message whole as it is made.
+    outbox: Option<Outbox>,
 }
 
 impl ClipboardChannel {
@@ -85,11 +98,13 @@ impl ClipboardChannel {
         controls: ClipboardControls,
         images: bool,
         files: bool,
+        in_slices: bool,
     ) -> Self {
         ClipboardChannel {
             id,
             handler: CliprdrHandler::new(direction, controls, images, files),
             reassembly: Reassembly::new("cliprdr", MAX_CLIPRDR_MESSAGE_LEN),
+            outbox: in_slices.then(Outbox::default),
         }
     }
 }
@@ -1179,7 +1194,7 @@ impl<T: Transport> RdpSession<T> {
             return Ok(ClipboardOffer::NoChannel);
         };
         let (outcome, out) = clipboard.handler.offer(text, now);
-        self.clipboard_output(out).await?;
+        self.clipboard_offer_output(out).await?;
         Ok(outcome)
     }
 
@@ -1215,7 +1230,7 @@ impl<T: Transport> RdpSession<T> {
             return Ok(ClipboardOffer::NoChannel);
         };
         let (outcome, out) = clipboard.handler.clear(now);
-        self.clipboard_output(out).await?;
+        self.clipboard_offer_output(out).await?;
         Ok(outcome)
     }
 
@@ -1247,7 +1262,7 @@ impl<T: Transport> RdpSession<T> {
             return Ok(ClipboardOffer::NoChannel);
         };
         let (outcome, out) = clipboard.handler.offer_image(image, now);
-        self.clipboard_output(out).await?;
+        self.clipboard_offer_output(out).await?;
         Ok(outcome)
     }
 
@@ -1281,7 +1296,7 @@ impl<T: Transport> RdpSession<T> {
             return Ok(ClipboardOffer::NoChannel);
         };
         let (outcome, out) = clipboard.handler.offer_files(files, now);
-        self.clipboard_output(out).await?;
+        self.clipboard_offer_output(out).await?;
         Ok(outcome)
     }
 
@@ -1530,13 +1545,33 @@ impl<T: Transport> RdpSession<T> {
     /// a message's single one included, as FreeRDP's client sends it for a
     /// channel whose options carry it (`libfreerdp/core/channels.c`); a
     /// third-party report has a Windows host ignore cliprdr PDUs without it.
+    ///
+    /// For a frontend that asked for slices
+    /// ([`LoginOptions::clipboard_in_slices`]) a message past one slice
+    /// waits in the channel's [`Outbox`] instead, and so does every message
+    /// made while one waits, since a channel's messages may not share their
+    /// chunks' order (MS-RDPBCGR 3.1.5.2.1).
     async fn clipboard_output(&mut self, out: ClipboardOutput) -> Result<(), RdpError> {
         self.pending_events
             .extend(out.events.into_iter().map(RdpEvent::Clipboard));
-        let Some(channel) = self.clipboard.as_ref().map(|c| c.id) else {
-            return Ok(());
-        };
-        for message in &out.messages {
+        for message in out.messages {
+            let Some(clipboard) = self.clipboard.as_mut() else {
+                return Ok(());
+            };
+            let channel = clipboard.id;
+            if let Some(outbox) = clipboard.outbox.as_mut() {
+                if !outbox.is_empty() || message.len() > SLICE_BYTES {
+                    log::trace!("[cliprdr] {} bytes wait to leave in slices", message.len());
+                    // Said once, when the first starts to wait: it brings
+                    // the frontend out of `recv_event` to send them.
+                    if outbox.is_empty() {
+                        self.pending_events
+                            .push_back(RdpEvent::Clipboard(crate::ClipboardEvent::SlicesWaiting));
+                    }
+                    outbox.push(message);
+                    continue;
+                }
+            }
             if let Some(chunks) =
                 virtual_channel_chunks(message.as_slice(), CHANNEL_CHUNK_LENGTH, true)
             {
@@ -1549,6 +1584,60 @@ impl<T: Transport> RdpSession<T> {
             }
         }
         Ok(())
+    }
+
+    /// An offer's output: what is leaving in slices goes first, whole and at
+    /// once, and then the offer's Format List. A frontend sends the paste
+    /// chord's keys straight after an offer, and a list still waiting
+    /// behind an earlier message's slices would reach the server after
+    /// them, where the remote desktop would paste what it had before.
+    async fn clipboard_offer_output(&mut self, out: ClipboardOutput) -> Result<(), RdpError> {
+        if !out.messages.is_empty() {
+            while self.clipboard_slices_waiting() > 0 {
+                self.send_clipboard_slice().await?;
+            }
+        }
+        self.clipboard_output(out).await
+    }
+
+    /// How many slices of the clipboard's messages wait to leave: 0 unless
+    /// the login asked for slices ([`LoginOptions::clipboard_in_slices`])
+    /// and a message past one slice has been made since. While it is not 0
+    /// the frontend owes [`send_clipboard_slice`](Self::send_clipboard_slice)
+    /// calls, as far apart as its other work needs.
+    pub fn clipboard_slices_waiting(&self) -> usize {
+        self.clipboard
+            .as_ref()
+            .and_then(|c| c.outbox.as_ref())
+            .map_or(0, Outbox::slices)
+    }
+
+    /// Send the next slice of the clipboard's waiting messages: at most
+    /// [`CLIPBOARD_SLICE_BYTES`] of the
+    /// message at the front, in one send. Nothing is sent when nothing
+    /// waits.
+    ///
+    /// Like every send it commits its bytes in its first poll, so a slice
+    /// goes whole or not at all.
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Io`] or [`RdpError::Closed`] if the transport cannot take
+    /// the slice.
+    pub async fn send_clipboard_slice(&mut self) -> Result<(), RdpError> {
+        let Some(clipboard) = self.clipboard.as_mut() else {
+            return Ok(());
+        };
+        let channel = clipboard.id;
+        let Some(chunks) = clipboard
+            .outbox
+            .as_mut()
+            .and_then(|outbox| outbox.next_slice(true))
+        else {
+            return Ok(());
+        };
+        log::trace!("[cliprdr] a slice of {} chunks sent", chunks.len());
+        self.send_chunks(channel, &chunks).await
     }
 
     /// Send one input event in whichever form this session negotiated.

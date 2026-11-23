@@ -30,6 +30,7 @@ use crate::transport::WsTransport;
 use async_trait::async_trait;
 use futures_channel::mpsc::{TryRecvError, UnboundedReceiver};
 use futures_channel::oneshot;
+use futures_util::future::Either;
 use futures_util::{FutureExt, StreamExt};
 use remo_core::bitmap::{Bitmap, Painted};
 use remo_core::display::monitors::{picture_clip, DesktopPart, PictureClip};
@@ -148,6 +149,14 @@ pub trait SessionHost {
     /// its own, so the deadline is still the frontend's (WASM-14); one that
     /// never completes lets a login run unbounded.
     async fn login_deadline(&self);
+
+    /// A future that completes once the host's other work has had its turn:
+    /// in the browser, in a later task of the event loop
+    /// ([`crate::timer::next_task`]). The loop takes one before each slice
+    /// of a large clipboard message
+    /// (docs/design/2026-11-23-a-paste-in-slices.md, 6), and none while
+    /// nothing waits.
+    async fn breath(&self);
 
     /// The clock the session's logins are lent when the clipboard is on
     /// (`LoginOptions::clock`): the time since an origin the host chooses,
@@ -337,6 +346,10 @@ impl SessionHost for BrowserHost {
         crate::timer::sleep(remo_core::CONNECT_TIMEOUT).await;
     }
 
+    async fn breath(&self) {
+        crate::timer::next_task().await;
+    }
+
     fn clock(&self) -> Clock {
         page_clock()
     }
@@ -459,6 +472,8 @@ pub async fn run<H: SessionHost + 'static>(
         move |seen: NetworkSeen| host.network(seen)
     }));
     login.lend_clock(host.clock());
+    // The loop below sends a large clipboard message a slice a breath.
+    login.send_clipboard_in_slices();
     // A first login with a routing token is a rejoin, the page's reconnect
     // after a lost session: the one place it is said, and never the token
     // (D6 of docs/design/2026-10-21-rejoin-after-a-drop.md).
@@ -575,6 +590,11 @@ pub async fn run<H: SessionHost + 'static>(
                 break TaskEnd::Disconnected; // JS freed the controller
             }
 
+            // The breath the next slice of a large clipboard message waits
+            // for, while one waits: kept across the turns of the loop below,
+            // so that the events and input handled meanwhile ask for no
+            // second one.
+            let mut breath: Option<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>> = None;
             let redirect: Result<Box<ServerRedirection>, TaskEnd> = loop {
                 // After every batch of input, so a layout asked for while display
                 // control is ready goes out at once, and after every event: the
@@ -592,7 +612,20 @@ pub async fn run<H: SessionHost + 'static>(
                         send_desktop_size(&mut session, &mut login, size).await;
                     }
                 }
+                if breath.is_none() && session.clipboard_slices_waiting() > 0 {
+                    breath = Some(host.breath());
+                }
+                let mut breathed = false;
+                let mut next_breath = match breath.as_mut() {
+                    Some(breath) => Either::Left(breath.as_mut()),
+                    None => Either::Right(std::future::pending()),
+                }
+                .fuse();
                 futures_util::select! {
+                    // The host's other work has had its turn: the next
+                    // slice goes, after the select, which holds the breath.
+                    () = next_breath => breathed = true,
+
                     // Process the queued input; consecutive mouse moves collapse
                     // into the latest position so a burst never sends more than
                     // one move PDU per poll.
@@ -682,6 +715,16 @@ pub async fn run<H: SessionHost + 'static>(
                             Outgoing::Redirect(redirect) => break Ok(redirect),
                             Outgoing::End(end) => break Err(end),
                         }
+                    }
+                }
+                // After the select, which borrowed the breath. A slice that
+                // cannot be sent is logged, as input that cannot be is: the
+                // session's own read says the end.
+                drop(next_breath);
+                if breathed {
+                    breath = None;
+                    if let Err(e) = session.send_clipboard_slice().await {
+                        log::warn!("a slice of the clipboard's message was not sent: {e}");
                     }
                 }
             };

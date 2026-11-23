@@ -406,6 +406,38 @@ pub struct RdpController {
     link: Link,
 }
 
+#[wasm_bindgen]
+extern "C" {
+    /// The browser's UTF-8 encoder (Encoding, 8.2), bound here for the one
+    /// method [`string_of`] calls with the page's own string: web-sys's
+    /// binding takes a `&str`, which is the copy this spares.
+    type TextEncoder;
+
+    #[wasm_bindgen(constructor)]
+    fn new() -> TextEncoder;
+
+    #[wasm_bindgen(method)]
+    fn encode(this: &TextEncoder, text: &js_sys::JsString) -> js_sys::Uint8Array;
+}
+
+/// `text`, a string of the page's, as a `String`: encoded by the browser's
+/// own `TextEncoder` and copied into the wasm's memory whole.
+///
+/// A `String` argument is copied in by wasm-bindgen's glue a byte at a time
+/// while it is ASCII, a loop of JavaScript that runs once for a paste and
+/// so never fast: 14.5 ms for a megabyte's text, a third of what that
+/// paste held the page's main thread for
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 4). A surrogate with no
+/// partner is U+FFFD either way (Encoding 8.2 encodes a scalar value
+/// string, Web IDL 3.10.11).
+pub fn string_of(text: &js_sys::JsString) -> String {
+    let bytes = TextEncoder::new().encode(text).to_vec();
+    // An encoder's bytes are UTF-8; one that were not would lose only the
+    // bytes at fault.
+    String::from_utf8(bytes)
+        .unwrap_or_else(|not_utf8| String::from_utf8_lossy(not_utf8.as_bytes()).into_owned())
+}
+
 /// A controller and the receiving end of its input queue; `connect` hands the
 /// receiver to the session task. Dropping the controller closes the queue,
 /// which the task reads as a user disconnect.
@@ -422,6 +454,16 @@ pub fn input_channel() -> (RdpController, UnboundedReceiver<InputEvent>) {
 }
 
 impl RdpController {
+    /// Queue an offer of `text`, the local clipboard's, for the session
+    /// task: what the page's `share_clipboard_text` comes to
+    /// ([`share_clipboard_js_text`](Self::share_clipboard_js_text)) once
+    /// its string is a `String`, and what a native test calls.
+    pub fn share_clipboard_text(&self, text: String) {
+        let _ = self.input_tx.unbounded_send(InputEvent::ClipboardText {
+            text: ClipboardText::from(text),
+        });
+    }
+
     /// The meter every socket of this session counts into; handed to
     /// `WsTransport::connect`. Not on the JS side: the page reads the
     /// numbers, it does not hand the meter out.
@@ -727,14 +769,16 @@ impl RdpController {
     /// is a `ClipboardText` from here on, which prints its length and never
     /// itself. What became of it, `sent` or why not, comes back through
     /// `onClipboard` as `{ kind: 'offer', outcome, bytes }`, and a refusal
-    /// never ends the session. wasm-bindgen copies the string into the
-    /// wasm's memory, which never shrinks, so the page holds a text to
+    /// never ends the session. The text is copied into the wasm's
+    /// memory, which never shrinks, so the page holds a text to
     /// `max_clipboard_text_bytes()` before it calls this (its `2 x (length +
-    /// 1)` bound); core holds it to the cap again, by its own rule.
-    pub fn share_clipboard_text(&self, text: String) {
-        let _ = self.input_tx.unbounded_send(InputEvent::ClipboardText {
-            text: ClipboardText::from(text),
-        });
+    /// 1)` bound); core holds it to the cap again, by its own rule. It is
+    /// taken as the page's own string and encoded by the browser
+    /// ([`string_of`]), not as a `String` argument, which wasm-bindgen's
+    /// glue copies in a byte at a time.
+    #[wasm_bindgen(js_name = share_clipboard_text)]
+    pub fn share_clipboard_js_text(&self, text: &js_sys::JsString) {
+        self.share_clipboard_text(string_of(text));
     }
 
     /// Offer an image, the local clipboard's, to the remote: the page's

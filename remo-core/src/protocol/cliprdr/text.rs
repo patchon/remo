@@ -11,35 +11,106 @@ use super::pdu::ClipboardBytes;
 use super::{ClipboardControls, ClipboardText};
 use std::borrow::Cow;
 
-/// The UTF-16 units `text` takes on the wire, without the closing NUL: the
-/// text up to its first U+0000, with every LF not already after a CR made
-/// CR-LF. The one statement of the outgoing rule, which
-/// [`encode_unicode_text`] writes and
-/// [`unicode_text_len`](super::unicode_text_len) counts.
-pub(crate) fn wire_units(text: &str) -> impl Iterator<Item = u16> + '_ {
-    let mut after_cr = false;
-    text.chars().take_while(|&c| c != '\0').flat_map(move |c| {
-        let cr_first = c == '\n' && !after_cr;
-        after_cr = c == '\r';
-        let mut units = [0u16; 2];
-        let len = c.encode_utf16(&mut units).len();
-        cr_first
-            .then_some(0x000D)
-            .into_iter()
-            .chain(units.into_iter().take(len))
-    })
+/// The outgoing rule: `text` goes up to its first U+0000, with every LF not
+/// already after a CR made CR-LF, as UTF-16. [`encode_unicode_text`] writes
+/// it and [`wire_unit_count`] counts it, each in one pass over the text's
+/// bytes; the rule as first written, an iterator of the units, is kept in
+/// the tests (`wire_units`), which hold both to it for any text.
+///
+/// `text` up to its first U+0000, which is the one character whose UTF-8
+/// has a zero byte, so the cut is at a character's boundary.
+fn until_nul(text: &str) -> &str {
+    let nul = text.as_bytes().iter().position(|&b| b == 0);
+    nul.and_then(|at| text.get(..at)).unwrap_or(text)
 }
 
-/// `text` as CF_UNICODETEXT: [`wire_units`] as UTF-16LE, then `00 00`. grd
-/// converts CR-LF back to LF and cuts at the first NUL
+/// How many UTF-16 units `text` takes on the wire, without the closing NUL.
+///
+/// Counted off the UTF-8 bytes, which is what makes a megabyte cheap to
+/// measure (docs/design/2026-11-23-a-paste-in-slices.md, 4): every character
+/// is one unit but those of four bytes, which are a surrogate pair, so the
+/// units are the bytes that begin a character and the four-byte leads once
+/// more; and an LF whose byte before is not a CR brings a CR with it.
+pub(crate) fn wire_unit_count(text: &str) -> usize {
+    let mut units = 0usize;
+    let mut before = 0u8;
+    for &b in until_nul(text).as_bytes() {
+        units += usize::from(b & 0xC0 != 0x80)
+            + usize::from(b >= 0xF0)
+            + usize::from(b == b'\n' && before != b'\r');
+        before = b;
+    }
+    units
+}
+
+/// `text` as CF_UNICODETEXT: its units on the wire as UTF-16LE, then
+/// `00 00`. grd converts CR-LF back to LF and cuts at the first NUL
 /// (`grd-clipboard-rdp.c`), so the remote gets the text as it was, up to a
 /// NUL.
 pub(crate) fn encode_unicode_text(text: &str) -> ClipboardBytes {
-    let bytes: Vec<u8> = wire_units(text)
-        .chain(std::iter::once(0))
-        .flat_map(u16::to_le_bytes)
-        .collect();
+    encode_unicode_text_of(text, wire_unit_count(text))
+}
+
+/// [`encode_unicode_text`] for a caller that has counted the text's units
+/// already ([`wire_unit_count`]), as an offer has, to hold it to the cap.
+///
+/// Written into a buffer of exactly its size, a run of plain ASCII at a
+/// time: built as an iterator of bytes it took 10 ms a megabyte, a third of
+/// what a paste held a browser's main thread for
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 4 and 5). `units` only
+/// sizes the buffer, so a wrong count costs a reallocation and nothing else.
+pub(crate) fn encode_unicode_text_of(text: &str, units: usize) -> ClipboardBytes {
+    let mut bytes = Vec::with_capacity(units.saturating_add(1).saturating_mul(2));
+    let mut after_cr = false;
+    let mut rest = until_nul(text);
+    while !rest.is_empty() {
+        // A run of ASCII with no LF in it, which most of a text is: a byte
+        // a unit. It ends at a character's boundary, an LF's or that of a
+        // character past ASCII.
+        let plain = rest
+            .as_bytes()
+            .iter()
+            .position(|&b| b >= 0x80 || b == b'\n')
+            .unwrap_or(rest.len());
+        let Some((run, after)) = rest.split_at_checked(plain) else {
+            break;
+        };
+        widen(run.as_bytes(), &mut bytes);
+        if let Some(&last) = run.as_bytes().last() {
+            after_cr = last == b'\r';
+        }
+        // Then the character that ended the run: an LF, with a CR before it
+        // unless one is there, or one past ASCII, a unit or a surrogate
+        // pair.
+        let mut chars = after.chars();
+        if let Some(c) = chars.next() {
+            if c == '\n' && !after_cr {
+                bytes.extend_from_slice(&[0x0D, 0x00]);
+            }
+            after_cr = false;
+            let mut pair = [0u16; 2];
+            for unit in c.encode_utf16(&mut pair) {
+                bytes.extend_from_slice(&unit.to_le_bytes());
+            }
+        }
+        rest = chars.as_str();
+    }
+    bytes.extend_from_slice(&[0, 0]);
     ClipboardBytes::from(bytes)
+}
+
+/// `run`, ASCII, onto `out` as UTF-16LE: each byte and a zero. The zeros
+/// first and then every other byte, a loop the compiler makes many bytes an
+/// instruction of.
+fn widen(run: &[u8], out: &mut Vec<u8>) {
+    let start = out.len();
+    out.resize(start.saturating_add(run.len().saturating_mul(2)), 0);
+    let Some(wide) = out.get_mut(start..) else {
+        return;
+    };
+    for ([low, _], &b) in wide.as_chunks_mut::<2>().0.iter_mut().zip(run) {
+        *low = b;
+    }
 }
 
 /// CF_UNICODETEXT as text: UTF-16LE up to the first `00 00` unit, a lone
@@ -86,7 +157,8 @@ fn decoded_chars(bytes: &[u8]) -> impl Iterator<Item = char> + '_ {
 /// a lone CR made LF, which is what [`decode_unicode_text`] makes of
 /// [`encode_unicode_text`]'s bytes. Borrowed when there is nothing to change.
 pub(crate) fn normalise(text: &str) -> Cow<'_, str> {
-    if text.contains(['\r', '\0']) {
+    // By byte: neither a CR nor a NUL is part of another character's UTF-8.
+    if text.as_bytes().iter().any(|&b| b == b'\r' || b == 0) {
         Cow::Owned(lf_line_ends(text.chars().take_while(|&c| c != '\0')).collect())
     } else {
         Cow::Borrowed(text)
@@ -163,6 +235,62 @@ fn lf_line_ends(chars: impl Iterator<Item = char>) -> impl Iterator<Item = char>
 mod tests {
     use super::*;
     use crate::protocol::cliprdr::unicode_text_len;
+
+    /// The outgoing rule as first written: the UTF-16 units `text` takes on
+    /// the wire, without the closing NUL, a character at a time. What
+    /// [`encode_unicode_text`] writes and [`wire_unit_count`] counts is held
+    /// to it for any text.
+    fn wire_units(text: &str) -> impl Iterator<Item = u16> + '_ {
+        let mut after_cr = false;
+        text.chars().take_while(|&c| c != '\0').flat_map(move |c| {
+            let cr_first = c == '\n' && !after_cr;
+            after_cr = c == '\r';
+            let mut units = [0u16; 2];
+            let len = c.encode_utf16(&mut units).len();
+            cr_first
+                .then_some(0x000D)
+                .into_iter()
+                .chain(units.into_iter().take(len))
+        })
+    }
+
+    /// Texts with the characters the rule turns on: CR, LF and NUL among
+    /// characters of one to four UTF-8 bytes.
+    fn any_outgoing_text() -> impl Strategy<Value = String> {
+        prop::collection::vec(
+            prop_oneof![
+                Just('\n'),
+                Just('\r'),
+                Just('\0'),
+                Just('a'),
+                Just('å'),
+                Just('€'),
+                Just('😀'),
+                any::<char>(),
+            ],
+            0..64,
+        )
+        .prop_map(|chars| chars.into_iter().collect())
+    }
+
+    proptest! {
+        /// The encoder and the count are the rule as first written, unit
+        /// for unit, for any text.
+        #[test]
+        fn the_encoder_and_the_count_are_the_rule_as_first_written(text in any_outgoing_text()) {
+            let units: Vec<u16> = wire_units(&text).collect();
+            prop_assert_eq!(wire_unit_count(&text), units.len());
+            let bytes: Vec<u8> = units.iter().chain([&0]).flat_map(|u| u.to_le_bytes()).collect();
+            let encoded = encode_unicode_text(&text);
+            prop_assert_eq!(encoded.as_slice(), bytes.as_slice());
+            // The count a caller hands over only sizes the buffer.
+            for units in [0, units.len(), 3 * units.len() + 7] {
+                let sized = encode_unicode_text_of(&text, units);
+                prop_assert_eq!(sized.as_slice(), bytes.as_slice());
+            }
+            prop_assert_eq!(unicode_text_len(&text), bytes.len());
+        }
+    }
     use crate::testing::RDPECLIP_4_4_2;
     use proptest::prelude::*;
 

@@ -4498,20 +4498,30 @@ export function pasteChord(e, mac) {
 
 /// Whether `text` fits the clipboard's cap, `{ bytes, over }`. `measure` is
 /// the wasm's `clipboard_text_bytes`, core's rule, and `max` its
-/// `max_clipboard_text_bytes()`. A text whose `2 x (length + 1)` is past
-/// `max` is over without being measured, since wasm-bindgen copies a string
-/// argument into linear memory, which never shrinks, and a huge one could
-/// fail the allocation and take the session with it. A lower bound on
-/// core's size, not a second rule (the design's "The text"): for a text
-/// with no U+0000 core's size is at least that, UTF-16 and a closing NUL,
-/// and two bytes more for each LF not already after a CR, which goes as
-/// CR-LF. So a text within the bound is measured, and may still be over,
-/// by its line breaks. The one way core's size falls below the bound is a
-/// U+0000, where core cuts the text, and such a text past the bound is
-/// refused as too large.
+/// `max_clipboard_text_bytes()`. Two bounds on core's size, neither a
+/// second rule (the design's "The text"), answer for most texts without the
+/// wasm, since wasm-bindgen copies a string argument into linear memory:
+/// - A text whose `2 x (length + 1)` is past `max` is over, with that as
+///   its bytes: the wasm's memory never shrinks, and a huge string could
+///   fail the allocation and take the session with it. For a text with no
+///   U+0000 core's size is at least that, UTF-16 and a closing NUL. The one
+///   way core's size falls below it is a U+0000, where core cuts the text,
+///   and such a text past the bound is refused as too large.
+/// - A text whose `2 x (length + its LFs + 1)` is within `max` fits, with
+///   that as its bytes, the most it can be: core sends each LF not already
+///   after a CR as CR-LF, two bytes more, and nothing else adds to a text.
+///   It is not measured, which copied it into the wasm a second time
+///   beside the offer's own copy, a third of what a megabyte's paste held
+///   the page for (docs/design/2026-11-23-a-paste-in-slices.md, 4).
+/// Only a text between the two, within the cap but for its line breaks, is
+/// measured, and its bytes are then core's own.
 export function clipboardOfferSize(text, measure, max) {
   const bound = 2 * (text.length + 1);
   if (!(bound <= max)) return { bytes: bound, over: true };
+  let feeds = 0;
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) feeds++;
+  const most = bound + 2 * feeds;
+  if (most <= max) return { bytes: most, over: false };
   const bytes = measure(text);
   return { bytes, over: !(bytes <= max) };
 }
@@ -5917,12 +5927,17 @@ export function dropPaste(pending, event, settled, now) {
 // ── What is on the remote clipboard ─────────────────────────────────────────
 // docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 2.
 
+/// A surrogate pair: a high half followed by a low one (ECMAScript 6.1.4).
+const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+
 /// A text's length in characters (code points), the one thing of it the
-/// record keeps.
+/// record keeps: its UTF-16 units with each surrogate pair counted once,
+/// which is what walking the text a character at a time counts. By the regular
+/// expression engine and not a loop here: a loop of JavaScript over a
+/// megabyte runs once a paste, so never fast, and the walk held the page
+/// 15 ms for it (docs/design/2026-11-23-a-paste-in-slices.md, 4).
 function characters(text) {
-  let n = 0;
-  for (const _ of text) n++;
-  return n;
+  return text.replace(SURROGATE_PAIRS, '_').length;
 }
 
 /// A file list as the record keeps it: each entry's path and whether it is

@@ -26,7 +26,9 @@ use super::pdu::{
     FILE_LIST_ID, GIF_ID, GIF_MIME_ID, HEADER_LEN, JPEG_ID, JPEG_MIME_ID, PNG_ID, PNG_MIME_ID,
 };
 use super::png::png_size;
-use super::text::{clean_remote_text, decode_unicode_text, encode_unicode_text, normalise};
+use super::text::{
+    clean_remote_text, decode_unicode_text, encode_unicode_text, encode_unicode_text_of, normalise,
+};
 use super::{
     unicode_text_len, ClipboardControls, ClipboardDirection, ClipboardEvent, ClipboardImage,
     ClipboardImageOffer, ClipboardOffer, ClipboardText, EncodedFormat, FileFailed, FileFetch,
@@ -802,7 +804,9 @@ impl CliprdrHandler {
         if outcome == ClipboardOffer::Sent {
             self.send_offer(
                 text_offer_formats(),
-                Held::Text(encode_unicode_text(text.as_str())),
+                // The units the size was counted from: the text is counted
+                // once.
+                Held::Text(encode_unicode_text_of(text.as_str(), bytes / 2)),
                 &mut out,
             );
             log::debug!("[cliprdr] Format List of 1 format sent, offering {bytes} bytes");

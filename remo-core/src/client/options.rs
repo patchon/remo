@@ -385,6 +385,19 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`]; fixed for the session, and kept by
     /// [`follow`](Self::follow).
     pub clipboard_files: bool,
+    /// Whether the clipboard's large messages leave a slice at a time, when
+    /// the frontend says (docs/design/2026-11-23-a-paste-in-slices.md, 6);
+    /// read only when `clipboard` is `Some`. A frontend that sets it owes
+    /// the session a call of
+    /// [`RdpSession::send_clipboard_slice`](crate::RdpSession::send_clipboard_slice)
+    /// for as long as
+    /// [`RdpSession::clipboard_slices_waiting`](crate::RdpSession::clipboard_slices_waiting)
+    /// is not 0, between which its other work runs: a browser's sound and
+    /// typing share one thread with a paste, and a text of a megabyte sent
+    /// in one go held that thread long enough to be heard. Off in
+    /// [`LoginOptions::new`], and a session then sends every message whole
+    /// as it is made; kept by [`follow`](Self::follow).
+    pub clipboard_in_slices: bool,
     /// The frontend's [`Clock`], or `None`: then no clipboard request
     /// expires by age, every key or button event since the server answered
     /// the first Format List counts as the user's copy intent, and an offer
@@ -447,6 +460,7 @@ impl LoginOptions {
             clipboard_controls: ClipboardControls::Strip,
             clipboard_images: false,
             clipboard_files: false,
+            clipboard_in_slices: false,
             clock: None,
             stage_sink: None,
             network_sink: None,
@@ -476,7 +490,7 @@ impl LoginOptions {
     /// ([`RdstlsCredentials::from_redirect`]), or none when it lacks them;
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
-    /// control-character mode, images and files, and the clock are kept.
+    /// control-character mode, images, files and slices, and the clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of

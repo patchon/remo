@@ -150,6 +150,18 @@ impl SessionLogin {
         }
     }
 
+    /// Have every login of this session send the clipboard's large
+    /// messages a slice at a time, when it shares the clipboard
+    /// (`LoginOptions::clipboard_in_slices`,
+    /// docs/design/2026-11-23-a-paste-in-slices.md, 6). The session loop
+    /// asks for it, since the loop is what then owes core the slices. Each
+    /// redirected login keeps it, since [`follow`](Self::follow) does.
+    pub fn send_clipboard_in_slices(&mut self) {
+        if self.options.clipboard.is_some() {
+            self.options.clipboard_in_slices = true;
+        }
+    }
+
     /// Make `direction`, which the page chose mid-session, the one every
     /// redirected login asks for, but only in a session that asked for the
     /// clipboard at connect: one that started without the channel does not
@@ -974,6 +986,26 @@ mod tests {
         assert!(off.options().clock.is_none());
         off.follow(&redirect);
         assert!(off.options().clock.is_none());
+    }
+
+    #[test]
+    fn a_session_sharing_the_clipboard_sends_its_large_messages_in_slices() {
+        let redirect = {
+            let mut r = ServerRedirection::default();
+            r.session_id = 7;
+            r
+        };
+        let mut sharing = request(0).session_login().expect("no layout");
+        sharing.options.clipboard = Some(ClipboardDirection::Both);
+        assert!(!sharing.options().clipboard_in_slices, "the loop's to ask");
+        sharing.send_clipboard_in_slices();
+        assert!(sharing.options().clipboard_in_slices, "the first");
+        sharing.follow(&redirect);
+        assert!(sharing.options().clipboard_in_slices, "a redirect's");
+
+        let mut off = request(0).session_login().expect("no layout");
+        off.send_clipboard_in_slices();
+        assert!(!off.options().clipboard_in_slices);
     }
 
     /// The clipboard's switch and direction, and its control-character mode,

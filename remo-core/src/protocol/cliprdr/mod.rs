@@ -790,6 +790,19 @@ pub enum ClipboardEvent {
     /// not work yet. Once a login, before anything else that message
     /// makes; a later Monitor Ready, a restart, is not said this way.
     Started,
+    /// A message of the clipboard's waits to leave in slices, in a session
+    /// whose login asked for that
+    /// ([`LoginOptions::clipboard_in_slices`](crate::LoginOptions::clipboard_in_slices)):
+    /// from here the frontend owes
+    /// [`RdpSession::send_clipboard_slice`](crate::RdpSession::send_clipboard_slice)
+    /// calls until
+    /// [`RdpSession::clipboard_slices_waiting`](crate::RdpSession::clipboard_slices_waiting)
+    /// is 0. Said when a message starts to wait with none waiting before
+    /// it, so once however many wait; it is what brings a frontend out of
+    /// [`RdpSession::recv_event`](crate::RdpSession::recv_event), where it
+    /// would otherwise wait for the server with the slices unsent. Nothing
+    /// for the person to hear of.
+    SlicesWaiting,
     /// The server sent Monitor Ready again (MS-RDPECLIP 2.2.2.2), as a
     /// restarted rdpclip.exe does, and this client began the channel again
     /// (3.2.5.1.2), forgetting the offer of this computer's it held and the
@@ -912,9 +925,8 @@ pub enum NotCopied {
 /// before it queues it. For a text with no U+0000 it is at least `2 × (length
 /// in UTF-16 units + 1)`, a bound a frontend can check without calling this.
 pub fn unicode_text_len(text: &str) -> usize {
-    // The closing NUL is the one unit `wire_units` leaves out.
-    text::wire_units(text)
-        .count()
+    // The closing NUL is the one unit the count leaves out.
+    text::wire_unit_count(text)
         .saturating_add(1)
         .saturating_mul(2)
 }

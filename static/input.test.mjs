@@ -2509,12 +2509,24 @@ test('pasteHold: files offered go before the keys, and files refused keep V back
 });
 
 test('pasteHold: an empty text, or one the wasm cannot measure, lets the keys go with no offer', () => {
-  for (const [text, measure] of [['', undefined], [undefined, undefined], ['t', () => { throw new Error('freed'); }]]) {
+  // A text of line breaks alone at half the cap by its length is one only
+  // core's size decides, so the wasm is asked, and here it is gone.
+  const lines = '\n'.repeat(300);
+  for (const [text, measure] of [['', undefined], [undefined, undefined], [lines, () => { throw new Error('freed'); }]]) {
     const h = holding(measure ? { measure } : {});
     h.hold.chord(CMD_V);
     h.hold.paste(text);
-    eq(h.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], JSON.stringify(text));
+    eq(h.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], String(JSON.stringify(text)).slice(0, 20));
   }
+});
+
+test('pasteHold: a text that fits by its bounds is offered without being measured', () => {
+  // docs/design/2026-11-23-a-paste-in-slices.md, 4: measuring copied the
+  // text into the wasm, and offering it copied it again.
+  const h = holding({ measure: () => { throw new Error('measured'); } });
+  h.hold.chord(CMD_V);
+  h.hold.paste('a line\nand another\n');
+  eq(h.take(), [['offer', 'a line\nand another\n'], ['down', 'ControlLeft'], ['down', 'KeyV']]);
 });
 
 test('pasteHold: an auto-repeat of the chord is not sent, and a second press waits behind the first', () => {
@@ -2697,21 +2709,44 @@ test('pasteChord is Cmd+V on macOS and Ctrl+V elsewhere, Shift allowed', () => {
   eq(input.pasteChord(null, true), false);
 });
 
-test('clipboardOfferSize measures within the bound, and not past it', () => {
+test('clipboardOfferSize measures only a text its two bounds leave open', () => {
   const calls = [];
   const measure = (text) => { calls.push(text); return coreSize(text); };
+  // Under both bounds: within the cap whatever core makes of it, and not
+  // handed to the wasm, which would copy it to measure it.
   eq(input.clipboardOfferSize('abc', measure, 8), { bytes: 8, over: false });
+  eq(input.clipboardOfferSize('a\nb', measure, 10), { bytes: 10, over: false });
+  // Past the lower bound: over, unmeasured.
   eq(input.clipboardOfferSize('abcd', measure, 8), { bytes: 10, over: true });
-  eq(calls, ['abc'], 'measured only within the bound');
-  // Core's size is at least the bound, and over it by a line break: within
-  // the bound is not within the cap.
+  eq(calls, [], 'not measured where a bound answers');
+  // Between the two, by its line breaks: core's size decides. An LF goes as
+  // CR-LF, and one already after a CR as it is.
   eq(input.clipboardOfferSize('a\nb', measure, 8), { bytes: 10, over: true });
   eq(input.clipboardOfferSize('a\r\n', measure, 8), { bytes: 8, over: false }, 'a CR-LF is sent as it is');
-  // Under the bound only by a U+0000, where core cuts the text; past the
-  // bound such a text is refused as too large, unmeasured.
-  eq(input.clipboardOfferSize('a\u0000c', measure, 8), { bytes: 4, over: false });
+  eq(calls, ['a\nb', 'a\r\n']);
+  // Under the lower bound only by a U+0000, where core cuts the text; past
+  // the bound such a text is refused as too large, unmeasured.
+  eq(input.clipboardOfferSize('a\u0000c', measure, 8), { bytes: 8, over: false });
   eq(input.clipboardOfferSize('a\u0000cd', measure, 8), { bytes: 10, over: true });
-  eq(calls, ['abc', 'a\nb', 'a\r\n', 'a\u0000c']);
+  eq(calls, ['a\nb', 'a\r\n']);
+});
+
+test("clipboardOfferSize's bounds hold core's size between them", () => {
+  // The upper bound is what lets a text go unmeasured, so it may never be
+  // under core's size; nor the lower bound over it, for a text with no
+  // U+0000.
+  const parts = ['a', 'å', '\u{1F980}', '\n', '\r', '\r\n', '\n\n', 'x'.repeat(7)];
+  let seed = 20261123;
+  const next = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; };
+  for (let run = 0; run < 400; run++) {
+    let text = '';
+    for (let n = next() % 12; n > 0; n--) text += parts[next() % parts.length];
+    const core = coreSize(text);
+    const lower = 2 * (text.length + 1);
+    // With room for every bound, the answer is the upper bound, unmeasured.
+    const { bytes, over } = input.clipboardOfferSize(text, () => { throw new Error('measured'); }, 1 << 20);
+    eq([over, lower <= core, core <= bytes], [false, true, true], JSON.stringify(text));
+  }
 });
 
 test("a refused paste says how large it was and the cap, in formatBytes's units", () => {
@@ -4451,6 +4486,24 @@ test('remoteClip: an offer of ours sent is what the remote clipboard holds, from
   // An offer that did not go changes nothing: refused, or already there.
   for (const outcome of ['not-ready', 'already-there', 'not-shared', 'no-channel', 'empty', 'too-large']) {
     eq(summary(input.remoteClip(input.remoteClip(r, { kind: 'offering', text: 'y' }), { ...sent, outcome })), '1 folder and 4 files from this computer', outcome);
+  }
+});
+
+test('remoteClip: a text is counted in characters, a surrogate pair one and a lone half one', () => {
+  // Counted by index, since walking a megabyte a character at a time held
+  // the page for as long as copying it (docs/design/2026-11-23-a-paste-in-slices.md, 4):
+  // the answer is the walk's for any text.
+  const parts = ['a', 'å', '€', '\u{1F980}', '\uD83E', '\uDD80', '\n', 'xyz'];
+  let seed = 7;
+  const next = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; };
+  for (let run = 0; run < 300; run++) {
+    let text = '';
+    for (let n = 1 + next() % 10; n > 0; n--) text += parts[next() % parts.length];
+    let walked = 0;
+    for (const _ of text) walked++;
+    let r = input.remoteClip(input.remoteClip(), { kind: 'offering', text });
+    r = input.remoteClip(r, { kind: 'offer', outcome: 'sent' });
+    eq([r.known.kind, r.known.chars], ['text', walked], JSON.stringify(text));
   }
 });
 
@@ -33981,7 +34034,14 @@ pageRun('clipboard, run: automatic mode holds a text it read to the bound before
   await localCopy(run, '');
   eq([run.clip.length, wireOf(run)], [2, []], 'an empty clipboard offers nothing');
   await localCopy(run, 'within the cap');
-  eq([wireOf(run), run.measured], [[['share_clipboard_text', 'within the cap']], 1], 'measured by core, then offered');
+  eq([wireOf(run), run.measured], [[['share_clipboard_text', 'within the cap']], undefined],
+     'within the cap by its bounds: offered, and not copied into the wasm to be measured');
+  // CR-LF line breaks alone, 400 KiB of them: past the cap if each LF
+  // brought a CR, within it by core's count, since each has one.
+  const lines = '\r\n'.repeat(200 * 1024);
+  await localCopy(run, lines);
+  eq([wireOf(run).map(([call, text]) => [call, text === lines]), run.measured], [[['share_clipboard_text', true]], 1],
+     'measured by core where the bounds leave it open, then offered');
   const overlay = overlayText(run);
   // The fake controller reports no offer back, so the one counted is the
   // page's own refusal.
