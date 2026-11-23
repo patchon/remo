@@ -47,6 +47,19 @@ not the other's, for as long as it sounded there, with no gap in it.
 `--muted` leaves the page muted, as a connection never heard begins, and
 the check has to fail by it.
 
+`sound --paste-bytes BYTES` is the tone with a paste under it
+(docs/design/2026-11-23-a-paste-in-slices.md): the session shares the
+clipboard too, the scene is the stage's `sound-paste`, whose tone lasts ten
+seconds and whose page says each paste it gets by its length and CRC-32,
+and two seconds into the tone the page pastes a text of that many bytes on
+the wire. So **the tone goes on whole while a text crosses**, **the guest
+gets the text**, and **no task of the page's main thread takes longer than
+the budget meanwhile** (`--task-budget-ms`, 50: the page's own record of
+its long tasks, the thread its sound and its typing share).
+`--cpu-slowdown N` runs the page N times slower, as on a slower computer.
+`--paste-ascii` pastes ASCII alone, for a server whose own side escapes
+every other character on its way to the guest (SC-24).
+
 `sizes` signs in, has the guest's browser show the stage's `sizes` scene,
 and then asks for each desktop size the page offers, from its session
 window's Desktop size, as a person would. The scene draws, in the screen's
@@ -263,6 +276,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -1013,14 +1027,157 @@ class Live:
         return began, began + ms
 
 
+# Put in the page before it loads, with the sound's tap, for a paste while
+# the tone plays: every task that held the page's main thread for 50 ms or
+# more (Long Tasks API), as (when it began, how long it ran) in milliseconds
+# on the page's own clock.
+LONG_TASK_TAP_JS = """
+(() => {
+  const tasks = window.__remoTasks = [];
+  try {
+    new PerformanceObserver((list) => { for (const e of list.getEntries()) tasks.push([e.startTime, e.duration]); })
+      .observe({ entryTypes: ['longtask'] });
+  } catch (_) { /* a browser that reports none: the check then says so */ }
+})()
+"""
+# How long a pasted text is given to reach the guest's page.
+PASTE_WITHIN_S = 60
+# The lines a pasted text is made of, in turn: source text, a line with
+# characters of two and three UTF-8 bytes, and one with a character outside
+# the Basic Multilingual Plane, two UTF-16 units.
+PASTE_LINES = (
+    'let total = items.iter().map(|item| item.price * item.count).sum::<u64>();',
+    '    return Ok(total);',
+    '}',
+    'räksmörgås på en söndag kostar 95 €',
+    'a crab \U0001F980 walks sideways across the line',
+)
+
+
+def text_wire_bytes(text):
+    """What `text` is on the wire as CF_UNICODETEXT (MS-RDPECLIP 1.3.1.2, as
+    core's `unicode_text_len` counts it): its UTF-16 units, a CR before each
+    LF, and the closing NUL, two bytes each.
+
+    >>> text_wire_bytes('')
+    2
+    >>> text_wire_bytes('ab\\n')
+    10
+    >>> text_wire_bytes('\U0001F980')
+    6
+    """
+    return 2 * (len(text.encode('utf-16-le')) // 2 + text.count('\n') + 1)
+
+
+def text_of_wire_bytes(wire, ascii_alone=False):
+    """A text of numbered lines that is `wire` bytes on the wire or the few a
+    line is under it: the shape a pasted text has, lines of uneven length
+    ending in LF, most of them ASCII, or with `ascii_alone` all of them.
+
+    >>> text_of_wire_bytes(200)
+    '000000 let total = items.iter().map(|item| item.price * item.count).sum::<u64>();\\n'
+    >>> [text_wire_bytes(text_of_wire_bytes(n)) <= n for n in (2, 200, 5000, 943718)]
+    [True, True, True, True]
+    >>> 5000 - text_wire_bytes(text_of_wire_bytes(5000)) < 200
+    True
+    >>> text = text_of_wire_bytes(5000)
+    >>> 'ö' in text and '€' in text and '\U0001F980' in text
+    True
+    >>> plain = text_of_wire_bytes(5000, ascii_alone=True)
+    >>> plain.isascii() and 5000 - text_wire_bytes(plain) < 200
+    True
+    """
+    kinds = PASTE_LINES[:3] if ascii_alone else PASTE_LINES
+    lines, left, i = [], wire - 2, 0
+    while True:
+        line = f'{i:06d} {kinds[i % len(kinds)]}\n'
+        cost = text_wire_bytes(line) - 2
+        if cost > left:
+            return ''.join(lines)
+        lines.append(line)
+        left -= cost
+        i += 1
+
+
+def text_crc(text):
+    """The CRC-32 the stage's `sound-paste` scene says a pasted text by: of
+    its UTF-16 units, low byte first, with CR LF made LF.
+
+    >>> text_crc('a\\r\\nb') == text_crc('a\\nb') == zlib.crc32('a\\nb'.encode('utf-16-le'))
+    True
+    """
+    return zlib.crc32(same_text(text).encode('utf-16-le'))
+
+
+def longest_task(tasks, since, until):
+    """The longest of `tasks`, each (when it began, how long it ran) in
+    milliseconds on one clock, that ran any part of `since` to `until`, and
+    how many of them did: (milliseconds, count).
+
+    >>> longest_task([(10, 60), (100, 80), (400, 55)], 150, 300)
+    (80, 1)
+    >>> longest_task([(10, 60), (100, 80), (400, 55)], 0, 500)
+    (80, 3)
+    >>> longest_task([(10, 60)], 100, 200)
+    (0, 0)
+    """
+    during = [took for began, took in tasks if began < until and began + took > since]
+    return (round(max(during)), len(during)) if during else (0, 0)
+
+
+def paste_faults(sent, got, held_ms, budget_ms):
+    """What is wrong with a paste made while the tone played: `sent` is the
+    text, `got` the guest's word on its paste (its length and CRC-32, or None
+    for no paste), and `held_ms` the longest the page's main thread was held
+    while it crossed, against `budget_ms`.
+
+    >>> text = 'one\\ntwo\\n'
+    >>> paste_faults(text, {'length': 8, 'crc': text_crc(text)}, 12, 50)
+    []
+    >>> paste_faults(text, None, 12, 50)
+    ["the paste: the guest's page got none within 60 s"]
+    >>> paste_faults(text, {'length': 7, 'crc': 1}, 12, 50)
+    ['the paste: the guest got 7 characters where 8 were sent']
+    >>> paste_faults(text, {'length': 8, 'crc': 1}, 12, 50)
+    ['the paste: the guest got 8 characters, as sent, but not the same ones']
+    >>> paste_faults(text, {'length': 8, 'crc': text_crc(text)}, 66, 50)
+    ["the paste held the page's main thread for 66 ms, where 50 ms is the most a task may take"]
+    """
+    faults = []
+    want = same_text(sent)
+    if got is None:
+        faults.append(f"the paste: the guest's page got none within {PASTE_WITHIN_S} s")
+    elif got.get('length') != len(want.encode('utf-16-le')) // 2:
+        faults.append('the paste: the guest got {} characters where {} were sent'.format(
+            got.get('length'), len(want.encode('utf-16-le')) // 2))
+    elif got.get('crc') != text_crc(sent):
+        faults.append(f"the paste: the guest got {got.get('length')} characters, as sent, but not the same ones")
+    if held_ms > budget_ms:
+        faults.append(f"the paste held the page's main thread for {held_ms} ms, where {budget_ms:g} ms is "
+                      'the most a task may take')
+    return faults
+
+
 def sound_check(args, out):
     """The `sound` check: the report, with `passed`."""
     os.makedirs(out, mode=0o700, exist_ok=True)
     report = {'check': 'sound', 'server': args.server, 'passed': False, 'faults': []}
     live = Live(args, out, report)
     try:
-        live.open('sound', audio=True, before_load=SOUND_TAP_JS)
+        # With a paste, the scene whose tone lasts while one crosses and which says each paste
+        # it gets, and the text on this browser's clipboard before the tone starts, so that
+        # the harness's own write is in no measurement.
+        pasting = args.paste_bytes > 0
+        if pasting:
+            live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS + ';' + LONG_TASK_TAP_JS, clipboard='both')
+        else:
+            live.open('sound', audio=True, before_load=SOUND_TAP_JS)
         page, stage = live.page, live.stage
+        if args.cpu_slowdown != 1:
+            page.call('Emulation.setCPUThrottlingRate', {'rate': args.cpu_slowdown})
+        text = text_of_wire_bytes(args.paste_bytes, args.paste_ascii) if pasting else ''
+        if pasting:
+            br.local_clipboard(page, text)
         # A connection never heard begins muted: the speaker on the bar is opened and its Mute
         # pressed, as a person would, unless the check is to be shown a fault.
         page.evaluate("document.getElementById('audioMarker').click()")
@@ -1037,6 +1194,17 @@ def sound_check(args, out):
             raise RuntimeError('the scene did not say it played: the press did not reach it')
         playing = next(e for e in stage.said if e.get('what') == 'playing')
         report['played'] = {k: playing.get(k) for k in ('seconds', 'left', 'right', 'rate')}
+        if pasting:
+            # Two seconds of the tone alone, then the paste chord, which Chrome's paste command
+            # turns into the page's paste event, as a person's Ctrl+V does.
+            time.sleep(2.0)
+            since = page.evaluate('performance.now()')
+            began = time.monotonic()
+            br.press_chord(page, ['Control'], 'KeyV', ['paste'])
+            came = stage.wait_for(lambda said: any(e.get('what') == 'pasted' for e in said), PASTE_WITHIN_S)
+            crossed = round(time.monotonic() - began, 2)
+            until = page.evaluate('performance.now()')
+            got = next((e for e in stage.said if e.get('what') == 'pasted'), None) if came else None
         if not stage.wait_for(lambda said: any(e.get('what') == 'silent' for e in said), playing['seconds'] + 10):
             raise RuntimeError('the scene did not say its tone ended')
         # What is still on its way plays out.
@@ -1058,6 +1226,17 @@ def sound_check(args, out):
         report['statistics'] = [g for g in page.evaluate('window.remoStatistics()') if g.get('title') == 'Sound']
         report['faults'] += sound_faults(left, right, took['rate'] or 1, blocks, playing['seconds'],
                                          playing['left'], playing['right'])
+        if pasting:
+            tasks = page.evaluate('window.__remoTasks')
+            if tasks is None:
+                raise RuntimeError("the page kept no record of its long tasks")
+            held, count = longest_task(tasks, since, until)
+            report['paste'] = {
+                'bytes': text_wire_bytes(text), 'characters': len(text), 'crossed_s': crossed if came else None,
+                'whole': not paste_faults(text, got, 0, args.task_budget_ms), 'held_ms': held, 'long_tasks': count,
+                'budget_ms': args.task_budget_ms, 'cpu_slowdown': args.cpu_slowdown,
+            }
+            report['faults'] += paste_faults(text, got, held, args.task_budget_ms)
         report['passed'] = not report['faults']
     except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
         report['error'] = f'{type(e).__name__}: {e}'
@@ -2454,6 +2633,19 @@ def main():
     snd.add_argument('--muted', action='store_true',
                      help='leave the page muted, as a connection never heard begins: the check\'s own check, '
                           'which has to fail')
+    snd.add_argument('--paste-bytes', type=int, default=0, metavar='BYTES',
+                     help='paste a text of this many bytes on the wire into the guest two seconds into a tone '
+                          'of ten: the tone has to go on whole, the guest to get the text, and no task of the '
+                          "page's main thread to take longer than the budget while it crosses")
+    snd.add_argument('--paste-ascii', action='store_true',
+                     help="with --paste-bytes, paste ASCII alone: for a server whose own side hands a guest every "
+                          'other character as a \\u escape (gnome-remote-desktop on FreeRDP 3.32.2 or later, '
+                          'SC-24), which the clipboard check is the one to say')
+    snd.add_argument('--task-budget-ms', type=float, default=50, metavar='MS',
+                     help="with --paste-bytes, the most one task of the page's main thread may take while the "
+                          'paste crosses (50, from which the browser reports a task as long)')
+    snd.add_argument('--cpu-slowdown', type=float, default=1, metavar='N',
+                     help="run the page N times slower (Chrome's CPU throttling), as on a slower computer")
     snd.set_defaults(scale=1)
     ap.add_argument('--verbose', action='store_true')
     args = ap.parse_args()
@@ -2469,6 +2661,9 @@ def main():
         summary = '{} s of sound in {} blocks at {} Hz, {} s of it loud; gaps {}; {} faults'.format(
             heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
             heard.get('gaps_ms'), len(report['faults']))
+        if report.get('paste'):
+            summary += '; a paste of {bytes} bytes crossed in {crossed_s} s, whole: {whole}, the main thread held {held_ms} ms at most'.format(
+                **report['paste'])
     elif args.what == 'latency':
         report = latency_check(args, where)
         summary = '{} keys and presses, shown after {} ms at the median, {} at 95 in 100 (keys {}, presses {}), {} at most; {} faults'.format(
