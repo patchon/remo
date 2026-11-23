@@ -26,14 +26,16 @@ use super::pdu::{
     FILE_LIST_ID, GIF_ID, GIF_MIME_ID, HEADER_LEN, JPEG_ID, JPEG_MIME_ID, PNG_ID, PNG_MIME_ID,
 };
 use super::png::png_size;
-use super::text::{clean_remote_text, decode_unicode_text, encode_unicode_text, normalise};
+use super::text::{
+    clean_remote_text, decode_unicode_text, encode_unicode_text, normalise, ClipboardTextPieces,
+};
 use super::{
-    unicode_text_len, ClipboardControls, ClipboardDirection, ClipboardEvent, ClipboardImage,
-    ClipboardImageOffer, ClipboardOffer, ClipboardText, EncodedFormat, FileFailed, FileFetch,
-    NotCopied, CLIPBOARD_REQUEST_TIMEOUT, COPY_INTENT_WINDOW, ECHO_WINDOW,
-    MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_TEXT_BYTES, MAX_CLIPRDR_FILE_MESSAGE_LEN,
-    MAX_CLIPRDR_IMAGE_MESSAGE_LEN, MAX_CLIPRDR_MESSAGE_LEN, MAX_FILE_RANGE_BYTES,
-    MAX_PENDING_RANGES,
+    cliprdr_text_message_len, ClipboardControls, ClipboardDirection, ClipboardEvent,
+    ClipboardImage, ClipboardImageOffer, ClipboardOffer, ClipboardText, EncodedFormat, FileFailed,
+    FileFetch, NotCopied, CLIPBOARD_REQUEST_TIMEOUT, COPY_INTENT_WINDOW,
+    DEFAULT_CLIPBOARD_TEXT_BYTES, ECHO_WINDOW, MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_TEXT_BYTES,
+    MAX_CLIPRDR_FILE_MESSAGE_LEN, MAX_CLIPRDR_IMAGE_MESSAGE_LEN, MAX_CLIPRDR_MESSAGE_LEN,
+    MAX_FILE_RANGE_BYTES, MAX_PENDING_RANGES,
 };
 use crate::error::RdpError;
 use sha2::{Digest, Sha256};
@@ -80,6 +82,10 @@ enum Kind {
 }
 
 impl Kind {
+    fn is_text(self) -> bool {
+        matches!(self, Kind::Text)
+    }
+
     fn is_image(self) -> bool {
         matches!(self, Kind::Png | Kind::Dib | Kind::Jpeg | Kind::Gif)
     }
@@ -122,8 +128,10 @@ impl Want {
 /// What was last delivered, for the echo rule: a digest of it, never it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Digest32 {
-    /// SHA-256 of a text's normal form.
-    Text([u8; 32]),
+    /// SHA-256 of a text's normal form, and that form's length in bytes of
+    /// UTF-8: an offer of another length is another text, and its digest,
+    /// which costs a pass over it, is not made.
+    Text { sha: [u8; 32], len: usize },
     /// SHA-256 of an encoded image's bytes as they came: a PNG, a JPEG or
     /// a GIF.
     Encoded([u8; 32]),
@@ -237,6 +245,11 @@ enum Intent {
 pub(crate) struct CliprdrHandler {
     direction: ClipboardDirection,
     controls: ClipboardControls,
+    /// The largest text that crosses either way, in bytes on the wire
+    /// ([`LoginOptions::clipboard_text_limit`](crate::LoginOptions::clipboard_text_limit)):
+    /// [`DEFAULT_CLIPBOARD_TEXT_BYTES`] until
+    /// [`set_text_limit`](Self::set_text_limit) says otherwise.
+    text_limit: usize,
     /// Whether images are fetched and offered
     /// ([`LoginOptions::clipboard_images`](crate::LoginOptions::clipboard_images)).
     /// Without, the channel is the text design's, byte for byte.
@@ -310,6 +323,7 @@ impl CliprdrHandler {
         CliprdrHandler {
             direction,
             controls,
+            text_limit: DEFAULT_CLIPBOARD_TEXT_BYTES,
             images,
             files,
             remote_files: None,
@@ -338,24 +352,37 @@ impl CliprdrHandler {
     /// is admitted or dropped at its FIRST by what this channel awaits.
     ///
     /// The image message cap while the request in flight or any answer owed
-    /// is an image's; else the file message cap while a file fetch is in
-    /// flight, since a File Contents Response may carry
+    /// is an image's (docs/design/2026-10-17-clipboard-images.md, D4).
+    /// Else the largest of what applies: the text's limit and its framing
+    /// while the request in flight or any answer owed is a text's
+    /// ([`cliprdr_text_message_len`]); the file message cap while a file
+    /// fetch is in flight, since a File Contents Response may carry
     /// [`MAX_FILE_RANGE_BYTES`] behind its header, stream id and product note
-    /// <1>'s four bytes (R1-63, docs/audit/2026-11-06-release-review); else
-    /// the text's (docs/design/2026-10-17-clipboard-images.md, D4), so that a
-    /// text-only state drops a 2 MiB chain at its FIRST as it always has. The
-    /// largest that applies wins: the image cap admits a file or text answer,
-    /// and the file cap a text answer, so a text fetch and a file fetch in
-    /// flight together are both admitted.
+    /// <1>'s four bytes (R1-63, docs/audit/2026-11-06-release-review); and
+    /// what a message that carries no copy may hold
+    /// ([`MAX_CLIPRDR_MESSAGE_LEN`]), which a chain nothing awaits is held
+    /// to, so that a server cannot have 32 MiB buffered by announcing it.
+    /// The largest wins, so a text fetch and a file fetch in flight
+    /// together are both admitted.
     pub(crate) fn expected_cap(&self) -> usize {
-        let in_flight = matches!(self.fetch, Fetch::InFlight { kind, .. } if kind.is_image());
-        if in_flight || self.owed.iter().any(|kind| kind.is_image()) {
-            MAX_CLIPRDR_IMAGE_MESSAGE_LEN
-        } else if self.file_fetch.is_some() {
+        let awaits = |is: fn(Kind) -> bool| {
+            matches!(self.fetch, Fetch::InFlight { kind, .. } if is(kind))
+                || self.owed.iter().any(|&kind| is(kind))
+        };
+        if awaits(Kind::is_image) {
+            return MAX_CLIPRDR_IMAGE_MESSAGE_LEN;
+        }
+        let text = if awaits(Kind::is_text) {
+            cliprdr_text_message_len(self.text_limit)
+        } else {
+            0
+        };
+        let file = if self.file_fetch.is_some() {
             MAX_CLIPRDR_FILE_MESSAGE_LEN
         } else {
-            MAX_CLIPRDR_MESSAGE_LEN
-        }
+            0
+        };
+        text.max(file).max(MAX_CLIPRDR_MESSAGE_LEN)
     }
 
     /// The kind of the answer the channel delivers next: the oldest owed,
@@ -434,7 +461,7 @@ impl CliprdrHandler {
                 self.end_file_fetch(FileFailed::TooLarge { bytes }, &mut out);
             }
             None | Some(CB_FORMAT_DATA_RESPONSE) => {
-                warn_past_the_cap(self.next_answer(), data_size(announced));
+                warn_past_the_cap(self.next_answer(), data_size(announced), self.text_limit);
                 if !self.older_answer("a dropped chain") {
                     self.end_fetch(Answer::Dropped(announced), now, &mut out);
                 }
@@ -795,14 +822,26 @@ impl CliprdrHandler {
         text: &ClipboardText,
         now: Option<Duration>,
     ) -> (ClipboardOffer, Output) {
+        let whole = ClipboardTextPieces::whole(text.as_str(), self.text_limit);
+        self.offer_pieces(whole, now)
+    }
+
+    /// [`offer`](Self::offer) for a text the frontend handed over a piece at
+    /// a time, counted and encoded as the pieces came: the one path an offer
+    /// of text takes, the text whole being one piece.
+    pub(crate) fn offer_pieces(
+        &mut self,
+        text: ClipboardTextPieces,
+        now: Option<Duration>,
+    ) -> (ClipboardOffer, Output) {
         let mut out = self.begin();
         self.expire(now, &mut out);
-        let bytes = unicode_text_len(text.as_str());
-        let outcome = self.offer_outcome(text, bytes, now);
+        let bytes = text.wire_len();
+        let outcome = self.offer_outcome(&text, now);
         if outcome == ClipboardOffer::Sent {
             self.send_offer(
                 text_offer_formats(),
-                Held::Text(encode_unicode_text(text.as_str())),
+                Held::Text(text.into_bytes()),
                 &mut out,
             );
             log::debug!("[cliprdr] Format List of 1 format sent, offering {bytes} bytes");
@@ -927,6 +966,22 @@ impl CliprdrHandler {
             self.deferred = deferred;
         }
         log::debug!("[cliprdr] direction {direction}");
+    }
+
+    /// The largest text that crosses either way from here on, in bytes on
+    /// the wire, held to [`MAX_CLIPBOARD_TEXT_BYTES`]: the next offer is
+    /// measured against it, and the next text delivered, an answer already
+    /// in flight included. Nothing is sent and nothing forgotten: a text
+    /// offered under a larger limit is still the remote clipboard's, and
+    /// still answered.
+    pub(crate) fn set_text_limit(&mut self, bytes: usize) {
+        self.text_limit = bytes.min(MAX_CLIPBOARD_TEXT_BYTES);
+        log::debug!("[cliprdr] text limit {} bytes", self.text_limit);
+    }
+
+    /// The largest text that crosses either way, in bytes on the wire.
+    pub(crate) fn text_limit(&self) -> usize {
+        self.text_limit
     }
 
     /// The control-character mode changed mid-session: the next text
@@ -1718,8 +1773,8 @@ impl CliprdrHandler {
     /// A Format Data Response's text, as the frontend gets it: decoded, then
     /// cleaned under the mode in force now, and recorded for the echo rule.
     fn deliver(&mut self, bytes: &ClipboardBytes, now: Option<Duration>) -> ClipboardEvent {
-        if bytes.len() > MAX_CLIPBOARD_TEXT_BYTES {
-            warn_past_the_cap(Some(Kind::Text), bytes.len());
+        if bytes.len() > self.text_limit {
+            warn_text_past_the_cap(bytes.len(), self.text_limit);
             return ClipboardEvent::NotCopied(NotCopied::TooLarge { bytes: bytes.len() });
         }
         let (text, removed) =
@@ -1734,8 +1789,12 @@ impl CliprdrHandler {
         if text.is_empty() {
             return ClipboardEvent::NotCopied(NotCopied::NoText);
         }
+        let normal = normalise(text.as_str());
         self.delivered = Some(Delivered {
-            digest: Digest32::Text(digest(text.as_str())),
+            digest: Digest32::Text {
+                sha: digest_of_normal(&normal),
+                len: normal.len(),
+            },
             at: now,
             moved_on: false,
         });
@@ -1815,7 +1874,7 @@ impl CliprdrHandler {
         };
         let pixels = rgba_len(width, height);
         if pixels > MAX_CLIPBOARD_IMAGE_BYTES {
-            warn_past_the_cap(Some(kind), pixels);
+            warn_image_past_the_cap(pixels);
             return ClipboardEvent::NotCopied(NotCopied::TooLarge { bytes: pixels });
         }
         log::debug!(
@@ -1861,7 +1920,7 @@ impl CliprdrHandler {
                 return ClipboardEvent::NotCopied(NotCopied::Unsupported);
             }
             Err(DibError::TooLarge { bytes }) => {
-                warn_past_the_cap(Some(Kind::Dib), bytes);
+                warn_image_past_the_cap(bytes);
                 return ClipboardEvent::NotCopied(NotCopied::TooLarge { bytes });
             }
         };
@@ -1883,35 +1942,34 @@ impl CliprdrHandler {
         })
     }
 
-    /// What an offer of `text`, `bytes` long on the wire, comes to.
-    fn offer_outcome(
-        &self,
-        text: &ClipboardText,
-        bytes: usize,
-        now: Option<Duration>,
-    ) -> ClipboardOffer {
+    /// What an offer of `text` comes to.
+    fn offer_outcome(&self, text: &ClipboardTextPieces, now: Option<Duration>) -> ClipboardOffer {
         if !self.direction.allows_to_remote() {
             return ClipboardOffer::NotShared;
         }
         if !self.ready {
             return ClipboardOffer::NotReady;
         }
-        // The size first: normalising copies a text holding a CR, and a
-        // text past the cap is not worth a copy (CH-59). Both measures stop
-        // at the first NUL, so an empty text is never too large.
-        if bytes > MAX_CLIPBOARD_TEXT_BYTES {
+        // The size first. It stops at the first NUL, as the normal form
+        // does, so an empty text is never too large.
+        let bytes = text.wire_len();
+        if text.over() || bytes > self.text_limit {
             return ClipboardOffer::TooLarge { bytes };
         }
-        let normal = normalise(text.as_str());
-        if normal.is_empty() {
+        if text.normal_len() == 0 {
             return ClipboardOffer::Empty;
         }
         // The echo rule: the text last delivered from the remote is still on
         // the remote clipboard, often with richer formats a plain-text offer
         // would replace, until a newer server list or an offer of ours; and
         // within ECHO_WINDOW of the delivery it is the frontend's own write
-        // coming back.
-        if self.is_echo(|d| d == Digest32::Text(digest_of_normal(&normal)), now) {
+        // coming back. The lengths first: the digest is a pass over the
+        // text, which only a text of the delivered one's length is worth.
+        let same = |d| match d {
+            Digest32::Text { sha, len } => len == text.normal_len() && sha == text.normal_digest(),
+            Digest32::Encoded(_) | Digest32::Rgba(_) => false,
+        };
+        if self.is_echo(same, now) {
             return ClipboardOffer::AlreadyThere;
         }
         ClipboardOffer::Sent
@@ -1946,7 +2004,7 @@ impl CliprdrHandler {
                     })
             }
             Digest32::Rgba(d) => d == rgba_digest(image.width, image.height, image.rgba.as_slice()),
-            Digest32::Text(_) => false,
+            Digest32::Text { .. } => false,
         };
         if self.is_echo(echo, now) {
             return ClipboardOffer::AlreadyThere;
@@ -1976,7 +2034,7 @@ impl CliprdrHandler {
 /// for it, or `None` to read it.
 fn image_bytes_refused(len: usize) -> Option<ClipboardEvent> {
     if len > MAX_CLIPBOARD_IMAGE_BYTES {
-        warn_past_the_cap(Some(Kind::Png), len);
+        warn_image_past_the_cap(len);
         Some(ClipboardEvent::NotCopied(NotCopied::TooLarge {
             bytes: len,
         }))
@@ -2015,27 +2073,32 @@ fn data_size(announced: usize) -> usize {
 
 /// The one line for a remote copy past its cap, read or dropped unread:
 /// its kind and size, never a byte of it. A chain no request awaits is
-/// held to the text's cap, and said as text, as it always was.
-fn warn_past_the_cap(kind: Option<Kind>, bytes: usize) {
+/// said as text, as it always was, against the session's text limit,
+/// `text_limit`.
+fn warn_past_the_cap(kind: Option<Kind>, bytes: usize, text_limit: usize) {
     if kind.is_some_and(Kind::is_image) {
-        log::warn!(
-            "[cliprdr] remote clipboard image of {bytes} bytes is past the \
-             {MAX_CLIPBOARD_IMAGE_BYTES}-byte cap, not copied"
-        );
+        warn_image_past_the_cap(bytes);
     } else {
-        log::warn!(
-            "[cliprdr] remote clipboard text of {bytes} bytes is past the \
-             {MAX_CLIPBOARD_TEXT_BYTES}-byte cap, not copied"
-        );
+        warn_text_past_the_cap(bytes, text_limit);
     }
 }
 
-/// The digest two texts are compared by: SHA-256 of the normal form, so a
-/// platform that hands a written `a\nb` back as `a\r\nb` compares equal.
-fn digest(text: &str) -> [u8; 32] {
-    digest_of_normal(&normalise(text))
+fn warn_image_past_the_cap(bytes: usize) {
+    log::warn!(
+        "[cliprdr] remote clipboard image of {bytes} bytes is past the \
+         {MAX_CLIPBOARD_IMAGE_BYTES}-byte cap, not copied"
+    );
 }
 
+fn warn_text_past_the_cap(bytes: usize, limit: usize) {
+    log::warn!(
+        "[cliprdr] remote clipboard text of {bytes} bytes is past the {limit}-byte cap, not copied"
+    );
+}
+
+/// The digest two texts are compared by: SHA-256 of the normal form
+/// ([`normalise`]), so a platform that hands a written `a\nb` back as
+/// `a\r\nb` compares equal.
 fn digest_of_normal(normal: &str) -> [u8; 32] {
     Sha256::digest(normal.as_bytes()).into()
 }
@@ -3306,10 +3369,13 @@ mod tests {
         assert_eq!(sent(&h.on_message(list(&[13]), None)).len(), 2);
     }
 
-    /// With nothing but text awaited, the cap is the text's message cap in
-    /// every state, so a chain past 1 MiB is dropped at its FIRST.
+    /// The cap is the text limit's, with its framing, only while a text's
+    /// answer is in flight or owed, and follows the limit as it is set; with
+    /// no copy awaited it is what a message that carries none may hold, so
+    /// a chain nothing asked for is dropped at its FIRST past a megabyte
+    /// whatever the limit.
     #[test]
-    fn the_expected_cap_is_the_texts_while_text_is_awaited() {
+    fn the_expected_cap_is_the_text_limits_while_text_is_awaited() {
         let mut h = CliprdrHandler::new(
             ClipboardDirection::Both,
             ClipboardControls::Strip,
@@ -3318,9 +3384,69 @@ mod tests {
         );
         assert_eq!(h.expected_cap(), MAX_CLIPRDR_MESSAGE_LEN);
         h = both();
+        assert_eq!(h.expected_cap(), MAX_CLIPRDR_MESSAGE_LEN);
+        h.set_text_limit(MAX_CLIPBOARD_TEXT_BYTES);
+        assert_eq!(h.expected_cap(), MAX_CLIPRDR_MESSAGE_LEN, "no copy awaited");
+        h.set_text_limit(DEFAULT_CLIPBOARD_TEXT_BYTES);
         h.on_input(at(0));
         h.on_message(list(&[13]), at(1));
+        assert_eq!(h.expected_cap(), DEFAULT_CLIPBOARD_TEXT_BYTES + 12);
+        h.set_text_limit(8 << 20);
+        assert_eq!(h.expected_cap(), (8 << 20) + 12, "an answer in flight too");
+        // A limit under what any message may hold lowers nothing: the text
+        // is read and then refused by its size.
+        h.set_text_limit(1000);
         assert_eq!(h.expected_cap(), MAX_CLIPRDR_MESSAGE_LEN);
+        // Abandoned, the answer is still owed, and still a text's.
+        h.set_text_limit(8 << 20);
+        h.tick(at(5_002));
+        assert_eq!(h.expected_cap(), (8 << 20) + 12);
+        let out = h.on_message(response("late"), at(5_003));
+        assert!(out.events.is_empty(), "the owed answer is no copy");
+        assert_eq!(h.expected_cap(), MAX_CLIPRDR_MESSAGE_LEN);
+    }
+
+    /// The limit is the session's: an offer and a remote text are held to
+    /// what it is when they come, and one asked for past the ceiling is the
+    /// ceiling.
+    #[test]
+    fn the_text_limit_holds_offers_and_remote_texts_and_is_held_to_the_ceiling() {
+        let mut h = both();
+        assert_eq!(h.text_limit(), DEFAULT_CLIPBOARD_TEXT_BYTES);
+        let just_past = "a".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES / 2);
+        assert_eq!(
+            h.offer(&text(&just_past), at(0)).0,
+            ClipboardOffer::TooLarge {
+                bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 2
+            }
+        );
+        h.set_text_limit(8 << 20);
+        assert_eq!(h.offer(&text(&just_past), at(1)).0, ClipboardOffer::Sent);
+        // A remote text of that size comes here under the larger limit, and
+        // not once the limit is back.
+        h.on_input(at(2));
+        h.on_message(list(&[13]), at(3));
+        let data = vec![0x41; DEFAULT_CLIPBOARD_TEXT_BYTES + 2];
+        let big = Pdu::FormatDataResponse(Some(ClipboardBytes::from(data))).build(true);
+        let out = h.on_message(big.clone(), at(4));
+        assert!(remote_text(&out).is_some());
+        h.on_input(at(5));
+        h.on_message(list(&[13]), at(6));
+        h.set_text_limit(DEFAULT_CLIPBOARD_TEXT_BYTES);
+        let out = h.on_message(big, at(7));
+        assert_eq!(
+            not_copied(&out),
+            [NotCopied::TooLarge {
+                bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 2
+            }]
+        );
+        h.set_text_limit(usize::MAX);
+        assert_eq!(h.text_limit(), MAX_CLIPBOARD_TEXT_BYTES);
+        h.set_text_limit(0);
+        assert_eq!(
+            h.offer(&text("a"), at(8)).0,
+            ClipboardOffer::TooLarge { bytes: 4 }
+        );
     }
 
     // ── what the remote clipboard holds ─────────────────────────────────
@@ -3626,9 +3752,9 @@ mod tests {
         assert_eq!(
             warnings,
             [
-                "[cliprdr] remote clipboard text of 4000000 bytes is past the 1048576-byte cap, \
+                "[cliprdr] remote clipboard text of 4000000 bytes is past the 2097152-byte cap, \
                  not copied",
-                "[cliprdr] remote clipboard text of 2000000 bytes is past the 1048576-byte cap, \
+                "[cliprdr] remote clipboard text of 2000000 bytes is past the 2097152-byte cap, \
                  not copied",
             ]
         );
@@ -3642,33 +3768,37 @@ mod tests {
         let mut h = both();
         h.on_input(at(0));
         h.on_message(list(&[13]), at(1));
-        let data = vec![0x41; MAX_CLIPBOARD_TEXT_BYTES + 2];
+        let data = vec![0x41; DEFAULT_CLIPBOARD_TEXT_BYTES + 2];
         let big = Pdu::FormatDataResponse(Some(ClipboardBytes::from(data))).build(true);
-        assert!(big.len() <= MAX_CLIPRDR_MESSAGE_LEN);
+        assert!(big.len() <= cliprdr_text_message_len(DEFAULT_CLIPBOARD_TEXT_BYTES));
+        assert_eq!(
+            h.expected_cap(),
+            cliprdr_text_message_len(DEFAULT_CLIPBOARD_TEXT_BYTES)
+        );
         let out = h.on_message(big, at(2));
         assert_eq!(
             not_copied(&out),
             [NotCopied::TooLarge {
-                bytes: MAX_CLIPBOARD_TEXT_BYTES + 2
+                bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 2
             }]
         );
         assert!(crate::test_log::records()
             .iter()
             .any(|(l, m)| *l == Level::Warn
-                && m == "[cliprdr] remote clipboard text of 1048578 bytes is past the \
-                     1048576-byte cap, not copied"));
+                && m == "[cliprdr] remote clipboard text of 2097154 bytes is past the \
+                     2097152-byte cap, not copied"));
     }
 
     /// The text cap's own edge: a response whose data is exactly
-    /// MAX_CLIPBOARD_TEXT_BYTES, NUL included, is the remote's text, and
+    /// DEFAULT_CLIPBOARD_TEXT_BYTES, NUL included, is the remote's text, and
     /// one byte more is too large. The case above is two bytes past it, and
     /// before this only `tests/cliprdr_allocs.rs` told `>` from `>=`.
     #[test]
     fn a_response_at_the_text_cap_is_delivered_and_one_byte_more_is_not() {
         let mut h = both();
-        let fits = "a".repeat(MAX_CLIPBOARD_TEXT_BYTES / 2 - 1);
+        let fits = "a".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES / 2 - 1);
         let data = encode_unicode_text(&fits);
-        assert_eq!(data.len(), MAX_CLIPBOARD_TEXT_BYTES);
+        assert_eq!(data.len(), DEFAULT_CLIPBOARD_TEXT_BYTES);
         let out = copy(&mut h, &fits, at(0));
         // Not assert_eq!, which would print half a million characters.
         assert!(
@@ -3685,7 +3815,7 @@ mod tests {
         assert_eq!(
             not_copied(&h.on_message(big, at(12))),
             [NotCopied::TooLarge {
-                bytes: MAX_CLIPBOARD_TEXT_BYTES + 1
+                bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 1
             }]
         );
     }
@@ -4414,17 +4544,17 @@ mod tests {
             assert_eq!(outcome, ClipboardOffer::Empty, "{empty:?}");
             assert!(out.messages.is_empty());
         }
-        let big = "a".repeat(MAX_CLIPBOARD_TEXT_BYTES / 2);
+        let big = "a".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES / 2);
         let (outcome, out) = h.offer(&text(&big), at(0));
         assert_eq!(
             outcome,
             ClipboardOffer::TooLarge {
-                bytes: MAX_CLIPBOARD_TEXT_BYTES + 2
+                bytes: DEFAULT_CLIPBOARD_TEXT_BYTES + 2
             }
         );
         assert!(out.messages.is_empty());
-        // One character less fits: MAX_CLIPBOARD_TEXT_BYTES exactly.
-        let fits = "a".repeat(MAX_CLIPBOARD_TEXT_BYTES / 2 - 1);
+        // One character less fits: DEFAULT_CLIPBOARD_TEXT_BYTES exactly.
+        let fits = "a".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES / 2 - 1);
         assert_eq!(h.offer(&text(&fits), at(0)).0, ClipboardOffer::Sent);
     }
 
@@ -4642,6 +4772,40 @@ mod tests {
             assert!(out.messages.is_empty());
         }
         assert_eq!(h.offer(&text("a b"), at(10_000)).0, ClipboardOffer::Sent);
+    }
+
+    /// A text offered in pieces is held to the echo rule as one offered
+    /// whole is: the delivered text is already there however it is cut and
+    /// whatever its line ends, and a text of its length that is not it is
+    /// sent.
+    #[test]
+    fn pieces_are_compared_with_what_was_delivered() {
+        let mut h = both();
+        copy(&mut h, "a\nb", at(0));
+        for back in [["a", "\nb"], ["a\r", "\nb"], ["a\r", "b"]] {
+            let mut pieces = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
+            for piece in back {
+                pieces.push(piece);
+            }
+            let (outcome, out) = h.offer_pieces(pieces, at(10_000));
+            assert_eq!(outcome, ClipboardOffer::AlreadyThere, "{back:?}");
+            assert!(out.messages.is_empty());
+        }
+        let other = ClipboardTextPieces::whole("a b", DEFAULT_CLIPBOARD_TEXT_BYTES);
+        assert_eq!(h.offer_pieces(other, at(10_000)).0, ClipboardOffer::Sent);
+    }
+
+    /// Pieces past the cap they were made with are too large by the whole
+    /// text's size, and nothing is sent.
+    #[test]
+    fn pieces_past_their_own_cap_are_too_large() {
+        let mut h = both();
+        let mut pieces = ClipboardTextPieces::new(8, 0);
+        pieces.push("abcd");
+        pieces.push("efgh");
+        let (outcome, out) = h.offer_pieces(pieces, at(0));
+        assert_eq!(outcome, ClipboardOffer::TooLarge { bytes: 18 });
+        assert!(out.messages.is_empty());
     }
 
     /// After a newer server list the remote clipboard no longer holds the
@@ -5188,7 +5352,11 @@ mod tests {
         // The owed image answer comes, and is not delivered.
         let out = h.on_message(data(&png(1, 1, &[])), at(5_005));
         assert!(out.events.is_empty());
-        assert_eq!(h.expected_cap(), MAX_CLIPRDR_MESSAGE_LEN);
+        assert_eq!(
+            h.expected_cap(),
+            cliprdr_text_message_len(DEFAULT_CLIPBOARD_TEXT_BYTES),
+            "the text's request is in flight"
+        );
         assert_eq!(
             remote_text(&h.on_message(response("t"), at(5_006))).as_deref(),
             Some("t")
@@ -6062,14 +6230,18 @@ mod tests {
                 };
                 // Only an image's answer may pass the text's message cap,
                 // and nothing passes the image's.
+                let text_cap = cliprdr_text_message_len(DEFAULT_CLIPBOARD_TEXT_BYTES);
                 for message in &out.messages {
                     prop_assert!(message.len() <= MAX_CLIPRDR_IMAGE_MESSAGE_LEN);
                     if !images {
-                        prop_assert!(message.len() <= MAX_CLIPRDR_MESSAGE_LEN);
+                        prop_assert!(message.len() <= text_cap);
                     }
                 }
                 if !images {
-                    prop_assert_eq!(h.expected_cap(), MAX_CLIPRDR_MESSAGE_LEN);
+                    // The text's while a text is awaited, and what a
+                    // message with no copy may hold otherwise.
+                    let cap = h.expected_cap();
+                    prop_assert!(cap == text_cap || cap == MAX_CLIPRDR_MESSAGE_LEN, "{}", cap);
                 }
                 let requests = requests_in(&out);
                 // A copy step is three calls, which may end one request and

@@ -69,7 +69,7 @@ use remo_core::testing::marker_forms;
 use remo_core::{
     unicode_text_len, ClipboardControls, ClipboardDirection, ClipboardEvent, ClipboardImage,
     ClipboardImageOffer, ClipboardOffer, ClipboardText, NotCopied, ServerRedirection,
-    CONNECT_TIMEOUT, KBDFLAGS_EXTENDED, MAX_CLIPBOARD_TEXT_BYTES,
+    CONNECT_TIMEOUT, KBDFLAGS_EXTENDED,
 };
 use remo_live::{connect, LiveConfig, NativeTransport};
 use std::collections::VecDeque;
@@ -79,6 +79,13 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Session = RdpSession<NativeTransport>;
+
+/// The largest text the check's session takes either way
+/// (`LoginOptions::clipboard_text_limit`): a megabyte, what every session
+/// took when the check's sizes were chosen and run against
+/// gnome-remote-desktop, where a login unless it says otherwise now has
+/// 2 MiB.
+const TEXT_LIMIT: usize = 1 << 20;
 
 /// How long the whole run may take: two logins through the greeter, a
 /// 1.6 MB copy and the waits between the checks.
@@ -240,7 +247,7 @@ impl Markers {
         };
         // The one character past the cap: every character here is one
         // UTF-16 unit, so the text's size on the wire is 2 × (length + 1).
-        let past_cap_len = MAX_CLIPBOARD_TEXT_BYTES / 2;
+        let past_cap_len = TEXT_LIMIT / 2;
         let mut past_cap = format!("{token}pc");
         past_cap.extend(std::iter::repeat_n('x', past_cap_len - past_cap.len()));
         // 400,000 characters, 800 kB on the wire: pasted twice and copied
@@ -1078,6 +1085,7 @@ async fn run(report: &mut Report, markers: &Markers, started: u64) -> Result<(),
     let mut config = LiveConfig::from_env().map_err(|e| format!("the RDP_* variables: {e}"))?;
     config.clipboard = Some(ClipboardDirection::Both);
     config.clipboard_controls = ClipboardControls::Keep;
+    config.clipboard_text_limit = TEXT_LIMIT;
 
     let mut h = Harness::start(config).await?;
     h.reach_the_greeter().await?;
@@ -1180,7 +1188,7 @@ async fn run(report: &mut Report, markers: &Markers, started: u64) -> Result<(),
     report.check(
         "4 an offer one character past the cap",
         offer == ClipboardOffer::TooLarge { bytes: past },
-        format!("{offer:?}, {past} bytes against the {MAX_CLIPBOARD_TEXT_BYTES}-byte cap"),
+        format!("{offer:?}, {past} bytes against the {TEXT_LIMIT}-byte cap"),
     );
     let warnings = cliprdr_lines("-byte cap, not copied");
     h.ctrl(KEY_A).await?;
@@ -1199,7 +1207,7 @@ async fn run(report: &mut Report, markers: &Markers, started: u64) -> Result<(),
                 matches!(
                     back,
                     Some(ClipboardEvent::NotCopied(NotCopied::TooLarge { bytes }))
-                        if bytes > MAX_CLIPBOARD_TEXT_BYTES
+                        if bytes > TEXT_LIMIT
                 ) && one_warning,
                 format!("{back:?}, one warning: {one_warning}"),
             );
@@ -1456,10 +1464,10 @@ fn the_markers_are_what_the_checks_say_they_are() {
     let m = Markers::new();
     // Check 4: one UTF-16 unit past the cap, and 400,000 characters that
     // are within it alone and past it pasted twice.
-    assert_eq!(unicode_text_len(&m.past_cap), MAX_CLIPBOARD_TEXT_BYTES + 2);
+    assert_eq!(unicode_text_len(&m.past_cap), TEXT_LIMIT + 2);
     assert_eq!(m.twice.chars().count(), 400_000);
-    assert!(unicode_text_len(&m.twice) <= MAX_CLIPBOARD_TEXT_BYTES);
-    assert!(2 * unicode_text_len(&m.twice) > MAX_CLIPBOARD_TEXT_BYTES);
+    assert!(unicode_text_len(&m.twice) <= TEXT_LIMIT);
+    assert!(2 * unicode_text_len(&m.twice) > TEXT_LIMIT);
     // Check 3's sizes.
     assert!(m.small.len() >= 5_000 && m.small.len() < 6_000);
     assert!(m.large.len() >= 100_000 && m.large.len() < 101_000);

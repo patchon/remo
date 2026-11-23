@@ -2509,12 +2509,206 @@ test('pasteHold: files offered go before the keys, and files refused keep V back
 });
 
 test('pasteHold: an empty text, or one the wasm cannot measure, lets the keys go with no offer', () => {
-  for (const [text, measure] of [['', undefined], [undefined, undefined], ['t', () => { throw new Error('freed'); }]]) {
+  // A text of line breaks alone at half the cap by its length is one only
+  // core's size decides, so the wasm is asked, and here it is gone.
+  const lines = '\n'.repeat(300);
+  for (const [text, measure] of [['', undefined], [undefined, undefined], [lines, () => { throw new Error('freed'); }]]) {
     const h = holding(measure ? { measure } : {});
     h.hold.chord(CMD_V);
     h.hold.paste(text);
-    eq(h.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], JSON.stringify(text));
+    eq(h.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], String(JSON.stringify(text)).slice(0, 20));
   }
+});
+
+test('pasteHold: a text that fits by its bounds is offered without being measured', () => {
+  // docs/design/2026-11-23-a-paste-in-slices.md, 4: measuring copied the
+  // text into the wasm, and offering it copied it again.
+  const h = holding({ measure: () => { throw new Error('measured'); } });
+  h.hold.chord(CMD_V);
+  h.hold.paste('a line\nand another\n');
+  eq(h.take(), [['offer', 'a line\nand another\n'], ['down', 'ControlLeft'], ['down', 'KeyV']]);
+});
+
+// A text the wasm takes in pieces (docs/design/2026-11-23-a-paste-in-slices.md,
+// 12 and 13): `offer` answers true, the offer is not on the queue yet, and
+// the keys wait for what the wasm says of it.
+
+/// A hold whose offer the wasm takes in pieces, the chord held and the
+/// paste event come.
+function holdingLarge(over = {}) {
+  const h = holding({ offer: (text) => { h.log.push(['offer', text]); return true; }, ...over });
+  h.hold.chord(CMD_V);
+  h.hold.paste('a large text');
+  eq(h.take(), [['offer', 'a large text']], 'offered, and the keys still held');
+  return h;
+}
+const KEYS_GONE = [['down', 'ControlLeft'], ['down', 'KeyV']];
+
+test('pasteHold: a text taken in pieces holds the keys until its text has left', () => {
+  const h = holdingLarge();
+  h.clock.tick(input.PASTE_WAIT_MS + 1);
+  eq(h.take(), [], 'the paste event came: its wait is over');
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  eq(h.take(), [], 'the remote clipboard holds the offer, and may ask for it');
+  h.hold.clipboard({ kind: 'leaving' });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'it asked: the keys wait for the last slice');
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE, 'the chord follows the text');
+  h.clock.tick(input.PASTE_LEFT_MS);
+  eq(h.take(), [], 'no timer left');
+});
+
+test('pasteHold: a server that does not ask for the text at once gets the keys a moment after its answer', () => {
+  // A Windows server asks only when an application pastes, which is at
+  // these keys.
+  const h = holdingLarge();
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'the wait for its request starts at its answer');
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.clock.tick(input.PASTE_ASKED_MS - 1);
+  eq(h.take(), []);
+  h.clock.tick(1);
+  eq(h.take(), KEYS_GONE);
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [], 'what it asks for later holds nothing');
+});
+
+test('pasteHold: a request that comes before the answer to the list still holds the keys for the text', () => {
+  const h = holdingLarge();
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), []);
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE);
+});
+
+test('pasteHold: what was leaving before the offer went is not the text', () => {
+  // A file's range, say, whose last slice an offer sends ahead of its list.
+  const h = holdingLarge();
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [], 'a left with no request of the text before it');
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE);
+});
+
+test('pasteHold: an offer in pieces that was not sent lets the keys go, and one too large keeps V back', () => {
+  for (const outcome of ['already-there', 'not-shared', 'not-ready', 'no-channel', 'empty', 'given-up']) {
+    const h = holdingLarge();
+    h.hold.clipboard({ kind: 'offer', outcome, bytes: 4_000_000 });
+    eq(h.take(), KEYS_GONE, outcome);
+  }
+  // Core's own measure, a text within the page's bounds but for its line
+  // ends: the page says so where it says every outcome, and V does not go.
+  const h = holdingLarge();
+  h.hold.key(CMD_V_UP);
+  h.hold.clipboard({ kind: 'offer', outcome: 'too-large', bytes: 4_000_000 });
+  eq(h.take(), [['down', 'ControlLeft'], ['up', 'ControlLeft']], 'V kept back, and its release with it');
+});
+
+test('pasteHold: a list the server refused, or an offer its restart dropped, lets the keys go', () => {
+  for (const event of [{ kind: 'offer-answered', ok: false }, { kind: 'offer-dropped' }]) {
+    const h = holdingLarge();
+    h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+    h.hold.clipboard(event);
+    eq(h.take(), KEYS_GONE, event.kind);
+  }
+});
+
+test('pasteHold: the keys never wait for a text for longer than PASTE_LEFT_MS', () => {
+  const h = holdingLarge();
+  h.clock.tick(input.PASTE_LEFT_MS - 1);
+  eq(h.take(), [], 'nothing heard yet');
+  h.clock.tick(1);
+  eq(h.take(), KEYS_GONE);
+  // And from the request on, as long again for the text to leave.
+  const asked = holdingLarge();
+  asked.clock.tick(input.PASTE_LEFT_MS - 1);
+  asked.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  asked.hold.clipboard({ kind: 'leaving' });
+  asked.clock.tick(input.PASTE_LEFT_MS - 1);
+  eq(asked.take(), []);
+  asked.clock.tick(1);
+  eq(asked.take(), KEYS_GONE);
+});
+
+test('pasteHold: keys typed while a text leaves go behind the chord, and a blur drops them all', () => {
+  const h = holdingLarge();
+  h.hold.key(CMD_V_UP);
+  h.hold.key([press(0, 'KeyA')]);
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [...KEYS_GONE, ['up', 'KeyV'], ['up', 'ControlLeft'], ['down', 'KeyA']]);
+  const gone = holdingLarge();
+  gone.hold.drop(0);
+  gone.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  gone.hold.clipboard({ kind: 'leaving' });
+  gone.hold.clipboard({ kind: 'left' });
+  gone.clock.tick(input.PASTE_LEFT_MS);
+  eq(gone.take(), [], 'the focus left: nothing is pasted unseen');
+});
+
+test('pasteHold: a text queued whole hears nothing of the reports, and none is needed with nothing held', () => {
+  const h = holding();
+  h.hold.clipboard({ kind: 'left' });
+  h.hold.chord(CMD_V);
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 12 });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [], 'the paste event has not come: the reports are of something else');
+  h.hold.paste('hello');
+  eq(h.take(), [['offer', 'hello'], ...KEYS_GONE]);
+  h.hold.clipboard(null);
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), []);
+});
+
+test('clipboardOfferSize: a text the wasm takes in pieces is neither counted for line breaks nor measured', () => {
+  // docs/design/2026-11-23-a-paste-in-slices.md, 12: core measures it as
+  // its pieces come, and the page hears a refusal.
+  const never = () => { throw new Error('measured'); };
+  const lines = 'a line\n'.repeat(input.OFFER_PIECES_UNITS / 7 + 1);
+  eq(lines.length >= input.OFFER_PIECES_UNITS, true);
+  eq(input.clipboardOfferSize(lines, never, 1 << 20), { bytes: 2 * (lines.length + 1), over: false, pieces: true },
+     'its bytes the bound a text is at the least');
+  // Past the cap by its line breaks alone, it is still handed over: core's to refuse.
+  eq(input.clipboardOfferSize(lines, never, 2 * (lines.length + 1)).over, false);
+  // Past the cap by the bound itself, it never reaches the wasm.
+  eq(input.clipboardOfferSize(lines, never, 2 * lines.length), { bytes: 2 * (lines.length + 1), over: true });
+  // One unit short of a slice, a text is counted and measured as before.
+  const short = 'x'.repeat(input.OFFER_PIECES_UNITS - 1);
+  eq(input.clipboardOfferSize(short, never, 1 << 20), { bytes: 2 * input.OFFER_PIECES_UNITS, over: false });
+});
+
+test("remoteClip: a large text of this computer's is sized by the offer's own report, not counted in the paste's task", () => {
+  let r = input.remoteClip(undefined, { kind: 'offering', large: true });
+  eq(r.queue.map((q) => q.what), [{ kind: 'text' }], 'no pass over the text');
+  r = input.remoteClip(r, { kind: 'offer', outcome: 'sent', bytes: 8388602 });
+  eq([r.known.kind, r.known.chars, r.known.bytes, r.known.from], ['text', undefined, 8388602, 'local']);
+  eq(input.clipboardSummary(r), '8.0 MiB of text from this computer');
+  // A smaller text keeps its count of characters, whatever the report says.
+  let small = input.remoteClip(undefined, { kind: 'offering', text: 'héllo 🦀' });
+  small = input.remoteClip(small, { kind: 'offer', outcome: 'sent', bytes: 18 });
+  eq([small.known.chars, small.known.bytes], [7, undefined]);
+  eq(input.clipboardSummary(small), '7 characters of text from this computer');
+  // Given up for a newer offer, it settles as not sent, in its place, and
+  // the newer one is then the head.
+  let two = input.remoteClip(undefined, { kind: 'offering', large: true });
+  two = input.remoteClip(two, { kind: 'offering', text: 'newer' });
+  two = input.remoteClip(two, { kind: 'offer', outcome: 'given-up', bytes: 0 });
+  eq([two.known, two.settled], [null, { seq: 1, sent: false }]);
+  two = input.remoteClip(two, { kind: 'offer', outcome: 'sent', bytes: 12 });
+  eq([two.known.chars, two.settled], [5, { seq: 2, sent: true }]);
 });
 
 test('pasteHold: an auto-repeat of the chord is not sent, and a second press waits behind the first', () => {
@@ -2697,21 +2891,44 @@ test('pasteChord is Cmd+V on macOS and Ctrl+V elsewhere, Shift allowed', () => {
   eq(input.pasteChord(null, true), false);
 });
 
-test('clipboardOfferSize measures within the bound, and not past it', () => {
+test('clipboardOfferSize measures only a text its two bounds leave open', () => {
   const calls = [];
   const measure = (text) => { calls.push(text); return coreSize(text); };
+  // Under both bounds: within the cap whatever core makes of it, and not
+  // handed to the wasm, which would copy it to measure it.
   eq(input.clipboardOfferSize('abc', measure, 8), { bytes: 8, over: false });
+  eq(input.clipboardOfferSize('a\nb', measure, 10), { bytes: 10, over: false });
+  // Past the lower bound: over, unmeasured.
   eq(input.clipboardOfferSize('abcd', measure, 8), { bytes: 10, over: true });
-  eq(calls, ['abc'], 'measured only within the bound');
-  // Core's size is at least the bound, and over it by a line break: within
-  // the bound is not within the cap.
+  eq(calls, [], 'not measured where a bound answers');
+  // Between the two, by its line breaks: core's size decides. An LF goes as
+  // CR-LF, and one already after a CR as it is.
   eq(input.clipboardOfferSize('a\nb', measure, 8), { bytes: 10, over: true });
   eq(input.clipboardOfferSize('a\r\n', measure, 8), { bytes: 8, over: false }, 'a CR-LF is sent as it is');
-  // Under the bound only by a U+0000, where core cuts the text; past the
-  // bound such a text is refused as too large, unmeasured.
-  eq(input.clipboardOfferSize('a\u0000c', measure, 8), { bytes: 4, over: false });
+  eq(calls, ['a\nb', 'a\r\n']);
+  // Under the lower bound only by a U+0000, where core cuts the text; past
+  // the bound such a text is refused as too large, unmeasured.
+  eq(input.clipboardOfferSize('a\u0000c', measure, 8), { bytes: 8, over: false });
   eq(input.clipboardOfferSize('a\u0000cd', measure, 8), { bytes: 10, over: true });
-  eq(calls, ['abc', 'a\nb', 'a\r\n', 'a\u0000c']);
+  eq(calls, ['a\nb', 'a\r\n']);
+});
+
+test("clipboardOfferSize's bounds hold core's size between them", () => {
+  // The upper bound is what lets a text go unmeasured, so it may never be
+  // under core's size; nor the lower bound over it, for a text with no
+  // U+0000.
+  const parts = ['a', 'å', '\u{1F980}', '\n', '\r', '\r\n', '\n\n', 'x'.repeat(7)];
+  let seed = 20261123;
+  const next = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; };
+  for (let run = 0; run < 400; run++) {
+    let text = '';
+    for (let n = next() % 12; n > 0; n--) text += parts[next() % parts.length];
+    const core = coreSize(text);
+    const lower = 2 * (text.length + 1);
+    // With room for every bound, the answer is the upper bound, unmeasured.
+    const { bytes, over } = input.clipboardOfferSize(text, () => { throw new Error('measured'); }, 1 << 20);
+    eq([over, lower <= core, core <= bytes], [false, true, true], JSON.stringify(text));
+  }
 });
 
 test("a refused paste says how large it was and the cap, in formatBytes's units", () => {
@@ -4451,6 +4668,24 @@ test('remoteClip: an offer of ours sent is what the remote clipboard holds, from
   // An offer that did not go changes nothing: refused, or already there.
   for (const outcome of ['not-ready', 'already-there', 'not-shared', 'no-channel', 'empty', 'too-large']) {
     eq(summary(input.remoteClip(input.remoteClip(r, { kind: 'offering', text: 'y' }), { ...sent, outcome })), '1 folder and 4 files from this computer', outcome);
+  }
+});
+
+test('remoteClip: a text is counted in characters, a surrogate pair one and a lone half one', () => {
+  // Counted by index, since walking a megabyte a character at a time held
+  // the page for as long as copying it (docs/design/2026-11-23-a-paste-in-slices.md, 4):
+  // the answer is the walk's for any text.
+  const parts = ['a', 'å', '€', '\u{1F980}', '\uD83E', '\uDD80', '\n', 'xyz'];
+  let seed = 7;
+  const next = () => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed; };
+  for (let run = 0; run < 300; run++) {
+    let text = '';
+    for (let n = 1 + next() % 10; n > 0; n--) text += parts[next() % parts.length];
+    let walked = 0;
+    for (const _ of text) walked++;
+    let r = input.remoteClip(input.remoteClip(), { kind: 'offering', text });
+    r = input.remoteClip(r, { kind: 'offer', outcome: 'sent' });
+    eq([r.known.kind, r.known.chars], ['text', walked], JSON.stringify(text));
   }
 });
 
@@ -11619,7 +11854,8 @@ function wiringGuard(html) {
   // in its change handler, or through sessionDirectionTo, the one helper
   // the Direction and the Share clipboard switch both go through
   // (docs/design/2026-10-22-clipboard-paused.md, 3), which calls it.
-  for (const [id, call] of [['barClipboardDirection', 'set_clipboard_direction'], ['barClipboardControls', 'set_clipboard_controls']]) {
+  for (const [id, call] of [['barClipboardDirection', 'set_clipboard_direction'], ['barClipboardControls', 'set_clipboard_controls'],
+    ['barClipboardLimit', 'set_clipboard_text_limit']]) {
     const calls = new RegExp('\\bcontroller\\.' + call + '\\(');
     const handler = withoutStrings(changeHandler(raw, id));
     const viaHelper = /\bsessionDirectionTo\(/.test(handler) && calls.test(withoutStrings(functionBody(raw, 'sessionDirectionTo')));
@@ -12175,10 +12411,12 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
     // The session window's.
     "const barClipboardDirection = document.getElementById('barClipboardDirection');\n"
       + "const barClipboardControls = document.getElementById('barClipboardControls');\n"
+      + "const barClipboardLimit = document.getElementById('barClipboardLimit');\n"
       + "const barClipboardControlsRow = document.getElementById('barClipboardControlsRow');\n"
       + 'barClipboardControlsRow.hidden = !clipboardControlsShown({ clipboard: channel, clipboardDirection: direction });\n'
       + "barClipboardDirection.addEventListener('change', () => { controller.set_clipboard_direction(barClipboardDirection.value); });\n"
-      + "barClipboardControls.addEventListener('change', () => { controller.set_clipboard_controls(barClipboardControls.value); });",
+      + "barClipboardControls.addEventListener('change', () => { controller.set_clipboard_controls(barClipboardControls.value); });\n"
+      + "barClipboardLimit.addEventListener('change', () => { controller.set_clipboard_text_limit(clipboardLimitBytes(barClipboardLimit.value)); });",
     // The paste event in both windows, and a C view's paste chord.
     "document.addEventListener('paste', (e) => pasteArrived(e));\n"
       + "function buildCompanion(c) {\n  const doc = c.doc;\n  doc.addEventListener('paste', (e) => pasteArrived(e));\n}\n"
@@ -12439,6 +12677,7 @@ test('wiringGuard passes a page with the wiring and names each piece that is gon
     [12, wired[12].replace('!clipboardControlsShown(', '!(')],
     [12, wired[12].replace('controller.set_clipboard_controls(barClipboardControls.value);', '')],
     [12, wired[12].replace('controller.set_clipboard_direction(barClipboardDirection.value);', '')],
+    [12, wired[12].replace('controller.set_clipboard_text_limit(clipboardLimitBytes(barClipboardLimit.value));', '')],
     [12, wired[12].replace("barClipboardControls.addEventListener('change'", "barClipboardControls.addEventListener('input'")],
     [12, wired[12].replace("barClipboardControls.addEventListener('change', () => { controller.set_clipboard_controls(barClipboardControls.value); });",
                            "clipboardControlsEl.addEventListener('change', () => { controller.set_clipboard_controls(clipboardControlsEl.value); });")],
@@ -15597,7 +15836,7 @@ function fakeWasm(run) {
 /// RdpController's methods that put input on the wire, the clipboard's
 /// among them, since an offer goes on the same queue as the keys.
 const WIRE_CALLS = ['key_down', 'key_up', 'key_tap', 'unicode_key', 'mouse_button', 'mouse_move', 'mouse_wheel', 'mouse_hwheel', 'sync',
-  'share_clipboard_text', 'share_clipboard_image', 'set_clipboard_direction', 'set_clipboard_controls',
+  'share_clipboard_text', 'share_clipboard_image', 'set_clipboard_direction', 'set_clipboard_controls', 'set_clipboard_text_limit',
   'share_clipboard_files', 'fetch_file_range', 'fetch_file_size', 'file_range', 'file_range_failed', 'clear_remote_clipboard'];
 
 /// A controller as live() gets it: it counts its frees and the chunks it
@@ -30023,6 +30262,51 @@ pageRun("clipboard, run: the bar changes the session, moves the card, and stores
 
 /// A one-window session sharing the clipboard `direction` (both ways unless
 /// given), on a Mac unless `how.platform` says otherwise.
+pageRun("clipboard, run: Largest text is the connection's, goes to connect() in bytes, and the session window changes it at once", async (text) => {
+  // docs/design/2026-11-23-a-paste-in-slices.md, 14.
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({ clipboard: true, clipboardLimit: 8 })], lastUsed: 1 }));
+  const { el } = run;
+  eq(run.o.clipboardTextLimit, 8 * 1024 * 1024, 'connect() is given the limit in bytes');
+  eq([el('clipboardLimit').value, el('barClipboardLimit').value, el('barClipboardLimitRow').hidden], ['8', '8', false]);
+  eq(el('barClipboardLimitChoices').children.map((b) => [b.textContent, b.getAttribute('aria-pressed')]),
+     [['2 MiB', 'false'], ['8 MiB', 'true'], ['32 MiB', 'false']], 'a segmented choice of the three sizes');
+  if (!overlayText(run).includes('Largest text8 MiB')) throw new Error('Statistics does not say the limit: ' + overlayText(run));
+  // 2.4 MiB on the wire: within 8 MiB, offered.
+  const text24 = 'x'.repeat(1200 * 1024);
+  wireOf(run);
+  keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
+  keyOn(run, 'keydown', 'KeyV', { metaKey: true });
+  pasteOn(run, text24);
+  eq(wireOf(run).map(([call]) => call), ['share_clipboard_text', 'key_down', 'key_tap'], 'offered, and the chord after it');
+  keyOn(run, 'keyup', 'KeyV', { metaKey: true });
+  keyOn(run, 'keyup', 'MetaLeft');
+  wireOf(run);
+  // The session window's choice: sent in bytes, shown on the card, stored.
+  el('barClipboardLimitChoices').children[0].dispatch('click');
+  eq(wireOf(run), [['set_clipboard_text_limit', 2 * 1024 * 1024]]);
+  eq([el('barClipboardLimit').value, el('clipboardLimit').value, storedEntries(run)[0].clipboardLimit], ['2', '2', 2]);
+  // And the same text is now over it: neither the offer nor V goes.
+  keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
+  keyOn(run, 'keydown', 'KeyV', { metaKey: true });
+  pasteOn(run, text24);
+  eq(wireOf(run), [CTRL_DOWN], 'refused by the limit as it is now');
+  eq(run.el('sessionStatus').textContent, input.barWords(input.pasteRefusedText(2 * (text24.length + 1), 2 * 1024 * 1024)));
+  // Paused, the row goes with the choices.
+  choose(el, 'barShareClipboard', false);
+  eq(el('barClipboardLimitRow').hidden, true);
+});
+
+pageRun("clipboard, run: the card's Largest text shows with Share clipboard and is stored as it is chosen", async (text) => {
+  const run = await runPage(text, { connections: [savedEntry({ clipboard: false })], lastUsed: 1 });
+  const { el } = run;
+  eq([el('clipboardLimitRow').hidden, el('clipboardLimit').value], [true, '2'], 'nothing to choose while the switch is off');
+  choose(el, 'shareClipboard', true);
+  eq(el('clipboardLimitRow').hidden, false);
+  el('clipboardLimitChoices').children[2].dispatch('click');
+  eq([el('clipboardLimit').value, storedEntries(run)[0].clipboardLimit], ['32', 32], 'the connection keeps it');
+  eq(el('clipboardLimitChoices').children.map((b) => b.getAttribute('aria-pressed')), ['false', 'false', 'true']);
+});
+
 async function sharingLive(text, direction = 'both', how = {}) {
   const run = await clipboardLive(await runPage(text, {
     connections: [savedEntry({ clipboard: true, clipboardDirection: direction })], lastUsed: 1, ...how,
@@ -30180,11 +30464,11 @@ pageRun('clipboard, run: one window, a paste over the cap sends neither the offe
   const run = await sharingLive(text);
   keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(run, 'keydown', 'KeyV', { metaKey: true });
-  const over = 'x'.repeat(512 * 1024);
+  const over = 'x'.repeat(1024 * 1024);
   pasteOn(run, over);
   eq(run.measured, undefined, 'past the bound, the text never reaches the wasm');
   eq(wireOf(run), [CTRL_DOWN], 'the Control that stands for Command goes, V does not');
-  eq(run.el('sessionStatus').textContent, input.barWords(input.pasteRefusedText(2 * (over.length + 1), 1024 * 1024)));
+  eq(run.el('sessionStatus').textContent, input.barWords(input.pasteRefusedText(2 * (over.length + 1), 2 * 1024 * 1024)));
   keyOn(run, 'keyup', 'KeyV', { metaKey: true });
   keyOn(run, 'keyup', 'MetaLeft');
   eq(wireOf(run), [CTRL_UP_], "V's keyup sends nothing");
@@ -32918,8 +33202,8 @@ pageRun('clipboard, run: the status line and Statistics name outcomes and sizes,
   const say = (ev) => { run.o.onClipboard(ev); return run.el('sessionStatus').textContent; };
   eq(say({ kind: 'offer', outcome: 'not-ready', bytes: 12 }), 'The remote desktop has not started its clipboard yet');
   eq(say({ kind: 'offer', outcome: 'no-channel', bytes: 12 }), 'The remote desktop offers no clipboard for this session');
-  eq(say({ kind: 'offer', outcome: 'too-large', bytes: 2 * 1024 * 1024 }),
-     '2.0 MiB is over the 1.0 MiB limit. Not shared.');
+  eq(say({ kind: 'offer', outcome: 'too-large', bytes: 3 * 1024 * 1024 }),
+     '3.0 MiB is over the 2.0 MiB limit. Not shared.');
   say({ kind: 'offer', outcome: 'sent', bytes: 30 });
   say({ kind: 'offer', outcome: 'already-there', bytes: 30 });
   run.tab.navigator.userActivation.isActive = true;
@@ -32930,11 +33214,11 @@ pageRun('clipboard, run: the status line and Statistics name outcomes and sizes,
   // the remote paste its own (R2-08 in docs/audit/2026-11-06-release-review/).
   keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(run, 'keydown', 'KeyV', { metaKey: true });
-  pasteOn(run, 'x'.repeat(600 * 1024));
+  pasteOn(run, 'x'.repeat(1200 * 1024));
   say({ kind: 'not-copied', reason: 'too-large', bytes: 3 * 1024 * 1024 });
   const overlay = overlayText(run);
   const group = overlay.slice(overlay.indexOf('Clipboard'));
-  eq(group, 'Clipboard' + ['Channelopen', 'Modekeys', 'Directionboth ways', 'Control charactersstrip',
+  eq(group, 'Clipboard' + ['Channelopen', 'Modekeys', 'Directionboth ways', 'Control charactersstrip', 'Largest text2 MiB',
     'Offers1 sent, 1 already there, 4 refused', 'Texts in1, 1 not copied',
     `In / out${input.formatBytes(coreSize(MARKER))} / 30 B`, 'Writes1 made, 0 held, 0 dropped, 0 failed',
     'Images0 in, 0 out, 0 already there, 0 refused, 0 not copied', 'Image in / out0 B / 0 B',
@@ -33217,9 +33501,9 @@ pageRun("Use all screens, run: a clipboard line gives way to the companion's way
     // A paste the page refused as too large, the same.
     cKey(run, 'tab', 'keydown', 'MetaLeft', { metaKey: true });
     cKey(run, 'tab', 'keydown', 'KeyV', { metaKey: true });
-    const over = 'x'.repeat(600 * 1024);
+    const over = 'x'.repeat(1200 * 1024);
     cPaste(run, 'tab', over);
-    eq(status(run), input.barWords(input.pasteRefusedText(2 * (over.length + 1), 1024 * 1024)), tab + ': refused');
+    eq(status(run), input.barWords(input.pasteRefusedText(2 * (over.length + 1), 2 * 1024 * 1024)), tab + ': refused');
     companionHidden(run, true);
     eq(status(run), input.barWords(COMPANION_HIDDEN), tab + ': the companion hidden after a refused paste');
     companionHidden(run, false);
@@ -33241,8 +33525,8 @@ pageRun("Use all screens, run: a paste refused while the companion is hidden is 
   // page said nothing, in the window mode for as long as the user worked in
   // the tab.
   const status = (run) => run.el('sessionStatus').textContent;
-  const over = 'x'.repeat(600 * 1024);
-  const refused = input.pasteRefusedText(2 * (over.length + 1), 1024 * 1024);
+  const over = 'x'.repeat(1200 * 1024);
+  const refused = input.pasteRefusedText(2 * (over.length + 1), 2 * 1024 * 1024);
   for (const tab of [input.TAB_WINDOW, input.TAB_FULLSCREEN]) {
     const run = await cSharing(text, tab, 'tab');
     companionHidden(run, true);
@@ -33301,7 +33585,7 @@ pageRun("Use all screens, run: the scaled line comes back over a clipboard line 
   tabWindow(run, 22, 61, 1200, 1086);
   await tabResized(run);
   eq(status(run), input.barWords(SCALED));
-  const refused = input.clipboardEventText({ kind: 'not-copied', reason: 'too-large', bytes: 3 * 1024 * 1024 }, 1024 * 1024);
+  const refused = input.clipboardEventText({ kind: 'not-copied', reason: 'too-large', bytes: 3 * 1024 * 1024 }, 2 * 1024 * 1024);
   run.o.onClipboard({ kind: 'not-copied', reason: 'too-large', bytes: 3 * 1024 * 1024 });
   eq(status(run), input.barWords(refused), 'a clipboard line says what just happened');
   companionHidden(run, true);
@@ -33972,16 +34256,29 @@ pageRun('clipboard, run: automatic mode holds a text it read to the bound before
   }));
   wireOf(run);
   run.measured = undefined;
-  const over = 'x'.repeat(512 * 1024);
+  const over = 'x'.repeat(1024 * 1024);
   await localCopy(run, over);
   eq([run.clip, wireOf(run), run.measured], [[['readText in the tab']], [], undefined],
      'read, and refused before clipboard_text_bytes');
   eq(run.el('sessionStatus').textContent,
-     input.barWords(input.clipboardEventText({ kind: 'offer', outcome: 'too-large', bytes: 2 * (over.length + 1) }, 1024 * 1024)));
+     input.barWords(input.clipboardEventText({ kind: 'offer', outcome: 'too-large', bytes: 2 * (over.length + 1) }, 2 * 1024 * 1024)));
   await localCopy(run, '');
   eq([run.clip.length, wireOf(run)], [2, []], 'an empty clipboard offers nothing');
   await localCopy(run, 'within the cap');
-  eq([wireOf(run), run.measured], [[['share_clipboard_text', 'within the cap']], 1], 'measured by core, then offered');
+  eq([wireOf(run), run.measured], [[['share_clipboard_text', 'within the cap']], undefined],
+     'within the cap by its bounds: offered, and not copied into the wasm to be measured');
+  // CR-LF line breaks alone, 800 KiB of them: past the cap if each LF
+  // brought a CR, within it by core's count, since each has one. A text of
+  // that length the wasm takes in pieces, and core measures it as they
+  // come: it is handed over uncounted and unmeasured here.
+  const lines = '\r\n'.repeat(400 * 1024);
+  await localCopy(run, lines);
+  eq([wireOf(run).map(([call, text]) => [call, text === lines]), run.measured], [[['share_clipboard_text', true]], undefined],
+     'offered without a pass over it in this task');
+  // A short one between the bounds is still measured by core's rule.
+  const few = '\r\n'.repeat(1000);
+  await localCopy(run, few);
+  eq(wireOf(run).map(([call, text]) => [call, text === few]), [['share_clipboard_text', true]]);
   const overlay = overlayText(run);
   // The fake controller reports no offer back, so the one counted is the
   // page's own refusal.
@@ -34234,7 +34531,7 @@ const SETTINGS_GUARD = "every setting the settings sweep's inventory marks mid-s
 /// key: the hidden select of a list of choices, or the switch.
 const SESSION_CONTROLS = {
   display: 'sizeSelect', density: 'density', volume: 'barVolume',
-  clipboardDirection: 'barClipboardDirection', clipboardControls: 'barClipboardControls',
+  clipboardDirection: 'barClipboardDirection', clipboardControls: 'barClipboardControls', clipboardLimit: 'barClipboardLimit',
   filesClearAfter: 'barFilesClearAfterSwitch', filesBundle: 'barFilesBundleSwitch', filesArchive: 'barFilesArchive',
   typing: 'typing',
 };

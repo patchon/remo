@@ -150,6 +150,18 @@ impl SessionLogin {
         }
     }
 
+    /// Have every login of this session send the clipboard's large
+    /// messages a slice at a time, when it shares the clipboard
+    /// (`LoginOptions::clipboard_in_slices`,
+    /// docs/design/2026-11-23-a-paste-in-slices.md, 6). The session loop
+    /// asks for it, since the loop is what then owes core the slices. Each
+    /// redirected login keeps it, since [`follow`](Self::follow) does.
+    pub fn send_clipboard_in_slices(&mut self) {
+        if self.options.clipboard.is_some() {
+            self.options.clipboard_in_slices = true;
+        }
+    }
+
     /// Make `direction`, which the page chose mid-session, the one every
     /// redirected login asks for, but only in a session that asked for the
     /// clipboard at connect: one that started without the channel does not
@@ -169,6 +181,15 @@ impl SessionLogin {
     pub fn set_clipboard_controls(&mut self, controls: ClipboardControls) {
         if self.options.clipboard.is_some() {
             self.options.clipboard_controls = controls;
+        }
+    }
+
+    /// Make `bytes`, which the page chose mid-session, the largest text
+    /// every redirected login lets cross, by the direction's rule: only in
+    /// a session that asked for the clipboard at connect.
+    pub fn set_clipboard_text_limit(&mut self, bytes: usize) {
+        if self.options.clipboard.is_some() {
+            self.options.clipboard_text_limit = bytes;
         }
     }
 
@@ -422,6 +443,11 @@ pub struct LoginRequest {
     /// it; read only when `clipboard` is `Some`. See
     /// `LoginOptions::clipboard_controls`.
     pub clipboard_controls: ClipboardControls,
+    /// The largest text that crosses either way, in bytes on the wire
+    /// (`connect()`'s `clipboardTextLimit`, core's default when the page
+    /// names none); read only when `clipboard` is `Some`. See
+    /// `LoginOptions::clipboard_text_limit`.
+    pub clipboard_text_limit: usize,
     /// The routing token of a lost session to rejoin, or `None` for a fresh
     /// connect: the first login is then `LoginOptions::rejoin` of the rest
     /// (docs/design/2026-10-21-rejoin-after-a-drop.md, D4).
@@ -519,6 +545,7 @@ impl LoginRequest {
         options.audio_opus = self.audio_opus;
         options.clipboard = self.clipboard;
         options.clipboard_controls = self.clipboard_controls;
+        options.clipboard_text_limit = self.clipboard_text_limit;
         // The page reads and writes `image/png` (the Clipboard API's
         // mandatory type), so images follow the clipboard switch and no
         // control of their own (D1 of docs/design/2026-10-17-clipboard-images.md).
@@ -576,6 +603,7 @@ mod tests {
             monitors: None,
             clipboard: None,
             clipboard_controls: ClipboardControls::Strip,
+            clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
             rejoin: None,
         }
     }
@@ -976,6 +1004,26 @@ mod tests {
         assert!(off.options().clock.is_none());
     }
 
+    #[test]
+    fn a_session_sharing_the_clipboard_sends_its_large_messages_in_slices() {
+        let redirect = {
+            let mut r = ServerRedirection::default();
+            r.session_id = 7;
+            r
+        };
+        let mut sharing = request(0).session_login().expect("no layout");
+        sharing.options.clipboard = Some(ClipboardDirection::Both);
+        assert!(!sharing.options().clipboard_in_slices, "the loop's to ask");
+        sharing.send_clipboard_in_slices();
+        assert!(sharing.options().clipboard_in_slices, "the first");
+        sharing.follow(&redirect);
+        assert!(sharing.options().clipboard_in_slices, "a redirect's");
+
+        let mut off = request(0).session_login().expect("no layout");
+        off.send_clipboard_in_slices();
+        assert!(!off.options().clipboard_in_slices);
+    }
+
     /// The clipboard's switch and direction, and its control-character mode,
     /// go into the login as the page passed them; with the switch off the
     /// mode is kept too, though nothing reads it (`LoginOptions::clipboard`
@@ -1071,6 +1119,31 @@ mod tests {
         let mut off = request(0).session_login().expect("no layout");
         off.set_clipboard_controls(ClipboardControls::Keep);
         assert_eq!(off.options().clipboard_controls, ClipboardControls::Strip);
+    }
+
+    /// The text limit the page names at connect is the login's, and one it
+    /// chooses mid-session is every redirected login's, in a session that
+    /// asked for the clipboard, as the mode is.
+    #[test]
+    fn the_text_limit_is_the_logins_and_a_change_the_next_logins() {
+        let mut r = request(0);
+        r.clipboard = Some(ClipboardDirection::Both);
+        r.clipboard_text_limit = 8 << 20;
+        let mut sharing = r.session_login().expect("no layout");
+        assert_eq!(sharing.options().clipboard_text_limit, 8 << 20);
+        sharing.set_clipboard_text_limit(32 << 20);
+        assert_eq!(sharing.options().clipboard_text_limit, 32 << 20);
+
+        let mut off = request(0).session_login().expect("no layout");
+        assert_eq!(
+            off.options().clipboard_text_limit,
+            remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES
+        );
+        off.set_clipboard_text_limit(8 << 20);
+        assert_eq!(
+            off.options().clipboard_text_limit,
+            remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES
+        );
     }
 
     /// The console names the clipboard's setting at connect, as the

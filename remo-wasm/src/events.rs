@@ -384,6 +384,10 @@ pub fn outgoing(result: Result<RdpEvent, RdpError>) -> Outgoing {
         Ok(RdpEvent::Clipboard(ClipboardEvent::Started)) => {
             Outgoing::Clipboard(ClipboardReport::Started)
         }
+        // The session loop's to act on, not the page's: it reads how many
+        // slices wait at its next turn, which this event brings about
+        // (docs/design/2026-11-23-a-paste-in-slices.md, 6).
+        Ok(RdpEvent::Clipboard(ClipboardEvent::SlicesWaiting)) => Outgoing::Ignored,
         // `RdpEvent` has no `Debug`, and a later variant may carry what no
         // log line may print, as the clipboard's text is, so the line says
         // only that one was dropped. A `ClipboardEvent` core adds lands here
@@ -643,6 +647,24 @@ pub enum ClipboardReport {
     /// Only when core forgot one or the other; a fetch in flight ends before
     /// it, as a `not-copied` or a `file-failed`.
     OfferDropped,
+    /// A large text the page offered was given up before its pieces were
+    /// all in, a newer offer having come: `{ kind: 'offer', outcome:
+    /// 'given-up', bytes: 0, image: false, files: false, clear: false }`, an
+    /// offer that was not sent, in its place among the offers' reports,
+    /// ahead of the newer one's.
+    OfferGivenUp,
+    /// A clipboard message of this client's past one slice, a pasted text's
+    /// answer to the server's request above all, has begun to leave in
+    /// slices: `{ kind: 'leaving' }`, its kind alone. Said by the session
+    /// loop off the session's own count of what waits
+    /// (`RdpSession::clipboard_slices_waiting`), once however many messages
+    /// wait.
+    Leaving,
+    /// The last slice has gone: `{ kind: 'left' }`, its kind alone. Whatever
+    /// the page sends from here reaches the server after the text, so the
+    /// keys of a paste it held back follow it now
+    /// (docs/design/2026-11-23-a-paste-in-slices.md, 13).
+    Left,
     /// What became of a fetch the page asked for: `{ kind: 'fetch',
     /// outcome, streamId, index, offset, length }`, `streamId` 0 unless
     /// sent, `length` 0 for a size.
@@ -782,6 +804,16 @@ pub fn clipboard_fields(report: &ClipboardReport) -> Vec<(&'static str, JsScalar
             ("ok", JsScalar::Bool(*ok)),
         ],
         ClipboardReport::OfferDropped => vec![("kind", JsScalar::Text("offer-dropped"))],
+        ClipboardReport::OfferGivenUp => vec![
+            ("kind", JsScalar::Text("offer")),
+            ("outcome", JsScalar::Text("given-up")),
+            ("bytes", byte_count(0)),
+            ("image", JsScalar::Bool(false)),
+            ("files", JsScalar::Bool(false)),
+            ("clear", JsScalar::Bool(false)),
+        ],
+        ClipboardReport::Leaving => vec![("kind", JsScalar::Text("leaving"))],
+        ClipboardReport::Left => vec![("kind", JsScalar::Text("left"))],
         ClipboardReport::Started => vec![("kind", JsScalar::Text("started"))],
         ClipboardReport::Fetch {
             outcome,
@@ -1326,6 +1358,37 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// A large text given up is an offer that was not sent, with the
+    /// fields every offer's report has.
+    #[test]
+    fn a_text_given_up_is_an_offer_not_sent() {
+        assert_eq!(
+            clipboard_fields(&ClipboardReport::OfferGivenUp),
+            [
+                ("kind", JsScalar::Text("offer")),
+                ("outcome", JsScalar::Text("given-up")),
+                ("bytes", JsScalar::Number(0.0)),
+                ("image", JsScalar::Bool(false)),
+                ("files", JsScalar::Bool(false)),
+                ("clear", JsScalar::Bool(false)),
+            ]
+        );
+    }
+
+    /// A text beginning to leave in slices, and its last slice gone, are
+    /// each their kind alone: nothing of the text, not even its size.
+    #[test]
+    fn leaving_and_left_are_their_kinds_alone() {
+        assert_eq!(
+            clipboard_fields(&ClipboardReport::Leaving),
+            [("kind", JsScalar::Text("leaving"))]
+        );
+        assert_eq!(
+            clipboard_fields(&ClipboardReport::Left),
+            [("kind", JsScalar::Text("left"))]
+        );
     }
 
     /// A clear's outcome is an offer's, `{ kind: 'offer', outcome }`, with

@@ -51,6 +51,7 @@ is running.
 | Share clipboard (on/off) | `clipboard` | fixed at login (names `cliprdr`) | Paused is the mid-session form, on the bar's Share clipboard switch | correct |
 | Direction | `clipboardDirection` | **mid-session** (`set_clipboard_direction`) | bar clipboard popover | exposed |
 | Control characters | `clipboardControls` | **mid-session** (`set_clipboard_controls`) | bar clipboard popover | exposed |
+| Largest text | `clipboardLimit` | **mid-session** (`set_clipboard_text_limit`) | session window's Clipboard | exposed |
 | Sync automatically | `clipboardAuto` | fixed at login (settled once at Connect, `clipboardConnect`) | — | correct: card only |
 
 ### This-browser settings (`remo.prefs`)

@@ -153,6 +153,58 @@ function thumbnail(next) {
   return canvas;
 }
 
+// CRC-32 (ISO 3309, the polynomial zlib's crc32 has) of a text's UTF-16 units, low byte first,
+// its CR LF made LF: what a text that crossed a clipboard is said by where the text itself is too
+// long to say (the sound-paste scene).
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    table[n] = c >>> 0;
+  }
+  return table;
+})();
+function textCrc(text) {
+  const t = text.replace(/\r\n/g, '\n');
+  let c = 0xffffffff;
+  for (let i = 0; i < t.length; i++) {
+    const unit = t.charCodeAt(i);
+    c = CRC_TABLE[(c ^ (unit & 0xff)) & 0xff] ^ (c >>> 8);
+    c = CRC_TABLE[(c ^ (unit >>> 8)) & 0xff] ^ (c >>> 8);
+  }
+  return { length: t.length, crc: (c ^ 0xffffffff) >>> 0 };
+}
+
+// The sound scenes' page: at the first press on it (a browser plays nothing before one),
+// `seconds` of 440 Hz on the left and 880 Hz on the right.
+function tonePage(root, seconds, words) {
+  root.append(el('main', null, el('div', null,
+    el('h1', { textContent: 'remo stage: sound' }),
+    el('div', { className: 'meta', textContent: words }))));
+  let begun = false;
+  addEventListener('pointerdown', () => {
+    if (begun) return;
+    begun = true;
+    const ctx = new AudioContext();
+    const sides = ctx.createChannelMerger(2);
+    const level = ctx.createGain();
+    level.gain.value = 0.5;
+    sides.connect(level).connect(ctx.destination);
+    const at = ctx.currentTime + 0.2;
+    const tones = [440, 880].map((hz, side) => {
+      const tone = ctx.createOscillator();
+      tone.frequency.value = hz;
+      tone.connect(sides, 0, side);
+      tone.start(at);
+      tone.stop(at + seconds);
+      return tone;
+    });
+    tones[0].onended = () => say('silent');
+    say('playing', { seconds, left: 440, right: 880, rate: ctx.sampleRate });
+  });
+}
+
 // A page like a video site's: a bar that stays, a playing video, text under it, a column of
 // thumbnails beside it, and enough of all of it to scroll through.
 function videoPage(root) {
@@ -706,30 +758,27 @@ const SCENES = {
   // nothing before one), three seconds of 440 Hz on the left and 880 Hz on the right. What a
   // client then plays is held to it: each side its own tone and not the other's, for as long.
   async sound(root) {
-    root.append(el('main', null, el('div', null,
-      el('h1', { textContent: 'remo stage: sound' }),
-      el('div', { className: 'meta', textContent: 'A press plays 440 Hz on the left and 880 Hz on the right for three seconds.' }))));
-    let begun = false;
-    addEventListener('pointerdown', () => {
-      if (begun) return;
-      begun = true;
-      const ctx = new AudioContext();
-      const sides = ctx.createChannelMerger(2);
-      const level = ctx.createGain();
-      level.gain.value = 0.5;
-      sides.connect(level).connect(ctx.destination);
-      const seconds = 3, at = ctx.currentTime + 0.2;
-      const tones = [440, 880].map((hz, side) => {
-        const tone = ctx.createOscillator();
-        tone.frequency.value = hz;
-        tone.connect(sides, 0, side);
-        tone.start(at);
-        tone.stop(at + seconds);
-        return tone;
-      });
-      tones[0].onended = () => say('silent');
-      say('playing', { seconds, left: 440, right: 880, rate: ctx.sampleRate });
+    tonePage(root, 3, 'A press plays 440 Hz on the left and 880 Hz on the right for three seconds.');
+    say('ready', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio, focus: document.hasFocus() });
+    await wait(Number(params.get('seconds') || 60) * 1000);
+  },
+
+  // The same tone for ten seconds, and a page that takes a paste while it plays: every paste is
+  // said by its length and CRC-32 (`pasted`), from the paste event's own text, so a client is
+  // held both to the text the guest got and to the tone going on whole while it crossed.
+  async 'sound-paste'(root) {
+    tonePage(root, 10, 'A press plays 440 Hz on the left and 880 Hz on the right for ten seconds. A paste is said by its length.');
+    // A field takes the paste, as the clipboard scene's does: the press that starts the tone
+    // gives it the keyboard.
+    const field = el('textarea', { spellcheck: false });
+    field.style.cssText = 'position: fixed; left: 0; top: 0; width: 100%; height: 100%; margin: 0; border: 0; padding: 16px; box-sizing: border-box; font: 16px monospace; background: transparent; resize: none;';
+    root.append(field);
+    field.addEventListener('paste', (e) => {
+      e.preventDefault();
+      say('pasted', textCrc(e.clipboardData.getData('text/plain')));
     });
+    field.addEventListener('pointerdown', () => setTimeout(() => field.focus(), 0));
+    field.focus();
     say('ready', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio, focus: document.hasFocus() });
     await wait(Number(params.get('seconds') || 60) * 1000);
   },

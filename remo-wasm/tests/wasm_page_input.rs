@@ -19,7 +19,10 @@
 
 use futures_util::{FutureExt, StreamExt};
 use proptest::prelude::*;
-use remo_core::{ClipboardControls, ClipboardDirection, ClipboardImageOffer, ClipboardText};
+use remo_core::{
+    ClipboardControls, ClipboardDirection, ClipboardImageOffer, ClipboardTextPieces,
+    MAX_CLIPBOARD_TEXT_BYTES,
+};
 use remo_wasm::input::{after_login, coalesce_mouse_moves, input_channel, InputEvent};
 use remo_wasm::login::MonitorRequest;
 use remo_wasm::RdpController;
@@ -35,6 +38,23 @@ fn images() -> Vec<(Vec<u8>, u32, u32, Vec<u8>)> {
         (Vec::new(), 1, 2, vec![0; 8]),
         (vec![1], 2, 2, vec![0; 15]),
     ]
+}
+
+/// The texts the strategy offers. A fixed few, as the images are: the
+/// queue holds a text as core's pieces, which hand it back to no one.
+fn texts() -> Vec<&'static str> {
+    vec![
+        "",
+        "pasted",
+        "a line\nand another\r\n",
+        "räksmörgås \u{1F980}",
+        "cut\0here",
+    ]
+}
+
+/// `text` as the controller queues it.
+fn queued_text(text: &str) -> ClipboardTextPieces {
+    ClipboardTextPieces::whole(text, MAX_CLIPBOARD_TEXT_BYTES)
 }
 
 fn events() -> impl Strategy<Value = InputEvent> {
@@ -75,8 +95,8 @@ fn events() -> impl Strategy<Value = InputEvent> {
         ),
         1 => prop::collection::vec(monitor(), 0..4)
             .prop_map(|monitors| InputEvent::MonitorLayout { monitors }),
-        1 => any::<String>().prop_map(|text| InputEvent::ClipboardText {
-            text: ClipboardText::from(text)
+        1 => prop::sample::select(texts()).prop_map(|text| InputEvent::ClipboardText {
+            text: queued_text(text)
         }),
         1 => prop::sample::select(images()).prop_map(|(png, width, height, rgba)| {
             InputEvent::ClipboardImage {
@@ -95,6 +115,11 @@ fn events() -> impl Strategy<Value = InputEvent> {
             ClipboardControls::Keep,
         ])
         .prop_map(|controls| InputEvent::ClipboardControls { controls }),
+        // The sizes the page offers, each far past the texts above: a
+        // text queued after a limit it is past is queued counted and not
+        // kept, which is the controller's own test.
+        1 => prop::sample::select(vec![2usize << 20, 8 << 20, 32 << 20])
+            .prop_map(|bytes| InputEvent::ClipboardTextLimit { bytes }),
         1 => Just(InputEvent::ClipboardClear),
     ]
 }
@@ -172,7 +197,13 @@ fn send(controller: &RdpController, event: &InputEvent) {
             controller.queue_monitor_layout(monitors.clone())
         }
         InputEvent::ClipboardText { ref text } => {
-            controller.share_clipboard_text(text.as_str().to_string())
+            // By the text's size, which is what a text past the limit in
+            // force when it was queued still has; no two of them share one.
+            let offered = texts()
+                .into_iter()
+                .find(|offered| queued_text(offered).wire_len() == text.wire_len())
+                .expect("a text the strategy offered");
+            controller.share_clipboard_text(offered)
         }
         InputEvent::ClipboardImage { ref offer } => {
             let (png, width, height, rgba) = images()
@@ -190,6 +221,10 @@ fn send(controller: &RdpController, event: &InputEvent) {
         }
         // And `set_clipboard_controls`'s, for the same reason.
         InputEvent::ClipboardControls { controls } => controller.queue_clipboard_controls(controls),
+        InputEvent::ClipboardTextLimit { bytes } => controller.queue_clipboard_text_limit(bytes),
+        // What a newer offer queues for a text still in pieces, which the
+        // controller's own test holds: the strategy makes none.
+        InputEvent::ClipboardTextGivenUp => unreachable!("the strategy makes none"),
         InputEvent::ClipboardClear => controller.clear_remote_clipboard(),
         // The file methods' too, once they have read the page's array or
         // bytes.

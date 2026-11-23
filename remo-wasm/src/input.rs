@@ -7,9 +7,11 @@ use crate::login::MonitorRequest;
 use crate::socket::Traffic;
 use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use remo_core::{
-    ClipboardControls, ClipboardDirection, ClipboardFileOffer, ClipboardImageOffer, ClipboardText,
-    EncodedFormat,
+    ClipboardControls, ClipboardDirection, ClipboardFileOffer, ClipboardImageOffer,
+    ClipboardTextPieces, EncodedFormat, DEFAULT_CLIPBOARD_TEXT_BYTES,
 };
+use std::cell::Cell;
+use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 
 /// A rectangle of a decoded picture as the page read it
@@ -220,9 +222,11 @@ pub enum InputEvent {
     /// (docs/design/2026-09-28-clipboard.md, "From this computer to the
     /// remote"). What became of it goes to `onClipboard`.
     ClipboardText {
-        /// The text, a `ClipboardText` from the moment it left the page, so
-        /// a `{:?}` of the queue prints its length and never the text.
-        text: ClipboardText,
+        /// The text as core's pieces, counted and encoded already, in the
+        /// call for a text within a slice and a piece a task for a larger
+        /// one ([`paste`](crate::paste)): a `{:?}` of the queue prints its
+        /// size and never the text.
+        text: ClipboardTextPieces,
     },
     /// Offer the local clipboard's image to the remote, as
     /// [`ClipboardText`](Self::ClipboardText) offers a text: on the one
@@ -251,6 +255,21 @@ pub enum InputEvent {
     ClipboardControls {
         /// The new mode.
         controls: ClipboardControls,
+    },
+    /// A large text the page offered, still being taken in pieces
+    /// ([`paste`](crate::paste)), is given up for a newer offer, which
+    /// follows this on the queue: the page hears of it as an offer that was
+    /// not sent (`outcome: 'given-up'`), in its place among the offers, so
+    /// that the page's count of what it offered stays the session's.
+    ClipboardTextGivenUp,
+    /// The largest text that crosses either way from now on, in bytes on
+    /// the wire: a limit core applies to an offer and to a remote text,
+    /// which no PDU carries, so it can change mid-session. On the one
+    /// queue, so an offer made before the change is measured against the
+    /// limit it was made under.
+    ClipboardTextLimit {
+        /// The new limit.
+        bytes: usize,
     },
     /// Empty the remote clipboard: core's offer of the empty text, a Format
     /// List of CF_UNICODETEXT alone whose request gets the closing NUL
@@ -404,6 +423,124 @@ pub struct RdpController {
     /// the routing token [`rejoin_token`](RdpController::rejoin_token)
     /// answers with.
     link: Link,
+    /// How many offers the page has made, a text's, an image's, files' or a
+    /// clear: a large text still being taken in pieces is given up when a
+    /// newer offer comes ([`paste::prepare`](crate::paste::prepare)), the
+    /// newer one being what the person now means.
+    offers: Rc<Cell<u64>>,
+    /// Whether a large text is being taken in pieces, its offer not yet
+    /// queued: a newer offer then says first that it was given up
+    /// ([`InputEvent::ClipboardTextGivenUp`]).
+    preparing: Rc<Cell<bool>>,
+    /// The largest text the session lets cross, as the page last said it
+    /// (`connect()`'s `clipboardTextLimit`, `set_clipboard_text_limit`):
+    /// what a text taken in pieces is held to as its pieces come, so that
+    /// one past it is no longer kept. Core holds the offer to the
+    /// session's own limit again.
+    text_limit: Rc<Cell<usize>>,
+}
+
+#[wasm_bindgen]
+extern "C" {
+    /// The browser's UTF-8 encoder (Encoding, 8.2), bound here for the one
+    /// method [`string_of`] calls with the page's own string: web-sys's
+    /// binding takes a `&str`, which is the copy this spares.
+    type TextEncoder;
+
+    #[wasm_bindgen(constructor)]
+    fn new() -> TextEncoder;
+
+    #[wasm_bindgen(method)]
+    fn encode(this: &TextEncoder, text: &js_sys::JsString) -> js_sys::Uint8Array;
+}
+
+/// `text`, a string of the page's, as a `String`: encoded by the browser's
+/// own `TextEncoder` and copied into the wasm's memory whole.
+///
+/// A `String` argument is copied in by wasm-bindgen's glue a byte at a time
+/// while it is ASCII, a loop of JavaScript that runs once for a paste and
+/// so never fast: 14.5 ms for a megabyte's text, a third of what that
+/// paste held the page's main thread for
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 4). A surrogate with no
+/// partner is U+FFFD either way (Encoding 8.2 encodes a scalar value
+/// string, Web IDL 3.10.11).
+pub fn string_of(text: &js_sys::JsString) -> String {
+    encoded(&TextEncoder::new(), text)
+}
+
+/// [`string_of`] with an encoder the caller keeps.
+fn encoded(encoder: &TextEncoder, text: &js_sys::JsString) -> String {
+    let bytes = encoder.encode(text).to_vec();
+    // An encoder's bytes are UTF-8; one that were not would lose only the
+    // bytes at fault.
+    String::from_utf8(bytes)
+        .unwrap_or_else(|not_utf8| String::from_utf8_lossy(not_utf8.as_bytes()).into_owned())
+}
+
+/// The page's own string, read a range at a time: what a large pasted text
+/// is taken into the wasm from, a piece a task ([`paste`](crate::paste)).
+/// `String.prototype.slice` copies nothing in a browser, so a piece costs
+/// its own encoding and no more.
+pub struct JsText {
+    text: js_sys::JsString,
+    encoder: TextEncoder,
+}
+
+impl JsText {
+    /// `text`, kept by reference: the page's string is not copied.
+    pub fn new(text: &js_sys::JsString) -> Self {
+        JsText {
+            text: text.clone(),
+            encoder: TextEncoder::new(),
+        }
+    }
+}
+
+impl crate::paste::PastedText for JsText {
+    fn units(&self) -> u32 {
+        self.text.length()
+    }
+
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "charCodeAt answers a UTF-16 unit, 0 to 65,535, or NaN past the end, which `as` makes 0"
+    )]
+    fn unit(&self, at: u32) -> u16 {
+        self.text.char_code_at(at) as u16
+    }
+
+    fn text(&self, from: u32, to: u32) -> String {
+        encoded(&self.encoder, &self.text.slice(from, to))
+    }
+}
+
+/// A large text's offer on its way, held by the task that takes its pieces
+/// ([`RdpController::begin_pieces`]): whether it is still the page's latest
+/// offer, and the queue it goes on once whole.
+pub struct PiecesTaken {
+    mine: u64,
+    offers: Rc<Cell<u64>>,
+    preparing: Rc<Cell<bool>>,
+    input_tx: UnboundedSender<InputEvent>,
+}
+
+impl PiecesTaken {
+    /// Whether no newer offer has come: asked before each piece.
+    pub fn wanted(&self) -> bool {
+        self.offers.get() == self.mine
+    }
+
+    /// The text whole: queued as its offer, unless a newer offer has come
+    /// since the last piece, which has then said it given up.
+    pub fn queue(self, text: ClipboardTextPieces) {
+        if self.wanted() {
+            self.preparing.set(false);
+            let _ = self
+                .input_tx
+                .unbounded_send(InputEvent::ClipboardText { text });
+        }
+    }
 }
 
 /// A controller and the receiving end of its input queue; `connect` hands the
@@ -416,12 +553,54 @@ pub fn input_channel() -> (RdpController, UnboundedReceiver<InputEvent>) {
             input_tx,
             queue: Traffic::default(),
             link: Link::default(),
+            offers: Rc::default(),
+            preparing: Rc::default(),
+            text_limit: Rc::new(Cell::new(DEFAULT_CLIPBOARD_TEXT_BYTES)),
         },
         input_rx,
     )
 }
 
 impl RdpController {
+    /// Queue an offer of `text`, the local clipboard's, for the session
+    /// task: what the page's `share_clipboard_text` comes to
+    /// ([`share_clipboard_js_text`](Self::share_clipboard_js_text)) once
+    /// its string is a `String`, and what a native test calls.
+    pub fn share_clipboard_text(&self, text: &str) {
+        self.newer_offer();
+        let _ = self.input_tx.unbounded_send(InputEvent::ClipboardText {
+            text: ClipboardTextPieces::whole(text, self.text_limit.get()),
+        });
+    }
+
+    /// Count an offer the page makes, which gives up a large text still
+    /// being taken in pieces, saying so on the queue ahead of the offer,
+    /// and answer its number.
+    fn newer_offer(&self) -> u64 {
+        if self.preparing.replace(false) {
+            let _ = self
+                .input_tx
+                .unbounded_send(InputEvent::ClipboardTextGivenUp);
+        }
+        let number = self.offers.get().wrapping_add(1);
+        self.offers.set(number);
+        number
+    }
+
+    /// Begin a large text's offer, whose pieces a task of the caller's
+    /// takes: what that task asks before each piece and hands the text to
+    /// once the last is in.
+    pub fn begin_pieces(&self) -> PiecesTaken {
+        let mine = self.newer_offer();
+        self.preparing.set(true);
+        PiecesTaken {
+            mine,
+            offers: Rc::clone(&self.offers),
+            preparing: Rc::clone(&self.preparing),
+            input_tx: self.input_tx.clone(),
+        }
+    }
+
     /// The meter every socket of this session counts into; handed to
     /// `WsTransport::connect`. Not on the JS side: the page reads the
     /// numbers, it does not hand the meter out.
@@ -458,6 +637,7 @@ impl RdpController {
     /// Queue an offer of files, as `share_clipboard_files` does once it has
     /// read the page's array: `None` for a list that built no offer.
     pub fn queue_clipboard_files(&self, offer: Option<ClipboardFileOffer>) {
+        self.newer_offer();
         let _ = self
             .input_tx
             .unbounded_send(InputEvent::ClipboardFiles { offer });
@@ -478,6 +658,23 @@ impl RdpController {
         let _ = self
             .input_tx
             .unbounded_send(InputEvent::FileRange { stream_id, bytes });
+    }
+
+    /// The text limit the session begins with, `connect()`'s: kept for the
+    /// texts the controller takes in pieces. Nothing is queued, the login
+    /// carrying it.
+    pub fn keep_text_limit(&self, bytes: usize) {
+        self.text_limit.set(bytes);
+    }
+
+    /// Queue a change of the text limit, as the page's
+    /// `set_clipboard_text_limit` does once it has read the number, and
+    /// keep it for the texts taken in pieces from here on.
+    pub fn queue_clipboard_text_limit(&self, bytes: usize) {
+        self.text_limit.set(bytes);
+        let _ = self
+            .input_tx
+            .unbounded_send(InputEvent::ClipboardTextLimit { bytes });
     }
 
     /// Queue a change of control-character mode, as the page's
@@ -727,14 +924,42 @@ impl RdpController {
     /// is a `ClipboardText` from here on, which prints its length and never
     /// itself. What became of it, `sent` or why not, comes back through
     /// `onClipboard` as `{ kind: 'offer', outcome, bytes }`, and a refusal
-    /// never ends the session. wasm-bindgen copies the string into the
-    /// wasm's memory, which never shrinks, so the page holds a text to
+    /// never ends the session. The text is copied into the wasm's
+    /// memory, which never shrinks, so the page holds a text to
     /// `max_clipboard_text_bytes()` before it calls this (its `2 x (length +
-    /// 1)` bound); core holds it to the cap again, by its own rule.
-    pub fn share_clipboard_text(&self, text: String) {
-        let _ = self.input_tx.unbounded_send(InputEvent::ClipboardText {
-            text: ClipboardText::from(text),
+    /// 1)` bound); core holds it to the cap again, by its own rule. It is
+    /// taken as the page's own string and encoded by the browser
+    /// ([`string_of`]), not as a `String` argument, which wasm-bindgen's
+    /// glue copies in a byte at a time.
+    ///
+    /// A text of a slice or more on the wire (32,000 UTF-16 units) is not
+    /// taken in the call: it is read a piece a task
+    /// ([`paste::prepare`](crate::paste::prepare)) and queued once the last
+    /// piece is in, so that the paste event's task, which the browser's
+    /// own hand-over of the text has held already, ends here. The answer
+    /// says which, `true` for a text taken in pieces: its offer is not on
+    /// the queue yet, so the page holds the paste chord's keys until it
+    /// hears what became of it, and for one that was sent until its text
+    /// has left (`{ kind: 'leaving' }`, `{ kind: 'left' }`). A newer offer
+    /// of any kind made meanwhile gives the text up, and nothing is
+    /// reported of it.
+    #[wasm_bindgen(js_name = share_clipboard_text)]
+    pub fn share_clipboard_js_text(&self, text: &js_sys::JsString) -> bool {
+        if !crate::paste::in_pieces(text.length()) {
+            self.share_clipboard_text(&string_of(text));
+            return false;
+        }
+        let taken = self.begin_pieces();
+        let text = JsText::new(text);
+        let limit = self.text_limit.get();
+        wasm_bindgen_futures::spawn_local(async move {
+            let wanted = || taken.wanted();
+            let pieces = crate::paste::prepare(&text, limit, crate::timer::next_task, wanted).await;
+            if let Some(text) = pieces {
+                taken.queue(text);
+            }
         });
+        true
     }
 
     /// Offer an image, the local clipboard's, to the remote: the page's
@@ -777,6 +1002,7 @@ impl RdpController {
                 _ => offer,
             }
         });
+        self.newer_offer();
         let _ = self
             .input_tx
             .unbounded_send(InputEvent::ClipboardImage { offer });
@@ -801,6 +1027,7 @@ impl RdpController {
     /// `empty`: `share_clipboard_text('')` is still refused as `empty`, so
     /// that no empty paste clears by accident. The method never throws.
     pub fn clear_remote_clipboard(&self) {
+        self.newer_offer();
         let _ = self.input_tx.unbounded_send(InputEvent::ClipboardClear);
     }
 
@@ -941,6 +1168,33 @@ impl RdpController {
         )
         .map_err(|e| JsValue::from_str(&e))?;
         self.queue_clipboard_controls(controls);
+        Ok(())
+    }
+
+    /// Change the largest text that crosses either way, in bytes as
+    /// CF_UNICODETEXT carries it (`clipboard_text_bytes`), from now on: the
+    /// session window's Largest text. The next offer is measured against
+    /// it, and the next remote text, one already asked for included.
+    ///
+    /// Queued for the session task on the one input queue, so an offer made
+    /// before it is measured against the limit before it. The new limit is
+    /// logged at `info` (`clipboard text limit: 8388608 bytes`); a session
+    /// with no clipboard channel changes nothing and logs a warning.
+    ///
+    /// # Errors
+    ///
+    /// A string naming the argument, as `connect()`'s errors name a key
+    /// (``RdpController.set_clipboard_text_limit: `bytes` must be a whole
+    /// number of bytes from 1 to 33554432``), for any other value. Nothing
+    /// is queued then.
+    pub fn set_clipboard_text_limit(&self, bytes: f64) -> Result<(), JsValue> {
+        let bytes = crate::options::clipboard_text_limit(
+            "RdpController.set_clipboard_text_limit",
+            "bytes",
+            bytes,
+        )
+        .map_err(|e| JsValue::from_str(&e))?;
+        self.queue_clipboard_text_limit(bytes);
         Ok(())
     }
 
@@ -1135,7 +1389,15 @@ mod tests {
     use futures_channel::mpsc::TryRecvError;
     use futures_util::{FutureExt, StreamExt};
     use remo_core::EncodedFormat;
-    use remo_core::{ClipboardControls, ClipboardDirection, ClipboardImageOffer, ClipboardText};
+    use remo_core::{
+        ClipboardControls, ClipboardDirection, ClipboardImageOffer, ClipboardTextPieces,
+        DEFAULT_CLIPBOARD_TEXT_BYTES,
+    };
+
+    /// A text as the controller queues one taken whole.
+    fn whole(text: &str) -> ClipboardTextPieces {
+        ClipboardTextPieces::whole(text, DEFAULT_CLIPBOARD_TEXT_BYTES)
+    }
 
     /// Everything queued so far, without waiting.
     fn drain(rx: &mut futures_channel::mpsc::UnboundedReceiver<InputEvent>) -> Vec<InputEvent> {
@@ -1233,14 +1495,14 @@ mod tests {
     #[test]
     fn an_offer_is_queued_in_order_as_a_clipboard_text() {
         let (controller, mut rx) = input_channel();
-        controller.share_clipboard_text("hunter2 åäö".to_string());
+        controller.share_clipboard_text("hunter2 åäö");
         controller.key_down(0, 0x2f);
         let queued = drain(&mut rx);
         assert_eq!(
             queued,
             [
                 InputEvent::ClipboardText {
-                    text: ClipboardText::from("hunter2 åäö".to_string())
+                    text: whole("hunter2 åäö")
                 },
                 InputEvent::KeyDown {
                     flags: 0,
@@ -1258,14 +1520,14 @@ mod tests {
     #[test]
     fn a_clear_is_queued_in_order_among_the_offers() {
         let (controller, mut rx) = input_channel();
-        controller.share_clipboard_text("before".to_string());
+        controller.share_clipboard_text("before");
         controller.clear_remote_clipboard();
         controller.key_down(0, 0x2f);
         assert_eq!(
             drain(&mut rx),
             [
                 InputEvent::ClipboardText {
-                    text: ClipboardText::from("before".to_string())
+                    text: whole("before")
                 },
                 InputEvent::ClipboardClear,
                 InputEvent::KeyDown {
@@ -1421,26 +1683,117 @@ mod tests {
         );
     }
 
+    /// A change of the text limit goes on the same queue, in its place, and
+    /// is what the controller holds a text to from there on: one past it is
+    /// queued counted and not kept.
+    #[test]
+    fn a_change_of_text_limit_is_queued_in_order_and_holds_the_texts_after_it() {
+        let (controller, mut rx) = input_channel();
+        controller.share_clipboard_text("before");
+        controller.queue_clipboard_text_limit(8);
+        controller.share_clipboard_text("after it");
+        let queued = drain(&mut rx);
+        assert_eq!(
+            queued,
+            [
+                InputEvent::ClipboardText {
+                    text: whole("before")
+                },
+                InputEvent::ClipboardTextLimit { bytes: 8 },
+                InputEvent::ClipboardText {
+                    text: ClipboardTextPieces::whole("after it", 8)
+                },
+            ]
+        );
+        assert_ne!(
+            queued[2],
+            InputEvent::ClipboardText {
+                text: whole("after it")
+            },
+            "past its limit, the text is not kept"
+        );
+        // What connect() said is kept the same way, with nothing queued.
+        controller.keep_text_limit(1 << 20);
+        controller.share_clipboard_text("after it");
+        assert_eq!(
+            drain(&mut rx),
+            [InputEvent::ClipboardText {
+                text: whole("after it")
+            }]
+        );
+    }
+
+    /// A large text still being taken in pieces is given up for a newer
+    /// offer of any kind, and said so on the queue ahead of that offer; one
+    /// whose pieces are all in is queued as any text, and nothing is said
+    /// of it when the next offer comes.
+    #[test]
+    fn a_text_in_pieces_is_given_up_for_a_newer_offer_and_said_ahead_of_it() {
+        let (controller, mut rx) = input_channel();
+        let taken = controller.begin_pieces();
+        assert!(taken.wanted());
+        controller.share_clipboard_text("newer");
+        assert!(!taken.wanted());
+        taken.queue(whole("the large one"));
+        assert_eq!(
+            drain(&mut rx),
+            [
+                InputEvent::ClipboardTextGivenUp,
+                InputEvent::ClipboardText {
+                    text: whole("newer")
+                },
+            ]
+        );
+
+        let taken = controller.begin_pieces();
+        taken.queue(whole("the large one"));
+        controller.clear_remote_clipboard();
+        assert_eq!(
+            drain(&mut rx),
+            [
+                InputEvent::ClipboardText {
+                    text: whole("the large one")
+                },
+                InputEvent::ClipboardClear,
+            ]
+        );
+
+        // A second large text gives the first up as any offer does.
+        let first = controller.begin_pieces();
+        let second = controller.begin_pieces();
+        first.queue(whole("first"));
+        second.queue(whole("second"));
+        assert_eq!(
+            drain(&mut rx),
+            [
+                InputEvent::ClipboardTextGivenUp,
+                InputEvent::ClipboardText {
+                    text: whole("second")
+                },
+            ]
+        );
+    }
+
     /// A change of direction goes on the same queue, in its place, so an
     /// offer queued before it is filtered by the direction it was made
     /// under, and one queued after by the new one.
     #[test]
     fn a_change_of_direction_is_queued_in_order() {
         let (controller, mut rx) = input_channel();
-        controller.share_clipboard_text("before".to_string());
+        controller.share_clipboard_text("before");
         controller.queue_clipboard_direction(ClipboardDirection::ToLocal);
-        controller.share_clipboard_text("after".to_string());
+        controller.share_clipboard_text("after");
         assert_eq!(
             drain(&mut rx),
             [
                 InputEvent::ClipboardText {
-                    text: ClipboardText::from("before".to_string())
+                    text: whole("before")
                 },
                 InputEvent::ClipboardDirection {
                     direction: ClipboardDirection::ToLocal
                 },
                 InputEvent::ClipboardText {
-                    text: ClipboardText::from("after".to_string())
+                    text: whole("after")
                 },
             ]
         );
@@ -1501,7 +1854,7 @@ mod tests {
             y: 4,
         };
         let offer = InputEvent::ClipboardText {
-            text: ClipboardText::from("pasted".to_string()),
+            text: whole("pasted"),
         };
         let layout = InputEvent::MonitorLayout {
             monitors: vec![MonitorRequest {

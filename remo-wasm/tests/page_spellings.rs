@@ -60,6 +60,53 @@ fn the_page_holds_no_more_surfaces_than_core() {
     );
 }
 
+/// The sizes the page offers for a connection's Largest text
+/// (`CLIPBOARD_LIMITS` in `static/store.mjs`, in mebibytes) begin at the
+/// limit a login has when the page names none and end at the most core
+/// lets one be (docs/design/2026-11-23-a-paste-in-slices.md, 14): a first
+/// size other than core's default would be a setting that says one thing
+/// while an entry without it does another, and a last one past core's
+/// ceiling a choice `connect()` refuses.
+#[test]
+fn the_pages_text_limits_begin_at_cores_default_and_end_at_its_ceiling() {
+    let store = include_str!("../../static/store.mjs");
+    let list = store
+        .split("export const CLIPBOARD_LIMITS = [")
+        .nth(1)
+        .and_then(|rest| rest.split("];").next())
+        .expect("the page's CLIPBOARD_LIMITS is found");
+    let mib: Vec<usize> = list
+        .split(',')
+        .map(|n| n.trim().parse().expect("a whole number of mebibytes"))
+        .collect();
+    assert!(mib.windows(2).all(|pair| pair[0] < pair[1]), "{mib:?}");
+    assert_eq!(
+        mib.first().map(|n| n << 20),
+        Some(remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES)
+    );
+    assert_eq!(
+        mib.last().map(|n| n << 20),
+        Some(remo_core::MAX_CLIPBOARD_TEXT_BYTES)
+    );
+}
+
+/// The page knows from a text's length whether the wasm will take it in
+/// pieces (`OFFER_PIECES_UNITS` in `static/input.mjs`): it leaves such a
+/// text uncounted and unmeasured in the paste event's task, and it is the
+/// wasm's own rule (`paste::in_pieces`) that decides
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 12).
+#[test]
+fn the_page_knows_a_text_taken_in_pieces_by_the_wasms_rule() {
+    let units: u32 = PAGE
+        .split("export const OFFER_PIECES_UNITS = ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .and_then(|n| n.trim().parse().ok())
+        .expect("the page's OFFER_PIECES_UNITS is found");
+    assert!(remo_wasm::paste::in_pieces(units));
+    assert!(!remo_wasm::paste::in_pieces(units - 1));
+}
+
 /// The page knows a panic by the line the panic hook writes, at `error`
 /// under the wasm's own source in its step sink (`wasmPanicked` in
 /// `static/input.mjs`): all it hears of one, after which it ends the

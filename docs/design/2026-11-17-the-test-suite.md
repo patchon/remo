@@ -507,6 +507,40 @@ dropped.
 It holds what is played, not when: a delay between the guest's sound and
 the page's is a live measure of its own, as the picture's is.
 
+### A paste under the tone (2026-11-23)
+
+`live.py sound --paste-bytes BYTES` (`2026-11-23-a-paste-in-slices.md`,
+where its first numbers are): the page schedules its sound on the thread a
+paste is prepared and sent on, so a paste that holds the thread is heard.
+The stage's `sound-paste` scene plays the tone for ten seconds and says
+each paste its page gets by its length and the CRC-32 of its UTF-16 units,
+a text of a megabyte being too long to say whole. Two seconds into the tone
+the page pastes a text of that many bytes on the wire, lines of uneven
+length with characters past ASCII among them, which the harness put on
+this browser's clipboard before the tone began. Held: the tone as above;
+the guest's paste to the text, by length and CRC-32; and every task of the
+page's main thread while the paste crosses to 50 ms, by the page's own
+record of its long tasks (Long Tasks API). `--cpu-slowdown N` is a slower
+computer. A server whose own side escapes characters past ASCII (SC-24) is
+told with `--paste-ascii`, and the clipboard check stays the one that says
+that fault. The check was shown the fault before any fix: it fails as the
+page stood that day, on the task's length at full speed and on the tone as
+well at a quarter of the speed.
+
+The connection's Largest text is set to the smallest of the page's sizes
+that takes the paste (`largest_text_for`), since a text past the default
+2 MiB is otherwise refused. From about 6 MiB the browser's own hand-over
+of the text is past 50 ms by itself (58 ms at 8 MiB on the lab's host), so
+a larger paste is run with the budget it is to be held to
+(`--task-budget-ms`); the tone and the text are held at every size. Once
+the paste is judged, the session window's Largest text has to read the
+size the connection was given, and another size chosen there, by a press
+on its choice, has to be what the control and Statistics then say and
+what the wasm says it set, in the page's Logs (`largest_text_faults`).
+gnome-remote-desktop 46.3 on Ubuntu fails the tone's own check with a
+paste of 256 KiB or more whatever the page does, the sound broken where it
+is made (section 15 of `2026-11-23-a-paste-in-slices.md`).
+
 ## 18. The Linux guests: a sign-in that is typed, and a session of several connections
 
 A Windows server signs a client in at the login. The two Linux servers

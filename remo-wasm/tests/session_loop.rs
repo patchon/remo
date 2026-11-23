@@ -39,7 +39,7 @@ use remo_core::testing::{
 use remo_core::{
     unicode_text_len, ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardImage,
     ClipboardOffer, ClipboardText, Clock, Credentials, DisplayScale, H264NalEvent, LoginOptions,
-    MonitorArea, NotCopied, PointerEvent, RedirectBudget,
+    MonitorArea, NotCopied, PointerEvent, RedirectBudget, CLIPBOARD_SLICE_BYTES,
 };
 use remo_core::{PictureStep, Readback};
 use remo_tls::PolicyKind;
@@ -124,6 +124,12 @@ struct Page {
     /// What the socket's Close event said, as `last_close` answers it: a
     /// test sets it to stand for a socket that closed.
     close: Rc<RefCell<Option<WsClose>>>,
+    /// The breaths the loop may still take (`SessionHost::breath`): `None`,
+    /// as many as it asks for, each at once; `Some(n)`, `n` more, after
+    /// which a breath waits until a test gives another.
+    breaths: Rc<Cell<Option<u32>>>,
+    /// How many breaths the loop has taken.
+    breaths_taken: Rc<Cell<u32>>,
 }
 
 impl Page {
@@ -183,6 +189,19 @@ impl SessionHost for Page {
         if !self.deadline_is_due.get() {
             std::future::pending::<()>().await;
         }
+    }
+
+    async fn breath(&self) {
+        let (breaths, taken) = (self.breaths.clone(), self.breaths_taken.clone());
+        std::future::poll_fn(move |_| match breaths.get() {
+            Some(0) => std::task::Poll::Pending,
+            left => {
+                breaths.set(left.map(|n| n - 1));
+                taken.set(taken.get() + 1);
+                std::task::Poll::Ready(())
+            }
+        })
+        .await;
     }
 
     fn clock(&self) -> Clock {
@@ -1847,6 +1866,7 @@ fn request(width: u16, height: u16, scale: u32) -> LoginRequest {
         monitors: None,
         clipboard: None,
         clipboard_controls: ClipboardControls::Strip,
+        clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
         rejoin: None,
     }
 }
@@ -3699,10 +3719,10 @@ fn every_login_that_asked_for_the_clipboard_reports_whether_it_got_the_channel_f
     ));
     // Queued before the first login, as the redirect's offer is below: the
     // page has no controller then today, but the order must not rest on it.
-    controller.share_clipboard_text("early".to_string());
+    controller.share_clipboard_text("early");
     assert!(poll_once(&mut task).is_pending(), "logged in and idle");
     cliprdr_init(&first, &mut task);
-    controller.share_clipboard_text("first".to_string());
+    controller.share_clipboard_text("first");
     assert!(poll_once(&mut task).is_pending());
 
     // An offer the page queued while the redirect's login was under way goes
@@ -3718,7 +3738,7 @@ fn every_login_that_asked_for_the_clipboard_reports_whether_it_got_the_channel_f
         poll_once(&mut task).is_pending(),
         "the redirect's login waits"
     );
-    controller.share_clipboard_text("second".to_string());
+    controller.share_clipboard_text("second");
     second.push(&fontmap_and(&[]));
     assert!(poll_once(&mut task).is_pending(), "logged in again");
 
@@ -3870,7 +3890,7 @@ fn a_remote_list_and_the_answer_to_an_offer_reach_on_clipboard() {
     assert!(poll_once(&mut s.task).is_pending());
     assert_eq!(text_requests(&s.server), requests, "not fetched");
 
-    s.controller.share_clipboard_text("mine".to_string());
+    s.controller.share_clipboard_text("mine");
     assert!(poll_once(&mut s.task).is_pending());
     s.server
         .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
@@ -3904,7 +3924,7 @@ fn a_server_clipboard_that_starts_over_tells_the_page_its_offer_is_gone() {
     let mut r = request(1280, 800, 0);
     r.clipboard = Some(ClipboardDirection::Both);
     let mut s = sharing_session(r);
-    s.controller.share_clipboard_text("mine".to_string());
+    s.controller.share_clipboard_text("mine");
     assert!(poll_once(&mut s.task).is_pending());
     s.server
         .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_2));
@@ -4012,7 +4032,7 @@ fn an_offer_queued_before_a_key_goes_out_before_it() {
     let mut s = sharing_session(r);
     let before = s.server.sent().len();
 
-    s.controller.share_clipboard_text("pasted åäö".to_string());
+    s.controller.share_clipboard_text("pasted åäö");
     s.controller.key_down(0, 0x2F);
     assert!(poll_once(&mut s.task).is_pending());
     let sent = &s.server.sent()[before..];
@@ -4057,6 +4077,156 @@ fn an_offer_queued_before_a_key_goes_out_before_it() {
     );
 }
 
+// ---- a paste in slices (docs/design/2026-11-23-a-paste-in-slices.md, 6) ----
+
+/// A text of lines whose CF_UNICODETEXT is `wire` bytes or a line under.
+fn lines_of(wire: usize) -> String {
+    let mut text = String::new();
+    let mut bytes = 2;
+    for line in 0usize.. {
+        let next = format!("{line:06} a line of the pasted text, räksmörgås\n");
+        let cost = unicode_text_len(&next) - 2;
+        if bytes + cost > wire {
+            break;
+        }
+        text.push_str(&next);
+        bytes += cost;
+    }
+    text
+}
+
+/// How often the page was told a clipboard message began to leave in
+/// slices, and how often that the last slice had gone.
+fn leaving_and_left(page: &Page) -> (usize, usize) {
+    let said = page.clipboard();
+    let count = |what: &ClipboardReport| said.iter().filter(|r| *r == what).count();
+    (
+        count(&ClipboardReport::Leaving),
+        count(&ClipboardReport::Left),
+    )
+}
+
+/// A pasted text past one slice leaves a slice a breath: the page's sound
+/// and typing share the thread a paste is sent on, and a megabyte sent in
+/// one go held it long enough to be heard. The loop asks the host for a
+/// breath only while a slice waits, sends one slice for each, and what
+/// crosses is the answer whole. The page hears when it begins to leave and
+/// when the last slice has gone, once each, which is what it holds a
+/// paste's keys for.
+#[test]
+fn a_large_answer_leaves_a_slice_a_breath() {
+    let mut r = request(1280, 800, 0);
+    r.clipboard = Some(ClipboardDirection::Both);
+    let mut s = sharing_session(r);
+    assert_eq!(
+        s.page.breaths_taken.get(),
+        0,
+        "no breath with nothing waiting"
+    );
+    s.page.breaths.set(Some(0));
+
+    let text = lines_of(5 * CLIPBOARD_SLICE_BYTES);
+    let message = 8 + unicode_text_len(&text);
+    let slices = message.div_ceil(CLIPBOARD_SLICE_BYTES);
+    assert_eq!(slices, 5);
+    s.controller.share_clipboard_text(&text);
+    assert!(poll_once(&mut s.task).is_pending());
+    let before = s.server.sent().len();
+    let sends = s.server.sends();
+    s.server
+        .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_4_1));
+    assert!(poll_once(&mut s.task).is_pending());
+    assert!(
+        cliprdr_sent(&s.server.sent()[before..]).is_empty(),
+        "nothing of the answer leaves before a breath"
+    );
+    assert_eq!(leaving_and_left(&s.page), (1, 0), "said as it begins");
+
+    // The sends that are not slices: the one key below.
+    let mut keys = 0;
+    for slice in 1..=slices {
+        s.page.breaths.set(Some(1));
+        assert!(poll_once(&mut s.task).is_pending());
+        assert_eq!(s.server.sends(), sends + keys + slice, "a slice a breath");
+        assert_eq!(s.page.breaths_taken.get(), slice as u32);
+        // A key meanwhile goes at once, the rest of the answer still here.
+        if slice == 1 {
+            let frames = s.server.sent().len();
+            s.controller.key_down(0, 0x1E);
+            assert!(poll_once(&mut s.task).is_pending());
+            assert_eq!(
+                input_kinds(&s.server.sent()[frames..]),
+                ["key"],
+                "the key between two slices"
+            );
+            keys = 1;
+            assert_eq!(s.server.sends(), sends + keys + slice);
+        }
+        let left = usize::from(slice == slices);
+        assert_eq!(leaving_and_left(&s.page), (1, left), "slice {slice}");
+    }
+    assert_eq!(s.page.clipboard().last(), Some(&ClipboardReport::Left));
+    // Nothing waits any more, so no breath is asked for.
+    s.page.breaths.set(Some(1));
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(s.page.breaths_taken.get(), slices as u32);
+
+    let unicode: Vec<u8> = text
+        .replace('\n', "\r\n")
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let answer: Vec<u8> = cliprdr_sent(&s.server.sent()[before..])
+        .into_iter()
+        .flat_map(|(_, data)| data)
+        .collect();
+    assert_eq!(answer.len(), message);
+    assert!(
+        answer == cliprdr_pdu(0x0005, 0x0001, &unicode),
+        "the text whole"
+    );
+}
+
+/// Every login of a session that shares the clipboard asks core for slices,
+/// a redirected one too, since the loop is what sends them.
+#[test]
+fn every_login_of_a_session_sharing_the_clipboard_sends_in_slices() {
+    let (first, transport) = clipboard_leg(&[]);
+    let page = Page::default();
+    page.breaths.set(Some(0));
+    let (controller, input_rx) = input_channel();
+    let (login_tx, _login_rx) = futures_channel::oneshot::channel();
+    let mut task = Box::pin(run(
+        transport,
+        PROXY_URL.into(),
+        sharing(),
+        input_rx,
+        login_tx,
+        page.clone(),
+    ));
+    assert!(poll_once(&mut task).is_pending(), "logged in and idle");
+    let (second, next) = clipboard_leg(&[]);
+    page.queue(next);
+    first.push(&same_credentials_redirect());
+    assert!(poll_once(&mut task).is_pending(), "logged in again");
+    cliprdr_init(&second, &mut task);
+
+    controller.share_clipboard_text(&lines_of(2 * CLIPBOARD_SLICE_BYTES));
+    assert!(poll_once(&mut task).is_pending());
+    let before = second.sent().len();
+    second.push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_4_1));
+    assert!(poll_once(&mut task).is_pending());
+    assert!(
+        cliprdr_sent(&second.sent()[before..]).is_empty(),
+        "the redirected login's answer waits for a breath too"
+    );
+    page.breaths.set(None);
+    assert!(poll_once(&mut task).is_pending());
+    assert!(!cliprdr_sent(&second.sent()[before..]).is_empty());
+    drop(controller);
+}
+
 /// An offer the session cannot send is reported, never an error: before
 /// grd's Monitor Ready it is not ready, and nothing is kept; without the
 /// clipboard the session has no channel for it.
@@ -4075,7 +4245,7 @@ fn an_offer_the_session_cannot_send_is_reported_as_what_became_of_it() {
         page.clone(),
     ));
     assert!(poll_once(&mut task).is_pending(), "logged in and idle");
-    controller.share_clipboard_text("too soon".to_string());
+    controller.share_clipboard_text("too soon");
     assert!(poll_once(&mut task).is_pending(), "the session goes on");
     assert_eq!(cliprdr_sent(&server.sent()), []);
 
@@ -4092,7 +4262,7 @@ fn an_offer_the_session_cannot_send_is_reported_as_what_became_of_it() {
         off.clone(),
     ));
     assert!(poll_once(&mut task_off).is_pending(), "logged in and idle");
-    no_channel.share_clipboard_text("nowhere".to_string());
+    no_channel.share_clipboard_text("nowhere");
     assert!(poll_once(&mut task_off).is_pending(), "the session goes on");
 
     assert_eq!(
@@ -4236,8 +4406,7 @@ fn nothing_is_offered_after_a_redirect() {
     let mut r = request(1280, 800, 0);
     r.clipboard = Some(ClipboardDirection::Both);
     let mut s = sharing_session(r);
-    s.controller
-        .share_clipboard_text("offered once".to_string());
+    s.controller.share_clipboard_text("offered once");
     assert!(poll_once(&mut s.task).is_pending());
     assert!(cliprdr_sent(&s.server.sent())
         .iter()
@@ -4278,7 +4447,7 @@ fn a_direction_set_mid_session_holds_and_is_what_a_redirected_login_carries() {
     let mut s = sharing_session(r);
     s.controller
         .queue_clipboard_direction(ClipboardDirection::ToLocal);
-    s.controller.share_clipboard_text("first".to_string());
+    s.controller.share_clipboard_text("first");
     assert!(poll_once(&mut s.task).is_pending());
 
     let (second, next) = clipboard_leg(&[]);
@@ -4287,7 +4456,7 @@ fn a_direction_set_mid_session_holds_and_is_what_a_redirected_login_carries() {
     assert!(poll_once(&mut s.task).is_pending(), "logged in again");
     assert!(contains(&connect_initial(&second.sent()), b"cliprdr\0"));
     cliprdr_init(&second, &mut s.task);
-    s.controller.share_clipboard_text("second".to_string());
+    s.controller.share_clipboard_text("second");
     assert!(poll_once(&mut s.task).is_pending());
 
     assert_eq!(
@@ -4344,6 +4513,60 @@ fn a_direction_set_without_the_channel_is_a_warning_and_names_none_at_the_next_l
     assert!(poll_once(&mut task).is_ready(), "the second leg hung up");
     assert!(!contains(&connect_initial(&second.sent()), b"cliprdr"));
     drop(controller);
+}
+
+/// A text limit the page sets mid-session holds the next offer and is what
+/// the redirected login holds one to: a session that connected with core's
+/// 2 MiB refuses a text just past it, takes it once the limit is 8 MiB, and
+/// takes it again after a redirect. The change is named at `info`, as the
+/// mode's is.
+#[test]
+fn a_text_limit_set_mid_session_holds_the_next_offer_and_a_redirected_login() {
+    captured_log::install();
+    let mut r = request(1280, 800, 0);
+    r.clipboard = Some(ClipboardDirection::Both);
+    let mut s = sharing_session(r);
+    let big = "a".repeat(remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES / 2);
+    let bytes = remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES + 2;
+    let outcomes = |page: &Page| -> Vec<ClipboardOffer> {
+        page.clipboard()
+            .into_iter()
+            .filter_map(|report| match report {
+                ClipboardReport::Offer { outcome, .. } => Some(outcome),
+                _ => None,
+            })
+            .collect()
+    };
+    s.controller.share_clipboard_text(&big);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(outcomes(&s.page), [ClipboardOffer::TooLarge { bytes }]);
+
+    s.controller.queue_clipboard_text_limit(8 << 20);
+    s.controller.share_clipboard_text(&big);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        outcomes(&s.page),
+        [ClipboardOffer::TooLarge { bytes }, ClipboardOffer::Sent]
+    );
+
+    let (second, next) = clipboard_leg(&[]);
+    s.page.queue(next);
+    s.server.push(&same_credentials_redirect());
+    assert!(poll_once(&mut s.task).is_pending(), "logged in again");
+    cliprdr_init(&second, &mut s.task);
+    s.controller.share_clipboard_text(&big);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(outcomes(&s.page).last(), Some(&ClipboardOffer::Sent));
+    assert_eq!(outcomes(&s.page).len(), 3);
+
+    let records = captured_log::records();
+    assert!(
+        records
+            .iter()
+            .any(|(level, line)| *level == log::Level::Info
+                && line == "clipboard text limit: 8388608 bytes"),
+        "{records:?}"
+    );
 }
 
 /// A control-character mode the page sets mid-session applies to the next
@@ -4897,7 +5120,7 @@ fn no_log_record_carries_the_clipboards_text_either_way() {
     r.clipboard = Some(ClipboardDirection::Both);
     let mut s = sharing_session(r);
 
-    s.controller.share_clipboard_text(marker.to_string());
+    s.controller.share_clipboard_text(marker);
     assert!(poll_once(&mut s.task).is_pending());
     s.server
         .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
@@ -4944,8 +5167,9 @@ fn no_log_record_carries_the_clipboards_text_either_way() {
         );
     }
     let text = ClipboardText::from(marker.to_string());
+    let queued = remo_core::ClipboardTextPieces::whole(marker, remo_core::MAX_CLIPBOARD_TEXT_BYTES);
     let printed = [
-        format!("{:?}", InputEvent::ClipboardText { text: text.clone() }),
+        format!("{:?}", InputEvent::ClipboardText { text: queued }),
         format!("{:?}", ClipboardReport::Text(text)),
         format!("{:?}", s.page.clipboard()),
     ];

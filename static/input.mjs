@@ -4496,22 +4496,48 @@ export function pasteChord(e, mac) {
   return mac === true ? e.metaKey === true && e.ctrlKey !== true : e.ctrlKey === true && e.metaKey !== true;
 }
 
+/// From how many UTF-16 units on the wasm takes a text in pieces, a task
+/// each, and answers `true` from `share_clipboard_text`: a slice on the
+/// wire at the least, 64,000 bytes at two a unit (the wasm's
+/// `paste::in_pieces`, which remo-wasm's `page_spellings` holds this to).
+export const OFFER_PIECES_UNITS = 32000;
+
 /// Whether `text` fits the clipboard's cap, `{ bytes, over }`. `measure` is
 /// the wasm's `clipboard_text_bytes`, core's rule, and `max` its
-/// `max_clipboard_text_bytes()`. A text whose `2 x (length + 1)` is past
-/// `max` is over without being measured, since wasm-bindgen copies a string
-/// argument into linear memory, which never shrinks, and a huge one could
-/// fail the allocation and take the session with it. A lower bound on
-/// core's size, not a second rule (the design's "The text"): for a text
-/// with no U+0000 core's size is at least that, UTF-16 and a closing NUL,
-/// and two bytes more for each LF not already after a CR, which goes as
-/// CR-LF. So a text within the bound is measured, and may still be over,
-/// by its line breaks. The one way core's size falls below the bound is a
-/// U+0000, where core cuts the text, and such a text past the bound is
-/// refused as too large.
+/// `max_clipboard_text_bytes()`. Two bounds on core's size, neither a
+/// second rule (the design's "The text"), answer for most texts without the
+/// wasm, since wasm-bindgen copies a string argument into linear memory:
+/// - A text whose `2 x (length + 1)` is past `max` is over, with that as
+///   its bytes: the wasm's memory never shrinks, and a huge string could
+///   fail the allocation and take the session with it. For a text with no
+///   U+0000 core's size is at least that, UTF-16 and a closing NUL. The one
+///   way core's size falls below it is a U+0000, where core cuts the text,
+///   and such a text past the bound is refused as too large.
+/// - A text whose `2 x (length + its LFs + 1)` is within `max` fits, with
+///   that as its bytes, the most it can be: core sends each LF not already
+///   after a CR as CR-LF, two bytes more, and nothing else adds to a text.
+///   It is not measured, which copied it into the wasm a second time
+///   beside the offer's own copy, a third of what a megabyte's paste held
+///   the page for (docs/design/2026-11-23-a-paste-in-slices.md, 4).
+/// Only a text between the two, within the cap but for its line breaks, is
+/// measured, and its bytes are then core's own.
+///
+/// A text of `OFFER_PIECES_UNITS` or more that the first bound lets through
+/// is neither counted for line breaks nor measured, `{ bytes, over: false,
+/// pieces: true }` with the first bound as its bytes: the wasm takes it a
+/// piece a task and core measures it as the pieces come
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 12), where counting its
+/// line breaks here was 6 ms of the paste event's task at 8 MiB, the task
+/// the browser's own hand-over of the text has held already. Past the cap
+/// by its line breaks, it is core's refusal, which the page hears.
 export function clipboardOfferSize(text, measure, max) {
   const bound = 2 * (text.length + 1);
   if (!(bound <= max)) return { bytes: bound, over: true };
+  if (text.length >= OFFER_PIECES_UNITS) return { bytes: bound, over: false, pieces: true };
+  let feeds = 0;
+  for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) feeds++;
+  const most = bound + 2 * feeds;
+  if (most <= max) return { bytes: most, over: false };
   const bytes = measure(text);
   return { bytes, over: !(bytes <= max) };
 }
@@ -4527,6 +4553,20 @@ export function pasteRefusedText(bytes, max) {
 /// up to 2 s behind a large image's decode, where the alternative, the
 /// remote pasting its old clipboard, is worse.
 export const PASTE_IMAGE_WAIT_MS = 2000;
+
+/// How long the paste chord's keys wait, after the server has answered a
+/// large text's Format List, for it to ask for the text
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 13). gnome-remote-desktop
+/// asks as the list arrives, its request a few milliseconds behind its
+/// answer; a Windows server asks only when an application pastes, which is
+/// at these keys, so there they go after this wait.
+export const PASTE_ASKED_MS = 150;
+
+/// The longest the paste chord's keys wait for a large text: to be taken
+/// into the wasm and offered, and then again, from the server's request, to
+/// leave. Past it the keys go whatever has come, as they do past an
+/// image's decode.
+export const PASTE_LEFT_MS = 10000;
 
 /// Whether an image fits the image clipboard's cap, `{ bytes, over }`:
 /// `pngBytes` its PNG's length, `width` and `height` its sides (0 before it
@@ -5917,12 +5957,17 @@ export function dropPaste(pending, event, settled, now) {
 // ── What is on the remote clipboard ─────────────────────────────────────────
 // docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 2.
 
+/// A surrogate pair: a high half followed by a low one (ECMAScript 6.1.4).
+const SURROGATE_PAIRS = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
+
 /// A text's length in characters (code points), the one thing of it the
-/// record keeps.
+/// record keeps: its UTF-16 units with each surrogate pair counted once,
+/// which is what walking the text a character at a time counts. By the regular
+/// expression engine and not a loop here: a loop of JavaScript over a
+/// megabyte runs once a paste, so never fast, and the walk held the page
+/// 15 ms for it (docs/design/2026-11-23-a-paste-in-slices.md, 4).
 function characters(text) {
-  let n = 0;
-  for (const _ of text) n++;
-  return n;
+  return text.replace(SURROGATE_PAIRS, '_').length;
 }
 
 /// A file list as the record keeps it: each entry's path and whether it is
@@ -5937,8 +5982,12 @@ function fileList(files) {
 /// What an offer of this computer's holds: a text's length, an image's
 /// size, files' names; a clear's, the empty text that leaves nothing to
 /// paste (docs/design/2026-10-24-file-transfer-settings.md, 4), nothing.
+/// A text the wasm takes in pieces (`large`) is not counted here, a pass
+/// over megabytes in the paste event's own task: its size is the offer's
+/// own report of its bytes, kept when it is sent (remoteClip's `offer`).
 function offeredWhat(e) {
   if (e.clear === true) return { kind: 'empty' };
+  if (e.large === true) return { kind: 'text' };
   if (typeof e.text === 'string') return { kind: 'text', chars: characters(e.text) };
   if (e.image && typeof e.image === 'object') {
     return e.image.width > 0 && e.image.height > 0
@@ -6007,8 +6056,11 @@ export function remoteClip(record, event) {
       if (!r.queue.length) return same;
       const [head, ...queue] = r.queue;
       if (e.outcome !== 'sent') return { ...r, queue, settled: { seq: head.seq, sent: false } };
+      // A large text's size is what the wasm says it was on the wire.
+      const sized = head.what.kind === 'text' && !Number.isInteger(head.what.chars) && Number.isInteger(e.bytes)
+        ? { bytes: e.bytes } : {};
       return {
-        ...r, queue, known: { ...head.what, from: 'local', seq: head.seq },
+        ...r, queue, known: { ...head.what, ...sized, from: 'local', seq: head.seq },
         owed: [...r.owed, { seq: head.seq, before: r.known }], settled: { seq: head.seq, sent: true },
       };
     }
@@ -6109,7 +6161,8 @@ export function remoteAhead(state, event) {
 /// sentence the clipboard popover says it in, what Ctrl+V on the remote
 /// desktop would paste (docs/design/2026-10-24-one-clipboard-box.md, 2),
 /// with no comma (docs/design/2026-10-24-file-transfer-settings.md, 1):
-/// its kind, its size where the page knows it (characters of text, an
+/// its kind, its size where the page knows it (characters of text, or a
+/// large text of this computer's by its size on the wire, an
 /// image's width × height, folders and files counted apart), then where it
 /// came from, copied on the remote desktop or from this computer. "Nothing
 /// yet" before anything is known, "Empty" for a list of no formats and
@@ -6122,7 +6175,12 @@ export function clipboardSummary(record) {
   const from = k.from === 'local' ? 'from this computer' : 'copied on the remote desktop';
   const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   let what = 'Something this page cannot show';
-  if (k.kind === 'text') what = Number.isInteger(k.chars) ? count(k.chars, 'character', 'characters') + ' of text' : 'Text';
+  if (k.kind === 'text') {
+    // A large text of this computer's by its size on the wire, which is
+    // what Largest text is counted in.
+    what = Number.isInteger(k.chars) ? count(k.chars, 'character', 'characters') + ' of text'
+      : Number.isInteger(k.bytes) ? `${formatBytes(k.bytes)} of text` : 'Text';
+  }
   else if (k.kind === 'image') what = k.width > 0 && k.height > 0 ? `A ${k.width} × ${k.height} image` : 'An image';
   else if (k.kind === 'files') {
     const list = Array.isArray(k.files) ? k.files : null;
@@ -6294,7 +6352,7 @@ export function remoteImageText(event, held = false) {
 /// Keys are the record's shape (`{ view, code, down, repeat }`), what the
 /// gate hands on, and `send(k)` passes one on. `offer(text)` is the
 /// controller's `share_clipboard_text`, `measure` and `max` are as for
-/// `clipboardOfferSize`, `refused(bytes)` hears of a text over the cap, and
+/// `clipboardOfferSize`, `max` the number or a function that answers it now, `refused(bytes)` hears of a text over the cap, and
 /// `timers` is `{ set, clear }`, as `debounce` takes it.
 /// - `chord(keys)`, at the paste chord's keydown, holds what the gate
 ///   handed on for it and answers whether to leave the keydown to the
@@ -6304,7 +6362,8 @@ export function remoteImageText(event, held = false) {
 /// - `key(keys)`: any other key. It waits behind a hold, and goes at once
 ///   otherwise. Pointer events do not wait.
 /// - `paste(text)`, from the paste event: a text within the cap is offered,
-///   then the held keys go. Over the cap neither the offer nor V goes, and
+///   then the held keys go, unless `offer` answers `true`, below. Over the
+///   cap neither the offer nor V goes, and
 ///   V's keyup sends nothing: the user asked for this computer's text, and
 ///   the remote's would be a surprise. A second paste chord waiting behind
 ///   is refused with it, and the other keys behind it go. Only V is kept
@@ -6330,6 +6389,25 @@ export function remoteImageText(event, held = false) {
 ///   said why (a folder, more than a copy may hold, a list the wasm built no
 ///   offer of), and then V is kept back as for a text over the cap (R2-09 in
 ///   docs/audit/2026-11-06-release-review/).
+/// - `clipboard(event)`, every clipboard report of the wasm's, for a text
+///   `offer` answered `true` for: one the wasm takes in pieces, a task
+///   each, whose offer is therefore not on the queue when `paste` returns,
+///   and whose answer to the server's request leaves in slices
+///   (docs/design/2026-11-23-a-paste-in-slices.md, 12 and 13). The keys
+///   wait for what became of it. Not sent, they go, as after any offer
+///   that was not, but for one too large by core's measure, which keeps V
+///   back as the page's own refusal does (the page says it where it says
+///   every outcome). Sent, they wait for the server's answer to its list
+///   (`offer-answered`) and then `askedMs` for the server to ask for the
+///   text; a server that asks (`leaving`) gets the keys once the last
+///   slice has gone (`left`), so that the paste follows the text whatever
+///   the path's speed, the keys and the text crossing in one stream; one
+///   that does not gets them at the wait's end. A text sent ahead of its
+///   keys but still crossing when they arrived was pasted as nothing: the
+///   application pasted into gives up after a second or two. A list
+///   refused, or an offer the server's restart dropped, lets them go.
+///   `leftMs` bounds each wait, the one for the offer and the one for the
+///   text to leave.
 /// - After `waitMs` with no paste event the keys go with no offer, and the
 ///   remote pastes its own clipboard.
 /// - `drop(view)`, at that view's window's blur, before the blur's own
@@ -6344,6 +6422,7 @@ export function remoteImageText(event, held = false) {
 export function pasteHold({
   send, offer, measure, max, refused, timers, waitMs = PASTE_WAIT_MS,
   offerImage, refusedImage, imageWaitMs = PASTE_IMAGE_WAIT_MS,
+  askedMs = PASTE_ASKED_MS, leftMs = PASTE_LEFT_MS,
 }) {
   let hold = null;
   // Codes whose press was dropped, so that their release sends nothing.
@@ -6368,6 +6447,11 @@ export function pasteHold({
     hold = null;
     timers.clear(h.timer);
     return h;
+  }
+  // The hold's one timer, set anew: the keys go when it runs out.
+  function wait(h, ms) {
+    timers.clear(h.timer);
+    h.timer = timers.set(() => { if (hold === h) letGo(); }, ms);
   }
   function letGo() {
     const h = end();
@@ -6440,7 +6524,8 @@ export function pasteHold({
       if (typeof text !== 'string' || text === '') { letGo(); return; }
       let size;
       try {
-        size = clipboardOfferSize(text, measure, max);
+        // The cap as it is now: the session's own, which its window changes.
+        size = clipboardOfferSize(text, measure, typeof max === 'function' ? max() : max);
       } catch (_) {
         letGo();
         return;
@@ -6450,9 +6535,39 @@ export function pasteHold({
         refuseHeld();
         return;
       }
+      let pieces = false;
       try {
-        offer(text);
+        pieces = offer(text) === true;
       } finally {
+        if (!pieces) letGo();
+      }
+      if (!pieces) return;
+      // Taken in pieces: the keys wait for what the wasm says of it.
+      const h = hold;
+      h.text = { sent: false, asked: false };
+      wait(h, leftMs);
+    },
+    clipboard(event) {
+      const h = hold;
+      if (!h || !h.text || !event) return;
+      const text = h.text;
+      if (event.kind === 'offer') {
+        if (event.outcome === 'sent') text.sent = true;
+        else if (event.outcome === 'too-large') refuseHeld();
+        else letGo();
+        return;
+      }
+      // Before the offer went, what leaves is something older.
+      if (!text.sent) return;
+      if (event.kind === 'leaving') {
+        text.asked = true;
+        wait(h, leftMs);
+      } else if (event.kind === 'left') {
+        if (text.asked) letGo();
+      } else if (event.kind === 'offer-answered') {
+        if (event.ok !== true) letGo();
+        else if (!text.asked) wait(h, askedMs);
+      } else if (event.kind === 'offer-dropped') {
         letGo();
       }
     },

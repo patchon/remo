@@ -341,17 +341,15 @@ const RANGE: usize = 128 * 1024;
 /// The data a static channel chunk carries (`CHANNEL_CHUNK_LENGTH`).
 const CHUNK_DATA: usize = 1600;
 
-/// One CLIPRDR_FILECONTENTS_RESPONSE answering grd's range (MS-RDPECLIP
-/// 2.2.5.4: an 8-byte header, the streamId, the range's data), cut as
-/// `virtual_channel_chunks` cuts a static channel message: 1,600 bytes of
-/// it a chunk behind its CHANNEL_PDU_HEADER, FIRST on the first, LAST on
-/// the last and SHOW_PROTOCOL on all (MS-RDPBCGR 2.2.6.1.1). 131,084 bytes
-/// is 81 whole chunks and a short last one, the shape the wire has.
-fn file_range_chunks() -> Vec<Vec<u8>> {
-    let message = vec![0xA5; 8 + 4 + RANGE];
+/// A static channel message of `len` bytes cut as `virtual_channel_chunks`
+/// cuts one: 1,600 bytes of it a chunk behind its CHANNEL_PDU_HEADER, FIRST
+/// on the first, LAST on the last and SHOW_PROTOCOL on all (MS-RDPBCGR
+/// 2.2.6.1.1).
+fn message_chunks(len: usize) -> Vec<Vec<u8>> {
+    let message = vec![0xA5; len];
     let parts: Vec<&[u8]> = message.chunks(CHUNK_DATA).collect();
     let last = parts.len() - 1;
-    let chunks: Vec<Vec<u8>> = parts
+    parts
         .iter()
         .enumerate()
         .map(|(at, part)| {
@@ -367,13 +365,43 @@ fn file_range_chunks() -> Vec<Vec<u8>> {
             chunk.extend_from_slice(part);
             chunk
         })
-        .collect();
+        .collect()
+}
+
+/// One CLIPRDR_FILECONTENTS_RESPONSE answering grd's range (MS-RDPECLIP
+/// 2.2.5.4: an 8-byte header, the streamId, the range's data). 131,084
+/// bytes is 81 whole chunks and a short last one, the shape the wire has.
+fn file_range_chunks() -> Vec<Vec<u8>> {
+    let chunks = message_chunks(8 + 4 + RANGE);
     assert_eq!(
         chunks.len(),
         82,
         "81 whole chunks, then the rest of the message"
     );
-    assert_ne!(chunks[last].len(), 8 + CHUNK_DATA, "a short last chunk");
+    assert_ne!(
+        chunks[chunks.len() - 1].len(),
+        8 + CHUNK_DATA,
+        "a short last chunk"
+    );
+    chunks
+}
+
+/// A pasted text at the cap, core's `MAX_CLIPBOARD_TEXT_BYTES`, as the
+/// server's request for it is answered: one Format Data Response
+/// (MS-RDPECLIP 2.2.5.2: an 8-byte header and the text as CF_UNICODETEXT).
+/// 1,048,584 bytes is 655 whole chunks and a short last one.
+fn text_answer_chunks() -> Vec<Vec<u8>> {
+    let chunks = message_chunks(8 + remo_core::MAX_CLIPBOARD_TEXT_BYTES);
+    assert_eq!(
+        chunks.len(),
+        656,
+        "655 whole chunks, then the rest of the message"
+    );
+    assert_ne!(
+        chunks[chunks.len() - 1].len(),
+        8 + CHUNK_DATA,
+        "a short last chunk"
+    );
     chunks
 }
 
@@ -424,10 +452,41 @@ fn bench_tls_send_file_range(c: &mut Criterion) {
     group.finish();
 }
 
+/// A pasted text's answer through the same path: 1 MiB in one call, which
+/// in the browser is one task of the page's main thread, where the sound is
+/// scheduled too (docs/design/2026-11-23-a-paste-in-slices.md).
+fn bench_tls_send_text_answer(c: &mut Criterion) {
+    let frame = pinned_frame();
+    let chunks = text_answer_chunks();
+    let (mut once, sent) = sending_mcs(&frame);
+    once.send_data_chunks(CLIPRDR, &chunks)
+        .now_or_never()
+        .expect("no send parks")
+        .expect("the chunks go");
+    let (messages, bytes) = sent.get();
+    eprintln!("tls_send/text_answer_1m: {messages} websocket messages, {bytes} bytes of records");
+
+    let mut group = c.benchmark_group("tls_send");
+    group.throughput(Throughput::Bytes(
+        remo_core::MAX_CLIPBOARD_TEXT_BYTES as u64,
+    ));
+    group.bench_function("text_answer_1m", |b| {
+        let (mut mcs, _) = sending_mcs(&frame);
+        b.iter(|| {
+            mcs.send_data_chunks(CLIPRDR, &chunks)
+                .now_or_never()
+                .expect("no send parks")
+                .expect("the chunks go");
+        });
+    });
+    group.finish();
+}
+
 criterion_group!(
     benches,
     bench_chunk_queue_recv_exact,
     bench_tls_read_exact,
-    bench_tls_send_file_range
+    bench_tls_send_file_range,
+    bench_tls_send_text_answer
 );
 criterion_main!(benches);

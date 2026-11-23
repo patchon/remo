@@ -243,6 +243,18 @@ impl<'a> Fields<'a> {
         Ok(n as u32)
     }
 
+    /// `key` as the clipboard's text limit ([`clipboard_text_limit`]),
+    /// core's default when the key is absent.
+    fn text_limit(&self, key: &str) -> Result<usize, String> {
+        let Some(v) = self.optional(key)? else {
+            return Ok(remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES);
+        };
+        let n = v
+            .as_f64()
+            .ok_or_else(|| format!("{}: `{}` must be a number", self.who, self.name(key)))?;
+        clipboard_text_limit(self.who, &self.name(key), n)
+    }
+
     /// `key` as a display's pixel ratio in percent ([`scale_percent`]).
     fn percent(&self, key: &str) -> Result<u32, String> {
         self.as_percent(key, &self.field(key)?)
@@ -505,6 +517,34 @@ pub(crate) fn clipboard_controls(
         .map_err(|e| format!("{who}: `{key}` must be {e}"))
 }
 
+/// `value` as the largest text that crosses either way, in bytes on the
+/// wire, `connect()`'s `clipboardTextLimit` and the controller's
+/// `set_clipboard_text_limit`: a whole number from 1 to core's ceiling
+/// (`MAX_CLIPBOARD_TEXT_BYTES`, 32 MiB). Which sizes a person is offered is
+/// the page's; any within the ceiling is a limit.
+///
+/// # Errors
+///
+/// Any other number, naming `key` and the range.
+// `whole_in` bounds `value` to a whole number no greater than the ceiling,
+// which a `usize` holds on every target, so nothing is truncated and no
+// sign is lost.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+pub(crate) fn clipboard_text_limit(who: &str, key: &str, value: f64) -> Result<usize, String> {
+    let max = remo_core::MAX_CLIPBOARD_TEXT_BYTES;
+    if whole_in(value, 1.0, max as f64) {
+        Ok(value as usize)
+    } else {
+        Err(format!(
+            "{who}: `{key}` must be a whole number of bytes from 1 to {max}"
+        ))
+    }
+}
+
 /// `bytes` as the routing token a rejoin's first login carries
 /// (`connect()`'s `rejoin`, docs/design/2026-10-21-rejoin-after-a-drop.md):
 /// not empty, and within what a Connection Request can carry, by core's own
@@ -544,6 +584,7 @@ const CONNECT_KEYS: &[&str] = &[
     "rejoin",
     "clipboard",
     "clipboardControls",
+    "clipboardTextLimit",
     "onBitmap",
     "onH264",
     "onPicture",
@@ -633,6 +674,8 @@ impl ConnectOptions {
                     "clipboardControls",
                     &f.string("clipboardControls")?,
                 )?,
+                // Optional: core's 2 MiB for a page that names none.
+                clipboard_text_limit: f.text_limit("clipboardTextLimit")?,
                 // Read last, so a key refused after it cannot drop the
                 // password before the request that wipes it holds it.
                 password: f.string("password")?,
@@ -967,6 +1010,28 @@ mod tests {
                         .to_string()
                 ),
                 "{bad:?}"
+            );
+        }
+    }
+
+    /// A text limit is any whole number of bytes from 1 to core's ceiling,
+    /// and anything else is an error naming the key and the range.
+    #[test]
+    fn a_text_limit_is_a_whole_number_of_bytes_within_the_ceiling() {
+        let read = |v: f64| super::clipboard_text_limit("connect", "clipboardTextLimit", v);
+        let max = remo_core::MAX_CLIPBOARD_TEXT_BYTES;
+        assert_eq!(read(1.0), Ok(1));
+        assert_eq!(read(2_097_152.0), Ok(2 << 20));
+        assert_eq!(read(33_554_432.0), Ok(max));
+        for bad in [0.0, -1.0, 0.5, 33_554_433.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                read(bad),
+                Err(
+                    "connect: `clipboardTextLimit` must be a whole number of bytes from 1 to \
+                     33554432"
+                        .to_string()
+                ),
+                "{bad}"
             );
         }
     }

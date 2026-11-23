@@ -371,6 +371,18 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`], and changeable mid-session with
     /// `RdpSession::set_clipboard_controls`, since no PDU carries it.
     pub clipboard_controls: ClipboardControls,
+    /// The largest text that crosses either way, in bytes as CF_UNICODETEXT
+    /// carries it ([`unicode_text_len`](crate::unicode_text_len)); read only
+    /// when `clipboard` is `Some`.
+    /// [`DEFAULT_CLIPBOARD_TEXT_BYTES`](crate::DEFAULT_CLIPBOARD_TEXT_BYTES),
+    /// 2 MiB, in [`LoginOptions::new`], held to
+    /// [`MAX_CLIPBOARD_TEXT_BYTES`](crate::MAX_CLIPBOARD_TEXT_BYTES), 32 MiB,
+    /// and changeable mid-session with
+    /// `RdpSession::set_clipboard_text_limit`, since no PDU carries it. An
+    /// offer past it is `ClipboardOffer::TooLarge` and a remote text past
+    /// it `NotCopied::TooLarge`
+    /// (docs/design/2026-11-23-a-paste-in-slices.md, 14).
+    pub clipboard_text_limit: usize,
     /// Fetch and offer images too, as PNG and CF_DIB, not text alone
     /// (docs/design/2026-10-17-clipboard-images.md, D1); read only when
     /// `clipboard` is `Some`. Off in [`LoginOptions::new`]: a frontend that
@@ -385,6 +397,19 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`]; fixed for the session, and kept by
     /// [`follow`](Self::follow).
     pub clipboard_files: bool,
+    /// Whether the clipboard's large messages leave a slice at a time, when
+    /// the frontend says (docs/design/2026-11-23-a-paste-in-slices.md, 6);
+    /// read only when `clipboard` is `Some`. A frontend that sets it owes
+    /// the session a call of
+    /// [`RdpSession::send_clipboard_slice`](crate::RdpSession::send_clipboard_slice)
+    /// for as long as
+    /// [`RdpSession::clipboard_slices_waiting`](crate::RdpSession::clipboard_slices_waiting)
+    /// is not 0, between which its other work runs: a browser's sound and
+    /// typing share one thread with a paste, and a text of a megabyte sent
+    /// in one go held that thread long enough to be heard. Off in
+    /// [`LoginOptions::new`], and a session then sends every message whole
+    /// as it is made; kept by [`follow`](Self::follow).
+    pub clipboard_in_slices: bool,
     /// The frontend's [`Clock`], or `None`: then no clipboard request
     /// expires by age, every key or button event since the server answered
     /// the first Format List counts as the user's copy intent, and an offer
@@ -445,8 +470,10 @@ impl LoginOptions {
             ack_frames_when_decoded: false,
             clipboard: None,
             clipboard_controls: ClipboardControls::Strip,
+            clipboard_text_limit: crate::DEFAULT_CLIPBOARD_TEXT_BYTES,
             clipboard_images: false,
             clipboard_files: false,
+            clipboard_in_slices: false,
             clock: None,
             stage_sink: None,
             network_sink: None,
@@ -476,7 +503,8 @@ impl LoginOptions {
     /// ([`RdstlsCredentials::from_redirect`]), or none when it lacks them;
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
-    /// control-character mode, images and files, and the clock are kept.
+    /// control-character mode, text limit, images, files and slices, and the
+    /// clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of

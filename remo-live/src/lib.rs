@@ -73,6 +73,11 @@ pub struct LiveConfig {
     pub clipboard: Option<ClipboardDirection>,
     /// The control-character mode the clipboard logs in with.
     pub clipboard_controls: ClipboardControls,
+    /// The largest text the clipboard carries either way, in bytes on the
+    /// wire (`LoginOptions::clipboard_text_limit`): core's 2 MiB unless a
+    /// check sets another, as the clipboard check does to keep the sizes it
+    /// was written with.
+    pub clipboard_text_limit: usize,
 }
 
 // Written by hand so a `{:?}` can never print `RDP_PASSWORD`.
@@ -91,6 +96,7 @@ impl std::fmt::Debug for LiveConfig {
             .field("server_pin", &self.server_pin)
             .field("clipboard", &self.clipboard)
             .field("clipboard_controls", &self.clipboard_controls)
+            .field("clipboard_text_limit", &self.clipboard_text_limit)
             .finish()
     }
 }
@@ -211,6 +217,7 @@ impl LiveConfig {
             server_pin,
             clipboard: None,
             clipboard_controls: ClipboardControls::Strip,
+            clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
         })
     }
 }

@@ -98,6 +98,10 @@ harness = false
 name = "legacy_bitmap"
 harness = false
 
+[[bench]]
+name = "cliprdr"
+harness = false
+
 # cargo-machete matches the dependency name against the sources, but this
 # crate is published as `md-5` and its library is `md5`, which is what
 # `protocol/nla/ntlm.rs` imports. Without this the tool reports it as unused

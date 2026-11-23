@@ -1,0 +1,363 @@
+//! The clipboard's large messages leave in slices when the frontend asks for
+//! that (`LoginOptions::clipboard_in_slices`,
+//! docs/design/2026-11-23-a-paste-in-slices.md, 6): a message past one slice
+//! waits in the session and leaves a slice a call of
+//! `RdpSession::send_clipboard_slice`, each one send, so a frontend's other
+//! work runs between them. What crosses is what crosses without the option,
+//! byte for byte and in the same order on the channel.
+// Test code builds its wire fixtures from literals it owns, so a truncating or
+// sign-losing cast here cannot be driven by a peer. The three cast lints stay on
+// for library code, which is where the 2026-09 audit found five real defects.
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_possible_wrap
+)]
+
+use remo_core::testing::{
+    block_on, options, poll_once, sent_on_channel, static_channel, Harness, Script, Scripted,
+    SentChunk, CLIPRDR_CHANNEL, GRD_CLIPRDR_CAPS, RDPECLIP_4_1_2, RDPECLIP_4_1_6,
+};
+use remo_core::{
+    unicode_text_len, ClipboardDirection, ClipboardEvent, ClipboardOffer, ClipboardText,
+    ClipboardTextPieces, RdpEvent, RdpSession, CLIPBOARD_SLICE_BYTES, DEFAULT_CLIPBOARD_TEXT_BYTES,
+};
+use std::task::Poll;
+
+/// A session that shares the clipboard, gnome-remote-desktop's
+/// initialisation done, with or without its large messages in slices.
+fn ready(in_slices: bool) -> (RdpSession<Scripted>, Harness) {
+    let (server, transport) = Harness::new(&Script::with_clipboard(true).complete());
+    let mut o = options();
+    o.clipboard = Some(ClipboardDirection::Both);
+    o.clipboard_in_slices = in_slices;
+    let mut rdp = block_on(RdpSession::login(transport, &o)).expect("the scripted login");
+    for pdu in [&GRD_CLIPRDR_CAPS[..], &RDPECLIP_4_1_2, &RDPECLIP_4_1_6] {
+        server.push(&static_channel(CLIPRDR_CHANNEL, pdu));
+    }
+    until_it_waits(&mut rdp);
+    server.drain_sent();
+    (rdp, server)
+}
+
+/// Drive the session until it waits for the server.
+fn until_it_waits(rdp: &mut RdpSession<Scripted>) {
+    loop {
+        let mut event = Box::pin(rdp.recv_event());
+        match poll_once(&mut event) {
+            Poll::Ready(Ok(_)) => {}
+            Poll::Ready(Err(e)) => panic!("recv_event failed: {e}"),
+            Poll::Pending => return,
+        }
+    }
+}
+
+/// CLIPRDR_HEADER (MS-RDPECLIP 2.2.1) and `body`.
+fn pdu(msg_type: u16, msg_flags: u16, body: &[u8]) -> Vec<u8> {
+    let mut p = msg_type.to_le_bytes().to_vec();
+    p.extend_from_slice(&msg_flags.to_le_bytes());
+    p.extend_from_slice(&(body.len() as u32).to_le_bytes());
+    p.extend_from_slice(body);
+    p
+}
+
+/// The server's Format Data Request for CF_UNICODETEXT (2.2.5.1).
+fn request_for_text() -> Vec<u8> {
+    static_channel(CLIPRDR_CHANNEL, &pdu(0x0004, 0, &13u32.to_le_bytes()))
+}
+
+/// A server Format List of CF_UNICODETEXT alone, long names (2.2.3.1.2).
+fn list_of_text() -> Vec<u8> {
+    static_channel(CLIPRDR_CHANNEL, &pdu(0x0002, 0, &[13, 0, 0, 0, 0, 0]))
+}
+
+/// A text of lines whose CF_UNICODETEXT is `wire` bytes or a line under.
+fn text_of(wire: usize) -> ClipboardText {
+    let mut text = String::new();
+    // The closing NUL, then each line as it is added.
+    let mut bytes = 2;
+    for line in 0usize.. {
+        let next = format!("{line:06} a line of the pasted text, räksmörgås\n");
+        let cost = unicode_text_len(&next) - 2;
+        if bytes + cost > wire {
+            break;
+        }
+        text.push_str(&next);
+        bytes += cost;
+    }
+    assert_eq!(unicode_text_len(&text), bytes);
+    ClipboardText::from(text)
+}
+
+/// Offer `text` and have the server ask for it: the session then owes the
+/// text's Format Data Response. The record of what was sent is emptied
+/// after the offer, so what is left is the answer alone.
+fn offered_and_asked(rdp: &mut RdpSession<Scripted>, server: &Harness, text: &ClipboardText) {
+    let outcome = block_on(rdp.share_clipboard_text(text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    server.drain_sent();
+    server.push(&request_for_text());
+    until_it_waits(rdp);
+}
+
+/// The clipboard's chunks among what the client sent, the record emptied.
+fn clipboard_chunks(server: &Harness) -> Vec<SentChunk> {
+    sent_on_channel(&server.drain_sent(), CLIPRDR_CHANNEL)
+}
+
+/// The messages `chunks` carry, each put back together, held to MS-RDPBCGR
+/// 3.1.5.2.1 on the way: FIRST opens a message, LAST closes it, every chunk
+/// says the message's length, and no chunk of another message comes between.
+fn messages(chunks: &[SentChunk]) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut open: Option<Vec<u8>> = None;
+    for chunk in chunks {
+        if chunk.flags & 0x01 != 0 {
+            assert!(open.is_none(), "a FIRST chunk inside another message");
+            open = Some(Vec::new());
+        }
+        let message = open.as_mut().expect("a chunk outside any message");
+        message.extend_from_slice(&chunk.data);
+        if chunk.flags & 0x02 != 0 {
+            let whole = open.take().expect("the message is open");
+            assert_eq!(whole.len(), chunk.length as usize, "the announced length");
+            out.push(whole);
+        }
+    }
+    assert!(open.is_none(), "a message left open");
+    out
+}
+
+#[test]
+fn a_slice_is_forty_chunks() {
+    // 40 chunks of 1,600 bytes, framed, are one send of at most 65,535
+    // bytes, which in the browser is one websocket message.
+    assert_eq!(CLIPBOARD_SLICE_BYTES, 64_000);
+}
+
+#[test]
+fn without_the_option_an_answer_leaves_whole_as_it_did() {
+    let (mut rdp, server) = ready(false);
+    let text = text_of(DEFAULT_CLIPBOARD_TEXT_BYTES);
+    offered_and_asked(&mut rdp, &server, &text);
+    assert_eq!(rdp.clipboard_slices_waiting(), 0);
+    let sent = messages(&clipboard_chunks(&server));
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].len(), 8 + unicode_text_len(text.as_str()));
+    // And a slice asked for with nothing waiting sends nothing.
+    block_on(rdp.send_clipboard_slice()).expect("nothing to send");
+    assert!(server.sent().is_empty());
+}
+
+#[test]
+fn with_the_option_an_answer_waits_and_leaves_a_slice_a_call() {
+    let (mut whole, whole_server) = ready(false);
+    let (mut rdp, server) = ready(true);
+    let text = text_of(DEFAULT_CLIPBOARD_TEXT_BYTES);
+    offered_and_asked(&mut whole, &whole_server, &text);
+    let expected = clipboard_chunks(&whole_server);
+
+    offered_and_asked(&mut rdp, &server, &text);
+    // Nothing of the answer left with the request's read.
+    assert!(clipboard_chunks(&server).is_empty());
+    let message = 8 + unicode_text_len(text.as_str());
+    let slices = message.div_ceil(CLIPBOARD_SLICE_BYTES);
+    assert!(slices > 10, "a text at the cap is many slices");
+    assert_eq!(rdp.clipboard_slices_waiting(), slices);
+
+    let mut sent = Vec::new();
+    for left in (0..slices).rev() {
+        let sends = server.sends();
+        block_on(rdp.send_clipboard_slice()).expect("the slice goes");
+        assert_eq!(server.sends(), sends + 1, "a slice is one send");
+        let chunks = clipboard_chunks(&server);
+        assert!(chunks.len() <= 40, "{} chunks in a slice", chunks.len());
+        assert!(
+            chunks.iter().map(|c| c.data.len()).sum::<usize>() <= CLIPBOARD_SLICE_BYTES,
+            "a slice past its bytes"
+        );
+        sent.extend(chunks);
+        assert_eq!(rdp.clipboard_slices_waiting(), left);
+    }
+    // What crossed is what crosses without the option, chunk for chunk.
+    assert_eq!(sent, expected);
+    assert_eq!(messages(&sent).len(), 1);
+}
+
+/// Every clipboard event `recv_event` has until it waits for the server.
+fn clipboard_events(rdp: &mut RdpSession<Scripted>) -> Vec<ClipboardEvent> {
+    let mut out = Vec::new();
+    loop {
+        let mut event = Box::pin(rdp.recv_event());
+        match poll_once(&mut event) {
+            Poll::Ready(Ok(RdpEvent::Clipboard(e))) => out.push(e),
+            Poll::Ready(Ok(_)) => {}
+            Poll::Ready(Err(e)) => panic!("recv_event failed: {e}"),
+            Poll::Pending => return out,
+        }
+    }
+}
+
+/// A frontend waiting in `recv_event` is brought out of it when a message
+/// starts to wait: without that the slices would wait for the server's next
+/// word, and the server for the slices.
+#[test]
+fn the_first_message_to_wait_is_said_and_no_other() {
+    let (mut rdp, server) = ready(true);
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    server.push(&request_for_text());
+    assert_eq!(clipboard_events(&mut rdp), [ClipboardEvent::SlicesWaiting]);
+    // A second message behind it says nothing more.
+    server.push(&list_of_text());
+    assert!(!clipboard_events(&mut rdp).contains(&ClipboardEvent::SlicesWaiting));
+    while rdp.clipboard_slices_waiting() > 0 {
+        block_on(rdp.send_clipboard_slice()).expect("the slice goes");
+    }
+    // The next to wait, with nothing waiting before it, is said again.
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    server.push(&request_for_text());
+    assert_eq!(clipboard_events(&mut rdp), [ClipboardEvent::SlicesWaiting]);
+
+    // And never to a frontend that did not ask for slices.
+    let (mut whole, whole_server) = ready(false);
+    let outcome = block_on(whole.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    whole_server.push(&request_for_text());
+    assert!(clipboard_events(&mut whole).is_empty());
+}
+
+#[test]
+fn a_message_within_a_slice_goes_at_once_when_nothing_waits() {
+    let (mut rdp, server) = ready(true);
+    // The offer's Format List, and a short text's answer.
+    let text = ClipboardText::from("a short text".to_string());
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    assert_eq!(messages(&clipboard_chunks(&server)).len(), 1, "the list");
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    assert_eq!(rdp.clipboard_slices_waiting(), 0);
+    let sent = messages(&clipboard_chunks(&server));
+    assert_eq!(sent.len(), 1, "the answer");
+    assert_eq!(sent[0].len(), 8 + unicode_text_len(text.as_str()));
+}
+
+#[test]
+fn a_message_that_comes_while_one_is_leaving_waits_behind_it() {
+    let (mut rdp, server) = ready(true);
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    offered_and_asked(&mut rdp, &server, &text);
+    let waiting = rdp.clipboard_slices_waiting();
+    assert!(waiting >= 4);
+    block_on(rdp.send_clipboard_slice()).expect("the first slice");
+    let mut sent = clipboard_chunks(&server);
+
+    // The server copies meanwhile: its list is answered OK (2.2.3.2), a
+    // message of 8 bytes, which may not go among the answer's chunks.
+    server.push(&list_of_text());
+    until_it_waits(&mut rdp);
+    assert!(
+        clipboard_chunks(&server).is_empty(),
+        "nothing of the channel's goes while a message is leaving"
+    );
+    assert!(rdp.clipboard_slices_waiting() >= waiting, "it waits behind");
+
+    while rdp.clipboard_slices_waiting() > 0 {
+        block_on(rdp.send_clipboard_slice()).expect("the slice goes");
+        sent.extend(clipboard_chunks(&server));
+    }
+    let sent = messages(&sent);
+    assert!(sent.len() >= 2, "{} messages", sent.len());
+    assert_eq!(sent[0].len(), 8 + unicode_text_len(text.as_str()));
+    // The Format List Response, CB_RESPONSE_OK.
+    assert_eq!(sent[1], [0x03, 0, 0x01, 0, 0, 0, 0, 0]);
+}
+
+#[test]
+fn input_goes_between_slices() {
+    let (mut rdp, server) = ready(true);
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    offered_and_asked(&mut rdp, &server, &text);
+    block_on(rdp.send_clipboard_slice()).expect("the first slice");
+    server.drain_sent();
+    // A key is sent at once, the answer still leaving.
+    block_on(rdp.send_key_down(0, 0x1E)).expect("the key");
+    let sent = server.drain_sent();
+    assert_eq!(sent.len(), 1, "the key's one frame");
+    assert!(sent_on_channel(&sent, CLIPRDR_CHANNEL).is_empty());
+    assert!(rdp.clipboard_slices_waiting() > 0);
+}
+
+#[test]
+fn an_offer_goes_behind_what_is_leaving_and_ahead_of_the_keys_after_it() {
+    let (mut rdp, server) = ready(true);
+    let first = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    offered_and_asked(&mut rdp, &server, &first);
+    block_on(rdp.send_clipboard_slice()).expect("the first slice");
+    let mut sent = clipboard_chunks(&server);
+
+    // A second paste: its Format List has to reach the server before the
+    // paste chord's keys, which the frontend sends straight after, so the
+    // rest of what is leaving goes with the offer's call.
+    let second = ClipboardText::from("the second paste".to_string());
+    let outcome = block_on(rdp.share_clipboard_text(&second)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    assert_eq!(rdp.clipboard_slices_waiting(), 0);
+    sent.extend(clipboard_chunks(&server));
+    let sent = messages(&sent);
+    assert_eq!(sent.len(), 2, "the first answer whole, then the list");
+    assert_eq!(sent[0].len(), 8 + unicode_text_len(first.as_str()));
+    // A Format List (msgType 2).
+    assert_eq!(sent[1][..2], [0x02, 0x00]);
+}
+
+#[test]
+fn follow_keeps_the_option() {
+    let mut o = options();
+    o.clipboard = Some(ClipboardDirection::Both);
+    o.clipboard_in_slices = true;
+    assert!(
+        o.follow(&remo_core::ServerRedirection::default())
+            .clipboard_in_slices
+    );
+    assert!(!options().clipboard_in_slices, "off unless asked for");
+}
+
+/// A text handed over in pieces crosses as the text whole does: the same
+/// Format List, and to the server's request the same answer, byte for byte.
+#[test]
+fn a_text_offered_in_pieces_crosses_as_the_text_whole() {
+    let text = text_of(200_000);
+    let (mut whole, whole_server) = ready(false);
+    let outcome = block_on(whole.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    whole_server.push(&request_for_text());
+    until_it_waits(&mut whole);
+
+    let (mut cut, cut_server) = ready(false);
+    let mut pieces = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        // A cut every 4,999 bytes or so, at a character's boundary.
+        let mut at = rest.len().min(4_999);
+        while !rest.is_char_boundary(at) {
+            at += 1;
+        }
+        let (piece, after) = rest.split_at(at);
+        pieces.push(piece);
+        rest = after;
+    }
+    assert_eq!(pieces.wire_len(), unicode_text_len(text.as_str()));
+    let outcome = block_on(cut.share_clipboard_pieces(pieces)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    cut_server.push(&request_for_text());
+    until_it_waits(&mut cut);
+
+    let whole = messages(&clipboard_chunks(&whole_server));
+    let cut = messages(&clipboard_chunks(&cut_server));
+    assert_eq!(whole.len(), 2, "the list and the answer");
+    assert!(whole == cut, "the pieces crossed as something else");
+}
