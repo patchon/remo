@@ -169,7 +169,8 @@ instead of the real one, and the real computer would refuse it.
 - **Copy and paste text both ways.** *Control characters are removed from
   text that comes from the remote desktop by default, so a paste into a
   terminal cannot carry a hidden command. Hidden text-direction marks can be
-  removed too.*
+  removed too. One copy can be up to 2 MiB of text, or 8 or 32 MiB if you
+  raise the connection's **Largest text**.*
 
 - **Your choice.** *You decide whether a connection shares the clipboard,
   and which way: **both ways**, to the remote only or **from it only**.
