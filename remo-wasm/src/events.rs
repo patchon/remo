@@ -647,6 +647,18 @@ pub enum ClipboardReport {
     /// Only when core forgot one or the other; a fetch in flight ends before
     /// it, as a `not-copied` or a `file-failed`.
     OfferDropped,
+    /// A clipboard message of this client's past one slice, a pasted text's
+    /// answer to the server's request above all, has begun to leave in
+    /// slices: `{ kind: 'leaving' }`, its kind alone. Said by the session
+    /// loop off the session's own count of what waits
+    /// (`RdpSession::clipboard_slices_waiting`), once however many messages
+    /// wait.
+    Leaving,
+    /// The last slice has gone: `{ kind: 'left' }`, its kind alone. Whatever
+    /// the page sends from here reaches the server after the text, so the
+    /// keys of a paste it held back follow it now
+    /// (docs/design/2026-11-23-a-paste-in-slices.md, 13).
+    Left,
     /// What became of a fetch the page asked for: `{ kind: 'fetch',
     /// outcome, streamId, index, offset, length }`, `streamId` 0 unless
     /// sent, `length` 0 for a size.
@@ -786,6 +798,8 @@ pub fn clipboard_fields(report: &ClipboardReport) -> Vec<(&'static str, JsScalar
             ("ok", JsScalar::Bool(*ok)),
         ],
         ClipboardReport::OfferDropped => vec![("kind", JsScalar::Text("offer-dropped"))],
+        ClipboardReport::Leaving => vec![("kind", JsScalar::Text("leaving"))],
+        ClipboardReport::Left => vec![("kind", JsScalar::Text("left"))],
         ClipboardReport::Started => vec![("kind", JsScalar::Text("started"))],
         ClipboardReport::Fetch {
             outcome,
@@ -1330,6 +1344,20 @@ mod tests {
                 ]
             );
         }
+    }
+
+    /// A text beginning to leave in slices, and its last slice gone, are
+    /// each their kind alone: nothing of the text, not even its size.
+    #[test]
+    fn leaving_and_left_are_their_kinds_alone() {
+        assert_eq!(
+            clipboard_fields(&ClipboardReport::Leaving),
+            [("kind", JsScalar::Text("leaving"))]
+        );
+        assert_eq!(
+            clipboard_fields(&ClipboardReport::Left),
+            [("kind", JsScalar::Text("left"))]
+        );
     }
 
     /// A clear's outcome is an offer's, `{ kind: 'offer', outcome }`, with

@@ -85,6 +85,7 @@ pub mod logger;
 pub mod login;
 pub mod options;
 pub mod panic_hook;
+pub mod paste;
 pub mod policy;
 pub mod probe;
 pub mod query;

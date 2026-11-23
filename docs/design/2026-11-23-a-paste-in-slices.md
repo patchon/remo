@@ -165,11 +165,12 @@ In this order, each measured by section 5's three before the next.
 
 1. **The answer leaves in slices** (section 7, built).
 2. **A cheaper offer** (section 8, built).
-3. **The offer in pieces**, only if 1 and 2 leave a task over the budget at
-   a size the setting allows: the page hands a large text to the wasm a
-   piece a task, and core builds the offer as the pieces come. Decided
-   from the measurements at 2, 8 and 32 MiB (section 10).
-4. **The setting**: the largest text, the connection's, under Clipboard,
+3. **The offer in pieces** (section 12, built): the wasm reads a large
+   text a piece a task, and core builds the offer as the pieces come.
+   Decided from the measurements at 2, 8 and 32 MiB (section 10).
+4. **The paste follows the text** (section 13, built): the paste chord's
+   keys are held until a large text has left.
+5. **The setting**: the largest text, the connection's, under Clipboard,
    2 MiB unless chosen, 8 and 32 MiB the other choices, 32 MiB the bound a
    server's message is held to whatever is chosen.
 
@@ -399,3 +400,109 @@ offer counted, digested and encoded in one go is such a task, and a screen
 of tiles decoded is another. The offer in pieces (plan 3) is needed there
 as here, and so is the V held until the answer has left, which is no
 matter of threads.
+
+## 12. The offer in pieces
+
+Decided 2026-11-23, the maintainer's word on sections 10 and 11: to 8 MiB
+a paste should not be heard, and past it some loss is expected.
+
+What section 10 left in the paste event's task, beside the browser's own
+`getData`, was the text made UTF-8 and copied into the wasm, counted, and
+written as CF_UNICODETEXT. All of it now runs after that task has ended, a
+piece of the text in a task of its own.
+
+**Core** (`cliprdr/text.rs`, `ClipboardTextPieces`). An offer's text is
+taken as pieces: any cut of it at characters' boundaries. Each piece is
+counted and written as it comes, with what the rule needs carried from the
+piece before, whether its last byte was a CR, since an LF that follows one
+brings no CR of its own, and whether a U+0000 has ended the text. The
+pieces make what the text whole makes, byte for byte, which a property
+holds for any text and any cut. `RdpSession::share_clipboard_pieces`
+offers them; `share_clipboard_text` is the same path with one piece, so
+there is one encoder and one count, and the bench measures both. A text
+past its cap is counted to its end, for the refusal's size, and no longer
+kept.
+
+The echo rule compared an offer with the text last delivered by the
+SHA-256 of its normal form, made of the text whole. An offer in pieces has
+no text whole, and a digest kept up as the pieces come would be a pass over
+every offer where most are compared with nothing. So what was delivered is
+kept as its digest and its normal form's length, an offer's length is
+counted as its pieces come, and its digest is made, read back off the
+units kept, only for an offer of the delivered text's length: for an echo,
+and for nothing else in practice.
+
+**The wasm** (`paste.rs`). A text of a slice or more on the wire, 32,000
+UTF-16 units, is not taken in the call. Its offer is made by a task of its
+own: a turn of the event loop (`timer::next_task`), then 128 Ki units of
+the page's string (`String.prototype.slice`, which copies nothing) encoded
+by the browser's `TextEncoder` and handed to core's pieces, and so on to
+the text's end, when the offer is queued. A piece never ends between the
+halves of a surrogate pair, each of which alone would be U+FFFD. A newer
+offer of any kind gives up a text still being read. A smaller text is
+queued whole in the call, as before. `share_clipboard_text` answers which,
+since the page's keys can no longer follow the call (section 13).
+
+After, a megabyte pasted under the tone, 2026-11-23 (section 9's "after"
+is this table's "before"):
+
+| Server | CPU | the paste event's task, before | after | of it the browser's `getData` |
+|---|---|---|---|---|
+| gnome-remote-desktop 51.0 (ASCII) | as it is | 34.9 ms | 12.6 ms | 8.1 ms |
+| gnome-remote-desktop 51.0 (ASCII) | 4 times slower | 61.5 to 62.0 ms | 18.8 ms | 10.4 ms |
+| Windows 11 | as it is | 42.4 ms | 15.2 ms | 11.1 ms |
+
+No task of 50 ms or more in any of them, where the slowed run had one of
+66 to 68 ms. The tone whole and the text arrived whole in each. The larger sizes are
+measured with the setting (section 14).
+
+## 13. The paste follows the text
+
+Section 10's second finding: the page sent the paste chord's keys straight
+after its offer, gnome-remote-desktop asked for the text as the list
+arrived, and the keys reached the application before the text had crossed.
+An application waits for a paste's data only so long: at 2.7 s the guest's
+browser pasted nothing. With the offer made a piece a task the keys could
+not follow the call at all, the offer not being on the queue yet.
+
+So for a text the wasm takes in pieces the page holds the chord's keys
+(`pasteHold`, which held them for the paste event already) and lets them
+go by what the wasm says of the offer (`pasteHold`'s `clipboard`, fed
+every clipboard report):
+
+- **Not sent** (already there, not shared, not ready, no channel): the
+  keys go, as after any offer that was not. Too large by core's measure,
+  which only a text within the page's bounds but for its line ends can be:
+  V is kept back, as for the page's own refusal.
+- **Sent**: they wait for the server's answer to the list
+  (`offer-answered`), and then `PASTE_ASKED_MS`, 150 ms, for the server to
+  ask for the text.
+- **Asked for** (`leaving`, the answer waiting in slices): they wait until
+  the last slice has gone (`left`). The keys and the text cross in one
+  stream, so keys sent after the last slice arrive after the text, however
+  slow the path and however long the slices wait in the socket.
+- **Not asked for within the wait**: they go. A Windows server asks only
+  when an application pastes, which is at these keys.
+
+`leaving` and `left` are the session loop's, said off the session's count
+of slices waiting whichever arm of the loop changed it, a request read, a
+slice sent, or an offer that sent an older message's slices ahead of its
+list; a `left` with no request of the text before it is that older
+message's and holds nothing. Each wait is bounded by `PASTE_LEFT_MS`,
+10 s, past which the keys go whatever has come, as they do past an image's
+decode. A text within a slice is queued whole in the call and its keys
+follow at once, as before: its answer is one send.
+
+The wait for the request, measured on the lab, the time from the list
+sent to the request read, by the page's log: gnome-remote-desktop 51.0
+6 ms, 46.3 5 ms, so 150 ms is some 25 times what it takes there; a request
+lost on the way and sent again would come after it, and the paste would
+then race the text as every paste did before. Windows 11 asked 159 ms
+after the list, at the keys, and the megabyte arrived whole 0.3 s after
+the paste, where it took 0.14 s before: the wait is what a large paste to
+a Windows server costs.
+
+What it costs the person: after the paste chord nothing appears on the
+remote desktop until the text has crossed, where before the remote
+desktop pasted at once and, past a second or two of crossing, pasted
+nothing. Keys typed meanwhile wait behind the chord, in order.

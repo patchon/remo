@@ -2529,6 +2529,150 @@ test('pasteHold: a text that fits by its bounds is offered without being measure
   eq(h.take(), [['offer', 'a line\nand another\n'], ['down', 'ControlLeft'], ['down', 'KeyV']]);
 });
 
+// A text the wasm takes in pieces (docs/design/2026-11-23-a-paste-in-slices.md,
+// 12 and 13): `offer` answers true, the offer is not on the queue yet, and
+// the keys wait for what the wasm says of it.
+
+/// A hold whose offer the wasm takes in pieces, the chord held and the
+/// paste event come.
+function holdingLarge(over = {}) {
+  const h = holding({ offer: (text) => { h.log.push(['offer', text]); return true; }, ...over });
+  h.hold.chord(CMD_V);
+  h.hold.paste('a large text');
+  eq(h.take(), [['offer', 'a large text']], 'offered, and the keys still held');
+  return h;
+}
+const KEYS_GONE = [['down', 'ControlLeft'], ['down', 'KeyV']];
+
+test('pasteHold: a text taken in pieces holds the keys until its text has left', () => {
+  const h = holdingLarge();
+  h.clock.tick(input.PASTE_WAIT_MS + 1);
+  eq(h.take(), [], 'the paste event came: its wait is over');
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  eq(h.take(), [], 'the remote clipboard holds the offer, and may ask for it');
+  h.hold.clipboard({ kind: 'leaving' });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'it asked: the keys wait for the last slice');
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE, 'the chord follows the text');
+  h.clock.tick(input.PASTE_LEFT_MS);
+  eq(h.take(), [], 'no timer left');
+});
+
+test('pasteHold: a server that does not ask for the text at once gets the keys a moment after its answer', () => {
+  // A Windows server asks only when an application pastes, which is at
+  // these keys.
+  const h = holdingLarge();
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'the wait for its request starts at its answer');
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.clock.tick(input.PASTE_ASKED_MS - 1);
+  eq(h.take(), []);
+  h.clock.tick(1);
+  eq(h.take(), KEYS_GONE);
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [], 'what it asks for later holds nothing');
+});
+
+test('pasteHold: a request that comes before the answer to the list still holds the keys for the text', () => {
+  const h = holdingLarge();
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), []);
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE);
+});
+
+test('pasteHold: what was leaving before the offer went is not the text', () => {
+  // A file's range, say, whose last slice an offer sends ahead of its list.
+  const h = holdingLarge();
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [], 'a left with no request of the text before it');
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE);
+});
+
+test('pasteHold: an offer in pieces that was not sent lets the keys go, and one too large keeps V back', () => {
+  for (const outcome of ['already-there', 'not-shared', 'not-ready', 'no-channel', 'empty']) {
+    const h = holdingLarge();
+    h.hold.clipboard({ kind: 'offer', outcome, bytes: 4_000_000 });
+    eq(h.take(), KEYS_GONE, outcome);
+  }
+  // Core's own measure, a text within the page's bounds but for its line
+  // ends: the page says so where it says every outcome, and V does not go.
+  const h = holdingLarge();
+  h.hold.key(CMD_V_UP);
+  h.hold.clipboard({ kind: 'offer', outcome: 'too-large', bytes: 4_000_000 });
+  eq(h.take(), [['down', 'ControlLeft'], ['up', 'ControlLeft']], 'V kept back, and its release with it');
+});
+
+test('pasteHold: a list the server refused, or an offer its restart dropped, lets the keys go', () => {
+  for (const event of [{ kind: 'offer-answered', ok: false }, { kind: 'offer-dropped' }]) {
+    const h = holdingLarge();
+    h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+    h.hold.clipboard(event);
+    eq(h.take(), KEYS_GONE, event.kind);
+  }
+});
+
+test('pasteHold: the keys never wait for a text for longer than PASTE_LEFT_MS', () => {
+  const h = holdingLarge();
+  h.clock.tick(input.PASTE_LEFT_MS - 1);
+  eq(h.take(), [], 'nothing heard yet');
+  h.clock.tick(1);
+  eq(h.take(), KEYS_GONE);
+  // And from the request on, as long again for the text to leave.
+  const asked = holdingLarge();
+  asked.clock.tick(input.PASTE_LEFT_MS - 1);
+  asked.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  asked.hold.clipboard({ kind: 'leaving' });
+  asked.clock.tick(input.PASTE_LEFT_MS - 1);
+  eq(asked.take(), []);
+  asked.clock.tick(1);
+  eq(asked.take(), KEYS_GONE);
+});
+
+test('pasteHold: keys typed while a text leaves go behind the chord, and a blur drops them all', () => {
+  const h = holdingLarge();
+  h.hold.key(CMD_V_UP);
+  h.hold.key([press(0, 'KeyA')]);
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [...KEYS_GONE, ['up', 'KeyV'], ['up', 'ControlLeft'], ['down', 'KeyA']]);
+  const gone = holdingLarge();
+  gone.hold.drop(0);
+  gone.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 });
+  gone.hold.clipboard({ kind: 'leaving' });
+  gone.hold.clipboard({ kind: 'left' });
+  gone.clock.tick(input.PASTE_LEFT_MS);
+  eq(gone.take(), [], 'the focus left: nothing is pasted unseen');
+});
+
+test('pasteHold: a text queued whole hears nothing of the reports, and none is needed with nothing held', () => {
+  const h = holding();
+  h.hold.clipboard({ kind: 'left' });
+  h.hold.chord(CMD_V);
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 12 });
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), [], 'the paste event has not come: the reports are of something else');
+  h.hold.paste('hello');
+  eq(h.take(), [['offer', 'hello'], ...KEYS_GONE]);
+  h.hold.clipboard(null);
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), []);
+});
+
 test('pasteHold: an auto-repeat of the chord is not sent, and a second press waits behind the first', () => {
   // One paste per press. A second press under the same Command is the
   // gate's release and new press, and its keydown is cancelled, so the one

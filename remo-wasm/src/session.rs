@@ -38,8 +38,8 @@ use remo_core::protocol::autodetect::NetworkSeen;
 use remo_core::protocol::rdpsnd::AudioFormat;
 use remo_core::protocol::Transport;
 use remo_core::{
-    unicode_text_len, ClipboardOffer, Clock, DisplayControl, FollowRedirect, H264NalEvent,
-    PictureStep, PointerEvent, RdpSession, Readback, RedirectBudget, ServerRedirection, Stage,
+    ClipboardOffer, Clock, DisplayControl, FollowRedirect, H264NalEvent, PictureStep, PointerEvent,
+    RdpSession, Readback, RedirectBudget, ServerRedirection, Stage,
 };
 use remo_tls::PolicyKind;
 use std::future::Future;
@@ -595,6 +595,11 @@ pub async fn run<H: SessionHost + 'static>(
             // so that the events and input handled meanwhile ask for no
             // second one.
             let mut breath: Option<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>> = None;
+            // Whether a large clipboard message was leaving when the loop
+            // last came round: the page hears when one starts to and when
+            // the last slice has gone, which is when the keys of a paste it
+            // holds back may follow the text (the same design, 13).
+            let mut leaving = false;
             let redirect: Result<Box<ServerRedirection>, TaskEnd> = loop {
                 // After every batch of input, so a layout asked for while display
                 // control is ready goes out at once, and after every event: the
@@ -726,6 +731,18 @@ pub async fn run<H: SessionHost + 'static>(
                     if let Err(e) = session.send_clipboard_slice().await {
                         log::warn!("a slice of the clipboard's message was not sent: {e}");
                     }
+                }
+                // Said here, off the session's own count, whichever arm
+                // changed it: a request read, a slice sent, or an offer
+                // that sent what waited ahead of its list.
+                let waiting = session.clipboard_slices_waiting() > 0;
+                if waiting != leaving {
+                    leaving = waiting;
+                    host.clipboard(if waiting {
+                        ClipboardReport::Leaving
+                    } else {
+                        ClipboardReport::Left
+                    });
                 }
             };
 
@@ -1115,10 +1132,11 @@ async fn send_inputs<H: SessionHost>(
             // A refusal is an outcome, never an error, so it cannot end the
             // session; `Err` is the transport's, from the Format List's send.
             InputEvent::ClipboardText { text } => {
-                session.share_clipboard_text(&text).await.map(|outcome| {
+                let bytes = text.wire_len();
+                session.share_clipboard_pieces(text).await.map(|outcome| {
                     host.clipboard(ClipboardReport::Offer {
                         outcome,
-                        bytes: unicode_text_len(text.as_str()),
+                        bytes,
                         image: false,
                         files: false,
                         clear: false,

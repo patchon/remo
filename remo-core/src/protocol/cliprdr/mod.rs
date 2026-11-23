@@ -70,6 +70,7 @@ pub(crate) mod png;
 
 pub use files::{ClipboardFile, ClipboardFileList, ClipboardFileOffer, MAX_CLIPBOARD_FILES};
 pub use pdu::ClipboardBytes;
+pub use text::ClipboardTextPieces;
 pub(crate) mod text;
 
 /// The most bytes one File Contents Request asks for, either way, and so

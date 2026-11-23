@@ -4538,6 +4538,20 @@ export function pasteRefusedText(bytes, max) {
 /// remote pasting its old clipboard, is worse.
 export const PASTE_IMAGE_WAIT_MS = 2000;
 
+/// How long the paste chord's keys wait, after the server has answered a
+/// large text's Format List, for it to ask for the text
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 13). gnome-remote-desktop
+/// asks as the list arrives, its request a few milliseconds behind its
+/// answer; a Windows server asks only when an application pastes, which is
+/// at these keys, so there they go after this wait.
+export const PASTE_ASKED_MS = 150;
+
+/// The longest the paste chord's keys wait for a large text: to be taken
+/// into the wasm and offered, and then again, from the server's request, to
+/// leave. Past it the keys go whatever has come, as they do past an
+/// image's decode.
+export const PASTE_LEFT_MS = 10000;
+
 /// Whether an image fits the image clipboard's cap, `{ bytes, over }`:
 /// `pngBytes` its PNG's length, `width` and `height` its sides (0 before it
 /// is decoded), `max` the wasm's `max_clipboard_image_bytes()`. The larger
@@ -6319,7 +6333,8 @@ export function remoteImageText(event, held = false) {
 /// - `key(keys)`: any other key. It waits behind a hold, and goes at once
 ///   otherwise. Pointer events do not wait.
 /// - `paste(text)`, from the paste event: a text within the cap is offered,
-///   then the held keys go. Over the cap neither the offer nor V goes, and
+///   then the held keys go, unless `offer` answers `true`, below. Over the
+///   cap neither the offer nor V goes, and
 ///   V's keyup sends nothing: the user asked for this computer's text, and
 ///   the remote's would be a surprise. A second paste chord waiting behind
 ///   is refused with it, and the other keys behind it go. Only V is kept
@@ -6345,6 +6360,25 @@ export function remoteImageText(event, held = false) {
 ///   said why (a folder, more than a copy may hold, a list the wasm built no
 ///   offer of), and then V is kept back as for a text over the cap (R2-09 in
 ///   docs/audit/2026-11-06-release-review/).
+/// - `clipboard(event)`, every clipboard report of the wasm's, for a text
+///   `offer` answered `true` for: one the wasm takes in pieces, a task
+///   each, whose offer is therefore not on the queue when `paste` returns,
+///   and whose answer to the server's request leaves in slices
+///   (docs/design/2026-11-23-a-paste-in-slices.md, 12 and 13). The keys
+///   wait for what became of it. Not sent, they go, as after any offer
+///   that was not, but for one too large by core's measure, which keeps V
+///   back as the page's own refusal does (the page says it where it says
+///   every outcome). Sent, they wait for the server's answer to its list
+///   (`offer-answered`) and then `askedMs` for the server to ask for the
+///   text; a server that asks (`leaving`) gets the keys once the last
+///   slice has gone (`left`), so that the paste follows the text whatever
+///   the path's speed, the keys and the text crossing in one stream; one
+///   that does not gets them at the wait's end. A text sent ahead of its
+///   keys but still crossing when they arrived was pasted as nothing: the
+///   application pasted into gives up after a second or two. A list
+///   refused, or an offer the server's restart dropped, lets them go.
+///   `leftMs` bounds each wait, the one for the offer and the one for the
+///   text to leave.
 /// - After `waitMs` with no paste event the keys go with no offer, and the
 ///   remote pastes its own clipboard.
 /// - `drop(view)`, at that view's window's blur, before the blur's own
@@ -6359,6 +6393,7 @@ export function remoteImageText(event, held = false) {
 export function pasteHold({
   send, offer, measure, max, refused, timers, waitMs = PASTE_WAIT_MS,
   offerImage, refusedImage, imageWaitMs = PASTE_IMAGE_WAIT_MS,
+  askedMs = PASTE_ASKED_MS, leftMs = PASTE_LEFT_MS,
 }) {
   let hold = null;
   // Codes whose press was dropped, so that their release sends nothing.
@@ -6383,6 +6418,11 @@ export function pasteHold({
     hold = null;
     timers.clear(h.timer);
     return h;
+  }
+  // The hold's one timer, set anew: the keys go when it runs out.
+  function wait(h, ms) {
+    timers.clear(h.timer);
+    h.timer = timers.set(() => { if (hold === h) letGo(); }, ms);
   }
   function letGo() {
     const h = end();
@@ -6465,9 +6505,39 @@ export function pasteHold({
         refuseHeld();
         return;
       }
+      let pieces = false;
       try {
-        offer(text);
+        pieces = offer(text) === true;
       } finally {
+        if (!pieces) letGo();
+      }
+      if (!pieces) return;
+      // Taken in pieces: the keys wait for what the wasm says of it.
+      const h = hold;
+      h.text = { sent: false, asked: false };
+      wait(h, leftMs);
+    },
+    clipboard(event) {
+      const h = hold;
+      if (!h || !h.text || !event) return;
+      const text = h.text;
+      if (event.kind === 'offer') {
+        if (event.outcome === 'sent') text.sent = true;
+        else if (event.outcome === 'too-large') refuseHeld();
+        else letGo();
+        return;
+      }
+      // Before the offer went, what leaves is something older.
+      if (!text.sent) return;
+      if (event.kind === 'leaving') {
+        text.asked = true;
+        wait(h, leftMs);
+      } else if (event.kind === 'left') {
+        if (text.asked) letGo();
+      } else if (event.kind === 'offer-answered') {
+        if (event.ok !== true) letGo();
+        else if (!text.asked) wait(h, askedMs);
+      } else if (event.kind === 'offer-dropped') {
         letGo();
       }
     },

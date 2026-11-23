@@ -19,8 +19,8 @@ use remo_core::testing::{
     SentChunk, CLIPRDR_CHANNEL, GRD_CLIPRDR_CAPS, RDPECLIP_4_1_2, RDPECLIP_4_1_6,
 };
 use remo_core::{
-    unicode_text_len, ClipboardDirection, ClipboardEvent, ClipboardOffer, ClipboardText, RdpEvent,
-    RdpSession, CLIPBOARD_SLICE_BYTES, MAX_CLIPBOARD_TEXT_BYTES,
+    unicode_text_len, ClipboardDirection, ClipboardEvent, ClipboardOffer, ClipboardText,
+    ClipboardTextPieces, RdpEvent, RdpSession, CLIPBOARD_SLICE_BYTES, MAX_CLIPBOARD_TEXT_BYTES,
 };
 use std::task::Poll;
 
@@ -324,4 +324,40 @@ fn follow_keeps_the_option() {
             .clipboard_in_slices
     );
     assert!(!options().clipboard_in_slices, "off unless asked for");
+}
+
+/// A text handed over in pieces crosses as the text whole does: the same
+/// Format List, and to the server's request the same answer, byte for byte.
+#[test]
+fn a_text_offered_in_pieces_crosses_as_the_text_whole() {
+    let text = text_of(200_000);
+    let (mut whole, whole_server) = ready(false);
+    let outcome = block_on(whole.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    whole_server.push(&request_for_text());
+    until_it_waits(&mut whole);
+
+    let (mut cut, cut_server) = ready(false);
+    let mut pieces = ClipboardTextPieces::new(MAX_CLIPBOARD_TEXT_BYTES, 0);
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        // A cut every 4,999 bytes or so, at a character's boundary.
+        let mut at = rest.len().min(4_999);
+        while !rest.is_char_boundary(at) {
+            at += 1;
+        }
+        let (piece, after) = rest.split_at(at);
+        pieces.push(piece);
+        rest = after;
+    }
+    assert_eq!(pieces.wire_len(), unicode_text_len(text.as_str()));
+    let outcome = block_on(cut.share_clipboard_pieces(pieces)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    cut_server.push(&request_for_text());
+    until_it_waits(&mut cut);
+
+    let whole = messages(&clipboard_chunks(&whole_server));
+    let cut = messages(&clipboard_chunks(&cut_server));
+    assert_eq!(whole.len(), 2, "the list and the answer");
+    assert!(whole == cut, "the pieces crossed as something else");
 }

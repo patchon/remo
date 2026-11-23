@@ -9,7 +9,9 @@
 
 use super::pdu::ClipboardBytes;
 use super::{ClipboardControls, ClipboardText};
+use sha2::{Digest, Sha256};
 use std::borrow::Cow;
+use std::fmt;
 
 /// The outgoing rule: `text` goes up to its first U+0000, with every LF not
 /// already after a CR made CR-LF, as UTF-16. [`encode_unicode_text`] writes
@@ -32,15 +34,25 @@ fn until_nul(text: &str) -> &str {
 /// units are the bytes that begin a character and the four-byte leads once
 /// more; and an LF whose byte before is not a CR brings a CR with it.
 pub(crate) fn wire_unit_count(text: &str) -> usize {
+    piece_counts(until_nul(text), 0).0
+}
+
+/// The count for a piece of a text, with no U+0000 in it, whose byte before
+/// was `before` (0 at the text's start): its units on the wire, and how
+/// many of its LFs follow a CR, which are the bytes its normal form
+/// ([`normalise`]) is shorter by.
+fn piece_counts(piece: &str, mut before: u8) -> (usize, usize) {
     let mut units = 0usize;
-    let mut before = 0u8;
-    for &b in until_nul(text).as_bytes() {
+    let mut after_cr = 0usize;
+    for &b in piece.as_bytes() {
+        let lf = b == b'\n';
         units += usize::from(b & 0xC0 != 0x80)
             + usize::from(b >= 0xF0)
-            + usize::from(b == b'\n' && before != b'\r');
+            + usize::from(lf && before != b'\r');
+        after_cr += usize::from(lf && before == b'\r');
         before = b;
     }
-    units
+    (units, after_cr)
 }
 
 /// `text` as CF_UNICODETEXT: its units on the wire as UTF-16LE, then
@@ -61,8 +73,18 @@ pub(crate) fn encode_unicode_text(text: &str) -> ClipboardBytes {
 /// sizes the buffer, so a wrong count costs a reallocation and nothing else.
 pub(crate) fn encode_unicode_text_of(text: &str, units: usize) -> ClipboardBytes {
     let mut bytes = Vec::with_capacity(units.saturating_add(1).saturating_mul(2));
-    let mut after_cr = false;
-    let mut rest = until_nul(text);
+    encode_onto(until_nul(text), false, &mut bytes);
+    bytes.extend_from_slice(&[0, 0]);
+    ClipboardBytes::from(bytes)
+}
+
+/// `text`, with no U+0000 in it, onto `bytes` by the outgoing rule, as
+/// UTF-16LE with no closing NUL. `after_cr` is whether the byte before
+/// `text` was a CR, false at a text's start, so that a text can be written
+/// a piece at a time ([`ClipboardTextPieces`]): an LF that begins a piece
+/// after a CR that ended the one before brings no CR of its own.
+fn encode_onto(text: &str, mut after_cr: bool, bytes: &mut Vec<u8>) {
+    let mut rest = text;
     while !rest.is_empty() {
         // A run of ASCII with no LF in it, which most of a text is: a byte
         // a unit. It ends at a character's boundary, an LF's or that of a
@@ -75,7 +97,7 @@ pub(crate) fn encode_unicode_text_of(text: &str, units: usize) -> ClipboardBytes
         let Some((run, after)) = rest.split_at_checked(plain) else {
             break;
         };
-        widen(run.as_bytes(), &mut bytes);
+        widen(run.as_bytes(), bytes);
         if let Some(&last) = run.as_bytes().last() {
             after_cr = last == b'\r';
         }
@@ -95,8 +117,163 @@ pub(crate) fn encode_unicode_text_of(text: &str, units: usize) -> ClipboardBytes
         }
         rest = chars.as_str();
     }
-    bytes.extend_from_slice(&[0, 0]);
-    ClipboardBytes::from(bytes)
+}
+
+/// A text on its way to being CF_UNICODETEXT, taken a piece at a time.
+///
+/// A megabyte counted and encoded in one go holds a browser's main thread,
+/// where its sound is scheduled, for as long as it takes
+/// (docs/design/2026-11-23-a-paste-in-slices.md, 10 and 12). So a frontend
+/// hands a large text over in pieces, each in a turn of its own, and offers
+/// what they made ([`RdpSession::share_clipboard_pieces`](crate::RdpSession::share_clipboard_pieces)).
+/// The pieces are any cut of the text at characters' boundaries, which
+/// `&str` is: what they make is what the text whole makes, byte for byte,
+/// a CR-LF cut between two pieces and a U+0000 in any of them included.
+///
+/// It holds the text, so its `Debug` prints its size on the wire and
+/// nothing of it, and nothing borrows what it holds but the offer.
+///
+/// ```
+/// use remo_core::protocol::cliprdr::ClipboardTextPieces;
+/// use remo_core::unicode_text_len;
+///
+/// let mut pieces = ClipboardTextPieces::new(1 << 20, 0);
+/// pieces.push("hunter2\r");
+/// pieces.push("\nåäö");
+/// assert_eq!(pieces.wire_len(), unicode_text_len("hunter2\r\nåäö"));
+/// assert_eq!(format!("{pieces:?}"), "ClipboardTextPieces(26 bytes on the wire)");
+/// ```
+#[derive(Clone, PartialEq, Eq)]
+pub struct ClipboardTextPieces {
+    /// The units so far as UTF-16LE, without the closing NUL. Emptied once
+    /// the text is past `cap`, from where it is only counted.
+    bytes: Vec<u8>,
+    /// The units so far, past the cap too: what a refusal reports.
+    units: usize,
+    /// The bytes of UTF-8 its normal form has so far.
+    normal_len: usize,
+    /// Whether the last byte taken was a CR.
+    after_cr: bool,
+    /// Whether a U+0000 has come: the text ends there.
+    ended: bool,
+    cap: usize,
+}
+
+impl ClipboardTextPieces {
+    /// No text yet, to be held to `cap` bytes on the wire (the session's
+    /// limit; the offer holds it to the session's own again). `units` is
+    /// how many UTF-16 units the text is expected to be, 0 if unknown,
+    /// which only sizes the buffer, and never past `cap`.
+    pub fn new(cap: usize, units: usize) -> Self {
+        let room = units.saturating_add(1).saturating_mul(2).min(cap);
+        ClipboardTextPieces {
+            bytes: Vec::with_capacity(room),
+            units: 0,
+            normal_len: 0,
+            after_cr: false,
+            ended: false,
+            cap,
+        }
+    }
+
+    /// `text` whole, as one piece.
+    pub fn whole(text: &str, cap: usize) -> Self {
+        let mut pieces = ClipboardTextPieces::new(cap, 0);
+        pieces.push(text);
+        pieces
+    }
+
+    /// The text's next piece. Nothing after a U+0000 is taken, and a text
+    /// past the cap is counted and no longer kept.
+    pub fn push(&mut self, piece: &str) {
+        if self.ended {
+            return;
+        }
+        let nul = piece.as_bytes().iter().position(|&b| b == 0);
+        let piece = match nul.and_then(|at| piece.get(..at)) {
+            Some(before) => {
+                self.ended = true;
+                before
+            }
+            None => piece,
+        };
+        let (units, lf_after_cr) = piece_counts(piece, if self.after_cr { b'\r' } else { 0 });
+        self.units = self.units.saturating_add(units);
+        self.normal_len = self
+            .normal_len
+            .saturating_add(piece.len().saturating_sub(lf_after_cr));
+        if self.over() {
+            self.bytes = Vec::new();
+        } else {
+            // Its units and the closing NUL: with the room `new` was told
+            // of, nothing is allocated here.
+            self.bytes
+                .reserve(units.saturating_mul(2).saturating_add(2));
+            encode_onto(piece, self.after_cr, &mut self.bytes);
+        }
+        if let Some(&last) = piece.as_bytes().last() {
+            self.after_cr = last == b'\r';
+        }
+    }
+
+    /// The text's size as CF_UNICODETEXT carries it
+    /// ([`unicode_text_len`](super::unicode_text_len)), of the pieces so far.
+    pub fn wire_len(&self) -> usize {
+        self.units.saturating_add(1).saturating_mul(2)
+    }
+
+    /// How many characters the pieces so far are on the wire's terms:
+    /// UTF-16 units, the closing NUL not among them.
+    pub fn units(&self) -> usize {
+        self.units
+    }
+
+    /// Whether the text is past the cap it was made with.
+    pub(crate) fn over(&self) -> bool {
+        self.wire_len() > self.cap
+    }
+
+    /// The length of the text's normal form ([`normalise`]) in bytes of
+    /// UTF-8: 0 for a text with nothing to offer.
+    pub(crate) fn normal_len(&self) -> usize {
+        self.normal_len
+    }
+
+    /// SHA-256 of the text's normal form, which the echo rule compares
+    /// texts by: read back off the units kept, a CR-LF and a lone CR as LF,
+    /// which is what [`decode_unicode_text`] makes of them and what
+    /// [`normalise`] makes of the text. Made only when asked, since most
+    /// offers are compared with nothing; a text past the cap has none to
+    /// compare.
+    pub(crate) fn normal_digest(&self) -> [u8; 32] {
+        let mut sha = Sha256::new();
+        let mut run = String::with_capacity(4096);
+        for c in decoded_chars(&self.bytes) {
+            run.push(c);
+            if run.len() >= 4092 {
+                sha.update(run.as_bytes());
+                run.clear();
+            }
+        }
+        sha.update(run.as_bytes());
+        sha.finalize().into()
+    }
+
+    /// The text as CF_UNICODETEXT, its closing NUL written.
+    pub(crate) fn into_bytes(mut self) -> ClipboardBytes {
+        self.bytes.extend_from_slice(&[0, 0]);
+        ClipboardBytes::from(self.bytes)
+    }
+}
+
+impl fmt::Debug for ClipboardTextPieces {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ClipboardTextPieces({} bytes on the wire)",
+            self.wire_len()
+        )
+    }
 }
 
 /// `run`, ASCII, onto `out` as UTF-16LE: each byte and a zero. The zeros
@@ -290,6 +467,76 @@ mod tests {
             }
             prop_assert_eq!(unicode_text_len(&text), bytes.len());
         }
+
+        /// A text taken in pieces, cut anywhere a character begins, makes
+        /// what the text whole makes: its bytes, its size, the length of
+        /// its normal form and that form's digest, a CR-LF cut in two and a
+        /// U+0000 in any piece included.
+        #[test]
+        fn pieces_make_what_the_text_whole_makes(
+            text in any_outgoing_text(),
+            cuts in prop::collection::vec(any::<prop::sample::Index>(), 0..6),
+        ) {
+            let mut at: Vec<usize> = cuts
+                .iter()
+                .map(|i| i.index(text.len() + 1))
+                .filter(|&i| text.is_char_boundary(i))
+                .collect();
+            at.sort_unstable();
+            let mut pieces = ClipboardTextPieces::new(1 << 20, 0);
+            let mut from = 0;
+            for to in at.into_iter().chain([text.len()]) {
+                pieces.push(&text[from..to]);
+                from = to;
+            }
+            prop_assert_eq!(pieces.wire_len(), unicode_text_len(&text));
+            prop_assert_eq!(pieces.units(), wire_unit_count(&text));
+            let normal = normalise(&text);
+            prop_assert_eq!(pieces.normal_len(), normal.len());
+            prop_assert_eq!(pieces.normal_digest(), <[u8; 32]>::from(Sha256::digest(normal.as_bytes())));
+            prop_assert_eq!(&pieces, &ClipboardTextPieces::whole(&text, 1 << 20));
+            let whole = encode_unicode_text(&text);
+            let made = pieces.into_bytes();
+            prop_assert_eq!(made.as_slice(), whole.as_slice());
+        }
+
+        /// Past its cap a text is counted to its end and nothing of it is
+        /// kept, however it is cut.
+        #[test]
+        fn pieces_past_the_cap_are_counted_and_not_kept(
+            text in any_outgoing_text(),
+            cap in 0usize..40,
+        ) {
+            let mut pieces = ClipboardTextPieces::new(cap, text.len());
+            for c in text.chars() {
+                pieces.push(c.encode_utf8(&mut [0; 4]));
+            }
+            prop_assert_eq!(pieces.wire_len(), unicode_text_len(&text));
+            prop_assert_eq!(pieces.over(), unicode_text_len(&text) > cap);
+            if pieces.over() {
+                let made = pieces.into_bytes();
+                prop_assert_eq!(made.as_slice(), &[0, 0]);
+            }
+        }
+    }
+
+    /// The pieces hold the text, so what they print is its size.
+    #[test]
+    fn pieces_print_their_size_and_never_the_text() {
+        let mut pieces = ClipboardTextPieces::new(1 << 20, 4);
+        pieces.push("hunter2");
+        let printed = format!("{pieces:?}");
+        assert_eq!(printed, "ClipboardTextPieces(16 bytes on the wire)");
+        for form in crate::testing::marker_forms("hunter2") {
+            assert!(!printed.contains(&form), "{printed}");
+        }
+    }
+
+    /// The room a caller names is never past the cap, whatever it says.
+    #[test]
+    fn pieces_reserve_no_more_than_the_cap() {
+        let pieces = ClipboardTextPieces::new(64, usize::MAX);
+        assert!(pieces.bytes.capacity() >= 64 && pieces.bytes.capacity() < 4096);
     }
     use crate::testing::RDPECLIP_4_4_2;
     use proptest::prelude::*;

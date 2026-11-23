@@ -27,15 +27,14 @@ use super::pdu::{
 };
 use super::png::png_size;
 use super::text::{
-    clean_remote_text, decode_unicode_text, encode_unicode_text, encode_unicode_text_of, normalise,
+    clean_remote_text, decode_unicode_text, encode_unicode_text, normalise, ClipboardTextPieces,
 };
 use super::{
-    unicode_text_len, ClipboardControls, ClipboardDirection, ClipboardEvent, ClipboardImage,
-    ClipboardImageOffer, ClipboardOffer, ClipboardText, EncodedFormat, FileFailed, FileFetch,
-    NotCopied, CLIPBOARD_REQUEST_TIMEOUT, COPY_INTENT_WINDOW, ECHO_WINDOW,
-    MAX_CLIPBOARD_IMAGE_BYTES, MAX_CLIPBOARD_TEXT_BYTES, MAX_CLIPRDR_FILE_MESSAGE_LEN,
-    MAX_CLIPRDR_IMAGE_MESSAGE_LEN, MAX_CLIPRDR_MESSAGE_LEN, MAX_FILE_RANGE_BYTES,
-    MAX_PENDING_RANGES,
+    ClipboardControls, ClipboardDirection, ClipboardEvent, ClipboardImage, ClipboardImageOffer,
+    ClipboardOffer, ClipboardText, EncodedFormat, FileFailed, FileFetch, NotCopied,
+    CLIPBOARD_REQUEST_TIMEOUT, COPY_INTENT_WINDOW, ECHO_WINDOW, MAX_CLIPBOARD_IMAGE_BYTES,
+    MAX_CLIPBOARD_TEXT_BYTES, MAX_CLIPRDR_FILE_MESSAGE_LEN, MAX_CLIPRDR_IMAGE_MESSAGE_LEN,
+    MAX_CLIPRDR_MESSAGE_LEN, MAX_FILE_RANGE_BYTES, MAX_PENDING_RANGES,
 };
 use crate::error::RdpError;
 use sha2::{Digest, Sha256};
@@ -124,8 +123,10 @@ impl Want {
 /// What was last delivered, for the echo rule: a digest of it, never it.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Digest32 {
-    /// SHA-256 of a text's normal form.
-    Text([u8; 32]),
+    /// SHA-256 of a text's normal form, and that form's length in bytes of
+    /// UTF-8: an offer of another length is another text, and its digest,
+    /// which costs a pass over it, is not made.
+    Text { sha: [u8; 32], len: usize },
     /// SHA-256 of an encoded image's bytes as they came: a PNG, a JPEG or
     /// a GIF.
     Encoded([u8; 32]),
@@ -797,16 +798,26 @@ impl CliprdrHandler {
         text: &ClipboardText,
         now: Option<Duration>,
     ) -> (ClipboardOffer, Output) {
+        let whole = ClipboardTextPieces::whole(text.as_str(), MAX_CLIPBOARD_TEXT_BYTES);
+        self.offer_pieces(whole, now)
+    }
+
+    /// [`offer`](Self::offer) for a text the frontend handed over a piece at
+    /// a time, counted and encoded as the pieces came: the one path an offer
+    /// of text takes, the text whole being one piece.
+    pub(crate) fn offer_pieces(
+        &mut self,
+        text: ClipboardTextPieces,
+        now: Option<Duration>,
+    ) -> (ClipboardOffer, Output) {
         let mut out = self.begin();
         self.expire(now, &mut out);
-        let bytes = unicode_text_len(text.as_str());
-        let outcome = self.offer_outcome(text, bytes, now);
+        let bytes = text.wire_len();
+        let outcome = self.offer_outcome(&text, now);
         if outcome == ClipboardOffer::Sent {
             self.send_offer(
                 text_offer_formats(),
-                // The units the size was counted from: the text is counted
-                // once.
-                Held::Text(encode_unicode_text_of(text.as_str(), bytes / 2)),
+                Held::Text(text.into_bytes()),
                 &mut out,
             );
             log::debug!("[cliprdr] Format List of 1 format sent, offering {bytes} bytes");
@@ -1738,8 +1749,12 @@ impl CliprdrHandler {
         if text.is_empty() {
             return ClipboardEvent::NotCopied(NotCopied::NoText);
         }
+        let normal = normalise(text.as_str());
         self.delivered = Some(Delivered {
-            digest: Digest32::Text(digest(text.as_str())),
+            digest: Digest32::Text {
+                sha: digest_of_normal(&normal),
+                len: normal.len(),
+            },
             at: now,
             moved_on: false,
         });
@@ -1887,35 +1902,34 @@ impl CliprdrHandler {
         })
     }
 
-    /// What an offer of `text`, `bytes` long on the wire, comes to.
-    fn offer_outcome(
-        &self,
-        text: &ClipboardText,
-        bytes: usize,
-        now: Option<Duration>,
-    ) -> ClipboardOffer {
+    /// What an offer of `text` comes to.
+    fn offer_outcome(&self, text: &ClipboardTextPieces, now: Option<Duration>) -> ClipboardOffer {
         if !self.direction.allows_to_remote() {
             return ClipboardOffer::NotShared;
         }
         if !self.ready {
             return ClipboardOffer::NotReady;
         }
-        // The size first: normalising copies a text holding a CR, and a
-        // text past the cap is not worth a copy (CH-59). Both measures stop
-        // at the first NUL, so an empty text is never too large.
-        if bytes > MAX_CLIPBOARD_TEXT_BYTES {
+        // The size first. It stops at the first NUL, as the normal form
+        // does, so an empty text is never too large.
+        let bytes = text.wire_len();
+        if text.over() || bytes > MAX_CLIPBOARD_TEXT_BYTES {
             return ClipboardOffer::TooLarge { bytes };
         }
-        let normal = normalise(text.as_str());
-        if normal.is_empty() {
+        if text.normal_len() == 0 {
             return ClipboardOffer::Empty;
         }
         // The echo rule: the text last delivered from the remote is still on
         // the remote clipboard, often with richer formats a plain-text offer
         // would replace, until a newer server list or an offer of ours; and
         // within ECHO_WINDOW of the delivery it is the frontend's own write
-        // coming back.
-        if self.is_echo(|d| d == Digest32::Text(digest_of_normal(&normal)), now) {
+        // coming back. The lengths first: the digest is a pass over the
+        // text, which only a text of the delivered one's length is worth.
+        let same = |d| match d {
+            Digest32::Text { sha, len } => len == text.normal_len() && sha == text.normal_digest(),
+            Digest32::Encoded(_) | Digest32::Rgba(_) => false,
+        };
+        if self.is_echo(same, now) {
             return ClipboardOffer::AlreadyThere;
         }
         ClipboardOffer::Sent
@@ -1950,7 +1964,7 @@ impl CliprdrHandler {
                     })
             }
             Digest32::Rgba(d) => d == rgba_digest(image.width, image.height, image.rgba.as_slice()),
-            Digest32::Text(_) => false,
+            Digest32::Text { .. } => false,
         };
         if self.is_echo(echo, now) {
             return ClipboardOffer::AlreadyThere;
@@ -2034,12 +2048,9 @@ fn warn_past_the_cap(kind: Option<Kind>, bytes: usize) {
     }
 }
 
-/// The digest two texts are compared by: SHA-256 of the normal form, so a
-/// platform that hands a written `a\nb` back as `a\r\nb` compares equal.
-fn digest(text: &str) -> [u8; 32] {
-    digest_of_normal(&normalise(text))
-}
-
+/// The digest two texts are compared by: SHA-256 of the normal form
+/// ([`normalise`]), so a platform that hands a written `a\nb` back as
+/// `a\r\nb` compares equal.
 fn digest_of_normal(normal: &str) -> [u8; 32] {
     Sha256::digest(normal.as_bytes()).into()
 }
@@ -4646,6 +4657,40 @@ mod tests {
             assert!(out.messages.is_empty());
         }
         assert_eq!(h.offer(&text("a b"), at(10_000)).0, ClipboardOffer::Sent);
+    }
+
+    /// A text offered in pieces is held to the echo rule as one offered
+    /// whole is: the delivered text is already there however it is cut and
+    /// whatever its line ends, and a text of its length that is not it is
+    /// sent.
+    #[test]
+    fn pieces_are_compared_with_what_was_delivered() {
+        let mut h = both();
+        copy(&mut h, "a\nb", at(0));
+        for back in [["a", "\nb"], ["a\r", "\nb"], ["a\r", "b"]] {
+            let mut pieces = ClipboardTextPieces::new(MAX_CLIPBOARD_TEXT_BYTES, 0);
+            for piece in back {
+                pieces.push(piece);
+            }
+            let (outcome, out) = h.offer_pieces(pieces, at(10_000));
+            assert_eq!(outcome, ClipboardOffer::AlreadyThere, "{back:?}");
+            assert!(out.messages.is_empty());
+        }
+        let other = ClipboardTextPieces::whole("a b", MAX_CLIPBOARD_TEXT_BYTES);
+        assert_eq!(h.offer_pieces(other, at(10_000)).0, ClipboardOffer::Sent);
+    }
+
+    /// Pieces past the cap they were made with are too large by the whole
+    /// text's size, and nothing is sent.
+    #[test]
+    fn pieces_past_their_own_cap_are_too_large() {
+        let mut h = both();
+        let mut pieces = ClipboardTextPieces::new(8, 0);
+        pieces.push("abcd");
+        pieces.push("efgh");
+        let (outcome, out) = h.offer_pieces(pieces, at(0));
+        assert_eq!(outcome, ClipboardOffer::TooLarge { bytes: 18 });
+        assert!(out.messages.is_empty());
     }
 
     /// After a newer server list the remote clipboard no longer holds the

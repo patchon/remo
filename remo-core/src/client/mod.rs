@@ -1198,6 +1198,33 @@ impl<T: Transport> RdpSession<T> {
         Ok(outcome)
     }
 
+    /// [`share_clipboard_text`](Self::share_clipboard_text) for a text
+    /// handed over a piece at a time
+    /// ([`ClipboardTextPieces`](crate::ClipboardTextPieces)), which is how a
+    /// frontend with one thread offers a large one: counted and encoded as
+    /// its pieces came, a turn of the frontend's each, so that this call
+    /// only compares it and sends its Format List
+    /// (docs/design/2026-11-23-a-paste-in-slices.md, 12). The outcomes and
+    /// the rules are the text's, `TooLarge` also for pieces made with a cap
+    /// of their own that they passed.
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Io`] or [`RdpError::Closed`] if the transport cannot take
+    /// the Format List.
+    pub async fn share_clipboard_pieces(
+        &mut self,
+        text: crate::ClipboardTextPieces,
+    ) -> Result<ClipboardOffer, RdpError> {
+        let now = self.now();
+        let Some(clipboard) = self.clipboard.as_mut() else {
+            return Ok(ClipboardOffer::NoChannel);
+        };
+        let (outcome, out) = clipboard.handler.offer_pieces(text, now);
+        self.clipboard_offer_output(out).await?;
+        Ok(outcome)
+    }
+
     /// Empty the remote clipboard
     /// (docs/design/2026-10-24-file-transfer-settings.md, 4): an offer of the
     /// empty text, a Format List of CF_UNICODETEXT alone (MS-RDPECLIP

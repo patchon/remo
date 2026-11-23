@@ -14421,12 +14421,15 @@
 
     /// The offer: queued on the controller's one input queue, ahead of the
     /// chord's keys, which the hold lets go after this returns. What became
-    /// of it comes back through onClipboard.
+    /// of it comes back through onClipboard. A large text the wasm takes in
+    /// pieces, a task each, and queues once the last is in: the answer is
+    /// then true, and the hold keeps the keys until onClipboard says the
+    /// text has left (pasteHold's clipboard).
     function shareClipboardText(text) {
-      if (!controller) return;
+      if (!controller) return false;
       // Measured there, never kept.
       remoteClipSeen({ kind: 'offering', text });
-      try { controller.share_clipboard_text(text); } catch (_) { /* freed: the session is over */ }
+      try { return controller.share_clipboard_text(text) === true; } catch (_) { return false; /* freed: the session is over */ }
     }
 
     /// The image offer, as the text's: on the one input queue, ahead of the
@@ -14514,6 +14517,9 @@
       remoteClipSeen(event);
       remoteCopySeen(event);
       clipboardReport(event);
+      // Last: a paste's keys the hold lets go now follow what the report
+      // has already done to the page's own record.
+      pasteKeys.clipboard(event);
     }
 
     /// What a clipboard report says, the wasm's or one the page makes:
