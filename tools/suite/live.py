@@ -1918,26 +1918,39 @@ IMAGE_WITHIN_S = 20
 # The harness's own picture, written to this browser's clipboard as a PNG, and its pixels' SHA-256
 # as the scene computes one (red, green, blue and alpha, the alpha 255): 96 x 64, every pixel
 # computed, other than the scene's own. With `alter` the picture written has one pixel changed
-# after its hash was taken: the check's own check, which has to fail.
+# after its hash was taken: the check's own check, which has to fail. With `big` it is 512 x 384
+# of computed noise, which no PNG compresses: about 590 kB, many slices of the clipboard's channel,
+# for a picture that takes time to cross (`--big-picture`).
 WRITE_IMAGE_JS = """
-(async (alter) => {
+(async (alter, big) => {
+  const [w, h] = big ? [512, 384] : [96, 64];
   const c = document.createElement('canvas');
-  c.width = 96; c.height = 64;
+  c.width = w; c.height = h;
   const g = c.getContext('2d');
-  const image = g.createImageData(96, 64);
-  for (let y = 0; y < 64; y++) for (let x = 0; x < 96; x++) {
-    const i = (y * 96 + x) * 4;
-    image.data[i] = (x * 7 + y) & 255; image.data[i + 1] = (x * y + 11) & 255;
-    image.data[i + 2] = (255 - x * 3 + y * 2) & 255; image.data[i + 3] = 255;
+  const image = g.createImageData(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = (y * w + x) * 4;
+    if (big) {
+      // A hash of the pixel's place a channel (Math.imul keeps it in 32 bits).
+      for (let ch = 0; ch < 3; ch++) {
+        let v = Math.imul(x * 73856093 ^ y * 19349663 ^ (ch + 1) * 83492791, 2654435761);
+        v ^= v >>> 15;
+        image.data[i + ch] = Math.imul(v, 2246822519) >>> 24;
+      }
+    } else {
+      image.data[i] = (x * 7 + y) & 255; image.data[i + 1] = (x * y + 11) & 255;
+      image.data[i + 2] = (255 - x * 3 + y * 2) & 255;
+    }
+    image.data[i + 3] = 255;
   }
   const sha = [...new Uint8Array(await crypto.subtle.digest('SHA-256', image.data))]
     .map((b) => b.toString(16).padStart(2, '0')).join('');
-  if (alter) image.data[(10 * 96 + 10) * 4] ^= 1;
+  if (alter) image.data[(10 * w + 10) * 4] ^= 1;
   g.putImageData(image, 0, 0);
   const blob = await new Promise((resolve) => c.toBlob(resolve, 'image/png'));
   await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-  return [96, 64, sha];
-})(%s)
+  return [w, h, sha, blob.size];
+})(%s, %s)
 """
 # This browser's clipboard as a picture: its size and its pixels' SHA-256 as the scene computes
 # one, or the types it holds where it holds no PNG. With `alter`, one pixel is changed before the
@@ -1985,23 +1998,32 @@ def images_check(args, out):
     live = Live(args, out, report)
     alter = 'true' if args.alter_image else 'false'
     try:
-        ready = live.open('images', seconds=600, clipboard='both')
+        ready = live.open('images', seconds=600, clipboard='both', up_kbit=args.up_kbit)
         page, stage = live.page, live.stage
         if not ready.get('secure'):
             raise RuntimeError("the guest's browser does not take the stage as a secure context, where the "
                                'async clipboard is (the lab starts it so)')
         width, height = ready['width'], ready['height']
         field, copier = (width // 4, height // 2), (3 * width // 4, height // 2)
+        big = 'true' if args.big_picture else 'false'
 
         # To the remote desktop: the harness's picture on this browser's clipboard, pasted into the
         # scene's field with the paste chord, and what the guest decoded held to it pixel for pixel.
         live.press(*field)
         time.sleep(1)
         before = len([e for e in stage.take() if str(e.get('what', '')).startswith('pasted')])
-        w, h, sha = page.evaluate(WRITE_IMAGE_JS % alter, await_promise=True, user_gesture=True)
+        w, h, sha, png_bytes = page.evaluate(WRITE_IMAGE_JS % (alter, big), await_promise=True, user_gesture=True)
+        began = time.monotonic()
         br.press_chord(page, ['Control'], 'KeyV', ['paste'])
-        if not stage.wait_for(lambda said: len([e for e in said if str(e.get('what', '')).startswith('pasted')]) > before,
-                              IMAGE_WITHIN_S):
+        came = stage.wait_for(lambda said: len([e for e in said if str(e.get('what', '')).startswith('pasted')]) > before,
+                              IMAGE_WITHIN_S)
+        # How long the picture took, and whether the page found it late for gnome-remote-desktop
+        # and kept its last chunk for the paste (docs/design/2026-11-24-a-text-that-arrives-late.md).
+        report['sent'] = {'png_bytes': png_bytes, 'up_kbit': args.up_kbit, 'crossed_s': round(time.monotonic() - began, 2),
+                          'arrived_late': bool(page.evaluate(LOGS_SAY_JS % json.dumps(
+                              'longer than gnome-remote-desktop waits')))}
+        note(f'to the remote desktop: a PNG of {png_bytes} bytes, {report["sent"]}')
+        if not came:
             report['faults'].append(f'to the remote desktop: the guest\'s field got no paste within {IMAGE_WITHIN_S} s; '
                                     + br.clipboard_counts(page))
         else:
@@ -2767,6 +2789,14 @@ def main():
                      help="the server gives the guest a picture as BMP alone, which the guest's browser does not "
                           'paste (xrdp and Firefox, SC-29): the picture to the remote desktop is held to the page '
                           'sending it and the paste coming empty')
+    img.add_argument('--big-picture', action='store_true',
+                     help='paste a picture of 512 x 384 of computed noise, a PNG of about 590 kB, in place of '
+                          'the 96 x 64 one: a picture that leaves in slices and takes time to cross')
+    img.add_argument('--up-kbit', type=float, default=0, metavar='KBIT',
+                     help='hold what the browser sends to this rate, by a relay between it and the proxy: with '
+                          '--big-picture, 1000 makes the picture take over 4 s, longer than gnome-remote-desktop '
+                          'waits for one, which the paste has to survive '
+                          '(docs/design/2026-11-24-a-text-that-arrives-late.md)')
     img.add_argument('--alter-image', action='store_true',
                      help="change one pixel of the picture on its way each way: the check's own check, which "
                           'has to fail both ways')

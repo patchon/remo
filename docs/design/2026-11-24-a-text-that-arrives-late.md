@@ -113,9 +113,9 @@ and when the request it answers was read, on the session's clock. The end
 leaves by `RdpSession::send_clipboard_end`, the frontend's word, or by
 core's own when the channel has anything else to send, which goes behind
 it: a channel's messages may not share their chunks (MS-RDPBCGR
-3.1.5.2.1), and an offer sends what waits first as it did. Only a text's
-answer: an image is offered under several formats, and a held end taken
-for a request for another format would be read as that format.
+3.1.5.2.1), and an offer sends what waits first as it did. A text's
+answer was the first built; an image's followed the same day (section 10),
+and with it the rule's one condition, the format.
 
 **A request for the text that comes while its answer is under way gets no
 answer of its own**: the one under way is its answer, and a held end goes
@@ -175,13 +175,13 @@ the text took, and that its last part follows the paste's keys.
   age is measured at the browser, and the server's timer, the path's
   jitter and the application's own speed decide within some tens of
   milliseconds.
-- **A text offered with no paste behind it** (Sync automatically, then a
-  paste from the remote desktop's own menu): the end goes 150 ms after
-  the second ping, to a request that has died, and the paste asks again
-  and fails as before. Holding the end until someone asks would mend it on
-  gnome-remote-desktop and leave a server that waits without its answer
-  for ever.
-- **Images** are not covered (rule 1).
+- **A text offered with no paste behind it**, and **images**, were left
+  out of the first build and are covered since the same day: sections 11
+  and 10.
+- **An image asked for under another format than the first time**: the
+  held end goes to no one and the request is answered whole, as before the
+  workaround (section 10). gnome-remote-desktop asks for the PNG both
+  times.
 - **A deployment whose proxy is far from the server**: the echo says the
   proxy has the text, and the age is short by that leg.
 - **A server that sends a second request while it still waits for the
@@ -261,8 +261,118 @@ milliseconds of four seconds, beyond the one run at 10.4 Mbit/s.
 Take out, together: `LoginOptions::clipboard_end_held` and what reads it
 (`Outbox`'s held end, `RdpSession::clipboard_end_held` and
 `send_clipboard_end`, the request rule in `clipboard_output`),
-`remo-wasm/src/late.rs` and the loop's `End`, `SessionHost::ask_path`, `path_seen`,
-`path_answer` and `sleep`, the probe's `asked_ms`, this document's rule in
-`CLAUDE.md`, and the slow-upload case of the paste check. What stays is
-the paste in slices as section 13 of `2026-11-23-a-paste-in-slices.md`
-left it.
+`remo-wasm/src/late.rs` and the loop's `End`, the handler's `Output::answer`
+and `input_since_offer`, `SessionHost::ask_path`, `path_seen`,
+`path_answer` and `sleep`, the probe's `answered_sent_ms`, this document's
+rule in `CLAUDE.md`, and the slow-upload cases of the paste checks. What
+stays is the paste in slices as section 13 of
+`2026-11-23-a-paste-in-slices.md` left it, and two things found with this
+work that are no part of the workaround: a large image's paste keys held
+until it has left (section 10), and no ping before a connection's
+handshake (section 12).
+
+## 10. Images
+
+The maintainer's word of 2026-11-24, the same evening: cover them. A 4K
+screenshot is 2 to 10 MB as PNG, more than most texts, so a picture meets
+the four seconds sooner.
+
+What gnome-remote-desktop asks for was read off the lab's Fedora guest
+(51.0): one request as the picture is offered, for `image/png` (the id this
+client lists it under, 0xD011), 3 ms behind the Format List, and the paste
+is served from it with nothing more asked. So a picture that takes over
+four seconds dies as a text does, and the application's request at the
+paste is for the same format.
+
+- **Core marks an image's answer as it marks a text's** (`Output::answer`
+  in the handler: the message, its format, and whether its request came
+  early, section 11), and the `Outbox` keeps the format with the answer. A
+  file list's answer is not marked: it is names and sizes, and the files
+  go by ranges of their own.
+- **A held end answers a request for its own format alone.** An answer
+  names no request, so one taken for a request for another format would be
+  read as that format: PNG bytes as a bitmap. A request for another format
+  while an end is held sends the end first, as anything else the channel
+  sends does, and gets its own answer whole.
+- **The page holds a large image's paste keys until it has left**
+  (`pasteHold`'s `pasteImage`): until now they went with the offer, and
+  reached the application while the picture was still crossing, the fault
+  section 13 of `2026-11-23-a-paste-in-slices.md` mended for a text. An
+  image whose PNG is past one slice (`PASTE_SLICE_BYTES`, core's
+  `CLIPBOARD_SLICE_BYTES`, held to it by a test) waits for what the wasm
+  says of it, as a text taken in pieces does; a smaller one crosses with
+  its request's answer, and its keys go with the offer as before.
+
+## 11. Nothing pasted behind it
+
+Section 7's second gap: a text or picture offered with no paste of the
+page's behind it, as Sync automatically offers every copy made here, and
+pasted later from the remote desktop's own menu, or read by a program
+there. The first build let a late end go 150 ms after its second ping, to
+a request long dead, and the later paste asked again and died too.
+
+What tells the two cases apart is when the request came. **A request read
+before any key or button event has gone out since the offer's Format List
+is the remote desktop's own early read** (`ClipboardEndHeld::early`; the
+handler counts input since the offer, `input_since_offer`):
+gnome-remote-desktop's, 3 to 6 ms behind the list. No application the
+person watches waits on it. A request that comes behind a key may be a
+paste's, as every request of a Windows server's is.
+
+- **Late and early: the end is kept until the server asks again**
+  (`late::End::Kept`), with no ping and no timer. The page is told the
+  message has left, so a paste's keys go if there are any; the request the
+  paste makes, whenever and however it is made, sends the end. Anything
+  else the channel sends first sends it too, to no one: a newer offer, the
+  answer to the server's own copy.
+- **Late and behind a key**: as section 5 has it, the end 150 ms after the
+  ping behind the keys.
+
+What this risks is a server that asks early and then waits for ever: it
+would be left without its answer until the channel next sends something.
+None is known. A Windows server does not ask early, and xrdp was not read.
+
+## 12. A ping the proxy never answered
+
+Found while section 10 was checked: of two runs of a slow picture, one
+sent the end at once and pasted nothing. The watch had nothing to go by:
+the proxy had answered no ping on that connection.
+
+The proxy answers a ping only once the server's first byte has passed, and
+drops one that comes sooner without a word
+(`2026-11-17-a-round-trip-of-our-own.md`). The page pings on its
+half-second tick from the moment a socket is open, and the probe keeps one
+ping waiting at a time. So a ping sent in the some hundred milliseconds
+between a redirected login's socket opening and its server's first byte
+waited for ever, and no other was sent on that connection: no round trip
+to the proxy for the session's life, which Typing's Automatic and the watch
+for a silent connection read too. gnome-remote-desktop's remote login is
+two redirects, each with that window.
+
+`Link::ping` now sends none before the connection's handshake has run
+(`Link::handshake_done`), which follows the server's first bytes. After it,
+four runs of four had the proxy's answers (11 or 12 by the paste) and
+pasted the picture.
+
+## 13. Checked, sections 10 to 12
+
+2026-11-24, the lab's `live.py images` with `--big-picture` (512 x 384 of
+computed noise, a PNG of 677,134 bytes as the browser wrote it and 592,569
+as the page sends it) and `--up-kbit`, the guest's own word of what it
+pasted, pixel for pixel by SHA-256; and on testhost's gnome-remote-desktop
+the text of section 8.
+
+| Guest | What | Upload | Result |
+|---|---|---|---|
+| Fedora 45, gnome-remote-desktop 51.0 | the large picture | no cap | pasted, 0.09 s |
+| Fedora 45, gnome-remote-desktop 51.0 | the large picture | 1 Mbit/s | pasted, found late at 4.8 s and kept for the paste: 4 runs of 4, after section 12 |
+| Fedora 45, gnome-remote-desktop 51.0 | the small picture | no cap | pasted |
+| Fedora 45, gnome-remote-desktop 51.0 | a text of 5.2 MB | no cap, 10 Mbit/s | whole, 0.26 s and 4.52 s, the tone whole |
+| Windows 11 | the large picture | no cap, 1 Mbit/s | pasted both |
+| Windows 11 | a text of 4 MB | 8 Mbit/s | whole, 4.56 s (the tone as SC-36 has it) |
+| Debian 13, xrdp 0.10.1 | both pictures | no cap | as before: sent, and the guest pastes no BMP (SC-29) |
+| testhost, gnome-remote-desktop 51.0 | a text of 2.5 MB offered by Sync automatically, no key | 10 Mbit/s | found late at 4,135 ms and kept; read whole, 2,499,973 bytes, by `wl-paste` there 8 s later; sent once, 5,208,290 bytes |
+
+Not checked: a picture asked for under two formats (no guest here does);
+a picture's paste from the remote desktop's own menu; an early request on
+a server other than gnome-remote-desktop.

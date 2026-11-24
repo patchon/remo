@@ -53,12 +53,29 @@ pub(crate) struct Output {
     /// What to tell the frontend, in order.
     pub(crate) events: Vec<ClipboardEvent>,
     /// Which of `messages` is the answer to a request for an offered text
-    /// (a Format Data Response carrying CF_UNICODETEXT), if one is: the
-    /// one message whose last chunk a session may hold back, the
-    /// workaround for gnome-remote-desktop's four seconds
+    /// or image, if one is: the one message whose last chunk a session may
+    /// hold back, the workaround for gnome-remote-desktop's four seconds
     /// ([`LoginOptions::clipboard_end_held`](crate::LoginOptions::clipboard_end_held),
     /// docs/design/2026-11-24-a-text-that-arrives-late.md).
-    pub(crate) text_answer: Option<usize>,
+    pub(crate) answer: Option<Answered>,
+}
+
+/// An answer among an [`Output`]'s messages, for the workaround for
+/// gnome-remote-desktop's four seconds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Answered {
+    /// Which of the messages it is.
+    pub(crate) message: usize,
+    /// The format the server asked for. An answer names no request
+    /// (MS-RDPECLIP 2.2.5.2), so a held end may complete the answer only to
+    /// a request for this format: taken for another's, it would be read as
+    /// that format.
+    pub(crate) format: u32,
+    /// Whether the request came before any key or button event went out
+    /// since the offer's Format List: the remote desktop's own early read,
+    /// as gnome-remote-desktop makes as an offer arrives, which no
+    /// application the person watches waits on.
+    pub(crate) early: bool,
 }
 
 impl Output {
@@ -281,6 +298,11 @@ pub(crate) struct CliprdrHandler {
     /// What this client last offered, while the remote clipboard is still
     /// ours.
     offer: Option<Held>,
+    /// Whether a key or button event has gone out since that offer's Format
+    /// List: a request that comes before any is the remote desktop's own
+    /// early read ([`Answered::early`], the workaround for
+    /// gnome-remote-desktop's four seconds).
+    input_since_offer: bool,
     delivered: Option<Delivered>,
     fetch: Fetch,
     /// The chain open on the channel answers no request: it began in the
@@ -346,6 +368,7 @@ impl CliprdrHandler {
             offers_awaiting: 0,
             intent: Intent::None,
             offer: None,
+            input_since_offer: false,
             delivered: None,
             fetch: Fetch::Idle,
             stray: false,
@@ -546,6 +569,7 @@ impl CliprdrHandler {
         if self.answered {
             self.intent = now.map_or(Intent::Shown, Intent::At);
         }
+        self.input_since_offer = true;
         out
     }
 
@@ -937,6 +961,7 @@ impl CliprdrHandler {
         out.send(&Pdu::FormatList(formats), self.long_names);
         self.offers_awaiting = self.offers_awaiting.saturating_add(1);
         self.offer = Some(held);
+        self.input_since_offer = false;
         // The remote's files are no longer its clipboard's once ours is.
         self.drop_remote_files(out);
         // grd fetches an offer at once and sends no list for it, so this is
@@ -1576,15 +1601,17 @@ impl CliprdrHandler {
             None => log::debug!("[cliprdr] the server asked for format {format_id}, answered FAIL"),
         }
         // Said for the workaround for gnome-remote-desktop's four seconds
-        // alone (`Output::text_answer`): a text's answer, never an image's,
-        // which is offered under several formats.
-        let text = matches!(
-            (&self.offer, format_id),
-            (Some(Held::Text(_)), CF_UNICODETEXT)
-        );
+        // alone (`Output::answer`): a text's answer or an image's, with
+        // data. Not a file list's, which is a list of names and sizes and
+        // whose files go by ranges of their own.
+        let held = answer.is_some() && matches!(self.offer, Some(Held::Text(_) | Held::Image(_)));
         out.send(&Pdu::FormatDataResponse(answer), self.long_names);
-        if text {
-            out.text_answer = Some(out.messages.len() - 1);
+        if held {
+            out.answer = Some(Answered {
+                message: out.messages.len() - 1,
+                format: format_id,
+                early: !self.input_since_offer,
+            });
         }
     }
 

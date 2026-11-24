@@ -838,7 +838,7 @@ pub async fn run<H: SessionHost + 'static>(
                         step
                     }
                     (Some(held), _) if answered => {
-                        let (next, step) = end.answered(host.path_seen(), held.asked, now);
+                        let (next, step) = end.answered(host.path_seen(), held, now);
                         end = next;
                         step
                     }
@@ -849,22 +849,36 @@ pub async fn run<H: SessionHost + 'static>(
                     }
                     (Some(_), _) => Step::Wait,
                 };
+                if step != Step::Wait {
+                    // The watch's steps, for a person reading why a paste
+                    // went as it did: times and counts, nothing pasted.
+                    let age = held
+                        .and_then(|held| held.asked)
+                        .map(|asked| now.saturating_sub(asked).as_millis());
+                    log::debug!(
+                        "[wasm] the pasted message's last part: {step:?}, now {end:?}; asked for {age:?} ms \
+                         ago, {:?}",
+                        host.path_seen()
+                    );
+                }
                 match step {
                     Step::Wait => {}
                     Step::Ping => host.ask_path(),
-                    Step::PingBehindTheKeys => {
+                    Step::PingBehindTheKeys | Step::KeepForTheRequest => {
                         let age = held
                             .and_then(|held| held.asked)
                             .map_or(0, |asked| now.saturating_sub(asked).as_millis());
                         // In Logs for the person who pasted: a size of time
-                        // and nothing of the text.
+                        // and nothing of what was pasted.
                         log::info!(
-                            "the pasted text took {age} ms to reach the proxy, longer than \
-                             gnome-remote-desktop waits for one ({} ms): its last part follows \
-                             the paste's keys",
+                            "what was pasted took {age} ms to reach the proxy, longer than \
+                             gnome-remote-desktop waits for it ({} ms): its last part waits \
+                             for the paste",
                             GNOME_REMOTE_DESKTOP_WAIT.as_millis()
                         );
-                        host.ask_path();
+                        if step == Step::PingBehindTheKeys {
+                            host.ask_path();
+                        }
                     }
                     Step::Sleep => last_call = Some(host.sleep(END_SETTLE)),
                     Step::SendEnd => {

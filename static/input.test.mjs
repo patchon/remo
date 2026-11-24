@@ -5110,6 +5110,58 @@ testAsync('pasteHold: a pasted image decoded within 2 s is offered, then the hel
   eq(h.take(), [], 'the deadline has nothing left to do');
 });
 
+// A picture past one slice is held as a text in pieces is: gnome-remote-desktop
+// asks for an offered picture's PNG as it is offered, and keys that reach the
+// application before the picture has crossed paste nothing
+// (docs/design/2026-11-24-a-text-that-arrives-late.md, 10).
+const DECODED_LARGE = { ok: true, png: new Uint8Array(input.PASTE_SLICE_BYTES + 1), width: 300, height: 200,
+                        rgba: new Uint8ClampedArray(8) };
+
+testAsync('pasteHold: a pasted image past one slice holds the keys until it has left, as a text in pieces does', async () => {
+  eq(input.PASTE_SLICE_BYTES, 64000);
+  const h = holdingImages();
+  h.hold.chord(CMD_V);
+  h.hold.pasteImage(Promise.resolve(DECODED_LARGE));
+  await settle();
+  eq(h.take(), [['offer image', 300, 200]], 'offered, and the keys still held');
+  h.clock.tick(input.PASTE_IMAGE_WAIT_MS + 1);
+  eq(h.take(), [], "the decode came: its wait is over");
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 64001, image: true });
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.hold.clipboard({ kind: 'leaving' });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'it asked: the keys wait for the last slice');
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE, 'the chord follows the picture');
+
+  // A server that does not ask gets the keys at the wait's end, and an
+  // offer not sent lets them go.
+  const windows = holdingImages();
+  windows.hold.chord(CMD_V);
+  windows.hold.pasteImage(Promise.resolve(DECODED_LARGE));
+  await settle();
+  windows.take();
+  windows.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 64001, image: true });
+  windows.hold.clipboard({ kind: 'offer-answered', ok: true });
+  windows.clock.tick(input.PASTE_ASKED_MS);
+  eq(windows.take(), KEYS_GONE, 'asks only at the paste: the keys go');
+  const refused = holdingImages();
+  refused.hold.chord(CMD_V);
+  refused.hold.pasteImage(Promise.resolve(DECODED_LARGE));
+  await settle();
+  refused.take();
+  refused.hold.clipboard({ kind: 'offer', outcome: 'not-shared', image: true });
+  eq(refused.take(), KEYS_GONE);
+
+  // A picture within a slice crosses in one message with its request's
+  // answer: the keys go with the offer, as before.
+  const small = holdingImages();
+  small.hold.chord(CMD_V);
+  small.hold.pasteImage(Promise.resolve({ ...DECODED_LARGE, png: new Uint8Array(input.PASTE_SLICE_BYTES) }));
+  await settle();
+  eq(small.take(), [['offer image', 300, 200], ...KEYS_GONE]);
+});
+
 testAsync('pasteHold: a decode past 2 s is dropped, the keys having gone at the wait', async () => {
   const h = holdingImages();
   h.hold.chord(CMD_V);

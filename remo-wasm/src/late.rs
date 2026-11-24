@@ -27,7 +27,10 @@
 //! - **In time**: at once. The server still waits for its first request.
 //! - **Late**: after the paste's keys, so that it completes the answer to
 //!   the request the application makes when it pastes, within a round trip
-//!   whatever the upload took.
+//!   whatever the upload took. Where the first request came before any key
+//!   went out, the remote desktop's own early read, the chunk waits for
+//!   that request however long it is in coming; where it came behind a key
+//!   an application may wait on it, and the chunk waits only a moment.
 //!
 //! Late or in time is read off the proxy's echo (`PING: `, answered in order
 //! with what the proxy relays, docs/design/2026-11-17-a-round-trip-of-our-own.md):
@@ -39,6 +42,7 @@
 //! Pure, with the time and the proxy's answers handed in, so it is tested
 //! without a browser; the session loop does what each [`Step`] says.
 
+use remo_core::ClipboardEndHeld;
 use std::time::Duration;
 
 /// How long gnome-remote-desktop waits for the whole answer to its Format
@@ -109,6 +113,13 @@ pub enum End {
     /// The keys have arrived: the chunk goes after [`END_SETTLE`], unless
     /// the server's new request has sent it.
     LastCall,
+    /// The text arrived late for a request that came before any key went
+    /// out ([`ClipboardEndHeld::early`]). The page has been told it has
+    /// left, and the chunk stays until core sends it: at the server's next
+    /// request for it, which a paste makes, with the page's keys or from
+    /// the remote desktop's own menu, or when the channel has something
+    /// else to send.
+    Kept,
 }
 
 /// What the loop does next for a held last chunk.
@@ -123,6 +134,9 @@ pub enum Step {
     /// Ask the proxy for a round trip; the page hears the text has left by
     /// the state this comes with.
     PingBehindTheKeys,
+    /// Nothing more: the chunk waits for the server's next request, and the
+    /// page hears the text has left by the state this comes with.
+    KeepForTheRequest,
     /// Sleep [`END_SETTLE`].
     Sleep,
 }
@@ -159,23 +173,27 @@ impl End {
         }
     }
 
-    /// The proxy answered a ping, as `path` has it, at `now`; `asked` is
-    /// when the held chunk's request was read
-    /// (`remo_core::ClipboardEndHeld::asked`).
+    /// The proxy answered a ping, as `path` has it, at `now`; `held` is what
+    /// core says of the held chunk: when its request was read, and whether
+    /// that was before any key.
     #[must_use]
-    pub fn answered(self, path: PathSeen, asked: Option<Duration>, now: Duration) -> (End, Step) {
+    pub fn answered(self, path: PathSeen, held: ClipboardEndHeld, now: Duration) -> (End, Step) {
         // The answer to a ping sent before the watch began says nothing of
         // what was sent since: ask again.
         let since_then = |since: Duration| path.asked.is_some_and(|sent| sent >= since);
         match self {
             End::Arriving { since, .. } if !since_then(since) => (self, Step::Ping),
-            End::Arriving { round_trip, .. } if is_late(asked, now, round_trip) => {
-                (End::Settling { since: now }, Step::PingBehindTheKeys)
+            End::Arriving { round_trip, .. } if is_late(held.asked, now, round_trip) => {
+                if held.early {
+                    (End::Kept, Step::KeepForTheRequest)
+                } else {
+                    (End::Settling { since: now }, Step::PingBehindTheKeys)
+                }
             }
             End::Arriving { .. } => (End::None, Step::SendEnd),
             End::Settling { since } if !since_then(since) => (self, Step::Ping),
             End::Settling { .. } => (End::LastCall, Step::Sleep),
-            End::None | End::LastCall => (self, Step::Wait),
+            End::None | End::LastCall | End::Kept => (self, Step::Wait),
         }
     }
 
@@ -195,6 +213,22 @@ mod tests {
 
     fn ms(ms: u64) -> Duration {
         Duration::from_millis(ms)
+    }
+
+    /// A held chunk whose request was read at `asked`: behind a key, as a
+    /// paste's on a server that asks only then, or `early`, before any.
+    fn behind_a_key(asked: u64) -> ClipboardEndHeld {
+        ClipboardEndHeld {
+            asked: Some(ms(asked)),
+            early: false,
+        }
+    }
+
+    fn early(asked: u64) -> ClipboardEndHeld {
+        ClipboardEndHeld {
+            asked: Some(ms(asked)),
+            early: true,
+        }
     }
 
     fn path(answers: u64, asked: u64, round_trip: u64) -> PathSeen {
@@ -249,7 +283,7 @@ mod tests {
         // The ping sent at 1.1 s is answered at 1.6 s: 0.6 s after the
         // request of 1.0 s.
         assert_eq!(
-            end.answered(path(4, 1_100, 20), Some(ms(1_000)), ms(1_600)),
+            end.answered(path(4, 1_100, 20), behind_a_key(1_000), ms(1_600)),
             (End::None, Step::SendEnd)
         );
     }
@@ -258,7 +292,7 @@ mod tests {
     fn an_answer_to_an_older_ping_says_nothing_of_the_text() {
         let (end, _) = End::held(ms(1_100), path(3, 900, 20));
         // The ping that waited when the text left, sent at 1.05 s.
-        let (next, step) = end.answered(path(4, 1_050, 20), Some(ms(1_000)), ms(9_000));
+        let (next, step) = end.answered(path(4, 1_050, 20), behind_a_key(1_000), ms(9_000));
         assert_eq!((next, step), (end, Step::Ping));
         let end = next;
         // And an answer that says no time at all.
@@ -267,14 +301,17 @@ mod tests {
             asked: None,
             round_trip: None,
         };
-        assert_eq!(end.answered(none, Some(ms(1_000)), ms(9_000)).1, Step::Ping);
+        assert_eq!(
+            end.answered(none, behind_a_key(1_000), ms(9_000)).1,
+            Step::Ping
+        );
     }
 
     #[test]
     fn a_late_text_keeps_its_chunk_until_the_keys_have_arrived_and_settled() {
         let (end, _) = End::held(ms(1_100), path(3, 900, 20));
         // Answered 4.2 s after the request: late.
-        let (end, step) = end.answered(path(4, 1_100, 20), Some(ms(1_000)), ms(5_200));
+        let (end, step) = end.answered(path(4, 1_100, 20), behind_a_key(1_000), ms(5_200));
         assert_eq!(
             (end, step),
             (End::Settling { since: ms(5_200) }, Step::PingBehindTheKeys)
@@ -283,19 +320,43 @@ mod tests {
         assert!(end.awaits_an_answer());
         // An older ping's answer: asked again.
         assert_eq!(
-            end.answered(path(5, 5_100, 20), Some(ms(1_000)), ms(5_210)),
+            end.answered(path(5, 5_100, 20), behind_a_key(1_000), ms(5_210)),
             (end, Step::Ping)
         );
         // The ping behind the keys is answered: the last call.
-        let (end, step) = end.answered(path(6, 5_200, 20), Some(ms(1_000)), ms(5_240));
+        let (end, step) = end.answered(path(6, 5_200, 20), behind_a_key(1_000), ms(5_240));
         assert_eq!((end, step), (End::LastCall, Step::Sleep));
         assert!(!end.awaits_an_answer() && !end.keeps_the_keys());
         // Another answer changes nothing; the sleep's end sends the chunk.
         assert_eq!(
-            end.answered(path(7, 5_300, 20), Some(ms(1_000)), ms(5_320)),
+            end.answered(path(7, 5_300, 20), behind_a_key(1_000), ms(5_320)),
             (End::LastCall, Step::Wait)
         );
         assert_eq!(end.slept(), (End::None, Step::SendEnd));
+    }
+
+    /// Late for a request that came before any key, gnome-remote-desktop's
+    /// own read of an offer: nothing waits on that request, so the chunk is
+    /// kept for the next one, with no ping and no sleep, and nothing but
+    /// core sends it. In time, such a request is answered at once like any.
+    #[test]
+    fn a_late_text_asked_for_before_any_key_keeps_its_chunk_for_the_next_request() {
+        let (end, _) = End::held(ms(1_100), path(3, 900, 20));
+        let (end, step) = end.answered(path(4, 1_100, 20), early(1_000), ms(5_200));
+        assert_eq!((end, step), (End::Kept, Step::KeepForTheRequest));
+        assert!(!end.keeps_the_keys(), "the page is told the text has left");
+        assert!(!end.awaits_an_answer());
+        assert_eq!(
+            end.answered(path(5, 5_200, 20), early(1_000), ms(65_000)),
+            (End::Kept, Step::Wait)
+        );
+        assert_eq!(end.slept(), (End::Kept, Step::Wait));
+
+        let (end, _) = End::held(ms(1_100), path(3, 900, 20));
+        assert_eq!(
+            end.answered(path(4, 1_100, 20), early(1_000), ms(1_600)),
+            (End::None, Step::SendEnd)
+        );
     }
 
     /// The answer that says the text has arrived came through the upload's
@@ -307,12 +368,12 @@ mod tests {
         let (end, _) = End::held(ms(1_100), path(3, 900, 20));
         // 3.4 s after the request, the answer's own round trip 3.3 s.
         assert_eq!(
-            end.answered(path(4, 1_100, 3_300), Some(ms(1_000)), ms(4_400)),
+            end.answered(path(4, 1_100, 3_300), behind_a_key(1_000), ms(4_400)),
             (End::None, Step::SendEnd)
         );
         // And with the path's 20 ms, late from 3.98 s.
         assert_eq!(
-            end.answered(path(4, 1_100, 3_300), Some(ms(1_000)), ms(4_980))
+            end.answered(path(4, 1_100, 3_300), behind_a_key(1_000), ms(4_980))
                 .1,
             Step::PingBehindTheKeys
         );
@@ -322,7 +383,14 @@ mod tests {
     fn nothing_watched_does_nothing() {
         assert_eq!(End::None.slept(), (End::None, Step::Wait));
         assert_eq!(
-            End::None.answered(path(1, 0, 0), None, ms(0)),
+            End::None.answered(
+                path(1, 0, 0),
+                ClipboardEndHeld {
+                    asked: None,
+                    early: true
+                },
+                ms(0)
+            ),
             (End::None, Step::Wait)
         );
         let arriving = End::Arriving {

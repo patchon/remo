@@ -1627,12 +1627,13 @@ impl<T: Transport> RdpSession<T> {
     /// 2.2.5.2), so it takes the next one to complete for whichever request
     /// is current.
     ///
-    /// - A text's answer past one slice waits as one whose last chunk is
-    ///   held back ([`Outbox::push_text_answer`]), for the frontend to let
-    ///   go ([`send_clipboard_end`](Self::send_clipboard_end)).
-    /// - **A request for the text that comes while its answer is under way
-    ///   gets no answer of its own**: the one under way is it, and a held
-    ///   end goes at once. This departs from MS-RDPECLIP's one response a
+    /// - A text's or an image's answer past one slice waits as one whose
+    ///   last chunk is held back ([`Outbox::push_answer`]), for the frontend
+    ///   to let go ([`send_clipboard_end`](Self::send_clipboard_end)).
+    /// - **A request that comes while the answer to one for the same format
+    ///   is under way gets no answer of its own**: the one under way is it,
+    ///   and a held end goes at once. For the same format alone: a request
+    ///   for another gets its own answer, behind the end. This departs from MS-RDPECLIP's one response a
     ///   request, and is stated as that: a server that asks again before it
     ///   has its answer has stopped waiting for the first request, as
     ///   gnome-remote-desktop has, and a second answer would upload the
@@ -1645,7 +1646,7 @@ impl<T: Transport> RdpSession<T> {
             .extend(out.events.into_iter().map(RdpEvent::Clipboard));
         let asked = self.now();
         for (index, message) in out.messages.into_iter().enumerate() {
-            let text_answer = out.text_answer == Some(index);
+            let answer = out.answer.filter(|answer| answer.message == index);
             // The two rules of the workaround, before the message is
             // placed: what it finds held, and whether it is sent at all.
             let (end_goes, sent_already) = match self
@@ -1655,7 +1656,8 @@ impl<T: Transport> RdpSession<T> {
             {
                 Some(outbox) => {
                     let held = outbox.end_held().is_some();
-                    let asked_again = text_answer && outbox.text_answer_waits();
+                    let asked_again =
+                        answer.is_some_and(|answer| outbox.answer_waits(answer.format));
                     if held || asked_again {
                         outbox.let_end_go();
                     }
@@ -1668,7 +1670,7 @@ impl<T: Transport> RdpSession<T> {
             }
             if sent_already {
                 log::debug!(
-                    "[cliprdr] the server asked for the text again before it had its answer: \
+                    "[cliprdr] the server asked again before it had its answer: \
                      the answer under way is this request's, and no second one is sent \
                      (the workaround for gnome-remote-desktop's 4 s wait)"
                 );
@@ -1678,7 +1680,7 @@ impl<T: Transport> RdpSession<T> {
                 return Ok(());
             };
             let channel = clipboard.id;
-            let hold_end = clipboard.end_held && text_answer && message.len() > SLICE_BYTES;
+            let hold_end = answer.filter(|_| clipboard.end_held && message.len() > SLICE_BYTES);
             if let Some(outbox) = clipboard.outbox.as_mut() {
                 if !outbox.is_empty() || message.len() > SLICE_BYTES {
                     log::trace!("[cliprdr] {} bytes wait to leave in slices", message.len());
@@ -1688,10 +1690,11 @@ impl<T: Transport> RdpSession<T> {
                         self.pending_events
                             .push_back(RdpEvent::Clipboard(crate::ClipboardEvent::SlicesWaiting));
                     }
-                    if hold_end {
-                        outbox.push_text_answer(message, asked);
-                    } else {
-                        outbox.push(message);
+                    match hold_end {
+                        Some(answer) => {
+                            outbox.push_answer(message, answer.format, asked, answer.early);
+                        }
+                        None => outbox.push(message),
                     }
                     continue;
                 }
@@ -1764,8 +1767,8 @@ impl<T: Transport> RdpSession<T> {
         self.send_chunks(channel, &chunks).await
     }
 
-    /// The text's answer whose last chunk is held back now, every chunk
-    /// before it having left: `None` unless the login set
+    /// The text's or image's answer whose last chunk is held back now,
+    /// every chunk before it having left: `None` unless the login set
     /// [`LoginOptions::clipboard_end_held`] and such an answer has been
     /// sent since. While it is `Some` the frontend owes
     /// [`send_clipboard_end`](Self::send_clipboard_end), when it judges the

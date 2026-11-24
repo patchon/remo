@@ -107,6 +107,21 @@ fn the_page_knows_a_text_taken_in_pieces_by_the_wasms_rule() {
     assert!(!remo_wasm::paste::in_pieces(units - 1));
 }
 
+/// The page knows an image whose answer leaves in slices by core's own
+/// slice (`PASTE_SLICE_BYTES` in `static/input.mjs`): the keys of its
+/// paste are held until it has left
+/// (docs/design/2026-11-24-a-text-that-arrives-late.md, 10).
+#[test]
+fn the_page_knows_an_image_past_one_slice_by_cores_slice() {
+    let bytes: usize = PAGE
+        .split("export const PASTE_SLICE_BYTES = ")
+        .nth(1)
+        .and_then(|rest| rest.split(';').next())
+        .and_then(|n| n.trim().parse().ok())
+        .expect("the page's PASTE_SLICE_BYTES is found");
+    assert_eq!(bytes, remo_core::CLIPBOARD_SLICE_BYTES);
+}
+
 /// The page knows a panic by the line the panic hook writes, at `error`
 /// under the wasm's own source in its step sink (`wasmPanicked` in
 /// `static/input.mjs`): all it hears of one, after which it ends the

@@ -860,7 +860,10 @@ core skips.
   measured the same day (the design, 8): the same paste is whole and sent
   once with no cap, at 12, 10.4, 10 and 2 Mbit/s (21 s), the server's
   timeout logged at the last two; the lab's Fedora guest's own paste is
-  whole at 10 Mbit/s too.
+  whole at 10 Mbit/s too. Images, and a text or image offered with no
+  paste behind it, the same day (the design, 10, 11 and 13): the server
+  asks for a picture's PNG as it is offered and serves the paste from it,
+  so a picture dies the same way, and is kept the same way.
 
 - **SC-36. On Windows the sound breaks for seconds while a large text
   uploads slowly. Open.** Found 2026-11-24 with the check SC-35 brought

@@ -4562,6 +4562,13 @@ export const PASTE_IMAGE_WAIT_MS = 2000;
 /// at these keys, so there they go after this wait.
 export const PASTE_ASKED_MS = 150;
 
+/// The most of one clipboard message that crosses in one go, core's
+/// `CLIPBOARD_SLICE_BYTES` (held to it by remo-wasm's `page_spellings`): a
+/// pasted image whose PNG is longer leaves in slices, and its paste's keys
+/// are held until it has left, as a text's taken in pieces are
+/// (docs/design/2026-11-24-a-text-that-arrives-late.md, 10).
+export const PASTE_SLICE_BYTES = 64000;
+
 /// The longest the paste chord's keys wait for a large text: to be taken
 /// into the wasm and offered, and then again, from the server's request, to
 /// leave. Past it the keys go whatever has come, as they do past an
@@ -6378,7 +6385,11 @@ export function remoteImageText(event, held = false) {
 ///   (`pasteItemKind`): `decoded` is `decodePastedImage`'s promise. The
 ///   keys wait for it up to `imageWaitMs` from the paste event, in place of
 ///   `waitMs`. Decoded in time, `offerImage(image)` offers it and the keys
-///   go; refused (over the cap, unreadable, or a decode that threw),
+///   go, but for an image whose PNG is past one slice (`PASTE_SLICE_BYTES`),
+///   whose keys wait for what the wasm says of it as a text's taken in
+///   pieces do (`clipboard`, below): gnome-remote-desktop asks for an
+///   offered image's PNG as it is offered, and keys that reach the
+///   application before the image has crossed paste nothing; refused (over the cap, unreadable, or a decode that threw),
 ///   `refusedImage(refusal)` hears why and V is kept back as for a text
 ///   over the cap, since "not pasted" is what the user is told. Past the
 ///   wait the keys have gone, and a decode that comes after is dropped
@@ -6393,7 +6404,8 @@ export function remoteImageText(event, held = false) {
 ///   `offer` answered `true` for: one the wasm takes in pieces, a task
 ///   each, whose offer is therefore not on the queue when `paste` returns,
 ///   and whose answer to the server's request leaves in slices
-///   (docs/design/2026-11-23-a-paste-in-slices.md, 12 and 13). The keys
+///   (docs/design/2026-11-23-a-paste-in-slices.md, 12 and 13); and for an
+///   image past one slice, whose answer leaves in slices too. The keys
 ///   wait for what became of it. Not sent, they go, as after any offer
 ///   that was not, but for one too large by core's measure, which keeps V
 ///   back as the page's own refusal does (the page says it where it says
@@ -6498,10 +6510,18 @@ export function pasteHold({
         // Late, or the hold dropped: the keys have gone or will not.
         if (hold !== h) return;
         if (d && d.ok === true && offerImage) {
+          // Past one slice its answer leaves in slices, and the keys follow
+          // it as they follow a text taken in pieces.
+          let large = false;
           try {
             offerImage(d);
+            large = !!d.png && d.png.length > PASTE_SLICE_BYTES;
           } finally {
-            letGo();
+            if (!large) letGo();
+          }
+          if (large) {
+            h.crossing = { sent: false, asked: false };
+            wait(h, leftMs);
           }
           return;
         }
@@ -6544,13 +6564,14 @@ export function pasteHold({
       if (!pieces) return;
       // Taken in pieces: the keys wait for what the wasm says of it.
       const h = hold;
-      h.text = { sent: false, asked: false };
+      h.crossing = { sent: false, asked: false };
       wait(h, leftMs);
     },
     clipboard(event) {
       const h = hold;
-      if (!h || !h.text || !event) return;
-      const text = h.text;
+      if (!h || !h.crossing || !event) return;
+      // The text or image whose crossing the keys wait for.
+      const text = h.crossing;
       if (event.kind === 'offer') {
         if (event.outcome === 'sent') text.sent = true;
         else if (event.outcome === 'too-large') refuseHeld();

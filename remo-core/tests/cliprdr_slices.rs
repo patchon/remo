@@ -378,6 +378,7 @@ fn ready_with(held: bool, clock: Option<remo_core::Clock>) -> (RdpSession<Script
     o.clipboard = Some(ClipboardDirection::Both);
     o.clipboard_in_slices = true;
     o.clipboard_end_held = held;
+    o.clipboard_images = true;
     o.clock = clock;
     let mut rdp = block_on(RdpSession::login(transport, &o)).expect("the scripted login");
     for pdu in [&GRD_CLIPRDR_CAPS[..], &RDPECLIP_4_1_2, &RDPECLIP_4_1_6] {
@@ -612,4 +613,120 @@ fn follow_keeps_the_held_end_and_it_is_off_unless_asked_for() {
             .clipboard_end_held
     );
     assert!(!options().clipboard_end_held);
+}
+
+// The same workaround for an image, and for an answer no paste follows
+// (docs/design/2026-11-24-a-text-that-arrives-late.md, 10 and 11).
+
+/// The id this client lists `image/png` under, and CF_DIB's.
+const PNG_MIME_ID: u32 = 0xD011;
+const CF_DIB: u32 = 8;
+
+/// The server's Format Data Request for `format`.
+fn request_for(format: u32) -> Vec<u8> {
+    static_channel(CLIPRDR_CHANNEL, &pdu(0x0004, 0, &format.to_le_bytes()))
+}
+
+/// An offer of a picture of one pixel whose PNG is `bytes` long: the start
+/// of a PNG (PNG 5.2, 11.2.1) and filler, which core passes through as it is.
+fn image_of(bytes: usize) -> remo_core::ClipboardImageOffer {
+    let mut png = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+    png.extend_from_slice(&13u32.to_be_bytes());
+    png.extend_from_slice(b"IHDR");
+    png.extend_from_slice(&1u32.to_be_bytes());
+    png.extend_from_slice(&1u32.to_be_bytes());
+    png.extend_from_slice(&[8, 6, 0, 0, 0, 0, 0, 0, 0]);
+    png.resize(bytes, 0x5A);
+    remo_core::ClipboardImageOffer::new(png, 1, 1, vec![0; 4]).expect("one pixel")
+}
+
+/// gnome-remote-desktop asks for an offered picture's PNG as it is offered
+/// and serves the paste from that (measured on 51.0), so a picture that
+/// takes over its four seconds dies as a text does, and is kept the same
+/// way: its last chunk for the request the paste makes.
+#[test]
+fn an_images_answer_keeps_its_last_chunk_as_a_texts_does() {
+    let bytes = 4 * CLIPBOARD_SLICE_BYTES;
+    let (mut rdp, server) = ready_with(true, None);
+    let outcome = block_on(rdp.share_clipboard_image(image_of(bytes))).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    server.drain_sent();
+    server.push(&request_for(PNG_MIME_ID));
+    until_it_waits(&mut rdp);
+    let mut sent = slices_sent(&mut rdp, &server);
+    assert!(
+        sent.iter().all(|c| c.flags & 0x02 == 0),
+        "no LAST among them"
+    );
+    assert!(rdp.clipboard_end_held().is_some());
+
+    // Asked for again, as the paste asks: the end, and no second answer.
+    server.push(&request_for(PNG_MIME_ID));
+    until_it_waits(&mut rdp);
+    let after = clipboard_chunks(&server);
+    assert_eq!(after.len(), 1, "the end alone");
+    sent.extend(after);
+    let sent = messages(&sent);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].len(), 8 + bytes);
+    assert_eq!(rdp.clipboard_slices_waiting(), 0);
+    assert!(rdp.clipboard_end_held().is_none());
+}
+
+/// An answer names no request, so a held end taken for a request for
+/// another format would be read as that format: asked for another, the end
+/// goes first, as for anything else the channel sends, and the request gets
+/// its own answer.
+#[test]
+fn a_request_for_another_format_sends_the_held_end_and_gets_its_own_answer() {
+    let bytes = 4 * CLIPBOARD_SLICE_BYTES;
+    let (mut rdp, server) = ready_with(true, None);
+    let outcome = block_on(rdp.share_clipboard_image(image_of(bytes))).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    server.drain_sent();
+    server.push(&request_for(PNG_MIME_ID));
+    until_it_waits(&mut rdp);
+    let mut sent = slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().is_some());
+
+    server.push(&request_for(CF_DIB));
+    until_it_waits(&mut rdp);
+    sent.extend(slices_sent(&mut rdp, &server));
+    sent.extend(clipboard_chunks(&server));
+    let sent = messages(&sent);
+    assert_eq!(sent.len(), 2, "the PNG whole, then the bitmap");
+    assert_eq!(sent[0].len(), 8 + bytes);
+    // A Format Data Response OK, the DIB of one pixel: a header of 40 bytes
+    // and 4 of pixels.
+    assert_eq!(sent[1][..4], [0x05, 0, 0x01, 0]);
+    assert_eq!(sent[1].len(), 8 + 40 + 4);
+    assert!(rdp.clipboard_end_held().is_none());
+}
+
+/// A request that comes before any key or button since the offer went is
+/// the desktop's own early read: no application the person watches waits on
+/// it. One that comes after a key may be a paste's.
+#[test]
+fn the_held_end_says_whether_its_request_came_before_any_key() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().expect("held").early);
+
+    let (mut rdp, server) = ready_with(true, None);
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    block_on(rdp.send_key_down(0, 0x1D)).expect("the key");
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    slices_sent(&mut rdp, &server);
+    assert!(!rdp.clipboard_end_held().expect("held").early);
+
+    // A key before the offer is no key since it.
+    let (mut rdp, server) = ready_with(true, None);
+    block_on(rdp.send_key_down(0, 0x1D)).expect("the key");
+    offered_and_asked(&mut rdp, &server, &text);
+    slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().expect("held").early);
 }
