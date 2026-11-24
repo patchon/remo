@@ -230,9 +230,24 @@ impl Link {
     }
 
     /// Ask the proxy for a round trip at `now_ms`, the page's
-    /// `performance.now()`: a ping on the current socket while it is open
-    /// and none waits for its answer ([`PathProbe::ask`]).
+    /// `performance.now()`: a ping on the current socket while it is open,
+    /// its handshake has run and none waits for its answer
+    /// ([`PathProbe::ask`]).
+    ///
+    /// Not before the handshake: the proxy answers a ping only once the
+    /// server's first byte has passed, and drops one that comes sooner
+    /// without a word, while the probe keeps one ping waiting at a time, so
+    /// such a ping waited for ever and no other was sent on that
+    /// connection. A redirected login's socket is open for some hundred
+    /// milliseconds before the server's first byte, under the page's
+    /// half-second tick (found 2026-11-24: a session whose proxy answered
+    /// no ping for its whole life, so that the page had no round trip to
+    /// the proxy and the watch of a pasted text's last chunk nothing to go
+    /// by). The handshake follows the server's first bytes.
     pub fn ping(&self, now_ms: f64) {
+        if self.0.policy.get().is_none() {
+            return;
+        }
         let socket = self.0.socket.borrow();
         let Some((_, socket)) = socket.as_ref().filter(|(_, socket)| socket.is_open()) else {
             return;
@@ -552,6 +567,16 @@ mod tests {
 
         let (socket, sent) = recorder(true);
         link.socket_opened(socket);
+        // Not before the connection's handshake: the proxy answers no ping
+        // until the server's first byte has passed, and a ping it does not
+        // answer would wait for ever, one waiting at a time. A redirected
+        // login's socket is open for some hundred milliseconds before
+        // that, under the page's half-second tick (found 2026-11-24: a
+        // session whose proxy answered no ping for its whole life).
+        page.ping(900.0);
+        assert!(sent.borrow().is_empty(), "not before the handshake");
+        assert_eq!(page.path_waiting_ms(950.0), None, "and none waits");
+        link.handshake_done(remo_tls::PolicyKind::Pins);
         page.ping(1000.0);
         page.ping(1500.0);
         assert_eq!(*sent.borrow(), ["PING: 0"], "the second waits its turn");
@@ -573,6 +598,9 @@ mod tests {
         );
         link.pong(1, 2100.0);
         assert_eq!(page.path_round_trips(), 0);
+        page.ping(2900.0);
+        assert!(next_sent.borrow().is_empty(), "nor before its handshake");
+        link.handshake_done(remo_tls::PolicyKind::Pins);
         page.ping(3000.0);
         assert_eq!(*next_sent.borrow(), ["PING: 0"]);
     }
@@ -611,7 +639,7 @@ mod tests {
         assert_eq!(link.policy(), Some(PolicyKind::Insecure));
         link.socket_opened(recorder(true).0);
         assert_eq!(link.policy(), None, "a new socket forgets the last one's");
-        link.handshake_done(PolicyKind::Pins);
+        link.handshake_done(remo_tls::PolicyKind::Pins);
         assert_eq!(link.policy(), Some(PolicyKind::Pins));
     }
 
