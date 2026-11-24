@@ -90,9 +90,9 @@ pub mod gfx_capture;
 pub mod session_capture;
 
 pub use client::{
-    Clock, Credentials, FollowRedirect, LoginOptions, NetworkSink, PointerEvent, RdpEvent,
-    RdpSession, RdstlsCredentials, RedirectBudget, Stage, StageSink, CLIPBOARD_SLICE_BYTES,
-    CONNECT_TIMEOUT,
+    ClipboardEndHeld, Clock, Credentials, FollowRedirect, LoginOptions, NetworkSink, PointerEvent,
+    RdpEvent, RdpSession, RdstlsCredentials, RedirectBudget, Stage, StageSink,
+    CLIPBOARD_SLICE_BYTES, CONNECT_TIMEOUT,
 };
 pub use error::RdpError;
 pub use protocol::cliprdr::{

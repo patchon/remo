@@ -21,6 +21,11 @@ pub struct PathProbe {
     latest: Option<u32>,
     /// How many pings have been answered.
     answers: u64,
+    /// When the ping last answered was sent: what was sent before it has
+    /// reached the proxy by its answer, which is what tells that a pasted
+    /// text has arrived (`late.rs`, the workaround for gnome-remote-desktop's
+    /// four seconds).
+    answered_sent: Option<f64>,
 }
 
 impl PathProbe {
@@ -52,6 +57,7 @@ impl PathProbe {
                 self.waiting = None;
                 self.latest = Some(whole_ms(now_ms - sent_ms));
                 self.answers = self.answers.saturating_add(1);
+                self.answered_sent = Some(sent_ms);
                 true
             }
             _ => false,
@@ -62,6 +68,13 @@ impl PathProbe {
     #[must_use]
     pub fn latest_ms(&self) -> Option<u32> {
         self.latest
+    }
+
+    /// When the ping last answered was sent, on the clock it was asked by,
+    /// or `None` before the first answer.
+    #[must_use]
+    pub fn answered_sent_ms(&self) -> Option<f64> {
+        self.answered_sent
     }
 
     /// How many pings have been answered, so a reader tells a fresh round
@@ -103,12 +116,16 @@ mod tests {
         assert_eq!(probe.ask(1000.0), Some(0));
         assert_eq!(probe.ask(1500.0), None, "the first still waits");
         assert_eq!(probe.waiting_ms(1500.0), Some(500));
+        assert_eq!(probe.answered_sent_ms(), None, "nothing answered yet");
         assert!(probe.answered(0, 1041.6));
         assert_eq!((probe.latest_ms(), probe.answers()), (Some(42), 1));
+        // When the answered ping went: what was sent before it has arrived.
+        assert_eq!(probe.answered_sent_ms(), Some(1000.0));
         assert_eq!(probe.waiting_ms(1600.0), None);
         assert_eq!(probe.ask(1600.0), Some(1), "the next number");
         assert!(probe.answered(1, 2900.0));
         assert_eq!((probe.latest_ms(), probe.answers()), (Some(1300), 2));
+        assert_eq!(probe.answered_sent_ms(), Some(1600.0));
     }
 
     #[test]

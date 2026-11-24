@@ -6,6 +6,11 @@ client to --to.
 
     python3 netem_relay.py --listen 127.0.0.1:3390 --to 127.0.0.1:3389 --delay-ms 50 --jitter-ms 5 --kbit 20000
 
+--up-kbit caps what the client sends alone, as a home connection's uplink is
+the slower way: in front of the proxy it is how a pasted text is made to take
+longer than gnome-remote-desktop waits for one
+(docs/design/2026-11-24-a-text-that-arrives-late.md).
+
 With --control it reads commands from standard input, a line each: `stall MS`
 holds every byte both ways from now for MS milliseconds, as a path that stops
 and comes back does (what arrives meanwhile goes on when it ends, in order),
@@ -100,9 +105,18 @@ async def handle(args, reader, writer):
     t0 = time.monotonic()
     log.debug('session from %s', writer.get_extra_info('peername'))
     await asyncio.gather(
-        pipe(reader, up_w, args.delay_ms, args.jitter_ms, args.kbit * 1000 if args.kbit else 0, stats, 'up'),
-        pipe(up_r, writer, args.delay_ms, args.jitter_ms, args.kbit * 1000 if args.kbit else 0, stats, 'down'))
+        pipe(reader, up_w, args.delay_ms, args.jitter_ms, cap_bps(args.kbit, args.up_kbit), stats, 'up'),
+        pipe(up_r, writer, args.delay_ms, args.jitter_ms, cap_bps(args.kbit, 0), stats, 'down'))
     log.info('session %.1fs up %d down %d bytes', time.monotonic() - t0, stats['up'], stats['down'])
+
+def cap_bps(kbit, own_kbit):
+    """One direction's cap in bits a second, 0 for none: its own where it has one, else both ways'.
+
+    >>> cap_bps(0, 0), cap_bps(20000, 0), cap_bps(20000, 10000), cap_bps(0, 2000)
+    (0, 20000000, 10000000, 2000000)
+    """
+    return int((own_kbit or kbit or 0) * 1000)
+
 
 async def main():
     ap = argparse.ArgumentParser()
@@ -111,6 +125,8 @@ async def main():
     ap.add_argument('--delay-ms', type=float, default=0, help='one-way delay, so RTT is twice this')
     ap.add_argument('--jitter-ms', type=float, default=0)
     ap.add_argument('--kbit', type=float, default=0, help='cap each direction at this rate')
+    ap.add_argument('--up-kbit', type=float, default=0,
+                    help='cap what the client sends at this rate, whatever --kbit says of the other way')
     ap.add_argument('--control', action='store_true',
                     help='read commands from standard input, a line each: `stall MS` holds both ways for MS ms')
     ap.add_argument('-v', '--verbose', action='store_true', help='say each connection at DEBUG')
@@ -118,7 +134,8 @@ async def main():
     harness_log.setup(args.verbose)
     host, port = args.listen.rsplit(':', 1)
     server = await asyncio.start_server(lambda r, w: handle(args, r, w), host, int(port))
-    log.info('relay %s -> %s delay %g ms jitter %g ms cap %g kbit/s', args.listen, args.to, args.delay_ms, args.jitter_ms, args.kbit)
+    log.info('relay %s -> %s delay %g ms jitter %g ms cap %g kbit/s, up %g kbit/s', args.listen, args.to,
+             args.delay_ms, args.jitter_ms, args.kbit, args.up_kbit or args.kbit)
     if args.control:
         asyncio.ensure_future(control())
     async with server:

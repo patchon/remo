@@ -156,9 +156,15 @@ impl SessionLogin {
     /// docs/design/2026-11-23-a-paste-in-slices.md, 6). The session loop
     /// asks for it, since the loop is what then owes core the slices. Each
     /// redirected login keeps it, since [`follow`](Self::follow) does.
+    ///
+    /// With them goes the last chunk of a text's answer held back
+    /// (`LoginOptions::clipboard_end_held`), which the same loop lets go:
+    /// the workaround for gnome-remote-desktop's four seconds
+    /// (docs/design/2026-11-24-a-text-that-arrives-late.md, `late.rs`).
     pub fn send_clipboard_in_slices(&mut self) {
         if self.options.clipboard.is_some() {
             self.options.clipboard_in_slices = true;
+            self.options.clipboard_end_held = true;
         }
     }
 
@@ -1014,14 +1020,20 @@ mod tests {
         let mut sharing = request(0).session_login().expect("no layout");
         sharing.options.clipboard = Some(ClipboardDirection::Both);
         assert!(!sharing.options().clipboard_in_slices, "the loop's to ask");
+        assert!(!sharing.options().clipboard_end_held, "the loop's to ask");
         sharing.send_clipboard_in_slices();
         assert!(sharing.options().clipboard_in_slices, "the first");
+        // The workaround for gnome-remote-desktop's four seconds goes with
+        // the slices, the loop being what lets a held end go.
+        assert!(sharing.options().clipboard_end_held, "the first");
         sharing.follow(&redirect);
         assert!(sharing.options().clipboard_in_slices, "a redirect's");
+        assert!(sharing.options().clipboard_end_held, "a redirect's");
 
         let mut off = request(0).session_login().expect("no layout");
         off.send_clipboard_in_slices();
         assert!(!off.options().clipboard_in_slices);
+        assert!(!off.options().clipboard_end_held);
     }
 
     /// The clipboard's switch and direction, and its control-character mode,

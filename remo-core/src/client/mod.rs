@@ -67,6 +67,7 @@ use pdu::{
     PDUTYPE2_FRAME_ACKNOWLEDGE,
 };
 
+pub use channel::ClipboardEndHeld;
 use channel::{
     virtual_channel_chunks, Outbox, Outcome, Reassembly, CHANNEL_CHUNK_LENGTH, SLICE_BYTES,
 };
@@ -89,25 +90,30 @@ struct ClipboardChannel {
     /// asked for that ([`LoginOptions::clipboard_in_slices`]); `None` sends
     /// every message whole as it is made.
     outbox: Option<Outbox>,
+    /// Whether a text's answer that leaves in slices keeps its last chunk
+    /// back ([`LoginOptions::clipboard_end_held`]): the workaround for
+    /// gnome-remote-desktop's four seconds
+    /// (docs/design/2026-11-24-a-text-that-arrives-late.md).
+    end_held: bool,
 }
 
 impl ClipboardChannel {
-    fn new(
-        id: u16,
-        direction: ClipboardDirection,
-        controls: ClipboardControls,
-        text_limit: usize,
-        images: bool,
-        files: bool,
-        in_slices: bool,
-    ) -> Self {
-        let mut handler = CliprdrHandler::new(direction, controls, images, files);
-        handler.set_text_limit(text_limit);
+    /// The channel `id` of a login that shares the clipboard in `direction`,
+    /// with what else `options` says of the clipboard.
+    fn new(id: u16, direction: ClipboardDirection, options: &LoginOptions) -> Self {
+        let mut handler = CliprdrHandler::new(
+            direction,
+            options.clipboard_controls,
+            options.clipboard_images,
+            options.clipboard_files,
+        );
+        handler.set_text_limit(options.clipboard_text_limit);
         ClipboardChannel {
             id,
             handler,
             reassembly: Reassembly::new("cliprdr", MAX_CLIPRDR_MESSAGE_LEN),
-            outbox: in_slices.then(Outbox::default),
+            outbox: options.clipboard_in_slices.then(Outbox::default),
+            end_held: options.clipboard_end_held,
         }
     }
 }
@@ -1609,14 +1615,70 @@ impl<T: Transport> RdpSession<T> {
     /// waits in the channel's [`Outbox`] instead, and so does every message
     /// made while one waits, since a channel's messages may not share their
     /// chunks' order (MS-RDPBCGR 3.1.5.2.1).
+    ///
+    /// # The workaround for gnome-remote-desktop's four seconds
+    ///
+    /// For a login that set [`LoginOptions::clipboard_end_held`], two rules
+    /// are applied here, both of
+    /// docs/design/2026-11-24-a-text-that-arrives-late.md and neither a
+    /// rule of RDP's. gnome-remote-desktop drops an answer that completes
+    /// more than four seconds after its Format Data Request and asks again
+    /// when the application pastes; an answer names no request (MS-RDPECLIP
+    /// 2.2.5.2), so it takes the next one to complete for whichever request
+    /// is current.
+    ///
+    /// - A text's answer past one slice waits as one whose last chunk is
+    ///   held back ([`Outbox::push_text_answer`]), for the frontend to let
+    ///   go ([`send_clipboard_end`](Self::send_clipboard_end)).
+    /// - **A request for the text that comes while its answer is under way
+    ///   gets no answer of its own**: the one under way is it, and a held
+    ///   end goes at once. This departs from MS-RDPECLIP's one response a
+    ///   request, and is stated as that: a server that asks again before it
+    ///   has its answer has stopped waiting for the first request, as
+    ///   gnome-remote-desktop has, and a second answer would upload the
+    ///   text again for nothing.
+    ///
+    /// Whatever else the channel has to send first sends a held end, a
+    /// channel's messages leaving in order.
     async fn clipboard_output(&mut self, out: ClipboardOutput) -> Result<(), RdpError> {
         self.pending_events
             .extend(out.events.into_iter().map(RdpEvent::Clipboard));
-        for message in out.messages {
+        let asked = self.now();
+        for (index, message) in out.messages.into_iter().enumerate() {
+            let text_answer = out.text_answer == Some(index);
+            // The two rules of the workaround, before the message is
+            // placed: what it finds held, and whether it is sent at all.
+            let (end_goes, sent_already) = match self
+                .clipboard
+                .as_mut()
+                .and_then(|clipboard| clipboard.outbox.as_mut())
+            {
+                Some(outbox) => {
+                    let held = outbox.end_held().is_some();
+                    let asked_again = text_answer && outbox.text_answer_waits();
+                    if held || asked_again {
+                        outbox.let_end_go();
+                    }
+                    (held, asked_again)
+                }
+                None => (false, false),
+            };
+            if end_goes {
+                self.send_clipboard_slice().await?;
+            }
+            if sent_already {
+                log::debug!(
+                    "[cliprdr] the server asked for the text again before it had its answer: \
+                     the answer under way is this request's, and no second one is sent \
+                     (the workaround for gnome-remote-desktop's 4 s wait)"
+                );
+                continue;
+            }
             let Some(clipboard) = self.clipboard.as_mut() else {
                 return Ok(());
             };
             let channel = clipboard.id;
+            let hold_end = clipboard.end_held && text_answer && message.len() > SLICE_BYTES;
             if let Some(outbox) = clipboard.outbox.as_mut() {
                 if !outbox.is_empty() || message.len() > SLICE_BYTES {
                     log::trace!("[cliprdr] {} bytes wait to leave in slices", message.len());
@@ -1626,7 +1688,11 @@ impl<T: Transport> RdpSession<T> {
                         self.pending_events
                             .push_back(RdpEvent::Clipboard(crate::ClipboardEvent::SlicesWaiting));
                     }
-                    outbox.push(message);
+                    if hold_end {
+                        outbox.push_text_answer(message, asked);
+                    } else {
+                        outbox.push(message);
+                    }
                     continue;
                 }
             }
@@ -1696,6 +1762,48 @@ impl<T: Transport> RdpSession<T> {
         };
         log::trace!("[cliprdr] a slice of {} chunks sent", chunks.len());
         self.send_chunks(channel, &chunks).await
+    }
+
+    /// The text's answer whose last chunk is held back now, every chunk
+    /// before it having left: `None` unless the login set
+    /// [`LoginOptions::clipboard_end_held`] and such an answer has been
+    /// sent since. While it is `Some` the frontend owes
+    /// [`send_clipboard_end`](Self::send_clipboard_end), when it judges the
+    /// server ready for it; core sends it itself only when the channel has
+    /// something else to send, or the server asks for the text again.
+    ///
+    /// **The workaround for gnome-remote-desktop's four seconds**
+    /// (docs/design/2026-11-24-a-text-that-arrives-late.md): a frontend
+    /// that finds the text arrived more than four seconds after
+    /// [`ClipboardEndHeld::asked`] keeps the end until the paste's keys
+    /// have gone, so that it completes the answer to the request the
+    /// application then makes.
+    pub fn clipboard_end_held(&self) -> Option<ClipboardEndHeld> {
+        self.clipboard
+            .as_ref()
+            .and_then(|c| c.outbox.as_ref())
+            .and_then(Outbox::end_held)
+    }
+
+    /// Send the last chunk [`clipboard_end_held`](Self::clipboard_end_held)
+    /// says is held back, in one send. Nothing is sent when none is held.
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Io`] or [`RdpError::Closed`] if the transport cannot take
+    /// it.
+    pub async fn send_clipboard_end(&mut self) -> Result<(), RdpError> {
+        let Some(outbox) = self
+            .clipboard
+            .as_mut()
+            .and_then(|c| c.outbox.as_mut())
+            .filter(|outbox| outbox.end_held().is_some())
+        else {
+            return Ok(());
+        };
+        outbox.let_end_go();
+        log::debug!("[cliprdr] the answer's last chunk, held back, goes");
+        self.send_clipboard_slice().await
     }
 
     /// Send one input event in whichever form this session negotiated.

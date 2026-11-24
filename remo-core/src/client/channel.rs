@@ -5,6 +5,7 @@
 use crate::protocol::cliprdr::ClipboardBytes;
 use std::collections::VecDeque;
 use std::num::NonZeroUsize;
+use std::time::Duration;
 
 /// CHANNEL_PDU_HEADER flags (MS-RDPBCGR 2.2.6.1.1).
 pub(super) const CHANNEL_FLAG_FIRST: u32 = 0x01;
@@ -141,13 +142,52 @@ pub(super) struct Outbox {
 struct Leaving {
     message: ClipboardBytes,
     sent: usize,
+    /// For a text's answer under the workaround for gnome-remote-desktop's
+    /// four seconds ([`Outbox::push_text_answer`]): when its request was
+    /// read, and whether its last chunk is still to be held back.
+    answer: Option<TextAnswer>,
+}
+
+/// What [`Leaving`] keeps of a text's answer.
+#[derive(Debug, Clone, Copy)]
+struct TextAnswer {
+    asked: Option<Duration>,
+    keep_end: bool,
+}
+
+/// A text's answer whose every chunk but the last has left, the last held
+/// back for the frontend's word
+/// ([`RdpSession::clipboard_end_held`](crate::RdpSession::clipboard_end_held)).
+///
+/// **Part of the workaround for gnome-remote-desktop's four seconds**
+/// ([`LoginOptions::clipboard_end_held`](crate::LoginOptions::clipboard_end_held),
+/// docs/design/2026-11-24-a-text-that-arrives-late.md).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClipboardEndHeld {
+    /// The session's clock when the request this answers was read: the
+    /// server's wait, gnome-remote-desktop's four seconds, is counted from
+    /// about then. `None` for a session with no clock.
+    pub asked: Option<Duration>,
 }
 
 impl Leaving {
-    /// The slices still to leave: at least one until the last chunk has.
-    fn slices(&self) -> usize {
-        let chunks = chunk_count(self.message.len(), CHANNEL_CHUNK_LENGTH);
-        chunks.saturating_sub(self.sent).div_ceil(SLICE_CHUNKS)
+    /// The message's chunks.
+    fn chunks(&self) -> usize {
+        chunk_count(self.message.len(), CHANNEL_CHUNK_LENGTH)
+    }
+
+    /// The chunks a slice may take: all of them, or all but the last while
+    /// that one is held back (`hold`).
+    fn may_leave(&self, hold: bool) -> usize {
+        self.chunks() - usize::from(hold)
+    }
+
+    /// The slices still to leave: at least one until the last chunk that
+    /// may leave has.
+    fn slices(&self, hold: bool) -> usize {
+        self.may_leave(hold)
+            .saturating_sub(self.sent)
+            .div_ceil(SLICE_CHUNKS)
     }
 }
 
@@ -159,12 +199,76 @@ impl Outbox {
 
     /// `message` behind everything that waits.
     pub(super) fn push(&mut self, message: ClipboardBytes) {
-        self.waiting.push_back(Leaving { message, sent: 0 });
+        self.waiting.push_back(Leaving {
+            message,
+            sent: 0,
+            answer: None,
+        });
     }
 
-    /// The slices waiting to leave, over every message.
+    /// `message`, the answer to a request for the text read at `asked`,
+    /// behind everything that waits, its last chunk to be held back.
+    ///
+    /// **The workaround for gnome-remote-desktop's four seconds**
+    /// ([`LoginOptions::clipboard_end_held`](crate::LoginOptions::clipboard_end_held),
+    /// docs/design/2026-11-24-a-text-that-arrives-late.md): that server
+    /// drops an answer that completes more than 4 s after its request, and
+    /// takes the next answer to complete for whichever request is current,
+    /// so the last chunk is kept for the request the application makes
+    /// when it pastes.
+    pub(super) fn push_text_answer(&mut self, message: ClipboardBytes, asked: Option<Duration>) {
+        self.waiting.push_back(Leaving {
+            message,
+            sent: 0,
+            answer: Some(TextAnswer {
+                asked,
+                keep_end: true,
+            }),
+        });
+    }
+
+    /// Whether the message at the front keeps its last chunk back: a text's
+    /// answer not yet let go, with nothing waiting behind it. A message
+    /// behind it would be kept from the server with the end, a channel's
+    /// messages leaving in order.
+    fn holds(&self) -> bool {
+        self.waiting.len() == 1
+            && self
+                .waiting
+                .front()
+                .and_then(|front| front.answer)
+                .is_some_and(|answer| answer.keep_end)
+    }
+
+    /// The text's answer whose end is held now: every chunk but the last
+    /// has left, and the last waits for [`let_end_go`](Self::let_end_go).
+    pub(super) fn end_held(&self) -> Option<ClipboardEndHeld> {
+        let front = self.waiting.front().filter(|_| self.holds())?;
+        (front.sent >= front.may_leave(true)).then(|| ClipboardEndHeld {
+            asked: front.answer.and_then(|answer| answer.asked),
+        })
+    }
+
+    /// Whether a text's answer waits here, whole or in part.
+    pub(super) fn text_answer_waits(&self) -> bool {
+        self.waiting.iter().any(|leaving| leaving.answer.is_some())
+    }
+
+    /// No text's answer that waits keeps its last chunk back any more: a
+    /// held end is the next slice, and one still leaving leaves whole.
+    pub(super) fn let_end_go(&mut self) {
+        for answer in self.waiting.iter_mut().filter_map(|l| l.answer.as_mut()) {
+            answer.keep_end = false;
+        }
+    }
+
+    /// The slices waiting to leave, over every message; a held end is none.
     pub(super) fn slices(&self) -> usize {
-        self.waiting.iter().map(Leaving::slices).sum()
+        let hold = self.holds();
+        self.waiting
+            .iter()
+            .map(|leaving| leaving.slices(hold))
+            .sum()
     }
 
     /// The next slice's chunks, at most [`SLICE_CHUNKS`] of the message at
@@ -173,13 +277,19 @@ impl Outbox {
     /// [`virtual_channel_chunks`] takes it.
     pub(super) fn next_slice(&mut self, show_protocol: bool) -> Option<Vec<Vec<u8>>> {
         loop {
+            let hold = self.holds();
             let front = self.waiting.front_mut()?;
+            // All that is left is an end held back: not a slice's to send.
+            let most = SLICE_CHUNKS.min(front.may_leave(hold).saturating_sub(front.sent));
+            if most == 0 {
+                return None;
+            }
             let Some(chunks) = chunks_of(
                 front.message.as_slice(),
                 CHANNEL_CHUNK_LENGTH,
                 show_protocol,
                 front.sent,
-                SLICE_CHUNKS,
+                most,
             ) else {
                 // A message past the header's length was never begun, and
                 // is dropped whole with the chunker's warning: the next
@@ -188,7 +298,7 @@ impl Outbox {
                 continue;
             };
             front.sent += chunks.len();
-            if front.slices() == 0 {
+            if front.sent >= front.chunks() {
                 self.waiting.pop_front();
             }
             return Some(chunks);
