@@ -905,7 +905,7 @@ class Live:
                 '--user-data-dir=' + os.path.join(self.scratch, 'chrome-profile'),
                 f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
                 '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
-                '--headless=new', 'about:blank']
+                br.MUTE_AUDIO, '--headless=new', 'about:blank']
         self.cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
         page = self.page = br.Page(self.cdp, os.path.join(out, 'console.log'))
         if getattr(args, 'scale', 1) != 1:

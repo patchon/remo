@@ -497,7 +497,7 @@ class Run:
         argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
                 '--user-data-dir=' + profile, f'--window-size={args.width + 40},{args.height + 120}',
                 '--disable-background-timer-throttling', '--disable-renderer-backgrounding',
-                '--autoplay-policy=no-user-gesture-required']
+                '--autoplay-policy=no-user-gesture-required', br.MUTE_AUDIO]
         if not args.headed:
             argv.append('--headless=new')
         argv += args.chrome_flags.split()
