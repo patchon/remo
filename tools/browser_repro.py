@@ -129,6 +129,14 @@ log = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT = 60
 
+# Every browser a tool starts is started with this (the maintainer's ask of 2026-11-24:
+# a sound check's tone came out of the speakers of the computer the checks run on). No
+# check listens to the speakers: the sound is read off what the page hands the browser
+# (the hook on AudioBufferSourceNode.start, the page's own counts). Chrome's --mute-audio
+# keeps the page's audio running and sends the device silence, measured that day off the
+# stream's own monitor: peak 0 with it, the tone without.
+MUTE_AUDIO = "--mute-audio"
+
 
 class Cdp:
     """Minimal DevTools protocol client over Chrome's --remote-debugging-pipe."""
@@ -2123,7 +2131,7 @@ def main():
             pass
         common = [f"--remote-debugging-port={args.debug_port}",
                   "--user-data-dir=" + profile, "--ignore-certificate-errors",
-                  "--no-first-run", "--autoplay-policy=no-user-gesture-required",
+                  "--no-first-run", "--autoplay-policy=no-user-gesture-required", MUTE_AUDIO,
                   f"--window-size={args.width + 40},{args.height + 120}"]
         if args.software_decode:
             common.append("--disable-gpu")
@@ -2149,7 +2157,7 @@ def main():
                 "--ignore-certificate-errors",  # accept the proxy's self-signed HTTPS cert
                 f"--window-size={args.width + 40},{args.height + 120}",
                 "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-                "--autoplay-policy=no-user-gesture-required"]
+                "--autoplay-policy=no-user-gesture-required", MUTE_AUDIO]
         if not args.headed:
             argv.append("--headless=new")
         if args.software_decode:

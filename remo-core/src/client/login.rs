@@ -578,15 +578,7 @@ impl<T: Transport> RdpSession<T> {
             // or miss its own.
             let id =
                 distinct_channel("cliprdr", Some(id), &in_use, "the session has no clipboard")?;
-            Some(ClipboardChannel::new(
-                id,
-                direction,
-                options.clipboard_controls,
-                options.clipboard_text_limit,
-                options.clipboard_images,
-                options.clipboard_files,
-                options.clipboard_in_slices,
-            ))
+            Some(ClipboardChannel::new(id, direction, options))
         });
 
         let mut session = RdpSession {

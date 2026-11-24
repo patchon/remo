@@ -361,3 +361,255 @@ fn a_text_offered_in_pieces_crosses_as_the_text_whole() {
     assert_eq!(whole.len(), 2, "the list and the answer");
     assert!(whole == cut, "the pieces crossed as something else");
 }
+
+// A text's answer whose last chunk is held back
+// (`LoginOptions::clipboard_end_held`): THE WORKAROUND FOR
+// GNOME-REMOTE-DESKTOP'S FOUR SECONDS, docs/design/2026-11-24-a-text-that-arrives-late.md.
+// gnome-remote-desktop drops an answer that completes more than 4 s after
+// its request and asks again when the application pastes; an answer names
+// no request (MS-RDPECLIP 2.2.5.2), so with all but the last chunk already
+// there, the last chunk completes the answer to that second request.
+
+/// [`ready`] with the large messages in slices and, for `held`, a text's
+/// answer's last chunk held back; `clock` is the session's.
+fn ready_with(held: bool, clock: Option<remo_core::Clock>) -> (RdpSession<Scripted>, Harness) {
+    let (server, transport) = Harness::new(&Script::with_clipboard(true).complete());
+    let mut o = options();
+    o.clipboard = Some(ClipboardDirection::Both);
+    o.clipboard_in_slices = true;
+    o.clipboard_end_held = held;
+    o.clock = clock;
+    let mut rdp = block_on(RdpSession::login(transport, &o)).expect("the scripted login");
+    for pdu in [&GRD_CLIPRDR_CAPS[..], &RDPECLIP_4_1_2, &RDPECLIP_4_1_6] {
+        server.push(&static_channel(CLIPRDR_CHANNEL, pdu));
+    }
+    until_it_waits(&mut rdp);
+    server.drain_sent();
+    (rdp, server)
+}
+
+/// Every slice that may leave, sent: what crossed.
+fn slices_sent(rdp: &mut RdpSession<Scripted>, server: &Harness) -> Vec<SentChunk> {
+    let mut sent = Vec::new();
+    while rdp.clipboard_slices_waiting() > 0 {
+        block_on(rdp.send_clipboard_slice()).expect("the slice goes");
+        sent.extend(clipboard_chunks(server));
+    }
+    sent
+}
+
+/// The chunks of `text`'s answer as a session without the workaround sends
+/// them.
+fn answer_chunks(text: &ClipboardText) -> Vec<SentChunk> {
+    let (mut rdp, server) = ready_with(false, None);
+    offered_and_asked(&mut rdp, &server, text);
+    slices_sent(&mut rdp, &server)
+}
+
+#[test]
+fn a_texts_answer_keeps_its_last_chunk_back_until_the_frontend_lets_it_go() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let expected = answer_chunks(&text);
+    let (last, body) = expected.split_last().expect("an answer of many chunks");
+
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    assert!(
+        rdp.clipboard_end_held().is_none(),
+        "nothing is held while the body leaves"
+    );
+    let sent = slices_sent(&mut rdp, &server);
+    // Every chunk but the last, each as it crosses without the workaround.
+    assert_eq!(sent, body);
+    assert!(
+        sent.iter().all(|c| c.flags & 0x02 == 0),
+        "no LAST among them"
+    );
+    assert!(rdp.clipboard_end_held().is_some());
+    // A slice asked for sends nothing: the end is not a slice's to send.
+    block_on(rdp.send_clipboard_slice()).expect("nothing to send");
+    assert!(server.sent().is_empty());
+
+    let sends = server.sends();
+    block_on(rdp.send_clipboard_end()).expect("the end goes");
+    assert_eq!(server.sends(), sends + 1, "the end is one send");
+    assert_eq!(clipboard_chunks(&server), std::slice::from_ref(last));
+    assert!(rdp.clipboard_end_held().is_none());
+    // And asked for again, nothing more.
+    block_on(rdp.send_clipboard_end()).expect("nothing to send");
+    assert!(server.sent().is_empty());
+}
+
+#[test]
+fn the_held_end_says_when_its_request_was_read() {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    use std::time::Duration;
+    let now = Rc::new(Cell::new(Duration::from_millis(1_000)));
+    let read = Rc::clone(&now);
+    let (mut rdp, server) = ready_with(true, Some(Rc::new(move || read.get())));
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    now.set(Duration::from_millis(1_500));
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    // The slices leave later; the answer's age is counted from the request.
+    now.set(Duration::from_millis(9_000));
+    slices_sent(&mut rdp, &server);
+    let held = rdp.clipboard_end_held().expect("the end is held");
+    assert_eq!(held.asked, Some(Duration::from_millis(1_500)));
+
+    // A session with no clock holds the end and says no time.
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    slices_sent(&mut rdp, &server);
+    assert_eq!(rdp.clipboard_end_held().expect("held").asked, None);
+}
+
+/// The departure the workaround states: gnome-remote-desktop asks again
+/// only once it has stopped waiting for its first request, so the held end
+/// is that second request's answer, and the text is not sent again.
+#[test]
+fn a_request_for_the_text_while_its_end_is_held_gets_the_end_and_no_second_answer() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let expected = answer_chunks(&text);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    let mut sent = slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().is_some());
+
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    let after = clipboard_chunks(&server);
+    assert_eq!(after.len(), 1, "the end alone, at the request's read");
+    sent.extend(after);
+    assert_eq!(
+        sent, expected,
+        "one answer, as it crosses without the workaround"
+    );
+    assert!(rdp.clipboard_end_held().is_none());
+    assert_eq!(rdp.clipboard_slices_waiting(), 0, "no second answer waits");
+
+    // The request after that finds no answer under way and is answered whole,
+    // its own end held as the first's was.
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    let again = slices_sent(&mut rdp, &server);
+    assert_eq!(again.len(), expected.len() - 1);
+    assert!(rdp.clipboard_end_held().is_some());
+}
+
+/// Asked again while the body is still leaving: the server waits now, so the
+/// answer under way leaves whole, its end with it, and once.
+#[test]
+fn a_request_while_the_answer_is_leaving_lets_it_leave_whole_and_once() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let expected = answer_chunks(&text);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    block_on(rdp.send_clipboard_slice()).expect("the first slice");
+    let mut sent = clipboard_chunks(&server);
+
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    sent.extend(slices_sent(&mut rdp, &server));
+    assert_eq!(sent, expected);
+    assert!(rdp.clipboard_end_held().is_none());
+}
+
+/// A channel's messages may not share their chunks (MS-RDPBCGR 3.1.5.2.1),
+/// so whatever else the channel has to send first sends the end.
+#[test]
+fn anything_else_the_channel_sends_goes_behind_the_end() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    let mut sent = slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().is_some());
+
+    // The server copies: its list is answered OK (2.2.3.2).
+    server.push(&list_of_text());
+    until_it_waits(&mut rdp);
+    sent.extend(slices_sent(&mut rdp, &server));
+    sent.extend(clipboard_chunks(&server));
+    let sent = messages(&sent);
+    assert_eq!(sent.len(), 2, "the answer whole, then the list's answer");
+    assert_eq!(sent[0].len(), 8 + unicode_text_len(text.as_str()));
+    assert_eq!(sent[1], [0x03, 0, 0x01, 0, 0, 0, 0, 0]);
+    assert!(rdp.clipboard_end_held().is_none());
+}
+
+#[test]
+fn an_offer_sends_the_held_end_ahead_of_its_list() {
+    let first = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &first);
+    let mut sent = slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().is_some());
+
+    let second = ClipboardText::from("the second paste".to_string());
+    let outcome = block_on(rdp.share_clipboard_text(&second)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    sent.extend(clipboard_chunks(&server));
+    let sent = messages(&sent);
+    assert_eq!(sent.len(), 2, "the first answer whole, then the list");
+    assert_eq!(sent[0].len(), 8 + unicode_text_len(first.as_str()));
+    assert_eq!(sent[1][..2], [0x02, 0x00]);
+    assert!(rdp.clipboard_end_held().is_none());
+}
+
+/// An end is held only while nothing waits behind it: a message that came
+/// while the body was leaving would be kept from the server with it.
+#[test]
+fn an_answer_with_a_message_behind_it_leaves_whole() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    block_on(rdp.send_clipboard_slice()).expect("the first slice");
+    let mut sent = clipboard_chunks(&server);
+    server.push(&list_of_text());
+    until_it_waits(&mut rdp);
+    sent.extend(slices_sent(&mut rdp, &server));
+    assert!(rdp.clipboard_end_held().is_none());
+    assert_eq!(messages(&sent).len(), 2);
+}
+
+#[test]
+fn a_text_within_a_slice_and_a_session_without_slices_hold_nothing() {
+    // Within a slice the answer goes at once, whole.
+    let (mut rdp, server) = ready_with(true, None);
+    let short = ClipboardText::from("a short text".to_string());
+    offered_and_asked(&mut rdp, &server, &short);
+    assert_eq!(messages(&clipboard_chunks(&server)).len(), 1);
+    assert!(rdp.clipboard_end_held().is_none());
+
+    // The option means nothing to a session that sends every message whole.
+    let (server, transport) = Harness::new(&Script::with_clipboard(true).complete());
+    let mut o = options();
+    o.clipboard = Some(ClipboardDirection::Both);
+    o.clipboard_end_held = true;
+    let mut rdp = block_on(RdpSession::login(transport, &o)).expect("the scripted login");
+    for pdu in [&GRD_CLIPRDR_CAPS[..], &RDPECLIP_4_1_2, &RDPECLIP_4_1_6] {
+        server.push(&static_channel(CLIPRDR_CHANNEL, pdu));
+    }
+    until_it_waits(&mut rdp);
+    server.drain_sent();
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    offered_and_asked(&mut rdp, &server, &text);
+    assert_eq!(messages(&clipboard_chunks(&server)).len(), 1);
+    assert!(rdp.clipboard_end_held().is_none());
+}
+
+#[test]
+fn follow_keeps_the_held_end_and_it_is_off_unless_asked_for() {
+    let mut o = options();
+    o.clipboard = Some(ClipboardDirection::Both);
+    o.clipboard_in_slices = true;
+    o.clipboard_end_held = true;
+    assert!(
+        o.follow(&remo_core::ServerRedirection::default())
+            .clipboard_end_held
+    );
+    assert!(!options().clipboard_end_held);
+}

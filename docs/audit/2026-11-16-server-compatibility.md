@@ -832,6 +832,57 @@ core skips.
   cost at 4K, 15 ms a picture for the copy alone, which the suite's third
   layer is to hold to the budget.
 
+- **SC-35. A text that takes over four seconds to upload is pasted as
+  nothing on gnome-remote-desktop, and uploaded twice. The server's own
+  deadline; worked round in remo 2026-11-24.** Found 2026-11-24 while
+  measuring a paste of 2.5 MB against the sound on testhost's
+  gnome-remote-desktop 51.0: with the upload held to 10 Mbit/s the text,
+  5.2 MB as CF_UNICODETEXT, takes 4.2 s, nothing was pasted, the browser
+  sent the text twice, and the server logged `Possible protocol
+  violation: Client did not send format data response (Timeout reached)`;
+  at 20 Mbit/s, 2.1 s, it was whole. The server's side, read in its
+  source: `MAX_WAIT_TIME_MS` is 4000 (`src/grd-clipboard-rdp.c`), set from
+  its Format Data Request, and FreeRDP hands it an answer only once the
+  last chunk is in, so it sees nothing of one still arriving and drops one
+  that lands after the timer. It asks as the text is offered, and again
+  when the application pastes, and both requests die. MS-RDPECLIP has no
+  deadline for a Format Data Response and no way for a client to ask for
+  time, so this is no fault of the client's by the specification, and the
+  fix that removes it is the server's (not reported upstream; nothing
+  public without the maintainer's word). Until then it means that Largest
+  text's sizes cannot be pasted over an ordinary uplink: 2.5 MB needs more
+  than 10 Mbit/s. remo's own share was to say nothing and upload twice.
+  Worked round, the maintainer's choice of 2026-11-24 ("it must be clearly
+  commented and documented why we are making this workaround"): the last
+  chunk of a late text's answer is kept back until the application's own
+  request is there to take it
+  (`docs/design/2026-11-24-a-text-that-arrives-late.md`). Built and
+  measured the same day (the design, 8): the same paste is whole and sent
+  once with no cap, at 12, 10.4, 10 and 2 Mbit/s (21 s), the server's
+  timeout logged at the last two; the lab's Fedora guest's own paste is
+  whole at 10 Mbit/s too.
+
+- **SC-36. On Windows the sound breaks for seconds while a large text
+  uploads slowly. Open.** Found 2026-11-24 with the check SC-35 brought
+  (`live.py sound --paste-bytes 5200000 --up-kbit 10000`, Windows 11): the
+  paste is whole after 4.6 s, and of the ten seconds' tone 6.5 s sounded,
+  with gaps of 1.8 and 1.6 s; with no cap the tone is whole. The same with
+  and without SC-35's workaround. Not measured further. What is known:
+  `WebSocket.send` takes every slice of the text within a fraction of a
+  second, so whatever else the browser sends meanwhile, a sound block's
+  confirmation (MS-RDPEA 2.2.3.8) among it, crosses behind megabytes of
+  text. gnome-remote-desktop's tone is whole in the same check. A way to
+  look at is in `ideas.md` (slices paced by what the socket still holds).
+
+- **SC-37. On xrdp a text that takes over about a second to upload is
+  pasted as nothing. Open.** Found the same way, on Debian 13's xrdp
+  0.10.1 with Firefox as the guest's browser: at 10 Mbit/s the guest's
+  paste came after 1.28 s with 0 characters, where the text needed 4.2 s;
+  with no cap a text of 4 MB is whole in 0.46 s. The same with and without
+  SC-35's workaround. Whether the wait that gives up is xrdp's or the
+  application's was not read. SC-35's way does not reach it as built: it
+  keeps the last chunk only for a text four seconds late.
+
 - **SC-34. A video on Windows stuttered where testhost's own desktop played
   it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
   YouTube full screen on testhost's own desktop (gnome-remote-desktop, H.264

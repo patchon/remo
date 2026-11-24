@@ -94,7 +94,16 @@ nothing of the user, the address or the server's content:
    `DEBUG_LINES_A_SESSION` in `store.mjs`, the page's `sendDebug` counting
    every debug line against the room, a Send past it saying so in Logs once a
    socket; stopped by its button, Disconnect, the session's close and the
-   room; the proxy unchanged. **Since 2026-11-02** Send and Stream, with
+   room; the proxy unchanged. **Since 2026-11-24** (the maintainer's ask,
+   after a large paste whose cost to the sound could not be read off the
+   pane's totals afterwards) a session that asked for sound ends the line
+   with the sound's numbers, in the pane's words: the blocks played, those
+   dropped and why, how often the queue ran dry, each a total, so that two
+   lines say what the five seconds between them cost, and the lead buffered
+   now (`sound 3000 played; dropped 3: 2 to catch up, 1 held by the
+   browser; ran dry 1; buffered 142 ms`); where the reasons would take the
+   line past the proxy's 300 bytes, the dropped blocks are said by their
+   count alone. **Since 2026-11-02** Send and Stream, with
    Logs' Send, show only where the proxy says it logs debug lines (its
    `/proxy.json`, `docs/design/2026-10-28-debug-lines-to-the-proxy.md`).
 

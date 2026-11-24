@@ -11,6 +11,7 @@
 //! page's calls and the task take turns, so `RefCell`s behind an `Rc` are
 //! all it needs, as for [`Traffic`](crate::socket::Traffic).
 
+use crate::late::PathSeen;
 use crate::probe::PathProbe;
 use crate::socket::{send_note, NoteKind, NoteOutbound, WsClose};
 use remo_core::bitmap::{BitmapCodecs, Painted};
@@ -18,6 +19,8 @@ use remo_core::protocol::autodetect::{Heartbeat, NetworkCharacteristics, Network
 use remo_tls::PolicyKind;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::task::{Poll, Waker};
+use std::time::Duration;
 
 /// The controller's side of a session that is not bytes counted: see the
 /// module docs. Every clone reads and writes the same state.
@@ -71,6 +74,11 @@ struct LinkState {
     /// page's own round trip
     /// (docs/design/2026-11-17-a-round-trip-of-our-own.md).
     probe: RefCell<PathProbe>,
+    /// Who waits for the proxy's next answer to a ping
+    /// ([`Link::path_answer`]): the session loop, while it holds a pasted
+    /// text's last chunk (`late.rs`, the workaround for
+    /// gnome-remote-desktop's four seconds).
+    answer_waker: RefCell<Option<Waker>>,
 }
 
 impl Link {
@@ -240,7 +248,46 @@ impl Link {
 
     /// The proxy answered ping `number`, at `now_ms` on the same clock.
     pub fn pong(&self, number: u32, now_ms: f64) {
-        self.0.probe.borrow_mut().answered(number, now_ms);
+        let taken = self.0.probe.borrow_mut().answered(number, now_ms);
+        if taken {
+            if let Some(waker) = self.0.answer_waker.borrow_mut().take() {
+                waker.wake();
+            }
+        }
+    }
+
+    /// What has been heard of the path to the proxy on the current socket,
+    /// for the session loop's watch of a pasted text's last chunk
+    /// (`late.rs`, the workaround for gnome-remote-desktop's four seconds):
+    /// how many pings were answered, when the one last answered was sent,
+    /// and the latest round trip.
+    #[must_use]
+    pub fn path_seen(&self) -> PathSeen {
+        let probe = self.0.probe.borrow();
+        PathSeen {
+            answers: probe.answers(),
+            asked: probe
+                .answered_sent_ms()
+                .map(crate::session::since_the_time_origin),
+            round_trip: probe
+                .latest_ms()
+                .map(|ms| Duration::from_millis(u64::from(ms))),
+        }
+    }
+
+    /// A future that completes once the proxy has answered a ping after
+    /// this call. One waiter at a time: the session loop.
+    pub fn path_answer(&self) -> impl std::future::Future<Output = ()> {
+        let link = self.clone();
+        let before = link.path_round_trips();
+        std::future::poll_fn(move |cx| {
+            if link.path_round_trips() == before {
+                *link.0.answer_waker.borrow_mut() = Some(cx.waker().clone());
+                Poll::Pending
+            } else {
+                Poll::Ready(())
+            }
+        })
     }
 
     /// The latest round trip to the proxy on the current socket, in

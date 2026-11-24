@@ -32,9 +32,9 @@ use remo_core::testing::{
     block_on, fastpath_bitmap, fastpath_pointer_hide, gfx_channel_open, gfx_h264_key_frame,
     gfx_reset_graphics, gfx_reset_graphics_with, marker_forms, poll_once, rdpsnd_formats,
     rdpsnd_wave, redirection, redirection_with_guid, sent_on_channel, static_channel, Harness,
-    Script, Scripted, AUDIO_BITS_PER_SAMPLE, AUDIO_CHANNELS, AUDIO_SAMPLE_RATE, CLIPRDR_CHANNEL,
-    DOMAIN, DRDYNVC_CHANNEL, GRD_CLIPRDR_CAPS, H264_FRAME_ORIGIN, H264_KEY_FRAME, PASSWORD,
-    RDPECLIP_4_1_2, RDPECLIP_4_1_6, RDPECLIP_4_4_1, RDPSND_CHANNEL, USER,
+    Script, Scripted, SentChunk, AUDIO_BITS_PER_SAMPLE, AUDIO_CHANNELS, AUDIO_SAMPLE_RATE,
+    CLIPRDR_CHANNEL, DOMAIN, DRDYNVC_CHANNEL, GRD_CLIPRDR_CAPS, H264_FRAME_ORIGIN, H264_KEY_FRAME,
+    PASSWORD, RDPECLIP_4_1_2, RDPECLIP_4_1_6, RDPECLIP_4_4_1, RDPSND_CHANNEL, USER,
 };
 use remo_core::{
     unicode_text_len, ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardImage,
@@ -47,6 +47,7 @@ use remo_wasm::desk::{Desk, DeskRequest, DisplayRequest, Rect};
 use remo_wasm::events::{audio_args, bitmap_args, ClipboardReport};
 use remo_wasm::events::{EndKind, EndStatus};
 use remo_wasm::input::{input_channel, InputEvent};
+use remo_wasm::late::{PathSeen, END_SETTLE};
 use remo_wasm::login::{LoginRequest, MonitorRequest, SessionLogin};
 use remo_wasm::session::{run, SessionHost};
 use remo_wasm::socket::WsClose;
@@ -130,6 +131,19 @@ struct Page {
     breaths: Rc<Cell<Option<u32>>>,
     /// How many breaths the loop has taken.
     breaths_taken: Rc<Cell<u32>>,
+    /// What the proxy's echo has said (`SessionHost::path_seen`): nothing,
+    /// no ping answered, unless a test says otherwise. With the three
+    /// below it stands for the path to the proxy in the tests of the
+    /// workaround for gnome-remote-desktop's four seconds
+    /// (docs/design/2026-11-24-a-text-that-arrives-late.md).
+    path: Rc<Cell<PathSeen>>,
+    /// When the loop asked the proxy for a round trip, each time
+    /// (`SessionHost::ask_path`).
+    pings: Rc<RefCell<Vec<Duration>>>,
+    /// Each sleep the loop asked for (`SessionHost::sleep`).
+    sleeps: Rc<RefCell<Vec<Duration>>>,
+    /// How many of those sleeps are over.
+    slept: Rc<Cell<usize>>,
 }
 
 impl Page {
@@ -168,6 +182,15 @@ impl Page {
     fn queue(&self, transport: Scripted) {
         self.legs.borrow_mut().push_back(transport);
     }
+
+    /// The proxy answers a ping sent at `asked`, the round trip `round_trip`.
+    fn proxy_answers(&self, asked: Duration, round_trip: Duration) {
+        let mut path = self.path.get();
+        path.answers += 1;
+        path.asked = Some(asked);
+        path.round_trip = Some(round_trip);
+        self.path.set(path);
+    }
 }
 
 #[async_trait(?Send)]
@@ -199,6 +222,43 @@ impl SessionHost for Page {
                 breaths.set(left.map(|n| n - 1));
                 taken.set(taken.get() + 1);
                 std::task::Poll::Ready(())
+            }
+        })
+        .await;
+    }
+
+    fn ask_path(&self) {
+        self.pings.borrow_mut().push(self.now.get());
+    }
+
+    fn path_seen(&self) -> PathSeen {
+        self.path.get()
+    }
+
+    async fn path_answer(&self) {
+        let (path, before) = (self.path.clone(), self.path.get().answers);
+        std::future::poll_fn(move |_| {
+            if path.get().answers == before {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(())
+            }
+        })
+        .await;
+    }
+
+    async fn sleep(&self, time: Duration) {
+        let nth = {
+            let mut sleeps = self.sleeps.borrow_mut();
+            sleeps.push(time);
+            sleeps.len()
+        };
+        let slept = self.slept.clone();
+        std::future::poll_fn(move |_| {
+            if slept.get() >= nth {
+                std::task::Poll::Ready(())
+            } else {
+                std::task::Poll::Pending
             }
         })
         .await;
@@ -4147,7 +4207,16 @@ fn a_large_answer_leaves_a_slice_a_breath() {
     for slice in 1..=slices {
         s.page.breaths.set(Some(1));
         assert!(poll_once(&mut s.task).is_pending());
-        assert_eq!(s.server.sends(), sends + keys + slice, "a slice a breath");
+        // The answer's last chunk is a send of its own, straight behind the
+        // last slice here: core holds it back for the workaround for
+        // gnome-remote-desktop's four seconds, and with no word from the
+        // proxy to go by, as in this test, the loop sends it at once.
+        let end = usize::from(slice == slices);
+        assert_eq!(
+            s.server.sends(),
+            sends + keys + slice + end,
+            "a slice a breath"
+        );
         assert_eq!(s.page.breaths_taken.get(), slice as u32);
         // A key meanwhile goes at once, the rest of the answer still here.
         if slice == 1 {
@@ -4186,6 +4255,198 @@ fn a_large_answer_leaves_a_slice_a_breath() {
         answer == cliprdr_pdu(0x0005, 0x0001, &unicode),
         "the text whole"
     );
+}
+
+// ---- THE WORKAROUND FOR GNOME-REMOTE-DESKTOP'S FOUR SECONDS ----
+// docs/design/2026-11-24-a-text-that-arrives-late.md. gnome-remote-desktop
+// drops a text's answer that completes more than 4 s after its request and
+// asks again when the application pastes. Core holds the answer's last
+// chunk back, and the loop lets it go by the proxy's echo: at once for a
+// text that arrived in time, behind the paste's keys for one that arrived
+// late, where it completes the answer to the application's own request.
+
+/// The server's Format Data Request for CF_UNICODETEXT.
+fn request_for_text() -> Vec<u8> {
+    static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_4_1)
+}
+
+/// What a test of the workaround starts from: a session whose proxy has
+/// answered a ping (round trip 20 ms), a text of five slices offered, the
+/// server's request for it read at 1 s on the page's clock, and every slice
+/// gone at 1.1 s. `before` is where the answer begins in what was sent.
+struct TextGone<F> {
+    s: Sharing<F>,
+    before: usize,
+    text: String,
+}
+
+fn text_gone() -> TextGone<impl std::future::Future<Output = ()>> {
+    let mut r = request(1280, 800, 0);
+    r.clipboard = Some(ClipboardDirection::Both);
+    let mut s = sharing_session(r);
+    s.page
+        .proxy_answers(Duration::from_millis(500), Duration::from_millis(20));
+    let text = lines_of(5 * CLIPBOARD_SLICE_BYTES);
+    s.controller.share_clipboard_text(&text);
+    assert!(poll_once(&mut s.task).is_pending());
+    let before = s.server.sent().len();
+    s.page.now.set(Duration::from_millis(1_000));
+    s.server.push(&request_for_text());
+    s.page.breaths.set(Some(0));
+    assert!(poll_once(&mut s.task).is_pending());
+    s.page.now.set(Duration::from_millis(1_100));
+    s.page.breaths.set(None);
+    assert!(poll_once(&mut s.task).is_pending());
+    TextGone { s, before, text }
+}
+
+/// The answer's chunks sent since `before`, as (how many, whether the last
+/// of them closes the message).
+fn answer_sent<F>(s: &Sharing<F>, before: usize) -> (usize, bool) {
+    let chunks: Vec<SentChunk> = sent_on_channel(&s.server.sent()[before..], CLIPRDR_CHANNEL);
+    let closed = chunks.last().is_some_and(|chunk| chunk.flags & 0x02 != 0);
+    (chunks.len(), closed)
+}
+
+/// The text's answer whole, as it crosses the channel.
+fn whole_answer(text: &str) -> Vec<u8> {
+    let unicode: Vec<u8> = text
+        .replace('\n', "\r\n")
+        .encode_utf16()
+        .chain([0])
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    cliprdr_pdu(0x0005, 0x0001, &unicode)
+}
+
+/// What crossed the channel since `before`, put together.
+fn crossed<F>(s: &Sharing<F>, before: usize) -> Vec<u8> {
+    cliprdr_sent(&s.server.sent()[before..])
+        .into_iter()
+        .flat_map(|(_, data)| data)
+        .collect()
+}
+
+/// The text gone, its last chunk stays, a ping follows it, and the page is
+/// not yet told the text has left: its keys wait.
+#[test]
+fn a_texts_last_chunk_waits_for_the_proxys_word_that_the_text_has_arrived() {
+    let t = text_gone();
+    let chunks = whole_answer(&t.text).len().div_ceil(1600);
+    assert_eq!(answer_sent(&t.s, t.before), (chunks - 1, false));
+    assert_eq!(*t.s.page.pings.borrow(), [Duration::from_millis(1_100)]);
+    assert_eq!(leaving_and_left(&t.s.page), (1, 0), "the keys still wait");
+}
+
+/// In time, 0.6 s after the request: the chunk goes at the proxy's answer,
+/// and then the page hears the text has left, as before the workaround.
+#[test]
+fn a_text_that_arrived_in_time_has_its_last_chunk_sent_at_once() {
+    let mut t = text_gone();
+    // An answer to the ping that waited when the text left says nothing of
+    // the text: the loop asks again.
+    t.s.page.now.set(Duration::from_millis(1_300));
+    t.s.page
+        .proxy_answers(Duration::from_millis(1_050), Duration::from_millis(20));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert!(!answer_sent(&t.s, t.before).1, "the chunk stays");
+    assert_eq!(t.s.page.pings.borrow().len(), 2, "asked again");
+    assert_eq!(leaving_and_left(&t.s.page), (1, 0));
+
+    t.s.page.now.set(Duration::from_millis(1_600));
+    t.s.page
+        .proxy_answers(Duration::from_millis(1_300), Duration::from_millis(20));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert!(
+        crossed(&t.s, t.before) == whole_answer(&t.text),
+        "the text whole"
+    );
+    assert_eq!(leaving_and_left(&t.s.page), (1, 1));
+    assert_eq!(t.s.page.clipboard().last(), Some(&ClipboardReport::Left));
+    assert!(t.s.page.sleeps.borrow().is_empty());
+    assert_eq!(t.s.page.pings.borrow().len(), 2, "no ping behind any keys");
+}
+
+/// Late, 4.2 s after the request, gnome-remote-desktop has dropped it. The
+/// page is told the text has left, so the paste's keys go; the application
+/// asks, and the chunk completes the answer to that request. The text
+/// crosses once.
+#[test]
+fn a_text_that_arrived_late_keeps_its_last_chunk_for_the_request_the_paste_makes() {
+    let mut t = text_gone();
+    t.s.page.now.set(Duration::from_millis(5_200));
+    t.s.page
+        .proxy_answers(Duration::from_millis(1_100), Duration::from_millis(20));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert!(!answer_sent(&t.s, t.before).1, "the chunk stays");
+    assert_eq!(leaving_and_left(&t.s.page), (1, 1), "the keys may go");
+    assert_eq!(
+        t.s.page.pings.borrow().last(),
+        Some(&Duration::from_millis(5_200)),
+        "a ping behind the keys"
+    );
+
+    // The paste's key, then the request the application's paste makes.
+    let frames = t.s.server.sent().len();
+    t.s.controller.key_down(0, 0x2F);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(input_kinds(&t.s.server.sent()[frames..]), ["key"]);
+    assert!(!answer_sent(&t.s, t.before).1, "the chunk still stays");
+
+    let sends = t.s.server.sends();
+    t.s.server.push(&request_for_text());
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(t.s.server.sends(), sends + 1, "the chunk alone");
+    assert!(
+        crossed(&t.s, t.before) == whole_answer(&t.text),
+        "the text whole, and once"
+    );
+    // No second answer leaves, and the page hears nothing more.
+    t.s.page.breaths.set(None);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(t.s.server.sends(), sends + 1);
+    assert_eq!(leaving_and_left(&t.s.page), (1, 1));
+
+    // The watch is over: a late answer of the proxy's sends nothing.
+    t.s.page
+        .proxy_answers(Duration::from_millis(5_200), Duration::from_millis(20));
+    t.s.page.slept.set(9);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(t.s.server.sends(), sends + 1);
+    assert!(t.s.page.sleeps.borrow().is_empty());
+}
+
+/// Late, and the server asks nothing new: it still waits for its first
+/// request, as one with a longer wait than gnome-remote-desktop's does. The
+/// chunk goes 150 ms after the ping behind the keys is answered.
+#[test]
+fn a_late_text_whose_server_asks_nothing_new_gets_its_last_chunk_after_the_settle() {
+    let mut t = text_gone();
+    t.s.page.now.set(Duration::from_millis(5_200));
+    t.s.page
+        .proxy_answers(Duration::from_millis(1_100), Duration::from_millis(20));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(leaving_and_left(&t.s.page), (1, 1));
+
+    // The ping behind the keys is answered: the last call begins.
+    t.s.page.now.set(Duration::from_millis(5_240));
+    t.s.page
+        .proxy_answers(Duration::from_millis(5_200), Duration::from_millis(20));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(*t.s.page.sleeps.borrow(), [END_SETTLE]);
+    assert_eq!(END_SETTLE, Duration::from_millis(150));
+    assert!(
+        !answer_sent(&t.s, t.before).1,
+        "not before the settle is over"
+    );
+
+    t.s.page.slept.set(1);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert!(
+        crossed(&t.s, t.before) == whole_answer(&t.text),
+        "the text whole"
+    );
+    assert_eq!(leaving_and_left(&t.s.page), (1, 1));
 }
 
 /// Every login of a session that shares the clipboard asks core for slices,

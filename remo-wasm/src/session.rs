@@ -22,6 +22,7 @@ use crate::events::{
     audio_status, outgoing, redirect_route, resize_parts, ClipboardReport, Outgoing, TaskEnd,
 };
 use crate::input::InputEvent;
+use crate::late::{End, PathSeen, Step, END_SETTLE, GNOME_REMOTE_DESKTOP_WAIT};
 use crate::link::Link;
 use crate::login::{rdstls_allowed, SessionLogin};
 use crate::socket::Traffic;
@@ -157,6 +158,29 @@ pub trait SessionHost {
     /// (docs/design/2026-11-23-a-paste-in-slices.md, 6), and none while
     /// nothing waits.
     async fn breath(&self);
+
+    /// Ask the proxy for a round trip now, on the session's socket, unless
+    /// a ping still waits for its answer (`Link::ping`).
+    ///
+    /// This and the three after it are here for **the workaround for
+    /// gnome-remote-desktop's four seconds** alone
+    /// (docs/design/2026-11-24-a-text-that-arrives-late.md, `late.rs`): the
+    /// loop reads off the proxy's answers when a pasted text has arrived,
+    /// and so whether its last chunk, which core holds back, goes at once
+    /// or behind the paste's keys.
+    fn ask_path(&self);
+
+    /// What has been heard of the path to the proxy: how many pings were
+    /// answered, when the one last answered was sent, on
+    /// [`clock`](Self::clock)'s time, and the latest round trip.
+    fn path_seen(&self) -> PathSeen;
+
+    /// A future that completes once the proxy has answered a ping after
+    /// this call.
+    async fn path_answer(&self);
+
+    /// A future that completes `time` from now.
+    async fn sleep(&self, time: Duration);
 
     /// The clock the session's logins are lent when the clipboard is on
     /// (`LoginOptions::clock`): the time since an origin the host chooses,
@@ -350,6 +374,23 @@ impl SessionHost for BrowserHost {
         crate::timer::next_task().await;
     }
 
+    fn ask_path(&self) {
+        let now = page_clock()();
+        self.link.ping(now.as_secs_f64() * 1000.0);
+    }
+
+    fn path_seen(&self) -> PathSeen {
+        self.link.path_seen()
+    }
+
+    async fn path_answer(&self) {
+        self.link.path_answer().await;
+    }
+
+    async fn sleep(&self, time: Duration) {
+        crate::timer::sleep(time).await;
+    }
+
     fn clock(&self) -> Clock {
         page_clock()
     }
@@ -472,6 +513,8 @@ pub async fn run<H: SessionHost + 'static>(
         move |seen: NetworkSeen| host.network(seen)
     }));
     login.lend_clock(host.clock());
+    // Read by the loop below for its watch of a pasted text's last chunk.
+    let clock = host.clock();
     // The loop below sends a large clipboard message a slice a breath.
     login.send_clipboard_in_slices();
     // A first login with a routing token is a rejoin, the page's reconnect
@@ -600,6 +643,20 @@ pub async fn run<H: SessionHost + 'static>(
             // the last slice has gone, which is when the keys of a paste it
             // holds back may follow the text (the same design, 13).
             let mut leaving = false;
+            // THE WORKAROUND FOR GNOME-REMOTE-DESKTOP'S FOUR SECONDS
+            // (docs/design/2026-11-24-a-text-that-arrives-late.md; `late.rs`
+            // says why and decides). gnome-remote-desktop drops a text's
+            // answer that completes more than 4 s after its request and
+            // asks again at the paste, so core holds the answer's last
+            // chunk back and this loop lets it go: at once when the proxy's
+            // echo says the text arrived in time, and behind the paste's
+            // keys when it arrived late, to complete the answer to the
+            // request the application then makes. `end` is where that
+            // watch stands, and the two futures what it waits for: the
+            // proxy's next answer, and the last call's sleep.
+            let mut end = End::None;
+            let mut path_answer: Option<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>> = None;
+            let mut last_call: Option<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>> = None;
             let redirect: Result<Box<ServerRedirection>, TaskEnd> = loop {
                 // After every batch of input, so a layout asked for while display
                 // control is ready goes out at once, and after every event: the
@@ -626,10 +683,31 @@ pub async fn run<H: SessionHost + 'static>(
                     None => Either::Right(std::future::pending()),
                 }
                 .fuse();
+                // The held last chunk's two waits (the workaround above).
+                if path_answer.is_none() && end.awaits_an_answer() {
+                    path_answer = Some(host.path_answer());
+                }
+                let (mut answered, mut slept) = (false, false);
+                let mut next_answer = match path_answer.as_mut() {
+                    Some(answer) => Either::Left(answer.as_mut()),
+                    None => Either::Right(std::future::pending()),
+                }
+                .fuse();
+                let mut next_call = match last_call.as_mut() {
+                    Some(call) => Either::Left(call.as_mut()),
+                    None => Either::Right(std::future::pending()),
+                }
+                .fuse();
                 futures_util::select! {
                     // The host's other work has had its turn: the next
                     // slice goes, after the select, which holds the breath.
                     () = next_breath => breathed = true,
+
+                    // The proxy answered a ping, or the last call is over:
+                    // the held last chunk's watch moves on, after the
+                    // select, which holds both.
+                    () = next_answer => answered = true,
+                    () = next_call => slept = true,
 
                     // Process the queued input; consecutive mouse moves collapse
                     // into the latest position so a burst never sends more than
@@ -726,16 +804,85 @@ pub async fn run<H: SessionHost + 'static>(
                 // cannot be sent is logged, as input that cannot be is: the
                 // session's own read says the end.
                 drop(next_breath);
+                drop(next_answer);
+                drop(next_call);
                 if breathed {
                     breath = None;
                     if let Err(e) = session.send_clipboard_slice().await {
                         log::warn!("a slice of the clipboard's message was not sent: {e}");
                     }
                 }
+                // The held last chunk's watch (the workaround above), after
+                // the slice, which is what leaves one held.
+                if answered {
+                    path_answer = None;
+                }
+                if slept {
+                    last_call = None;
+                }
+                let held = session.clipboard_end_held();
+                let now = clock();
+                let step = match (held, end) {
+                    // None is held: core sent it itself, the channel having
+                    // something else to send or the server having asked
+                    // again, or there never was one.
+                    (None, _) => {
+                        end = End::None;
+                        path_answer = None;
+                        last_call = None;
+                        Step::Wait
+                    }
+                    (Some(_), End::None) => {
+                        let (next, step) = End::held(now, host.path_seen());
+                        end = next;
+                        step
+                    }
+                    (Some(held), _) if answered => {
+                        let (next, step) = end.answered(host.path_seen(), held.asked, now);
+                        end = next;
+                        step
+                    }
+                    (Some(_), _) if slept => {
+                        let (next, step) = end.slept();
+                        end = next;
+                        step
+                    }
+                    (Some(_), _) => Step::Wait,
+                };
+                match step {
+                    Step::Wait => {}
+                    Step::Ping => host.ask_path(),
+                    Step::PingBehindTheKeys => {
+                        let age = held
+                            .and_then(|held| held.asked)
+                            .map_or(0, |asked| now.saturating_sub(asked).as_millis());
+                        // In Logs for the person who pasted: a size of time
+                        // and nothing of the text.
+                        log::info!(
+                            "the pasted text took {age} ms to reach the proxy, longer than \
+                             gnome-remote-desktop waits for one ({} ms): its last part follows \
+                             the paste's keys",
+                            GNOME_REMOTE_DESKTOP_WAIT.as_millis()
+                        );
+                        host.ask_path();
+                    }
+                    Step::Sleep => last_call = Some(host.sleep(END_SETTLE)),
+                    Step::SendEnd => {
+                        if let Err(e) = session.send_clipboard_end().await {
+                            log::warn!(
+                                "the last part of the clipboard's message was not sent: {e}"
+                            );
+                        }
+                    }
+                }
                 // Said here, off the session's own count, whichever arm
                 // changed it: a request read, a slice sent, or an offer
-                // that sent what waited ahead of its list.
-                let waiting = session.clipboard_slices_waiting() > 0;
+                // that sent what waited ahead of its list. A text whose
+                // last chunk is held has not left until the watch has sent
+                // it or found it late (the workaround above): the page
+                // lets a paste's keys go at `Left`.
+                let waiting = session.clipboard_slices_waiting() > 0
+                    || (session.clipboard_end_held().is_some() && end.keeps_the_keys());
                 if waiting != leaving {
                     leaving = waiting;
                     host.clipboard(if waiting {

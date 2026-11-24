@@ -754,7 +754,7 @@ def start_page(scratch, out, meta, replay_port, proxy_port):
             '--user-data-dir=' + os.path.join(scratch, 'chrome-profile'),
             f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
             '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
-            '--headless=new', 'about:blank']
+            br.MUTE_AUDIO, '--headless=new', 'about:blank']
     cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
     page = br.Page(cdp, os.path.join(out, 'console.log'))
     deadline = time.monotonic() + 10

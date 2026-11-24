@@ -65,6 +65,13 @@ page's handlers with the wasm's offer they queue, and how much of them the
 browser's `getData` took. `--profile` samples the page's main thread
 meanwhile and says where its time went by function, which slows the page:
 for where, not for how much.
+`--up-kbit KBIT` holds what the browser sends to that rate, by a relay
+between it and the proxy (tools/netem_relay.py), as a slow uplink does: at
+10000 a text of 5200000 bytes takes 4.2 s to cross, longer than the four
+seconds gnome-remote-desktop waits for one, and the guest still has to get
+it (the workaround of docs/design/2026-11-24-a-text-that-arrives-late.md;
+before it the guest got nothing). The report says whether the page found
+the text late (`arrived_late`).
 
 `sizes` signs in, has the guest's browser show the stage's `sizes` scene,
 and then asks for each desktop size the page offers, from its session
@@ -864,35 +871,42 @@ class Live:
     def __init__(self, args, out, report):
         self.args, self.out, self.report = args, out, report
         self.scratch = tempfile.mkdtemp(prefix='remo-suite-')
-        self.stage = self.proxy = self.cdp = self.page = self.relay = None
+        self.stage = self.proxy = self.cdp = self.page = self.relay = self.uplink = None
+
+    def start_relay(self, to, options, stalls=False):
+        """A relay (tools/netem_relay.py) to `to`, started and listening: (the process, its port)."""
+        relay_port = free_port()
+        relay = subprocess.Popen(
+            [sys.executable, os.path.join(ROOT, 'tools', 'netem_relay.py'), '--listen', f'127.0.0.1:{relay_port}',
+             '--to', to] + options + (['--control'] if stalls else []),
+            stdin=subprocess.PIPE if stalls else None, stdout=subprocess.PIPE if stalls else subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, text=True, bufsize=1)
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                socket.create_connection(('127.0.0.1', relay_port), timeout=0.2).close()
+                return relay, relay_port
+            except OSError:
+                if time.monotonic() > deadline:
+                    relay.terminate()
+                    raise RuntimeError('the relay did not start') from None
+                time.sleep(0.05)
 
     def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False,
-             clipboard_limit=None):
+             clipboard_limit=None, up_kbit=0):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
         card's control holds it, or None for the page's own. With `delay_ms` or `stalls`, the page reaches the server through
-        the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`)."""
+        the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`). With
+        `up_kbit`, what the page sends is held to that rate by a relay between the browser and the
+        proxy, as a slow uplink holds it."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
         self.stage = Stage(args.stage_listen)
         if delay_ms or stalls:
             # A path's delay between the proxy and the server (tools/netem_relay.py, a delay line
             # each way), which the page then reaches the server through.
-            relay_port = free_port()
-            self.relay = subprocess.Popen(
-                [sys.executable, os.path.join(ROOT, 'tools', 'netem_relay.py'), '--listen', f'127.0.0.1:{relay_port}',
-                 '--to', f'{host}:{port}', '--delay-ms', str(delay_ms)] + (['--control'] if stalls else []),
-                stdin=subprocess.PIPE if stalls else None, stdout=subprocess.PIPE if stalls else subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, text=True, bufsize=1)
-            deadline = time.monotonic() + 5
-            while True:
-                try:
-                    socket.create_connection(('127.0.0.1', relay_port), timeout=0.2).close()
-                    break
-                except OSError:
-                    if time.monotonic() > deadline:
-                        raise RuntimeError('the delaying relay did not start') from None
-                    time.sleep(0.05)
+            self.relay, relay_port = self.start_relay(f'{host}:{port}', ['--delay-ms', str(delay_ms)], stalls)
             host, port = '127.0.0.1', relay_port
         proxy_port = free_port()
         proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
@@ -900,12 +914,19 @@ class Live:
                            '--allow-cidr', f'{host}/32:{port}', '--server-pin', os.environ['RDP_SERVER_PIN']]
         self.proxy_log = proxy_log
         self.proxy = subprocess.Popen(self.proxy_argv, stdout=proxy_log, stderr=proxy_log)
+        # Where the browser finds the page: the proxy, or with `up_kbit` a relay in front of it
+        # that caps what the browser sends. In front, never behind: the proxy's echo is what the
+        # page reads a pasted text's arrival off (docs/design/2026-11-24-a-text-that-arrives-late.md),
+        # and behind the proxy the echo would answer before the text had crossed.
+        page_port = proxy_port
+        if up_kbit:
+            self.uplink, page_port = self.start_relay(f'127.0.0.1:{proxy_port}', ['--up-kbit', str(up_kbit)])
         width, height = args.width, args.height
         argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
                 '--user-data-dir=' + os.path.join(self.scratch, 'chrome-profile'),
                 f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
                 '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
-                '--headless=new', 'about:blank']
+                br.MUTE_AUDIO, '--headless=new', 'about:blank']
         self.cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
         page = self.page = br.Page(self.cdp, os.path.join(out, 'console.log'))
         if getattr(args, 'scale', 1) != 1:
@@ -915,14 +936,14 @@ class Live:
             # that counts as focused, as a headless one does not (browser_repro's own way).
             self.cdp.call('Browser.grantPermissions', {
                 'permissions': ['clipboardReadWrite', 'clipboardSanitizedWrite'],
-                'origin': f'http://localhost:{proxy_port}'})
+                'origin': f'http://localhost:{page_port}'})
             page.call('Emulation.setFocusEmulationEnabled', {'enabled': True})
         if before_load:
             page.call('Page.addScriptToEvaluateOnNewDocument', {'source': before_load})
         deadline = time.monotonic() + 10
         while True:
             try:
-                page.navigate(f'http://localhost:{proxy_port}/?log=debug')
+                page.navigate(f'http://localhost:{page_port}/?log=debug')
                 break
             except (RuntimeError, TimeoutError):
                 if time.monotonic() > deadline:
@@ -1002,9 +1023,10 @@ class Live:
         if self.proxy:
             self.proxy.terminate()
             self.proxy.wait(5)
-        if self.relay:
-            self.relay.terminate()
-            self.relay.wait(5)
+        for relay in (self.relay, self.uplink):
+            if relay:
+                relay.terminate()
+                relay.wait(5)
         if self.args.stop:
             subprocess.run(self.args.stop, shell=True, check=False)
         if self.stage:
@@ -1304,7 +1326,7 @@ def sound_check(args, out):
         pasting = args.paste_bytes > 0
         if pasting:
             live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS + ';' + LONG_TASK_TAP_JS, clipboard='both',
-                      clipboard_limit=largest_text_for(args.paste_bytes))
+                      clipboard_limit=largest_text_for(args.paste_bytes), up_kbit=args.up_kbit)
         else:
             live.open('sound', audio=True, before_load=SOUND_TAP_JS)
         page, stage = live.page, live.stage
@@ -1388,6 +1410,10 @@ def sound_check(args, out):
                 'whole': not paste_faults(text, got, 0, args.task_budget_ms), 'held_ms': held, 'long_tasks': count,
                 'budget_ms': args.task_budget_ms, 'cpu_slowdown': args.cpu_slowdown,
                 **paste_phases(page.evaluate('window.__remoPaste')),
+                # Whether the page found the text late for gnome-remote-desktop and kept its last
+                # chunk for the paste (docs/design/2026-11-24-a-text-that-arrives-late.md).
+                'up_kbit': args.up_kbit, 'arrived_late': bool(page.evaluate(LOGS_SAY_JS % json.dumps(
+                    'longer than gnome-remote-desktop waits'))),
             }
             report['faults'] += paste_faults(text, got, held, args.task_budget_ms)
             # Last, the session window's Largest text: what the connection was given at Connect
@@ -2800,6 +2826,11 @@ def main():
                           'of ten: the tone has to go on whole, the guest to get the text, and no task of the '
                           "page's main thread to take longer than the budget while it crosses; the "
                           "connection's Largest text is set to the smallest size that takes it")
+    snd.add_argument('--up-kbit', type=float, default=0, metavar='KBIT',
+                     help='with --paste-bytes, hold what the browser sends to this rate, by a relay between '
+                          'it and the proxy: 10000 makes a text of 5200000 bytes take 4.2 s, longer than '
+                          'gnome-remote-desktop waits for one, which the paste has to survive '
+                          '(docs/design/2026-11-24-a-text-that-arrives-late.md)')
     snd.add_argument('--paste-ascii', action='store_true',
                      help="with --paste-bytes, paste ASCII alone: for a server whose own side hands a guest every "
                           'other character as a \\u escape (gnome-remote-desktop on FreeRDP 3.32.2 or later, '

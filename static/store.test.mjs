@@ -1790,6 +1790,31 @@ test('streamLine is the numbers that move, as the pane says them, in its order, 
      { in: 2 ** 40, out: 2 ** 40, pictures: 9999 })) <= store.DEBUG_LINE_BYTES, true, 'never over a line');
 });
 
+test("streamLine ends with the sound's numbers in a session that asked for sound: played, dropped and why, ran dry, buffered", () => {
+  // The maintainer's ask of 2026-11-24: the totals, so that two lines say
+  // what the five seconds between them cost the sound.
+  eq(store.streamLine(liveState({ sound: soundState() }), { in: 1536, out: 120, pictures: 23.6 }),
+     'stats: 312 shown, 24 a second; decode 6.4 ms; received 1.5 KiB a second; sent 120 B a second; queued 0 B; '
+     + 'sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms');
+  eq(store.streamLine(liveState({ sound: soundState({ dropped: { shed: 0, held: 0, refused: 0 }, dry: 0, bufferedMs: 0 }) })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 0; ran dry 0; buffered 0 ms', 'a nought is a number');
+  eq(store.streamLine(liveState()), 'stats: 312 shown; decode 6.4 ms; queued 0 B', 'no sound asked, none said');
+  eq(store.streamLine(liveState({ sound: {} })), 'stats: 312 shown; decode 6.4 ms; queued 0 B', 'nothing known of it yet');
+  eq(store.streamLine(liveState({ sound: soundState({ played: undefined, dropped: null, bufferedMs: -1 }) })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; sound ran dry 1', 'what is not known is left out');
+  eq(store.streamLine({ sound: soundState() }), 'stats: sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms');
+  for (const junk of [null, 'x', 7, []]) eq(store.streamLine(liveState({ sound: junk })), 'stats: 312 shown; decode 6.4 ms; queued 0 B', String(junk));
+  // Never over a line: where the reasons would take it past one, the
+  // dropped blocks are said by their count alone.
+  const bytes = (t) => new TextEncoder().encode(t).length;
+  const most = 99999999;
+  const long = store.streamLine(liveState({ frames: most, dropped: most, decodeMs: 9999.99, queuedBytes: 2 ** 40,
+    sound: soundState({ played: most, dropped: { shed: most, held: most, refused: most }, dry: most, bufferedMs: 99999 }) }),
+    { in: 2 ** 40, out: 2 ** 40, pictures: 9999 });
+  eq(bytes(long) <= store.DEBUG_LINE_BYTES, true, bytes(long) + ' bytes: ' + long);
+  eq(long.endsWith('; sound 99999999 played; dropped 299999997; ran dry 99999999; buffered 99999 ms'), true, long);
+});
+
 test("streamStep keeps one line of the journal's room for the stream's stop line", () => {
   eq(store.DEBUG_LINES_A_SESSION, 200, "the proxy's MAX_DEBUG_LINES, held to it by the proxy's grammar test");
   eq([store.streamStep(0), store.streamStep(198), store.streamStep(199), store.streamStep(200), store.streamStep(500)],

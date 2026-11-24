@@ -52,6 +52,13 @@ pub(crate) struct Output {
     pub(crate) messages: Vec<ClipboardBytes>,
     /// What to tell the frontend, in order.
     pub(crate) events: Vec<ClipboardEvent>,
+    /// Which of `messages` is the answer to a request for an offered text
+    /// (a Format Data Response carrying CF_UNICODETEXT), if one is: the
+    /// one message whose last chunk a session may hold back, the
+    /// workaround for gnome-remote-desktop's four seconds
+    /// ([`LoginOptions::clipboard_end_held`](crate::LoginOptions::clipboard_end_held),
+    /// docs/design/2026-11-24-a-text-that-arrives-late.md).
+    pub(crate) text_answer: Option<usize>,
 }
 
 impl Output {
@@ -1568,7 +1575,17 @@ impl CliprdrHandler {
             ),
             None => log::debug!("[cliprdr] the server asked for format {format_id}, answered FAIL"),
         }
+        // Said for the workaround for gnome-remote-desktop's four seconds
+        // alone (`Output::text_answer`): a text's answer, never an image's,
+        // which is offered under several formats.
+        let text = matches!(
+            (&self.offer, format_id),
+            (Some(Held::Text(_)), CF_UNICODETEXT)
+        );
         out.send(&Pdu::FormatDataResponse(answer), self.long_names);
+        if text {
+            out.text_answer = Some(out.messages.len() - 1);
+        }
     }
 
     /// A server list means the remote clipboard has changed: an offer of ours

@@ -2272,7 +2272,21 @@ export const DEBUG_LINES_A_SESSION = 200;
 /// order of the pane. `state` is `statisticsState()`'s, `rates`
 /// `numbersRate`'s over the stream's own interval or null before one has
 /// passed; a number not known is left out, the line never empty.
-export function streamLine(state, rates) {
+///
+/// A session that asked for sound ends the line with the sound's numbers
+/// (the maintainer's ask of 2026-11-24, after a large paste whose cost to
+/// the sound could not be read off the pane's totals afterwards): the
+/// blocks played, those dropped and why, how often the queue ran dry, each
+/// a total, so that two lines say what the time between them cost, and
+/// the lead buffered now. The line stays within `maxBytes` (UTF-8): where
+/// the reasons would take it past, the dropped blocks are said by their
+/// count alone.
+export function streamLine(state, rates, maxBytes = DEBUG_LINE_BYTES) {
+  const line = streamLineWith(state, rates, true);
+  return new TextEncoder().encode(line).length <= maxBytes ? line : streamLineWith(state, rates, false);
+}
+
+function streamLineWith(state, rates, reasons) {
   const s = state && typeof state === 'object' ? state : {};
   const r = rates && typeof rates === 'object' ? rates : null;
   const parts = [];
@@ -2282,7 +2296,22 @@ export function streamLine(state, rates) {
   if (r && Number.isFinite(r.in)) parts.push('received ' + formatBytes(r.in) + ' a second');
   if (r && Number.isFinite(r.out)) parts.push('sent ' + formatBytes(r.out) + ' a second');
   if (Number.isFinite(Number(s.queuedBytes)) && s.queuedBytes !== undefined && s.queuedBytes !== null) parts.push('queued ' + formatBytes(s.queuedBytes));
+  const sound = streamSound(s.sound, reasons);
+  if (sound) parts.push(sound);
   return 'stats: ' + (parts.length ? parts.join('; ') : 'nothing yet');
+}
+
+/// The sound's part of the stream's line, in the pane's words for each
+/// number, or nothing for a session without sound or with none known yet.
+function streamSound(sound, reasons) {
+  if (!sound || typeof sound !== 'object' || Array.isArray(sound)) return '';
+  const parts = [];
+  if (Number.isFinite(sound.played)) parts.push(`${sound.played} played`);
+  const dropped = droppedText(sound.dropped);
+  if (dropped !== '—') parts.push('dropped ' + (reasons ? dropped : dropped.split(':')[0]));
+  if (Number.isFinite(sound.dry)) parts.push(`ran dry ${sound.dry}`);
+  if (Number.isFinite(sound.bufferedMs) && sound.bufferedMs >= 0) parts.push(`buffered ${Math.round(sound.bufferedMs)} ms`);
+  return parts.length ? 'sound ' + parts.join('; ') : '';
 }
 
 /// What the stream does at a tick, by how many debug lines the page has

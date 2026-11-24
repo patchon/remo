@@ -410,6 +410,30 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`], and a session then sends every message whole
     /// as it is made; kept by [`follow`](Self::follow).
     pub clipboard_in_slices: bool,
+    /// Whether the last chunk of a text's answer that leaves in slices is
+    /// held back until the frontend lets it go; read only with
+    /// [`clipboard_in_slices`](Self::clipboard_in_slices).
+    ///
+    /// **A workaround for gnome-remote-desktop, not a rule of RDP's**
+    /// (docs/design/2026-11-24-a-text-that-arrives-late.md, SC-35 of
+    /// docs/audit/2026-11-16-server-compatibility.md). gnome-remote-desktop
+    /// waits four seconds from its Format Data Request for the whole answer
+    /// (`MAX_WAIT_TIME_MS` in its `grd-clipboard-rdp.c`), sees nothing of an
+    /// answer still arriving, drops one that lands later, and asks again
+    /// when the application pastes: a text whose upload took longer was
+    /// pasted as nothing and uploaded twice. MS-RDPECLIP sets no such
+    /// deadline and gives a client no way to ask for time. But an answer
+    /// names no request (2.2.5.2), and a channel message completes at its
+    /// last chunk (MS-RDPBCGR 3.1.5.2.1): with every chunk but the last
+    /// already at the server, the last one completes the answer to the
+    /// application's own request within a round trip. So a frontend that
+    /// can tell that a text has arrived late keeps the last chunk for that
+    /// request: [`RdpSession::clipboard_end_held`](crate::RdpSession::clipboard_end_held)
+    /// says when one is held, and
+    /// [`RdpSession::send_clipboard_end`](crate::RdpSession::send_clipboard_end)
+    /// lets it go. Off in [`LoginOptions::new`]; kept by
+    /// [`follow`](Self::follow).
+    pub clipboard_end_held: bool,
     /// The frontend's [`Clock`], or `None`: then no clipboard request
     /// expires by age, every key or button event since the server answered
     /// the first Format List counts as the user's copy intent, and an offer
@@ -474,6 +498,7 @@ impl LoginOptions {
             clipboard_images: false,
             clipboard_files: false,
             clipboard_in_slices: false,
+            clipboard_end_held: false,
             clock: None,
             stage_sink: None,
             network_sink: None,
