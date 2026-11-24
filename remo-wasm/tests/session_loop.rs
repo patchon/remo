@@ -4274,6 +4274,9 @@ fn request_for_text() -> Vec<u8> {
 /// answered a ping (round trip 20 ms), a text of five slices offered, the
 /// server's request for it read at 1 s on the page's clock, and every slice
 /// gone at 1.1 s. `before` is where the answer begins in what was sent.
+/// The request comes before any key, as gnome-remote-desktop's does as the
+/// text is offered ([`text_gone`]), or behind a key, as a server's that
+/// asks only when an application pastes ([`text_gone_behind_a_key`]).
 struct TextGone<F> {
     s: Sharing<F>,
     before: usize,
@@ -4281,6 +4284,14 @@ struct TextGone<F> {
 }
 
 fn text_gone() -> TextGone<impl std::future::Future<Output = ()>> {
+    text_gone_with(false)
+}
+
+fn text_gone_behind_a_key() -> TextGone<impl std::future::Future<Output = ()>> {
+    text_gone_with(true)
+}
+
+fn text_gone_with(key_first: bool) -> TextGone<impl std::future::Future<Output = ()>> {
     let mut r = request(1280, 800, 0);
     r.clipboard = Some(ClipboardDirection::Both);
     let mut s = sharing_session(r);
@@ -4289,6 +4300,10 @@ fn text_gone() -> TextGone<impl std::future::Future<Output = ()>> {
     let text = lines_of(5 * CLIPBOARD_SLICE_BYTES);
     s.controller.share_clipboard_text(&text);
     assert!(poll_once(&mut s.task).is_pending());
+    if key_first {
+        s.controller.key_down(0, 0x2F);
+        assert!(poll_once(&mut s.task).is_pending());
+    }
     let before = s.server.sent().len();
     s.page.now.set(Duration::from_millis(1_000));
     s.server.push(&request_for_text());
@@ -4367,10 +4382,13 @@ fn a_text_that_arrived_in_time_has_its_last_chunk_sent_at_once() {
     assert_eq!(t.s.page.pings.borrow().len(), 2, "no ping behind any keys");
 }
 
-/// Late, 4.2 s after the request, gnome-remote-desktop has dropped it. The
-/// page is told the text has left, so the paste's keys go; the application
-/// asks, and the chunk completes the answer to that request. The text
-/// crosses once.
+/// Late, 4.2 s after a request that came as the text was offered:
+/// gnome-remote-desktop has dropped it. The page is told the text has left,
+/// so the paste's keys go; the application asks, and the chunk completes the
+/// answer to that request. The text crosses once. Until that request the
+/// chunk stays, however long: no application waited on the early one, and
+/// the paste may be minutes away, or made from the remote desktop's own
+/// menu with no keys of the page's at all.
 #[test]
 fn a_text_that_arrived_late_keeps_its_last_chunk_for_the_request_the_paste_makes() {
     let mut t = text_gone();
@@ -4380,11 +4398,15 @@ fn a_text_that_arrived_late_keeps_its_last_chunk_for_the_request_the_paste_makes
     assert!(poll_once(&mut t.s.task).is_pending());
     assert!(!answer_sent(&t.s, t.before).1, "the chunk stays");
     assert_eq!(leaving_and_left(&t.s.page), (1, 1), "the keys may go");
-    assert_eq!(
-        t.s.page.pings.borrow().last(),
-        Some(&Duration::from_millis(5_200)),
-        "a ping behind the keys"
-    );
+    assert_eq!(t.s.page.pings.borrow().len(), 1, "no ping behind the keys");
+
+    // Nothing but a request lets it go: not the proxy's answers, not time.
+    t.s.page.now.set(Duration::from_millis(65_000));
+    t.s.page
+        .proxy_answers(Duration::from_millis(64_000), Duration::from_millis(20));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert!(!answer_sent(&t.s, t.before).1, "the chunk stays");
+    assert!(t.s.page.sleeps.borrow().is_empty());
 
     // The paste's key, then the request the application's paste makes.
     let frames = t.s.server.sent().len();
@@ -4416,17 +4438,23 @@ fn a_text_that_arrived_late_keeps_its_last_chunk_for_the_request_the_paste_makes
     assert!(t.s.page.sleeps.borrow().is_empty());
 }
 
-/// Late, and the server asks nothing new: it still waits for its first
-/// request, as one with a longer wait than gnome-remote-desktop's does. The
-/// chunk goes 150 ms after the ping behind the keys is answered.
+/// Late, the request having come behind a key: an application may wait on
+/// it, as on a server that asks only when one pastes and waits longer than
+/// gnome-remote-desktop does. The chunk goes 150 ms after the ping behind
+/// the keys is answered, the server having asked nothing new.
 #[test]
-fn a_late_text_whose_server_asks_nothing_new_gets_its_last_chunk_after_the_settle() {
-    let mut t = text_gone();
+fn a_late_text_asked_for_behind_a_key_gets_its_last_chunk_after_the_settle() {
+    let mut t = text_gone_behind_a_key();
     t.s.page.now.set(Duration::from_millis(5_200));
     t.s.page
         .proxy_answers(Duration::from_millis(1_100), Duration::from_millis(20));
     assert!(poll_once(&mut t.s.task).is_pending());
     assert_eq!(leaving_and_left(&t.s.page), (1, 1));
+    assert_eq!(
+        t.s.page.pings.borrow().last(),
+        Some(&Duration::from_millis(5_200)),
+        "a ping behind the keys"
+    );
 
     // The ping behind the keys is answered: the last call begins.
     t.s.page.now.set(Duration::from_millis(5_240));

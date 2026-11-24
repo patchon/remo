@@ -142,21 +142,26 @@ pub(super) struct Outbox {
 struct Leaving {
     message: ClipboardBytes,
     sent: usize,
-    /// For a text's answer under the workaround for gnome-remote-desktop's
-    /// four seconds ([`Outbox::push_text_answer`]): when its request was
-    /// read, and whether its last chunk is still to be held back.
-    answer: Option<TextAnswer>,
+    /// For an answer under the workaround for gnome-remote-desktop's four
+    /// seconds ([`Outbox::push_answer`]): what it answers, and whether its
+    /// last chunk is still to be held back.
+    answer: Option<Answer>,
 }
 
-/// What [`Leaving`] keeps of a text's answer.
+/// What [`Leaving`] keeps of a text's or an image's answer.
 #[derive(Debug, Clone, Copy)]
-struct TextAnswer {
+struct Answer {
+    /// The format the server asked for.
+    format: u32,
+    /// When the request was read.
     asked: Option<Duration>,
+    /// Whether it came before any key or button since the offer.
+    early: bool,
     keep_end: bool,
 }
 
-/// A text's answer whose every chunk but the last has left, the last held
-/// back for the frontend's word
+/// A text's or an image's answer whose every chunk but the last has left,
+/// the last held back for the frontend's word
 /// ([`RdpSession::clipboard_end_held`](crate::RdpSession::clipboard_end_held)).
 ///
 /// **Part of the workaround for gnome-remote-desktop's four seconds**
@@ -168,6 +173,12 @@ pub struct ClipboardEndHeld {
     /// server's wait, gnome-remote-desktop's four seconds, is counted from
     /// about then. `None` for a session with no clock.
     pub asked: Option<Duration>,
+    /// Whether that request came before any key or button event went out
+    /// since the offer: the remote desktop's own early read, as
+    /// gnome-remote-desktop makes as an offer arrives, which no application
+    /// the person watches waits on. An end held for such a request can wait
+    /// for the request a paste makes, however long that is in coming.
+    pub early: bool,
 }
 
 impl Leaving {
@@ -206,8 +217,9 @@ impl Outbox {
         });
     }
 
-    /// `message`, the answer to a request for the text read at `asked`,
-    /// behind everything that waits, its last chunk to be held back.
+    /// `message`, the answer to a request for `format` read at `asked`,
+    /// behind everything that waits, its last chunk to be held back;
+    /// `early` as [`ClipboardEndHeld::early`] has it.
     ///
     /// **The workaround for gnome-remote-desktop's four seconds**
     /// ([`LoginOptions::clipboard_end_held`](crate::LoginOptions::clipboard_end_held),
@@ -215,19 +227,28 @@ impl Outbox {
     /// drops an answer that completes more than 4 s after its request, and
     /// takes the next answer to complete for whichever request is current,
     /// so the last chunk is kept for the request the application makes
-    /// when it pastes.
-    pub(super) fn push_text_answer(&mut self, message: ClipboardBytes, asked: Option<Duration>) {
+    /// when it pastes. For that format alone: taken for a request for
+    /// another, the answer would be read as that format.
+    pub(super) fn push_answer(
+        &mut self,
+        message: ClipboardBytes,
+        format: u32,
+        asked: Option<Duration>,
+        early: bool,
+    ) {
         self.waiting.push_back(Leaving {
             message,
             sent: 0,
-            answer: Some(TextAnswer {
+            answer: Some(Answer {
+                format,
                 asked,
+                early,
                 keep_end: true,
             }),
         });
     }
 
-    /// Whether the message at the front keeps its last chunk back: a text's
+    /// Whether the message at the front keeps its last chunk back: an
     /// answer not yet let go, with nothing waiting behind it. A message
     /// behind it would be kept from the server with the end, a channel's
     /// messages leaving in order.
@@ -240,22 +261,28 @@ impl Outbox {
                 .is_some_and(|answer| answer.keep_end)
     }
 
-    /// The text's answer whose end is held now: every chunk but the last
-    /// has left, and the last waits for [`let_end_go`](Self::let_end_go).
+    /// The answer whose end is held now: every chunk but the last has left,
+    /// and the last waits for [`let_end_go`](Self::let_end_go).
     pub(super) fn end_held(&self) -> Option<ClipboardEndHeld> {
         let front = self.waiting.front().filter(|_| self.holds())?;
-        (front.sent >= front.may_leave(true)).then(|| ClipboardEndHeld {
-            asked: front.answer.and_then(|answer| answer.asked),
+        let answer = front.answer?;
+        (front.sent >= front.may_leave(true)).then_some(ClipboardEndHeld {
+            asked: answer.asked,
+            early: answer.early,
         })
     }
 
-    /// Whether a text's answer waits here, whole or in part.
-    pub(super) fn text_answer_waits(&self) -> bool {
-        self.waiting.iter().any(|leaving| leaving.answer.is_some())
+    /// Whether an answer to a request for `format` waits here, whole or in
+    /// part.
+    pub(super) fn answer_waits(&self, format: u32) -> bool {
+        self.waiting
+            .iter()
+            .filter_map(|leaving| leaving.answer)
+            .any(|answer| answer.format == format)
     }
 
-    /// No text's answer that waits keeps its last chunk back any more: a
-    /// held end is the next slice, and one still leaving leaves whole.
+    /// No answer that waits keeps its last chunk back any more: a held end
+    /// is the next slice, and one still leaving leaves whole.
     pub(super) fn let_end_go(&mut self) {
         for answer in self.waiting.iter_mut().filter_map(|l| l.answer.as_mut()) {
             answer.keep_end = false;
