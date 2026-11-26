@@ -266,6 +266,14 @@ and what was found, is [the compatibility round](docs/audit/2026-11-16-server-co
   sign-in after a boot,** from any client: it starts a second before the
   sign-in screen and misses it. Restarting `gnome-remote-desktop` once the
   computer is up mends it.
+- **Pages and applications on a GNOME desktop show no animations while it
+  is reached remotely,** from any client: gnome-remote-desktop has GNOME
+  turn animations off for every remote session, and GNOME tells its
+  applications so. A browser there then reports that the person prefers
+  reduced motion, and a page that honours that, as it should, skips its
+  transitions. Your own animations setting is not changed, and at the
+  computer's own screen they are back
+  ([the round's SC-38](docs/audit/2026-11-16-server-compatibility.md)).
 
 ### gnome-remote-desktop without a hardware H.264 encoder
 

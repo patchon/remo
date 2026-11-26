@@ -865,6 +865,30 @@ core skips.
   asks for a picture's PNG as it is offered and serves the paste from it,
   so a picture dies the same way, and is kept the same way.
 
+- **SC-38. On a GNOME desktop reached remotely, a web page's animations
+  do not run. GNOME's own doing; nothing of remo's.** The maintainer's
+  question of 2026-11-25: a web dashboard in Chrome on testhost's
+  desktop slid its cards open and shut with no animation, as under
+  Chrome's energy saver, which was not on. Read off testhost (gnome-shell
+  51.1, gnome-remote-desktop 51.0, xdg-desktop-portal-gnome 51.0, Chrome
+  159 beta) and off the sources: gnome-remote-desktop starts every session
+  with `disable-animations` true (`src/grd-session.c`); gnome-shell turns
+  animations off while a remote access handle that says so exists
+  (`_shouldEnableAnimations` in `js/ui/main.js`), and its
+  `org.gnome.Shell.Introspect` then says `AnimationsEnabled` false, which
+  it did; the settings portal says `org.gnome.desktop.interface
+  enable-animations` false, which it did, while the person's own setting
+  read `true`; a browser takes that as `prefers-reduced-motion: reduce`
+  (not read inside the running browser), and the dashboard's own code
+  skips its animation under that query. RDP gives a client no say in it.
+  For whoever wants them back: Chrome has
+  `--force-prefers-no-reduced-motion` (its opposite,
+  `--force-prefers-reduced-motion`, was seen to work in a headless Chrome,
+  which reports no reduced motion by itself, so this direction was not
+  shown), and gnome-shell has `--force-animations`, which brings back the
+  desktop's own animations too, more picture to send for no gain. Said in
+  the readme's Compatibility.
+
 - **SC-36. On Windows the sound breaks for seconds while a large text
   uploads slowly. Open.** Found 2026-11-24 with the check SC-35 brought
   (`live.py sound --paste-bytes 5200000 --up-kbit 10000`, Windows 11): the
