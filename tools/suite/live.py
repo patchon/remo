@@ -2489,6 +2489,26 @@ BAR_SAID_JS = """
 """
 
 
+# The page told it is hidden, or shown again: `document.hidden` and `visibilityState` answered by
+# the harness and the event fired, which is all the page reads of it. Chrome's own slowing of a
+# hidden page's timers is not in it. `offline` makes the browser say it is offline too, under
+# which a hidden page holds its reconnect: `--hidden-offline`, the check's own check.
+HIDE_PAGE_JS = """
+((offline) => {
+  Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+  if (offline) Object.defineProperty(navigator, 'onLine', { configurable: true, get: () => false });
+  document.dispatchEvent(new Event('visibilitychange'));
+})(%s)
+"""
+SHOW_PAGE_JS = """
+(() => {
+  delete document.hidden; delete document.visibilityState; delete navigator.onLine;
+  document.dispatchEvent(new Event('visibilitychange'));
+})()
+"""
+
+
 def reconnect_check(args, out):
     """The `reconnect` check: the report, with `passed`."""
     os.makedirs(out, mode=0o700, exist_ok=True)
@@ -2515,8 +2535,12 @@ def reconnect_check(args, out):
         report['faults'] += [f'before the cut, {f}' for f in presses_at(before)]
         readies = len([e for e in stage.take() if e.get('what') == 'ready'])
 
-        # The cut, and the page back by itself.
+        # The cut, and the page back by itself. With `--hidden`, behind another tab the while.
         page.evaluate(BAR_SAID_JS)
+        hidden = args.hidden or args.hidden_offline
+        if hidden:
+            page.evaluate(HIDE_PAGE_JS % ('true' if args.hidden_offline else 'false'))
+            report['hidden'] = {'offline': bool(args.hidden_offline)}
         cut_at = time.monotonic()
         if args.kill_scene and args.stop:
             # The check's own check: the scene closed while the connection is down, so what comes
@@ -2530,9 +2554,13 @@ def reconnect_check(args, out):
                 break
             time.sleep(0.1)
         if back is None:
-            raise RuntimeError(f'the page was not back within {RECONNECT_WITHIN_S} s of the cut: {page.status()}')
+            raise RuntimeError(f'the page was not back within {RECONNECT_WITHIN_S} s of the cut'
+                               + (', hidden the while' if hidden else '') + f': {page.status()}')
         report['back_s'] = round(back, 1)
-        note(f'back {back:.1f} s after the cut, the connection {RECONNECT_DOWN_S} s down')
+        note(f'back {back:.1f} s after the cut, the connection {RECONNECT_DOWN_S} s down'
+             + (', the page hidden the while' if hidden else ''))
+        if hidden:
+            page.evaluate(SHOW_PAGE_JS)
         # A server that signs a client in at a window of its own asks again.
         live.type_sign_in(args.reconnect_sign_in)
 
@@ -2815,6 +2843,12 @@ def main():
     rec.add_argument('--kill-scene', action='store_true',
                      help="close the guest's scene while the connection is down (--stop): the check's own "
                           'check, which has to fail')
+    rec.add_argument('--hidden', action='store_true',
+                     help='tell the page it is hidden before the cut, as behind another tab: it has to be back '
+                          'while it still is (a computer\'s background reconnect)')
+    rec.add_argument('--hidden-offline', action='store_true',
+                     help="as --hidden, the browser also saying it is offline, under which a hidden page holds "
+                          "its reconnect: the check's own check, which has to fail")
     rec.add_argument('--reconnect-sign-in', metavar='STEPS',
                      help="the sign-in typed again once the page is back, for a server that asks at a window of "
                           "its own (xrdp): the same steps as --sign-in")

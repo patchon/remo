@@ -5426,11 +5426,46 @@ test("during a reconnect the proxy's target unavailable is the server not back y
   eq(input.explainFailure(unavailable).title, "The server can't be reached", 'what the card says of it unchanged');
 });
 
-test('reconnectGoes holds an attempt while the page is hidden and sends it when the page shows', () => {
+test("reconnectGoes: a hidden page tries on a computer, a phone's is held, and a page shown again always goes", () => {
+  // docs/design/2026-10-19-reconnect.md, A page in the background, on a computer.
+  eq([input.RECONNECT_HIDDEN_MS, input.RECONNECT_HIDDEN_TRIES], [20000, 60]);
   eq(input.reconnectGoes('timer', false), true, 'a delay run out on a shown page');
-  eq(input.reconnectGoes('timer', true), false, 'a delay run out on a hidden page waits');
-  eq(input.reconnectGoes('visible', false), true, 'shown again: at once');
+  eq(input.reconnectGoes('timer', true), true, 'and on a hidden one, on a computer');
+  eq(input.reconnectGoes('timer', true, { touch: true }), false, "a phone's background connections are cut: held");
+  eq(input.reconnectGoes('timer', true, { online: false }), false, 'offline, by the browser: held');
+  eq([input.reconnectGoes('timer', true, { tries: 59 }), input.reconnectGoes('timer', true, { tries: 60 })], [true, false],
+     'sixty unseen tries a loss, then held');
+  eq(input.reconnectGoes('timer', false, { touch: true, online: false, tries: 99 }), true, 'none of which holds a shown page');
+  eq([input.reconnectGoes('online', true), input.reconnectGoes('online', false), input.reconnectGoes('online', true, { touch: true })],
+     [true, true, false], 'the network back sends a waiting attempt, under the same rule');
+  eq(input.reconnectGoes('visible', false, { touch: true, online: false, tries: 99 }), true, 'shown again: at once, whatever held it');
   eq(input.reconnectGoes('other', false), false, 'nothing else starts one');
+});
+
+test('reconnectPlan: an attempt made unseen that is lost again does not count', () => {
+  const plan = (over) => input.reconnectPlan({ enabled: true, allScreens: false, text: LOST_1006, status: { kind: 'lost', code: 1006 }, attempt: 1, ...over });
+  eq(plan({}), { again: true, delayMs: 2000, attempt: 2, of: 8 }, 'watched: the count goes on');
+  eq(plan({ unseen: true, hidden: true, tries: 1 }), { again: true, delayMs: 2000, attempt: 1, of: 8, unseen: true },
+     'unseen and still hidden: the same attempt again');
+  // At a shown page's pace at first, so a short cut is mended as soon, and
+  // then every twenty seconds.
+  eq([2, 3, 4, 5, 6, 40].map((tries) => plan({ unseen: true, hidden: true, tries }).delayMs), [5000, 10000, 15000, 20000, 20000, 20000]);
+  eq(plan({ unseen: true, hidden: true }).delayMs, 1000, 'no count of tries: the first delay');
+  eq(plan({ unseen: true, hidden: false, tries: 3 }), { again: true, delayMs: 0, attempt: 1, of: 8, unseen: true },
+     'unseen, the page shown meanwhile: at once');
+  eq(plan({ attempt: 8, unseen: true, hidden: true, tries: 9 }), { again: true, delayMs: 20000, attempt: 8, of: 8, unseen: true },
+     'no unseen attempt gives up by the count');
+  eq(plan({ attempt: 8 }), { again: false, gaveUp: true }, 'a watched one does');
+  eq(plan({ attempt: 0, unseen: true, hidden: true }), { again: true, delayMs: 1000, attempt: 1, of: 8 },
+     "a live session's end is no attempt: the first is planned as ever");
+  const refused = 'Authentication error: CredSSP: the server refused the login';
+  eq(plan({ text: refused, status: { kind: 'failed' }, unseen: true, hidden: true }), { again: false }, 'a refusal ends it, seen or not');
+  eq(plan({ enabled: false, unseen: true, hidden: true }), { again: false }, 'and so does the switch');
+  // What its wait says: no count, which did not move.
+  eq(input.reconnectLines(plan({ unseen: true, hidden: true, tries: 5 }), 1006),
+     ['Connection lost (code 1006)', 'Reconnecting in the background, next try in 20 s']);
+  eq(input.reconnectLine(plan({ unseen: true, hidden: false })), 'Connection lost. Reconnecting now, attempt 1 of 8',
+     'shown meanwhile: the attempt it is');
 });
 
 test('linkWatch takes a connection for lost after 20 s of silence on a visible page, once its server has kept asking', () => {
@@ -24675,8 +24710,76 @@ pageRun('a reconnect lost the same way waits for the next delay; one refused giv
   eq(run.connects.length, made, 'and it tries no more');
 });
 
-pageRun('a hidden page holds its reconnect until it shows, and a page shown again connects at once', async (text) => {
+pageRun('a hidden page on a computer reconnects unseen without spending the count, and one shown again connects at once', async (text) => {
+  // The maintainer's ask of 2026-11-25 (docs/design/2026-10-19-reconnect.md).
   const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
+  const first = run.connects.length;
+  const lost = 'websocket closed with code 1006 (abnormal closure)';
+  run.doc.hidden = true;
+  run.doc.dispatch('visibilitychange');
+  run.o.onStatus('closed', LOST_1006);
+  await waitOut(run, 1000);
+  eq(run.connects.length, first + 1, 'the first delay run out: an attempt, the page hidden');
+  // Lost again, six times over: at a shown page's pace at first, then an
+  // attempt every 20 s, the count unmoved.
+  const paces = [2000, 5000, 10000, 15000, 20000, 20000];
+  for (let n = 1; n <= 6; n++) {
+    await failAttempt(run, lost);
+    await waitOut(run, paces[n - 1] - 1);
+    eq(run.connects.length, first + n, `try ${n} lost: nothing before ${paces[n - 1]} ms`);
+    await waitOut(run, 1);
+    eq(run.connects.length, first + n + 1, 'and the next then');
+  }
+  await failAttempt(run, lost);
+  // Shown while it waits: at once, and from here the count is kept.
+  run.doc.hidden = false;
+  run.doc.dispatch('visibilitychange');
+  await flush();
+  eq(run.connects.length, first + 8, 'shown again: at once');
+  await failAttempt(run, lost);
+  eq(run.el('sessionStatus').textContent, 'Connection lost (code 1006). Reconnecting in 2 s, attempt 2 of 8',
+     'the eight unseen were none of the eight');
+  // An unseen attempt that comes back is the session back.
+  run.doc.hidden = true;
+  run.doc.dispatch('visibilitychange');
+  await waitOut(run, 2000);
+  eq(run.connects.length, first + 9, 'hidden again: the next goes unseen');
+  run.pending.resolve(fakeController());
+  await flush();
+  eq([run.el('session').hidden, run.el('sessionStatus').textContent], [false, 'Reconnected'], 'back, behind the other tab');
+});
+
+pageRun('a hidden page holds its reconnect while the browser is offline, sends it when it is back, and makes sixty unseen tries at most', async (text) => {
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
+  const first = run.connects.length;
+  const lost = 'websocket closed with code 1006 (abnormal closure)';
+  run.doc.hidden = true;
+  run.doc.dispatch('visibilitychange');
+  run.tab.navigator.onLine = false;
+  run.o.onStatus('closed', LOST_1006);
+  await waitOut(run, 60000);
+  eq(run.connects.length, first, 'offline: held, however long');
+  run.tab.navigator.onLine = true;
+  run.tab.dispatch('online');
+  await flush();
+  eq(run.connects.length, first + 1, 'online again: at once, still hidden');
+  // Sixty unseen tries, and then none until the page shows.
+  for (let n = 1; n < 60; n++) {
+    await failAttempt(run, lost);
+    await waitOut(run, 20000);
+  }
+  eq(run.connects.length, first + 60, 'sixty tries');
+  await failAttempt(run, lost);
+  await waitOut(run, 600000);
+  eq(run.connects.length, first + 60, 'and no more unseen');
+  run.doc.hidden = false;
+  run.doc.dispatch('visibilitychange');
+  await flush();
+  eq(run.connects.length, first + 61, 'shown again: at once');
+});
+
+pageRun("a phone's hidden page holds its reconnect until it shows, and a page shown again connects at once", async (text) => {
+  const run = await clipboardLive(await runPage(text, { touch: true, screenDetails: false, connections: [savedEntry({})], lastUsed: 1 }));
   const first = run.connects.length;
   run.doc.hidden = true;
   run.doc.dispatch('visibilitychange');

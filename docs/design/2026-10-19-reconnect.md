@@ -194,6 +194,53 @@ is looked at again.
   or two in a second. A first Connect and a live session's end are as they
   were: the card says the server can't be reached.
 
+## A page in the background, on a computer (2026-11-25)
+
+The maintainer, on a train with a shaky connection: the session's tab was
+behind another when the connection broke, and coming back to it meant
+watching the reconnect begin. "Can we actually be proactive and reconnect in
+the background so the user doesn't have to wait for it?"
+
+What kept a hidden page from trying (above) was a phone's case, and its cost
+was the count: eight attempts spent unseen on a network that was gone, and a
+failure card to come back to. So the count is what changes, and a phone
+stays as it was.
+
+- **On a computer a hidden page tries.** A delay that runs out while the
+  document is hidden goes, as on a shown page (`reconnectGoes`), unless the
+  screen is a touch screen (`touchScreen`: Android cuts a background tab's
+  connections, and the tries would cost battery for nothing), the browser
+  says it is offline (`navigator.onLine`, HTML 8.10.1), or the hidden tries
+  are used up (below). Then it is held until the page shows, as before.
+- **An attempt made unseen that is lost again does not count.** The count of
+  eight is of attempts a person could have watched: a lost attempt that
+  began on a hidden page leaves the count where it was. While the page is
+  still hidden the next comes at a shown page's pace at first (2, 5, 10 and
+  15 s after the first four), so that a cut of a few seconds is mended as
+  soon as on a shown page, and every `RECONNECT_HIDDEN_MS` (20 s) from then
+  on; if the page shows meanwhile it goes at once (`reconnectPlan`'s
+  `unseen` and `tries`). A refusal ends the reconnect as it does on a shown
+  page.
+- **At most `RECONNECT_HIDDEN_TRIES` (60) unseen tries a loss**, about
+  nineteen minutes of them: a server switched off for the night is not
+  asked every twenty seconds until morning. Past them the next is held until
+  the page shows.
+- **The browser saying it is back online sends a waiting attempt at once**,
+  hidden or shown (the window's `online` event), under the same rule.
+- **Shown again, a waiting reconnect goes at once**, as before, and what it
+  makes from there is counted.
+
+What it does not reach. A connection that goes silent with no close from the
+browser is found only by the watch (above), which judges on a shown page
+alone, its readings on a hidden page being late: such a session is still
+found lost when the tab shows. And Chrome runs a hidden page's timers once a
+second, and once a minute from five minutes hidden (its intensive
+throttling), so the twenty seconds are a minute for a tab long hidden.
+
+Checked by `live.py reconnect --hidden` (the page told it is hidden before
+the cut, and back while it still is), with `--hidden-offline` as its own
+check, which has to fail.
+
 ## As built, 2026-10-31 (D-7, docs/audit/2026-10-30-full-review/)
 
 The wasm classifies the end itself, where it writes the text, and hands the
