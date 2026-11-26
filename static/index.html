@@ -3843,7 +3843,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE,
              clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
@@ -12432,15 +12432,18 @@
     /// Wait `plan.delayMs`, then connect again as the card stands, saying
     /// so on the bar, whose Disconnect stops it. The session view stays up.
     function waitToReconnect(plan, text) {
+      // The unseen tries made for this loss go on counting through each wait.
+      const tries = reconnecting ? reconnecting.tries : 0;
       stopReconnecting();
       const timer = window.setTimeout(() => {
         if (!reconnecting || reconnecting.timer !== timer) return;
         reconnecting.timer = null;
-        // A hidden page holds the attempt until it shows (reconnectGoes).
-        if (!reconnectGoes('timer', document.hidden)) { reconnecting.held = true; return; }
-        doConnect();
+        // A hidden page tries too, on a computer; where it does not, the
+        // attempt is held until the page shows (reconnectGoes).
+        if (!reconnectNow('timer')) { reconnecting.held = true; return; }
+        reconnectAttempt();
       }, plan.delayMs);
-      reconnecting = { attempt: plan.attempt, of: plan.of, timer, held: false };
+      reconnecting = { attempt: plan.attempt, of: plan.of, timer, held: false, unseen: false, tries };
       // The bar says what is happening, and Disconnect is how to stop it.
       bar.hold('reconnect', true);
       sayOnBar(reconnectLine(plan, closeCodeIn(text)));
@@ -12450,17 +12453,45 @@
       step('info', 'page', reconnectLine(plan, closeCodeIn(text)).toLowerCase());
     }
 
-    // Shown again, a reconnect that waits, its delay running or run out
-    // while hidden, connects at once; one already connecting is left be.
-    document.addEventListener('visibilitychange', () => {
+    /// Whether the reconnect that waits connects now, at `cause`
+    /// (reconnectGoes, with what this page is: a touch screen or not, what
+    /// the browser says of the network, HTML 8.10.1, and the unseen tries
+    /// made for this loss).
+    function reconnectNow(cause) {
+      return reconnectGoes(cause, document.hidden,
+                           { touch: onTouchScreen, online: navigator.onLine !== false, tries: reconnecting.tries });
+    }
+
+    /// The waiting reconnect's attempt, made now. One begun on a hidden
+    /// page is unseen: lost again, it does not count (reconnectPlan), and
+    /// Logs says it was made in the background.
+    function reconnectAttempt() {
+      reconnecting.unseen = document.hidden === true;
+      if (reconnecting.unseen) {
+        reconnecting.tries += 1;
+        step('info', 'page', `page hidden: reconnecting in the background, try ${reconnecting.tries} of ${RECONNECT_HIDDEN_TRIES}`);
+      }
+      doConnect();
+    }
+
+    /// A reconnect that waits, its delay running or its attempt held,
+    /// connects at once at `cause` where reconnectGoes says so; one already
+    /// connecting is left be.
+    function reconnectAtOnce(cause, why) {
       if (!reconnecting || (reconnecting.timer === null && !reconnecting.held)) return;
-      if (!reconnectGoes(document.hidden ? 'hidden' : 'visible', document.hidden)) return;
+      if (!reconnectNow(cause)) return;
       if (reconnecting.timer !== null) window.clearTimeout(reconnecting.timer);
       reconnecting.timer = null;
       reconnecting.held = false;
-      step('info', 'page', 'page shown again: reconnecting now');
-      doConnect();
+      step('info', 'page', why);
+      reconnectAttempt();
+    }
+    // Shown again, and when the browser says the network is back (the
+    // window's online event, HTML 8.10.1).
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) reconnectAtOnce('visible', 'page shown again: reconnecting now');
     });
+    window.addEventListener('online', () => reconnectAtOnce('online', 'the browser is online again: reconnecting now'));
 
     function stopReconnecting() {
       if (reconnecting && reconnecting.timer !== null) window.clearTimeout(reconnecting.timer);
@@ -12973,7 +13004,10 @@
               step('info', 'page', 'the lost session could not be rejoined; connecting afresh');
               if (made < reconnecting.of) { waitToReconnect({ again: true, delayMs: 0, attempt: made + 1, of: reconnecting.of }, text); return; }
             }
-            const plan = reconnectPlan({ enabled: sessionSettings.reconnect, allScreens: false, text, status, attempt: made });
+            // An attempt begun on a hidden page that is lost again does not
+            // count (reconnectPlan's unseen).
+            const plan = reconnectPlan({ enabled: sessionSettings.reconnect, allScreens: false, text, status, attempt: made,
+                                         unseen: reconnecting.unseen, hidden: document.hidden === true, tries: reconnecting.tries });
             if (plan.again) { waitToReconnect(plan, text); return; }
             stopReconnecting();
             if (plan.gaveUp) step('warn', 'page', `gave up reconnecting after ${made} attempts`);

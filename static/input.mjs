@@ -3222,23 +3222,60 @@ export function holdToName({ set, clear, show, hide, holdMs = TOOL_HOLD_MS, tipM
 /// Use all screens (`allScreens`), whose windows open only on a gesture,
 /// and only for a lost connection, which during a reconnect includes the
 /// proxy's `target unavailable`, the server not back yet (targetUnavailable).
-export function reconnectPlan({ enabled, allScreens, text, status, attempt } = {}) {
+///
+/// An attempt made unseen, begun while the page was hidden (`unseen`),
+/// that is lost again does not count (the maintainer's ask of 2026-11-25,
+/// docs/design/2026-10-19-reconnect.md, A page in the background, on a
+/// computer): the same attempt is made again, and no such attempt is the
+/// last. While the page is still hidden (`hidden`) it waits as a shown
+/// page's attempts do at first, by how many unseen tries this loss has had
+/// (`tries`), so that a short cut is mended as soon, and
+/// `RECONNECT_HIDDEN_MS` from then on; if the page shows meanwhile it goes
+/// at once. The eight are attempts a person could have watched: spent
+/// unseen on a network that was gone, they left a failure card to come
+/// back to.
+export function reconnectPlan({ enabled, allScreens, text, status, attempt, unseen, hidden, tries } = {}) {
   const made = Number.isInteger(attempt) && attempt > 0 ? attempt : 0;
   const lost = connectionLost(text, status) || (made > 0 && targetUnavailable(text, status));
   if (enabled !== true || allScreens === true || !lost) return { again: false };
+  if (unseen === true && made > 0) {
+    const pace = RECONNECT_DELAYS_MS[Number.isInteger(tries) && tries > 0 ? tries : 0];
+    const delayMs = hidden === true ? Math.min(pace === undefined ? RECONNECT_HIDDEN_MS : pace, RECONNECT_HIDDEN_MS) : 0;
+    return { again: true, delayMs, attempt: made, of: RECONNECT_DELAYS_MS.length, unseen: true };
+  }
   const next = made + 1;
   if (next > RECONNECT_DELAYS_MS.length) return { again: false, gaveUp: true };
   return { again: true, delayMs: RECONNECT_DELAYS_MS[next - 1], attempt: next, of: RECONNECT_DELAYS_MS.length };
 }
 
+/// The longest a hidden page waits between its attempts to reconnect, each
+/// uncounted (reconnectPlan): its first few come at a shown page's pace.
+/// Chrome runs a hidden page's timers once a second, and once a minute
+/// from five minutes hidden, so for a tab long hidden this is a minute.
+export const RECONNECT_HIDDEN_MS = 20000;
+
+/// How many attempts a hidden page makes for one loss before the next is
+/// held until it shows: about nineteen minutes of them, so a
+/// server switched off for the night is not asked every twenty seconds
+/// until morning.
+export const RECONNECT_HIDDEN_TRIES = 60;
+
 /// Whether a waiting reconnect connects now, at `cause`: `'timer'`, its
-/// delay run out, or `'visible'`, the document shown again; `hidden` is
-/// whether the document is hidden. A hidden page makes no attempt: Chrome
-/// throttles its timers and Android cuts its connections, so an attempt
-/// then is spent unseen. Shown again, the page tries at once.
-export function reconnectGoes(cause, hidden) {
+/// delay run out; `'online'`, the browser saying the network is back; or
+/// `'visible'`, the document shown again. `hidden` is whether the document
+/// is hidden. A page shown again always tries at once, and a shown page
+/// tries at its timer. A hidden page tries too, on a computer (the
+/// maintainer's ask of 2026-11-25: coming back to the tab meant watching
+/// the reconnect begin), but not on a touch screen (`touch`: Android cuts a
+/// background tab's connections, so a try there is spent for nothing),
+/// not while the browser says it is offline (`online` false), and not past
+/// `RECONNECT_HIDDEN_TRIES` unseen tries for this loss (`tries`): then the
+/// attempt is held until the page shows.
+export function reconnectGoes(cause, hidden, { touch = false, online = true, tries = 0 } = {}) {
   if (cause === 'visible') return true;
-  return cause === 'timer' && hidden !== true;
+  if (cause !== 'timer' && cause !== 'online') return false;
+  if (hidden !== true) return true;
+  return touch !== true && online !== false && !(tries >= RECONNECT_HIDDEN_TRIES);
 }
 
 // ── A connection gone silent (R2-19, docs/audit/2026-11-06-release-review/) ─
@@ -3383,9 +3420,13 @@ export function reconnectLine(plan, code) {
 /// What a reconnect's wait says, as two phrases, what happened and what
 /// happens next: the loading view's two lines
 /// (docs/design/2026-11-11-remo-flying-while-connecting.md).
+///
+/// A wait between unseen tries (reconnectPlan's `unseen`, the page still
+/// hidden) names no attempt: the count did not move.
 export function reconnectLines(plan, code) {
   const what = Number.isInteger(code) ? `Connection lost (code ${code})` : 'Connection lost';
   const when = plan.delayMs > 0 ? `in ${Math.round(plan.delayMs / 1000)} s` : 'now';
+  if (plan.unseen === true && plan.delayMs > 0) return [what, `Reconnecting in the background, next try ${when}`];
   return [what, `Reconnecting ${when}, attempt ${plan.attempt} of ${plan.of}`];
 }
 
