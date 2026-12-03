@@ -10,7 +10,10 @@
 
 use crate::bitmap::{Bitmap, Painted};
 use crate::error::RdpError;
+use crate::protocol::rdpeai::{AudioInput, MicEvent};
+use crate::protocol::rdpecam::{CameraEvent, CameraHub, CameraId, MediaType};
 use crate::protocol::rdpedisp::{DisplayControl, DisplayScale, Monitor, RdpedispHandler};
+use crate::protocol::rdpeusb::{UsbCompletion, UsbDeviceInfo, UsbEvent, UsbHub, UsbId};
 use crate::protocol::rdpgfx::{H264NalEvent, RdpgfxHandler};
 use crate::protocol::rdpsnd::{AudioEvent, RdpsndHandler};
 use std::cell::Cell;
@@ -89,6 +92,23 @@ enum DvcChannel {
     Gfx(Box<RdpgfxHandler>),
     Audio(RdpsndHandler),
     Display(RdpedispHandler),
+    /// A camera channel, the enumerator or a camera's: the [`CameraHub`]
+    /// keeps its state by the channel's id.
+    Camera,
+    /// The audio input channel: the [`AudioInput`] keeps its state.
+    Microphone,
+    /// A `URBDRC` channel, the control channel or a device's: the
+    /// [`UsbHub`] keeps its state by the channel's id.
+    Usb,
+}
+
+/// Which of the devices' hubs takes a channel the server opens
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md).
+#[derive(Clone, Copy)]
+enum DeviceKind {
+    Camera,
+    Microphone,
+    Usb,
 }
 
 /// Everything one DRDYNVC payload can produce.
@@ -121,6 +141,13 @@ pub struct DvcOutput {
     pub picture_steps: Vec<(usize, crate::protocol::rdpgfx::PictureStep)>,
     /// The reads of kept pictures core asked (`RdpEvent::PictureRead`).
     pub picture_reads: Vec<crate::protocol::rdpgfx::Readback>,
+    /// What the camera channels tell the frontend (`RdpEvent::Camera`).
+    pub camera: Vec<CameraEvent>,
+    /// What the audio input channel tells the frontend
+    /// (`RdpEvent::Microphone`).
+    pub microphone: Vec<MicEvent>,
+    /// What the USB channels tell the frontend (`RdpEvent::Usb`).
+    pub usb: Vec<UsbEvent>,
 }
 
 /// The dynamic virtual channel multiplexer (MS-RDPEDYC).
@@ -145,6 +172,20 @@ pub struct DrdynvcHandler {
     /// (`RdpgfxHandler::share_tickets`): one count for every graphics
     /// channel it opens, so a ticket is never given twice.
     picture_tickets: Rc<Cell<u32>>,
+    /// Whether the server's camera channels are accepted
+    /// (`LoginOptions::camera`).
+    camera: bool,
+    /// Whether the server's audio input channel is accepted
+    /// (`LoginOptions::microphone`).
+    microphone: bool,
+    /// Whether the server's USB channels are accepted (`LoginOptions::usb`).
+    usb: bool,
+    /// Every camera channel's state (MS-RDPECAM).
+    cameras: CameraHub,
+    /// The audio input channel's state (MS-RDPEAI).
+    audio_input: AudioInput,
+    /// Every `URBDRC` channel's state (MS-RDPEUSB).
+    usb_hub: UsbHub,
     /// A harness's ear on the graphics channel (`set_graphics_tap`).
     #[cfg(any(test, feature = "testing"))]
     graphics_tap: Option<GraphicsTap>,
@@ -174,9 +215,197 @@ impl DrdynvcHandler {
             announce_opus: false,
             warned_compressed: false,
             picture_tickets: Rc::new(Cell::new(0)),
+            camera: false,
+            microphone: false,
+            usb: false,
+            cameras: CameraHub::new(),
+            audio_input: AudioInput::new(),
+            usb_hub: UsbHub::new(),
             #[cfg(any(test, feature = "testing"))]
             graphics_tap: None,
         }
+    }
+
+    /// Accept or refuse the devices' channels (`LoginOptions::camera`,
+    /// `microphone` and `usb`): off, a CREATE_REQ for one is answered with
+    /// E_FAIL as any channel this client does not read (BUG-024), so a
+    /// server that was not asked for a device never waits on one.
+    pub fn set_devices(&mut self, camera: bool, microphone: bool, usb: bool) {
+        self.camera = camera;
+        self.microphone = microphone;
+        self.usb = usb;
+    }
+
+    /// Which device hub takes a channel of this name, when the login asked
+    /// for that device.
+    fn device_for(&self, name: &str) -> Option<DeviceKind> {
+        if self.camera && self.cameras.wants(name) {
+            Some(DeviceKind::Camera)
+        } else if self.microphone && self.audio_input.wants(name) {
+            Some(DeviceKind::Microphone)
+        } else if self.usb && self.usb_hub.wants(name) {
+            Some(DeviceKind::Usb)
+        } else {
+            None
+        }
+    }
+
+    /// Put what a device hub answered into `out`: each payload as the DVC
+    /// PDUs that carry it on its channel (a sample of a camera is often
+    /// longer than one PDU), each channel the hub closes as a DYNVC_CLOSE,
+    /// forgotten here with any reassembly.
+    fn absorb_device(&mut self, sends: Vec<(u32, Vec<u8>)>, closes: Vec<u32>, out: &mut DvcOutput) {
+        for (ch_id, payload) in sends {
+            if self.channels.contains_key(&ch_id) {
+                out.outgoing
+                    .extend(wrap_data_pdus(ch_id, ch_id_size(ch_id), &payload));
+            } else {
+                log::debug!(
+                    "[drdynvc] {} bytes for ch={ch_id}, which is not open, not sent",
+                    payload.len()
+                );
+            }
+        }
+        for ch_id in closes {
+            if self.channels.remove(&ch_id).is_some() {
+                self.fragments.remove(&ch_id);
+                out.outgoing.push(build_close(ch_id, ch_id_size(ch_id)));
+                log::debug!("[drdynvc] closing ch={ch_id}");
+            }
+        }
+    }
+
+    /// A device channel was closed or replaced: its hub forgets it, and
+    /// what that tells the frontend goes into `out`.
+    fn device_closed(&mut self, ch_id: u32, kind: DeviceKind, out: &mut DvcOutput) {
+        match kind {
+            DeviceKind::Camera => {
+                let done = self.cameras.closed(ch_id);
+                out.camera.extend(done.events);
+                self.absorb_device(done.sends, done.closes, out);
+            }
+            DeviceKind::Microphone => {
+                let done = self.audio_input.closed(ch_id);
+                out.microphone.extend(done.events);
+                self.absorb_device(done.sends, done.closes, out);
+            }
+            DeviceKind::Usb => {
+                let done = self.usb_hub.closed(ch_id);
+                out.usb.extend(done.events);
+                self.absorb_device(done.sends, done.closes, out);
+            }
+        }
+    }
+
+    /// Which device hub has the channel open on `ch_id`, if one does.
+    fn device_of(&self, ch_id: u32) -> Option<DeviceKind> {
+        match self.channels.get(&ch_id) {
+            Some(DvcChannel::Camera) => Some(DeviceKind::Camera),
+            Some(DvcChannel::Microphone) => Some(DeviceKind::Microphone),
+            Some(DvcChannel::Usb) => Some(DeviceKind::Usb),
+            _ => None,
+        }
+    }
+
+    /// Announce a camera the person shares (MS-RDPECAM's Device Added
+    /// Notification), as `CameraHub::add_camera`.
+    ///
+    /// # Errors
+    ///
+    /// As `CameraHub::add_camera`, and when this session takes no camera.
+    pub fn add_camera(
+        &mut self,
+        camera: CameraId,
+        name: &str,
+        media_types: &[MediaType],
+    ) -> Result<DvcOutput, RdpError> {
+        if !self.camera {
+            return Err(RdpError::Protocol(
+                "camera: this session did not ask for the camera channels".into(),
+            ));
+        }
+        let done = self.cameras.add_camera(camera, name, media_types)?;
+        let mut out = DvcOutput::default();
+        out.camera.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        Ok(out)
+    }
+
+    /// The person stopped sharing a camera, as `CameraHub::remove_camera`.
+    pub fn remove_camera(&mut self, camera: CameraId) -> DvcOutput {
+        let done = self.cameras.remove_camera(camera);
+        let mut out = DvcOutput::default();
+        out.camera.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        out
+    }
+
+    /// One encoded sample the server asked for, as `CameraHub::sample`.
+    pub fn camera_sample(&mut self, camera: CameraId, stream: u8, bytes: &[u8]) -> DvcOutput {
+        let done = self.cameras.sample(camera, stream, bytes);
+        let mut out = DvcOutput::default();
+        out.camera.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        out
+    }
+
+    /// No sample could be made, as `CameraHub::sample_failed`.
+    pub fn camera_sample_failed(&mut self, camera: CameraId, stream: u8) -> DvcOutput {
+        let done = self.cameras.sample_failed(camera, stream);
+        let mut out = DvcOutput::default();
+        out.camera.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        out
+    }
+
+    /// One packet of the microphone, as `AudioInput::data`.
+    pub fn microphone_data(&mut self, bytes: &[u8]) -> DvcOutput {
+        let done = self.audio_input.data(bytes);
+        let mut out = DvcOutput::default();
+        out.microphone.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        out
+    }
+
+    /// Share a USB device, as `UsbHub::add_device`.
+    ///
+    /// # Errors
+    ///
+    /// As `UsbHub::add_device`, and when this session takes no USB device.
+    pub fn usb_add(&mut self, device: UsbId, info: &UsbDeviceInfo) -> Result<DvcOutput, RdpError> {
+        if !self.usb {
+            return Err(RdpError::Protocol(
+                "usb: this session did not ask for the USB channels".into(),
+            ));
+        }
+        let done = self.usb_hub.add_device(device, info)?;
+        let mut out = DvcOutput::default();
+        out.usb.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        Ok(out)
+    }
+
+    /// The person stopped sharing a USB device, as `UsbHub::remove_device`.
+    pub fn usb_remove(&mut self, device: UsbId) -> DvcOutput {
+        let done = self.usb_hub.remove_device(device);
+        let mut out = DvcOutput::default();
+        out.usb.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        out
+    }
+
+    /// The frontend's answer to a USB request, as `UsbHub::complete`.
+    pub fn usb_complete(
+        &mut self,
+        device: UsbId,
+        request: u32,
+        completion: &UsbCompletion,
+    ) -> DvcOutput {
+        let done = self.usb_hub.complete(device, request, completion);
+        let mut out = DvcOutput::default();
+        out.usb.extend(done.events);
+        self.absorb_device(done.sends, done.closes, &mut out);
+        out
     }
 
     /// Hand every message of the graphics channel to `tap` as it arrives,
@@ -306,7 +535,7 @@ impl DrdynvcHandler {
                 self.handle_capabilities(data, &mut out.outgoing);
             }
             CMD_CREATE_REQ => {
-                self.handle_create(data, cb_ch_id, &mut out.outgoing);
+                self.handle_create(data, cb_ch_id, &mut out);
             }
             CMD_DATA_FIRST => {
                 self.handle_data_first(data, cb_ch_id, sp, &mut out)?;
@@ -321,6 +550,12 @@ impl DrdynvcHandler {
                     return Ok(out);
                 }
                 let ch_id = read_ch_id(data, 1, cb_ch_id);
+                // A device's channel closing is news for its hub before the
+                // channel is forgotten (the camera stops, the microphone stops
+                // sending, the USB device is gone).
+                if let Some(kind) = self.device_of(ch_id) {
+                    self.device_closed(ch_id, kind, &mut out);
+                }
                 // MS-RDPEDYC 3.2.5.2: a close of an active channel is answered
                 // with a DYNVC_CLOSE naming it, a MAY for the client that the
                 // server's side (3.3.5.2) counts on and FreeRDP's client sends;
@@ -452,7 +687,7 @@ impl DrdynvcHandler {
 
     // ── CREATE_REQ ────────────────────────────────────────────────────────────
 
-    fn handle_create(&mut self, data: &[u8], cb_ch_id: u8, out: &mut Vec<Vec<u8>>) {
+    fn handle_create(&mut self, data: &[u8], cb_ch_id: u8, dvc_out: &mut DvcOutput) {
         let id_bytes = ch_id_len(cb_ch_id);
         if data.len() < 1 + id_bytes {
             return;
@@ -474,7 +709,14 @@ impl DrdynvcHandler {
         // never comes. MS-RDPEVOR's channels are among them, and must be:
         // accepted, a server moves video off RDPGFX and the picture freezes.
         let audio = name == AUDIO_DVC_CHANNEL_NAME || name == AUDIO_LOSSY_CHANNEL_NAME;
-        if !(name == GFX_CHANNEL_NAME || name == DISPLAY_CHANNEL_NAME || audio) {
+        // The devices' channels are accepted when the login asked for the
+        // device and its hub wants the name: the camera's enumerator and the
+        // channels of the cameras the frontend announced, `AUDIO_INPUT`,
+        // every `URBDRC` (docs/design/2026-12-03-camera-microphone-and-usb.md).
+        let device = self.device_for(&name);
+        let out = &mut dvc_out.outgoing;
+        if !(name == GFX_CHANNEL_NAME || name == DISPLAY_CHANNEL_NAME || audio || device.is_some())
+        {
             log::debug!(
                 "[drdynvc] refusing {name} on ch={ch_id}: a channel this client does not read"
             );
@@ -522,7 +764,13 @@ impl DrdynvcHandler {
             return;
         }
 
+        // A channel open on this id is replaced in place; a device's hub
+        // hears that its channel went before the new one is registered.
+        if let Some(kind) = self.device_of(ch_id) {
+            self.device_closed(ch_id, kind, dvc_out);
+        }
         // Send CREATE_RESPONSE (status=0 = S_OK).
+        let out = &mut dvc_out.outgoing;
         out.push(build_create_rsp(ch_id, cb_ch_id, 0));
         // A channel re-opened in place starts clean: a reassembly the old
         // one left unfinished must not swallow the new one's first messages.
@@ -542,6 +790,28 @@ impl DrdynvcHandler {
             log::debug!("[drdynvc] registering display control channel: {}", name);
             self.channels
                 .insert(ch_id, DvcChannel::Display(RdpedispHandler::new()));
+        } else if let Some(kind) = device {
+            log::debug!("[drdynvc] registering device channel {name} on ch={ch_id}");
+            match kind {
+                DeviceKind::Camera => {
+                    self.channels.insert(ch_id, DvcChannel::Camera);
+                    let done = self.cameras.opened(ch_id, &name);
+                    dvc_out.camera.extend(done.events);
+                    self.absorb_device(done.sends, done.closes, dvc_out);
+                }
+                DeviceKind::Microphone => {
+                    self.channels.insert(ch_id, DvcChannel::Microphone);
+                    let done = self.audio_input.opened(ch_id);
+                    dvc_out.microphone.extend(done.events);
+                    self.absorb_device(done.sends, done.closes, dvc_out);
+                }
+                DeviceKind::Usb => {
+                    self.channels.insert(ch_id, DvcChannel::Usb);
+                    let done = self.usb_hub.opened(ch_id);
+                    dvc_out.usb.extend(done.events);
+                    self.absorb_device(done.sends, done.closes, dvc_out);
+                }
+            }
         } else {
             log::debug!("[drdynvc] registering audio DVC channel: {}", name);
             let mut audio = RdpsndHandler::new();
@@ -800,6 +1070,21 @@ impl DrdynvcHandler {
                 if let Err(e) = display.process(data) {
                     log::warn!("[drdynvc] display control: {e}");
                 }
+            }
+            Some(DvcChannel::Camera) => {
+                let done = self.cameras.process(ch_id, data);
+                out.camera.extend(done.events);
+                self.absorb_device(done.sends, done.closes, out);
+            }
+            Some(DvcChannel::Microphone) => {
+                let done = self.audio_input.process(ch_id, data);
+                out.microphone.extend(done.events);
+                self.absorb_device(done.sends, done.closes, out);
+            }
+            Some(DvcChannel::Usb) => {
+                let done = self.usb_hub.process(ch_id, data);
+                out.usb.extend(done.events);
+                self.absorb_device(done.sends, done.closes, out);
             }
             // A channel never opened, or one refused at its CREATE_REQ.
             // Dropping the data is right; dropping it in silence is not,
@@ -1421,6 +1706,74 @@ mod tests {
             assert_eq!(out.outgoing, vec![create_rsp(1, 0x1234, E_FAIL)], "{name}");
             assert!(h.channels.is_empty());
         }
+    }
+
+    /// The devices' channels (docs/design/2026-12-03-camera-microphone-and-usb.md)
+    /// are refused as any channel this client does not read while the login
+    /// did not ask for that device, whatever it asked for the others, and
+    /// accepted, registered and closed as a device's once it did.
+    #[test]
+    fn a_devices_channel_is_accepted_only_when_the_login_asked_for_that_device() {
+        for (name, camera, microphone, usb) in [
+            ("RDCamera_Device_Enumerator", true, false, false),
+            ("AUDIO_INPUT", false, true, false),
+            ("URBDRC", false, false, true),
+        ] {
+            for others in [false, true] {
+                let mut h = DrdynvcHandler::new();
+                h.set_devices(others && !camera, others && !microphone, others && !usb);
+                let out = h.process(&create_req(0, 9, name)).unwrap();
+                assert_eq!(out.outgoing, vec![create_rsp(0, 9, E_FAIL)], "{name}");
+                assert!(h.channels.is_empty(), "{name}");
+            }
+            let mut h = DrdynvcHandler::new();
+            h.set_devices(camera, microphone, usb);
+            let out = h.process(&create_req(0, 9, name)).unwrap();
+            assert_eq!(out.outgoing.first(), Some(&create_rsp(0, 9, 0)), "{name}");
+            assert!(h.device_of(9).is_some(), "{name}");
+            let out = h.process(&close(0, 9)).unwrap();
+            assert!(out.outgoing.contains(&close(0, 9)), "{name}");
+            assert!(h.channels.is_empty(), "{name}");
+        }
+    }
+
+    /// A camera's own channel is the hub's only once the frontend announced
+    /// that camera: a server that opens one it was never told of is refused.
+    #[test]
+    fn a_camera_channel_never_announced_is_refused() {
+        let mut h = DrdynvcHandler::new();
+        h.set_devices(true, false, false);
+        let out = h.process(&create_req(0, 9, "RDCamera_Device_7")).unwrap();
+        assert_eq!(out.outgoing, vec![create_rsp(0, 9, E_FAIL)]);
+        assert!(h.channels.is_empty());
+    }
+
+    /// A frontend's call for a device the login did not ask for is an
+    /// error the frontend can say, not a message sent on no channel.
+    #[test]
+    fn a_device_call_the_login_did_not_ask_for_is_refused() {
+        let mut h = DrdynvcHandler::new();
+        let media = MediaType {
+            format: crate::protocol::rdpecam::VideoFormat::H264,
+            width: 640,
+            height: 480,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pixel_aspect_ratio_numerator: 1,
+            pixel_aspect_ratio_denominator: 1,
+            flags: 1,
+        };
+        assert!(h.add_camera(1, "Camera", &[media]).is_err());
+        let info = UsbDeviceInfo {
+            device_descriptor: vec![0; 18],
+            configurations: vec![],
+            product: None,
+            manufacturer: None,
+            serial: None,
+            high_speed: true,
+        };
+        assert!(h.usb_add(1, &info).is_err());
+        assert!(h.microphone_data(&[0; 4]).outgoing.is_empty());
     }
 
     #[test]

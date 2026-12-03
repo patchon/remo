@@ -434,6 +434,28 @@ pub struct LoginOptions {
     /// lets it go. Off in [`LoginOptions::new`]; kept by
     /// [`follow`](Self::follow).
     pub clipboard_end_held: bool,
+    /// Whether the session accepts the server's camera channels (MS-RDPECAM;
+    /// docs/design/2026-12-03-camera-microphone-and-usb.md): the enumerator,
+    /// and each camera's channel once the frontend has announced the camera
+    /// with [`RdpSession::add_camera`](crate::RdpSession::add_camera).
+    /// Accepting shares nothing: a camera exists in the session only once the
+    /// frontend adds one. Off in [`LoginOptions::new`]; kept by
+    /// [`follow`](Self::follow) and [`rejoin`](Self::rejoin).
+    pub camera: bool,
+    /// Whether the session takes a microphone (MS-RDPEAI): Client Info then
+    /// sets `INFO_AUDIOCAPTURE` (MS-RDPBCGR 2.2.1.11.1.1), without which
+    /// neither gnome-remote-desktop nor Windows opens `AUDIO_INPUT`, and the
+    /// session accepts that channel. What the server hears is what the
+    /// frontend sends with [`RdpSession::microphone_data`](crate::RdpSession::microphone_data).
+    /// Off in [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
+    /// [`rejoin`](Self::rejoin).
+    pub microphone: bool,
+    /// Whether the session accepts the server's USB channels (MS-RDPEUSB,
+    /// `URBDRC`). Accepting shares nothing: a device goes only once the
+    /// frontend adds one with [`RdpSession::usb_add`](crate::RdpSession::usb_add).
+    /// Off in [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
+    /// [`rejoin`](Self::rejoin).
+    pub usb: bool,
     /// The frontend's [`Clock`], or `None`: then no clipboard request
     /// expires by age, every key or button event since the server answered
     /// the first Format List counts as the user's copy intent, and an offer
@@ -499,6 +521,9 @@ impl LoginOptions {
             clipboard_files: false,
             clipboard_in_slices: false,
             clipboard_end_held: false,
+            camera: false,
+            microphone: false,
+            usb: false,
             clock: None,
             stage_sink: None,
             network_sink: None,
@@ -528,8 +553,8 @@ impl LoginOptions {
     /// ([`RdstlsCredentials::from_redirect`]), or none when it lacks them;
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
-    /// control-character mode, text limit, images, files and slices, and the
-    /// clock are kept.
+    /// control-character mode, text limit, images, files and slices, the
+    /// devices (camera, microphone, USB) and the clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of

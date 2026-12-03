@@ -1146,7 +1146,8 @@ impl<T: Transport> RdpSession<T> {
                 crate::bitmap::Painted::default(),
             ));
         };
-        let out = self.drdynvc_handler.process(&assembled)?;
+        let mut out = self.drdynvc_handler.process(&assembled)?;
+        self.queue_device_events(&mut out);
 
         // Send any outgoing DRDYNVC PDUs (CAPS response, FRAME_ACK, audio replies, etc.)
         for resp in out.outgoing {
@@ -1167,6 +1168,175 @@ impl<T: Transport> RdpSession<T> {
             out.audio,
             out.painted,
         ))
+    }
+
+    /// Queue what the devices' channels told the frontend
+    /// (docs/design/2026-12-03-camera-microphone-and-usb.md), in the order
+    /// each channel said it, as [`RdpEvent::Camera`], [`RdpEvent::Microphone`]
+    /// and [`RdpEvent::Usb`].
+    fn queue_device_events(&mut self, out: &mut crate::protocol::drdynvc::DvcOutput) {
+        self.pending_events
+            .extend(out.camera.drain(..).map(RdpEvent::Camera));
+        self.pending_events
+            .extend(out.microphone.drain(..).map(RdpEvent::Microphone));
+        self.pending_events
+            .extend(out.usb.drain(..).map(RdpEvent::Usb));
+    }
+
+    /// Send what a device call made on `drdynvc` and queue what it told the
+    /// frontend. Every DVC PDU is a static channel message of its own
+    /// (MS-RDPEDYC 3.1.5.1), and they go in one send, gathered into whole
+    /// TPKT frames as a static message's chunks are (`Tpkt::send_all`), so a
+    /// camera's keyframe of a hundred kilobytes is a few sends, not one a
+    /// DVC PDU, and nothing of the session's comes between its PDUs.
+    async fn send_device_output(
+        &mut self,
+        mut out: crate::protocol::drdynvc::DvcOutput,
+    ) -> Result<(), RdpError> {
+        self.queue_device_events(&mut out);
+        if out.outgoing.is_empty() {
+            return Ok(());
+        }
+        let Some(channel) = self.drdynvc_channel else {
+            return Ok(());
+        };
+        let mut chunks = Vec::new();
+        for pdu in &out.outgoing {
+            if let Some(cut) = virtual_channel_chunks(pdu, CHANNEL_CHUNK_LENGTH, false) {
+                chunks.extend(cut);
+            }
+        }
+        self.send_chunks(channel, &chunks).await
+    }
+
+    /// Announce a camera the person shares, under an id the frontend chose,
+    /// offering `media_types` (MS-RDPECAM's Device Added Notification).
+    /// The server then opens the camera's channel and asks core, not the
+    /// frontend, what the camera offers; what needs the camera comes back
+    /// as [`RdpEvent::Camera`] (a stream started, a sample wanted).
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Protocol`] when this session takes no camera, the server
+    /// has not opened its camera channel, the id is shared already, or the
+    /// name or media types cannot be carried; otherwise the transport's.
+    pub async fn add_camera(
+        &mut self,
+        camera: crate::protocol::rdpecam::CameraId,
+        name: &str,
+        media_types: &[crate::protocol::rdpecam::MediaType],
+    ) -> Result<(), RdpError> {
+        let out = self.drdynvc_handler.add_camera(camera, name, media_types)?;
+        self.send_device_output(out).await
+    }
+
+    /// The person stopped sharing a camera (Device Removed Notification).
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn remove_camera(
+        &mut self,
+        camera: crate::protocol::rdpecam::CameraId,
+    ) -> Result<(), RdpError> {
+        let out = self.drdynvc_handler.remove_camera(camera);
+        self.send_device_output(out).await
+    }
+
+    /// One access unit for the sample an [`RdpEvent::Camera`] asked for
+    /// (MS-RDPECAM's Sample Response). Its bytes are the person's camera
+    /// picture: nothing logs them.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn camera_sample(
+        &mut self,
+        camera: crate::protocol::rdpecam::CameraId,
+        stream: u8,
+        bytes: &[u8],
+    ) -> Result<(), RdpError> {
+        let out = self.drdynvc_handler.camera_sample(camera, stream, bytes);
+        self.send_device_output(out).await
+    }
+
+    /// No sample could be made for what the server asked (Sample Error
+    /// Response).
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn camera_sample_failed(
+        &mut self,
+        camera: crate::protocol::rdpecam::CameraId,
+        stream: u8,
+    ) -> Result<(), RdpError> {
+        let out = self.drdynvc_handler.camera_sample_failed(camera, stream);
+        self.send_device_output(out).await
+    }
+
+    /// One packet of the microphone in the format the server opened
+    /// (MS-RDPEAI's Incoming Data and Data PDUs), silence while the person
+    /// has not shared it. Nothing while the server does not record. Its
+    /// bytes are the person's: nothing logs them.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn microphone_data(&mut self, bytes: &[u8]) -> Result<(), RdpError> {
+        let out = self.drdynvc_handler.microphone_data(bytes);
+        self.send_device_output(out).await
+    }
+
+    /// Share a USB device under an id the frontend chose (MS-RDPEUSB's
+    /// ADD_VIRTUAL_CHANNEL now, its ADD_DEVICE on the channel the server
+    /// opens for it). What needs the device comes back as
+    /// [`RdpEvent::Usb`] requests, answered with
+    /// [`usb_complete`](Self::usb_complete).
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Protocol`] when this session takes no USB device, the
+    /// server has not opened its USB channel, the id is shared already, or
+    /// the descriptors cannot be read; otherwise the transport's.
+    pub async fn usb_add(
+        &mut self,
+        device: crate::protocol::rdpeusb::UsbId,
+        info: &crate::protocol::rdpeusb::UsbDeviceInfo,
+    ) -> Result<(), RdpError> {
+        let out = self.drdynvc_handler.usb_add(device, info)?;
+        self.send_device_output(out).await
+    }
+
+    /// The person stopped sharing a USB device.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn usb_remove(
+        &mut self,
+        device: crate::protocol::rdpeusb::UsbId,
+    ) -> Result<(), RdpError> {
+        let out = self.drdynvc_handler.usb_remove(device);
+        self.send_device_output(out).await
+    }
+
+    /// The frontend's answer to a USB request an [`RdpEvent::Usb`] asked for.
+    /// A transfer's bytes are the person's: nothing logs them.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn usb_complete(
+        &mut self,
+        device: crate::protocol::rdpeusb::UsbId,
+        request: u32,
+        completion: &crate::protocol::rdpeusb::UsbCompletion,
+    ) -> Result<(), RdpError> {
+        let out = self
+            .drdynvc_handler
+            .usb_complete(device, request, completion);
+        self.send_device_output(out).await
     }
 
     /// Offer `text`, the local clipboard's, to the remote (MS-RDPECLIP

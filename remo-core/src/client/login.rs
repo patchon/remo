@@ -412,7 +412,13 @@ impl<T: Transport> RdpSession<T> {
             );
             None
         };
-        let info_pdu = build_client_info(domain, user, info_password, options.audio);
+        let info_pdu = build_client_info(
+            domain,
+            user,
+            info_password,
+            options.audio,
+            options.microphone,
+        );
         mcs.send_data(io_channel, &info_pdu).await?;
         log::debug!("[client] Client Info sent");
         options.stage(Stage::Licensing);
@@ -608,6 +614,7 @@ impl<T: Transport> RdpSession<T> {
                 h.set_audio(options.audio);
                 h.set_announce_opus(options.audio_opus);
                 h.set_ack_frames_when_decoded(options.ack_frames_when_decoded);
+                h.set_devices(options.camera, options.microphone, options.usb);
                 h
             },
             drdynvc_reassembly: Reassembly::new("drdynvc", MAX_CHANNEL_MESSAGE_LEN),
@@ -1471,7 +1478,7 @@ mod tests {
         );
         assert!(sent
             .iter()
-            .any(|f| contains(f, &build_client_info("CORP", "alice", None, true))));
+            .any(|f| contains(f, &build_client_info("CORP", "alice", None, true, false))));
         assert!(!sent.iter().any(|f| contains(f, &to_utf16_le(PASSWORD))));
 
         let debug = debug_lines();
@@ -1941,7 +1948,7 @@ mod tests {
         // TLS without NLA: the Client Info goes out without the password.
         assert!(contains(
             info,
-            &build_client_info("CORP", "alice", None, true)
+            &build_client_info("CORP", "alice", None, true, false)
         ));
     }
 
@@ -1994,7 +2001,7 @@ mod tests {
         assert!(sent[1..4].iter().all(|f| f[0] == 0x30), "TSRequests");
         assert!(contains(
             &sent[11],
-            &build_client_info("CORP", "alice", Some("secret"), true)
+            &build_client_info("CORP", "alice", Some("secret"), true, false)
         ));
         let warns: Vec<String> = crate::test_log::records()
             .into_iter()
@@ -2097,7 +2104,7 @@ mod tests {
         assert!(h
             .sent()
             .iter()
-            .any(|f| contains(f, &build_client_info("CORP", "alice", None, true))));
+            .any(|f| contains(f, &build_client_info("CORP", "alice", None, true, false))));
         assert!(crate::test_log::records().iter().any(|(l, m)| *l == log::Level::Warn
             && m == "[client] selected_protocol=0x00000001 is not PROTOCOL_HYBRID: the password stays out of Client Info, log in on the remote logon screen"));
     }
