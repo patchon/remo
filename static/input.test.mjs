@@ -5732,6 +5732,50 @@ test('linkWatch says a connection is quiet after 3 s of the same silence, until 
   eq(ticks(20, nothing).some((r) => r.quiet), false, 'asked only while connecting');
 });
 
+test('quietToastWords: Connection is unstable with how long nothing was heard, the offline line, Connection is back, and nothing', () => {
+  // docs/design/2026-11-30-an-unstable-connection-at-the-top.md, 1.
+  const unstable = (line) => ({ tone: 'warn', title: 'Connection is unstable', line });
+  eq(input.quietToastWords({ quiet: true, silentMs: 3000 }), unstable('No answer from the remote desktop for 3 s'), 'at 3 s');
+  eq(input.quietToastWords({ quiet: true, silentMs: 3999 }).line, 'No answer from the remote desktop for 3 s', 'whole seconds, never rounded up');
+  eq(input.quietToastWords({ quiet: true, silentMs: 59999 }).line, 'No answer from the remote desktop for 59 s', 'seconds to the minute');
+  eq(input.quietToastWords({ quiet: true, silentMs: 60000 }).line, 'No answer from the remote desktop for 1 min', 'a minute');
+  eq(input.quietToastWords({ quiet: true, silentMs: 65500 }).line, 'No answer from the remote desktop for 1 min 5 s', 'a minute and its seconds');
+  eq(input.quietToastWords({ quiet: true, silentMs: 3725000 }).line, 'No answer from the remote desktop for 1 h 2 min', 'an hour and its minutes');
+  for (const silentMs of [undefined, NaN, -1, 999, '5000']) {
+    eq(input.quietToastWords({ quiet: true, silentMs }), unstable('No answer from the remote desktop'), `${silentMs}: no count it cannot vouch for`);
+  }
+  eq(input.quietToastWords({ quiet: true, silentMs: 8000, offline: true }), unstable('This computer is offline'), 'the browser offline');
+  eq(input.quietToastWords({ quiet: false, back: true }), { tone: 'ok', title: 'Connection is back', line: input.ANSWERING_LINE }, 'heard again');
+  eq(input.quietToastWords({ quiet: true, back: true, silentMs: 3000 }).tone, 'warn', 'quiet again wins over back');
+  for (const nothing of [undefined, null, {}, { quiet: false }, { quiet: 'yes', back: 1 }]) eq(input.quietToastWords(nothing), null, `${JSON.stringify(nothing)}: nothing`);
+  eq(input.QUIET_BACK_MS, 2000, 'back for 2 s');
+});
+
+test('quietToastPlace: centred across what shows, under a bar or a tab on the top edge, beside a standing column', () => {
+  // docs/design/2026-11-30-an-unstable-connection-at-the-top.md, 3.
+  const view = { width: 1000, height: 700, shift: { x: 0, y: 0 } };
+  const place = (o) => input.quietToastPlace({ view, width: 300, height: 48, ...o });
+  eq(place({}), { left: 350, top: 8, room: 984 }, 'no bar: centred, 8 px down');
+  eq(place({ bar: { x: 300, y: 8, width: 400, height: 46 } }), { left: 350, top: 62, room: 984 }, 'under a bar lying on the top edge, 8 px below it');
+  eq(place({ bar: { x: 300, y: 646, width: 400, height: 46 } }), { left: 350, top: 8, room: 984 }, 'a bar on the bottom edge: at the top');
+  eq(place({ bar: { x: 8, y: 8, width: 200, height: 46 } }), { left: 350, top: 8, room: 984 }, 'a row at the top beside it: where it is');
+  eq(place({ bar: null, tab: { x: 468, y: 0, width: 64, height: 28 } }), { left: 350, top: 36, room: 984 }, "under a tucked bar's tab on the top edge");
+  eq(place({ bar: { x: 946, y: 150, width: 46, height: 400 } }), { left: 350, top: 8, room: 984 }, 'a column at the side, apart from it: where it is');
+  const narrow = { width: 360, height: 700, shift: { x: 0, y: 0 } };
+  eq(input.quietToastPlace({ view: narrow, width: 280, height: 48, bar: { x: 8, y: 8, width: 46, height: 400 } }), { left: 67, top: 8, room: 290 },
+     'beside a left column in a narrow window, centred in the room it leaves');
+  eq(input.quietToastPlace({ view: narrow, width: 280, height: 48, bar: { x: 306, y: 8, width: 46, height: 400 } }), { left: 13, top: 8, room: 290 },
+     'beside a right column it would meet, centred in its room');
+  eq(input.quietToastPlace({ view: narrow, width: 200, height: 48, bar: { x: 306, y: 8, width: 46, height: 400 } }), { left: 80, top: 8, room: 344 },
+     'one it does not meet leaves it centred');
+  eq(input.quietToastPlace({ view: narrow, width: 400, height: 48 }), { left: 8, top: 8, room: 344 }, 'wider than what shows: held to its margins');
+  eq(input.quietToastPlace({ view: { width: 1000, height: 700, shift: { x: 10, y: 120 } }, width: 300, height: 48 }), { left: 360, top: 128, room: 984 },
+     "a phone's shifted visual viewport: in what shows");
+  eq(input.quietToastPlace({ view: { width: 1000, height: 700, shift: { x: 10, y: 120 } }, width: 300, height: 48, bar: { x: 310, y: 128, width: 400, height: 46 } }),
+     { left: 360, top: 182, room: 984 }, 'and under a bar there');
+  eq(input.quietToastPlace({ view, width: NaN, height: undefined }), { left: 500, top: 8, room: 984 }, 'nothing measured yet: its middle at the middle');
+});
+
 test("reconnectLine says what was lost and when the next attempt is, on the bar", () => {
   eq(input.reconnectLine({ delayMs: 2000, attempt: 2, of: 8 }, 1006), 'Connection lost (code 1006). Reconnecting in 2 s, attempt 2 of 8');
   eq(input.reconnectLine({ delayMs: 30000, attempt: 8, of: 8 }, null), 'Connection lost. Reconnecting in 30 s, attempt 8 of 8');
@@ -20939,6 +20983,73 @@ pageRun("a scroll area keeps its scrollbar's room, thin and in the theme's colou
   eq(root['--gutter'], '10px', 'measured again at a resize, a zoom among them');
 });
 
+/// A box side's padding as a rule's declarations set it, the last of the
+/// shorthand and the side's own longhand winning, as the cascade has it
+/// within one rule; a value is a token list split at the spaces outside
+/// parentheses, so a calc stays whole.
+function paddingSide(decls, side) {
+  const sides = ['top', 'right', 'bottom', 'left'];
+  const words = (value) => {
+    const out = [];
+    let depth = 0, word = '';
+    for (const ch of value.trim()) {
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (/\s/.test(ch) && depth === 0) { if (word) out.push(word); word = ''; } else word += ch;
+    }
+    if (word) out.push(word);
+    return out;
+  };
+  let found;
+  for (const decl of decls.split(';')) {
+    const at = decl.indexOf(':');
+    if (at < 0) continue;
+    const prop = decl.slice(0, at).trim();
+    const value = decl.slice(at + 1);
+    if (prop === 'padding') {
+      const [t, r = t, b = t, l = r] = words(value);
+      found = { top: t, right: r, bottom: b, left: l }[side];
+    } else if (prop === 'padding-' + side) found = value.trim();
+    else if (prop === 'padding-block' && (side === 'top' || side === 'bottom')) {
+      const [start, end = start] = words(value);
+      found = side === 'top' ? start : end;
+    }
+  }
+  return sides.includes(side) ? found : undefined;
+}
+
+test('paddingSide reads a side from the shorthand, a longhand or padding-block, a calc kept whole', () => {
+  eq(paddingSide('padding: 0 calc(var(--inset) - var(--gutter, 0px)) var(--inset) var(--inset)', 'right'), 'calc(var(--inset) - var(--gutter, 0px))', 'four values');
+  eq(paddingSide('padding: var(--s-4) var(--inset) var(--s-3)', 'bottom'), 'var(--s-3)', 'three values');
+  eq(paddingSide('padding: var(--s-2) var(--s-1)', 'left'), 'var(--s-1)', 'two values');
+  eq(paddingSide('padding: var(--s-2); padding-top: 0', 'top'), '0', 'a longhand after the shorthand');
+  eq(paddingSide('padding-block: var(--s-1) var(--s-2)', 'bottom'), 'var(--s-2)', 'padding-block');
+  eq(paddingSide('margin: 0', 'top'), undefined, 'none set');
+});
+
+pageRun("a heading's icon at the top of a scroll area is whole: the area keeps the room it reaches past its row, taken out of the title row's", async (text) => {
+  // The maintainer's screenshots of 2026-11-30: Monitor's crosshair toggle
+  // and Statistics' Stream, pressed, had the tops of their squares cut off.
+  // An icon in a heading's row reaches past the row at each end, so that
+  // the row keeps the heading's height (R1-27, the touch screen's test),
+  // and the first section's heading of Statistics and of Monitor stands at
+  // the very top of the window's scroll area and of Pop out's panes, which
+  // kept no room above their content and clipped what reached into it.
+  const rules = styleRules(text);
+  const decls = (selector) => rules.filter(([sel]) => sel === selector).map(([, d]) => d).join(';');
+  const block = (rules.find(([sel, d]) => sel === ':root' && d.includes('--s-0')) || [])[1] || '';
+  const token = (d, name) => (d.match(new RegExp(`${name}:\\s*([^;]+);`)) || [])[1];
+  eq([token(block, '--head-reach'), token(decls(':root[data-touch="true"]') + ';', '--head-reach')], ['var(--s-1)', 'var(--s-3)'],
+     "the reach is one token: 28 px less 4 at each end on a computer, 44 less 12 on a touch screen");
+  eq(/margin-block:\s*calc\(-1 \* var\(--head-reach\)\)/.test(decls('.gheadRow .logBtn')), true, 'the icon reaches that far past its row');
+  eq(rules.filter(([sel, d]) => sel !== '.gheadRow .logBtn' && /\.gheadRow \.logBtn/.test(sel) && /margin/.test(d)).map(([sel]) => sel), [],
+     'and no other rule moves it further');
+  for (const [area, head] of [['#win #winBody', '#winHead'], ['#popMain > .pane', '#popHead']]) {
+    eq([paddingSide(decls(area), 'top'), paddingSide(decls(head), 'bottom')], ['var(--head-reach)', 'calc(var(--s-3) - var(--head-reach))'],
+       `${area} keeps the reach as room above its content, ${head} gives it up below its own, so the content stands where it stood`);
+  }
+});
+
 pageRun("the shape is the Island's: macOS's sizes a few pixels rounder and bigger, two text sizes", async (text) => {
   // docs/design/2026-10-26-island.md, Shape and Text.
   const rules = styleRules(text);
@@ -21349,6 +21460,35 @@ pageRun('every theme, light and dark, meets the contrast each pair of its colour
     }
   }
   eq(failing, [], 'every pair');
+});
+
+pageRun("the popup at the top holds its words to 4.5:1 and its mark to 3:1 on its tinted ground, in every theme and both tones (WCAG 2.2 1.4.3, 1.4.11)", async (text) => {
+  // docs/design/2026-11-30-an-unstable-connection-at-the-top.md, 2: its
+  // ground is the card's with its tone mixed in, the mark's disc the tone
+  // again over that, so the pairs THEME_PAIRS holds on the card are held
+  // here on the tint as drawn.
+  const card = cssRule(text, '#quietToastCard');
+  const share = Number((card.match(/background:\s*color-mix\(in srgb, var\(--tone\) (\d+)%, var\(--card\)\)/) || [])[1]) / 100;
+  const disc = Number((cssRule(text, '#quietToastMark').match(/background:\s*color-mix\(in srgb, var\(--tone\) (\d+)%, transparent\)/) || [])[1]) / 100;
+  eq([share > 0, disc > 0], [true, true], 'the tints read from the style');
+  eq([/color:\s*var\(--text\)/.test(card), /color:\s*var\(--muted\)/.test(cssRule(text, '#quietToastLine')), /color:\s*var\(--tone-ink\)/.test(cssRule(text, '#quietToastMark'))],
+     [true, true, true], "the title in the text colour, the line muted, the mark in its tone's text colour");
+  const inks = { '--warn': '--warn-text', '--ok': '--ok-text' };
+  eq([/--tone-ink:\s*var\(--warn-text\)/.test(cssRule(text, '#quietToast')), /--tone-ink:\s*var\(--ok-text\)/.test(cssRule(text, '#quietToast[data-tone="ok"]'))],
+     [true, true], 'warn and ok');
+  const failing = [];
+  for (const [name, t] of Object.entries(themeTokens(text))) {
+    for (const tone of ['--warn', '--ok']) {
+      const ground = rgb(t['--card']).map((v, i) => v * (1 - share) + rgb(t[tone])[i] * share);
+      for (const ink of ['--text', '--muted']) {
+        const ratio = contrast(rgb(t[ink]), ground);
+        if (!(ratio >= 4.5)) failing.push(`${name} ${tone}: ${ink} ${ratio.toFixed(2)}:1`);
+      }
+      const ratio = contrastOnTint(rgb(t[inks[tone]]), rgb(t[tone]), disc, ground);
+      if (!(ratio >= 3)) failing.push(`${name} ${tone}: the mark on its disc ${ratio.toFixed(2)}:1`);
+    }
+  }
+  eq(failing, [], 'every theme');
 });
 
 pageRun('warning text is in --warn-text, held to 4.5:1, and --warn colours marks alone (WCAG 2.2 1.4.3)', async (text) => {
@@ -22168,8 +22308,9 @@ pageRun("on a touch screen every button of the card, its window and the session 
   const icon = decls(':root[data-touch="true"] .logBtn');
   eq([/(?:^|[;\s])width:\s*var\(--control\)/.test(icon), /(?:^|[;\s])height:\s*var\(--control\)/.test(icon)], [true, true], 'the icons 44 px squares');
   // In a heading's row an icon gives back what it adds, so the row stays
-  // the heading's height: 28 less 4 at each end on a computer, 44 less 12.
-  eq([/margin-block:\s*calc\(-1 \* var\(--s-1\)\)/.test(decls('.gheadRow .logBtn')), /margin-block:\s*calc\(-1 \* var\(--s-3\)\)/.test(decls(':root[data-touch="true"] .gheadRow .logBtn'))],
+  // the heading's height: 28 less 4 at each end on a computer, 44 less 12,
+  // one token (--head-reach) the scroll areas keep as room above them too.
+  eq([/margin-block:\s*calc\(-1 \* var\(--head-reach\)\)/.test(decls('.gheadRow .logBtn')), /--head-reach:\s*var\(--s-3\)/.test(decls(':root[data-touch="true"]'))],
      [true, true], 'the heading rows keep their height');
   eq(/(?:^|[;\s])min-height:\s*var\(--control\)/.test(decls(':root[data-touch="true"] .alllink')), true, 'All N at least 44 px tall');
   // Logs' top row cannot hold the filter and four 44 px icons across
@@ -24656,6 +24797,75 @@ pageRun('a quiet connection greys the picture after 3 s, says so on the bar, and
   ended.o.onStatus('closed', 'closed by the server', { kind: 'server', code: 1000, reason: '' });
   await flush();
   eq(ended.el('canvasWrapper').dataset.quiet, 'false', 'ended: cleared');
+});
+
+pageRun('a quiet connection says so at the top of the window: Connection is unstable with its count, back for 2 s when heard, gone at once at an end', async (text) => {
+  // docs/design/2026-11-30-an-unstable-connection-at-the-top.md, the
+  // maintainer's ask of 2026-11-30.
+  const live = async (how = {}) => {
+    const run = await oneWindowLive(text, '1280 × 800', await runPage(text, how));
+    const wire = { bytes: 0n, requests: 4 };
+    run.controller.bytes_in = () => wire.bytes;
+    run.controller.round_trip_requests = () => wire.requests;
+    run.controller.round_trip_requests_unprompted = () => wire.requests;
+    run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+    for (let i = 0; i < 10; i++) {
+      wire.bytes += 35n;
+      wire.requests += i % 7 < 5 ? 1 : 0;
+      await waitOut(run, 500);
+    }
+    return Object.assign(run, { wire });
+  };
+  const silent = async (run, ms) => { for (let t = 0; t < ms; t += 500) await waitOut(run, 500); };
+  const toast = (run) => {
+    const el = run.el('quietToast');
+    return [el.hidden, el.dataset.shown, el.dataset.tone, run.el('quietToastTitle').textContent, run.el('quietToastLine').textContent];
+  };
+  const run = await live();
+  eq(toast(run)[0], true, 'nothing while it answers');
+  eq(/<div id="quietToast" aria-hidden="true"/.test(text), true, 'hidden from assistive technology: the bar says the same');
+  await silent(run, 2500);
+  eq(toast(run)[0], true, '2.5 s: nothing yet');
+  await silent(run, 500);
+  eq(toast(run), [false, 'true', 'warn', 'Connection is unstable', 'No answer from the remote desktop for 3 s'], '3 s: with the grey');
+  await silent(run, 2000);
+  eq(toast(run)[4], 'No answer from the remote desktop for 5 s', 'the count goes on');
+  run.wire.bytes += 35n;
+  await waitOut(run, 500);
+  eq(toast(run), [false, 'true', 'ok', 'Connection is back', input.ANSWERING_LINE], 'heard: back');
+  await silent(run, 1500);
+  eq(toast(run)[1], 'true', 'still back at 1.5 s');
+  await silent(run, 1000);
+  eq([toast(run)[0], toast(run)[1]], [true, 'false'], 'gone after 2 s');
+  // The browser going offline: its own line.
+  const gone = await live();
+  gone.tab.dispatch('offline');
+  await flush();
+  eq(toast(gone).slice(0, 5), [false, 'true', 'warn', 'Connection is unstable', 'This computer is offline'], 'offline: at once, its line');
+  // An end takes it at once, with no back.
+  const ended = await live({ reconnect: false });
+  await silent(ended, 3000);
+  eq(toast(ended)[0], false, 'quiet');
+  ended.o.onStatus('closed', 'closed by the server', { kind: 'server', code: 1000, reason: '' });
+  await flush();
+  eq([toast(ended)[0], toast(ended)[1]], [true, 'false'], 'ended: gone, no back');
+  // Quiet again while it says back (the browser going offline): unstable
+  // again, and the back's timer forgotten.
+  const again = await live();
+  await silent(again, 3000);
+  again.wire.bytes += 35n;
+  again.wire.requests += 1;
+  await waitOut(again, 500);
+  eq(toast(again)[2], 'ok', 'back');
+  await silent(again, 1000);
+  again.tab.dispatch('offline');
+  await flush();
+  eq(toast(again).slice(0, 5), [false, 'true', 'warn', 'Connection is unstable', 'This computer is offline'], 'quiet again within its 2 s');
+  await silent(again, 1500);
+  eq(toast(again).slice(0, 3), [false, 'true', 'warn'], "and stays, the back's timer gone");
+  again.tab.dispatch('online');
+  await flush();
+  eq(toast(again)[4].startsWith('No answer from the remote desktop'), true, 'online again, still quiet: the count');
 });
 
 pageRun("a reconnect whose server is not back yet, the proxy's target unavailable, waits for the next delay and keeps the rejoin token", async (text) => {

@@ -3307,6 +3307,78 @@ export const LINK_QUIET_MS = 3000;
 /// What the bar says as the connection goes quiet, and as it is heard again.
 export const QUIET_LINE = 'The remote desktop is not answering';
 export const ANSWERING_LINE = 'The remote desktop is answering again';
+/// How long the popup at the top says the connection is back before it goes
+/// (docs/design/2026-11-30-an-unstable-connection-at-the-top.md, 1).
+export const QUIET_BACK_MS = 2000;
+
+/// A silence as the popup at the top says it: whole seconds, then minutes
+/// and their seconds, then hours and their minutes.
+function quietFor(ms) {
+  const s = Math.floor(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return s % 60 ? `${m} min ${s % 60} s` : `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+
+/// What the popup at the top of the window says
+/// (docs/design/2026-11-30-an-unstable-connection-at-the-top.md, 1), as `{
+/// tone, title, line }`, or null for nothing to say: while the connection
+/// is quiet (`quiet`, linkWatch's), Connection is unstable, with how long
+/// nothing has been heard (`silentMs`, a count it shows only from a whole
+/// second) or, while the browser says it is offline (`offline`), that this
+/// computer is; heard again within QUIET_BACK_MS (`back`), Connection is
+/// back, in the bar's own words for it.
+export function quietToastWords(state) {
+  const { quiet, back, silentMs, offline } = state && typeof state === 'object' ? state : {};
+  if (quiet === true) {
+    const counted = typeof silentMs === 'number' && Number.isFinite(silentMs) && silentMs >= 1000;
+    const line = offline === true ? 'This computer is offline'
+      : counted ? `No answer from the remote desktop for ${quietFor(silentMs)}` : 'No answer from the remote desktop';
+    return { tone: 'warn', title: 'Connection is unstable', line };
+  }
+  if (back === true) return { tone: 'ok', title: 'Connection is back', line: ANSWERING_LINE };
+  return null;
+}
+
+/// Where the popup at the top of the window stands, as a fixed element's
+/// offsets `{ left, top }` and the width it may take, `room`
+/// (docs/design/2026-11-30-an-unstable-connection-at-the-top.md, 3): centred
+/// across what shows, `margin` from its top; below anything lying along the
+/// top that it would meet, the session bar or a tucked bar's tab, `margin`
+/// under it; and beside a standing column it would meet, centred in the room
+/// the column leaves. `view` is visualView's ({ width, height, shift }),
+/// `bar` and `tab` rectangles in a fixed element's offsets ({ x, y, width,
+/// height }) or null, `width` and `height` the popup's own.
+export function quietToastPlace({ view, bar, tab, width, height, margin = 8 }) {
+  const shift = view && view.shift ? view.shift : { x: 0, y: 0 };
+  let x0 = shift.x + margin;
+  let x1 = shift.x + view.width - margin;
+  const w0 = Number.isFinite(width) && width > 0 ? width : 0;
+  const h = Number.isFinite(height) && height > 0 ? height : 0;
+  let w = Math.min(w0, x1 - x0);
+  let left = Math.max(x0, Math.min(x1 - w, shift.x + view.width / 2 - w / 2));
+  let top = shift.y + margin;
+  const rects = [bar, tab].filter((r) => r && [r.x, r.y, r.width, r.height].every(Number.isFinite));
+  const meets = (r) => r.x < left + w && r.x + r.width > left && r.y < top + h && r.y + r.height > top;
+  // Twice, so that moving clear of one is checked against the other.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const r of rects) {
+      if (!meets(r)) continue;
+      if (r.height > r.width) {
+        // A standing column: the room beside it, on its far side from it.
+        if (r.x + r.width / 2 < shift.x + view.width / 2) x0 = Math.max(x0, r.x + r.width + margin);
+        else x1 = Math.min(x1, r.x - margin);
+        w = Math.min(w0, Math.max(0, x1 - x0));
+        left = x0 + (x1 - x0 - w) / 2;
+      } else {
+        top = r.y + r.height + margin;
+      }
+    }
+  }
+  return { left, top, room: Math.max(0, x1 - x0) };
+}
 /// The readings that must each see a new request the server sent unprompted
 /// this login before the watch counts a silence at all: a server that asked
 /// only while connecting (2.2.14 leaves the session's measuring to the
