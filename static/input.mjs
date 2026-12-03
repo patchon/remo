@@ -8978,9 +8978,17 @@ export function sharedAgainLine(shared) {
   return what ? `Sharing ${what} again` : '';
 }
 
-/// The bar's news, once a session, when the remote desktop starts listening
-/// while the microphone is not shared (the design, 4).
+/// The bar's news when the remote desktop starts listening while the
+/// microphone is not shared (the design, 4): said at an Open, and at most
+/// once a minute, since gnome-remote-desktop opens the channel each time an
+/// application starts recording.
 export const MIC_LISTENING_NEWS = 'The remote desktop is listening for a microphone';
+export const MIC_NEWS_EVERY_MS = 60_000;
+/// Whether the news is to be said at `now`, `lastAt` the last time it was
+/// (null for none this session), both on one clock in ms.
+export function micNewsDue(lastAt, now) {
+  return !Number.isFinite(lastAt) || now - lastAt >= MIC_NEWS_EVERY_MS;
+}
 
 /// The cameras or the microphones of this computer as a list of choices
 /// (`kind` 'videoinput' or 'audioinput', from enumerateDevices, Media

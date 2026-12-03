@@ -4052,7 +4052,7 @@
     import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
     import { cameraEncodes, deviceSupport, NO_DEVICES, DEVICES_WHY, devicesButton, devicesWhy, sharedAgainLine, MIC_LISTENING_NEWS,
              deviceChoices, deviceFailure, cameraLine, microphoneLine, micLevelBars, MIC_LEVEL_BARS, usbDeviceName, USB_NOTE, usbFailure,
-             usbLine, usbInFlight, deviceLogLine, cameraName, deviceCounts } from './input.mjs';
+             usbLine, usbInFlight, deviceLogLine, cameraName, deviceCounts, micNewsDue } from './input.mjs';
     import { cameraSharer, micSharer, usbDescriptors, usbRunner } from './devices.mjs';
 
     const canvas = document.getElementById('rdp-canvas');
@@ -8038,12 +8038,13 @@
     let camSharer = null;
     let camera = { ...CAMERA_OFF };
     let cameraIds = 0;
-    /// The microphone: its engine, its state as the person shares it, and
-    /// whether the remote desktop listens, in which format and how many
-    /// frames a packet; whether the bar has said it listens.
+    /// The microphone: its engine, its state as the person shares it and
+    /// whether the engine holds it open (`held`), whether the remote desktop
+    /// listens, in which format and how many frames a packet, and when the
+    /// bar last said it listens.
     const MIC_OFF = { state: 'off', why: '', opening: 0, deviceId: '' };
     let micEngine = null;
-    let mic = { ...MIC_OFF, listening: false, format: null, framesPerPacket: 0, newsSaid: false };
+    let mic = { ...MIC_OFF, held: false, listening: false, format: null, framesPerPacket: 0, newsAt: null };
     /// USB devices shared this session, by the id the page gave each: its
     /// WebUSB device, its name, state and runner, and its requests in
     /// flight; the devices this browser was allowed before, kept across
@@ -8089,7 +8090,7 @@
       devMicShareEl.checked = mic.state === 'opening' || shared.microphone;
       devMicLineEl.textContent = microphoneLine(mic);
       devMicLineEl.classList.toggle('warn', mic.state === 'failed');
-      devMicLevelEl.hidden = !shared.microphone;
+      devMicLevelEl.hidden = !(shared.microphone && mic.held);
       drawUsb();
       if (devicesBtnEl.hidden === b.hidden) return;
       devicesBtnEl.hidden = b.hidden;
@@ -8285,7 +8286,7 @@
     /// a quiet microphone rather than one that fails.
     async function micShare(on) {
       if (!on) {
-        const was = mic.state === 'shared';
+        const was = mic.state === 'shared' || mic.state === 'opening';
         micEngineClose();
         mic = { ...mic, ...MIC_OFF, deviceId: mic.deviceId };
         micStart();
@@ -8294,12 +8295,22 @@
         return;
       }
       if (!controller || !devReady.microphone || mic.state === 'opening') { drawDevices(); return; }
+      mic = { ...mic, deviceId: devMicSelectEl.value };
+      await micOpen(true);
+    }
+    /// The microphone opened for the share the person turned on (`first`),
+    /// or again for one they left on across the remote desktop's last
+    /// recording, by an engine of its own, which takes over from the one
+    /// sending silence. It is held only while the remote desktop listens, so
+    /// its light is on only then: gnome-remote-desktop opens the channel
+    /// only while an application records, and closes it when recording
+    /// stops. Opened at the switch even so, so the browser asks the person
+    /// when they turn it on.
+    async function micOpen(first) {
       const token = ++devToken;
-      const deviceId = devMicSelectEl.value;
-      mic = { ...mic, state: 'opening', why: '', opening: token, deviceId };
+      const deviceId = mic.deviceId;
+      mic = { ...mic, state: 'opening', why: '', opening: token };
       drawDevices();
-      // An engine a share, as the camera's: the one sending silence goes on
-      // until this one has the microphone open.
       let engine = null;
       try {
         engine = micSharer(micDeps());
@@ -8318,20 +8329,25 @@
         drawDevices();
         return;
       }
-      micEngineClose();
-      micEngine = engine;
       mic = { ...mic, state: 'shared', opening: 0 };
-      // Its sound in place of silence, from the next packet, where the
-      // remote desktop listens; from its Open otherwise.
-      micStart();
-      pageLog('info', deviceLogLine('microphone', { kind: 'shared' }));
+      if (mic.listening) {
+        micEngineClose();
+        micEngine = engine;
+        mic = { ...mic, held: true };
+        // Its sound in place of silence, from the next packet.
+        micStart();
+      } else {
+        // Nobody listens yet: let go until the remote desktop's Open.
+        try { engine.close(); } catch (_) { /* closed already */ }
+      }
+      if (first) pageLog('info', deviceLogLine('microphone', { kind: 'shared' }));
       listDevices();
       drawDevices();
       micMeter();
     }
     /// The microphone's packets to the session, while the remote desktop
-    /// listens: silence until it is shared, which the engine makes at the
-    /// format's pace (devices.mjs); started again in a new format.
+    /// listens: silence until it is shared and held, which the engine makes
+    /// at the format's pace (devices.mjs); started again in a new format.
     function micStart() {
       const c = controller;
       if (!c || !mic.listening || !mic.format) return;
@@ -8342,13 +8358,14 @@
           if (controller !== c) return;
           try { c.microphone_data(bytes); } catch (_) { /* the session is gone */ }
         });
-        if (mic.state === 'shared') micEngine.share(true);
+        if (mic.held) micEngine.share(true);
       } catch (_) { /* nothing sent: the remote desktop hears no packet */ }
     }
     /// The engine stopped and let go, the microphone's light off.
     function micEngineClose() {
       if (micEngine) { try { micEngine.close(); } catch (_) { /* closed already */ } }
       micEngine = null;
+      mic = { ...mic, held: false };
     }
     devMicShareEl.addEventListener('change', () => micShare(devMicShareEl.checked));
     devMicSelectEl.addEventListener('change', () => {
@@ -8358,7 +8375,11 @@
     });
 
     /// The wasm's microphone events (js-contract): the remote desktop's
-    /// recording opened, its format changed, or closed.
+    /// recording opened, its format changed, or closed. gnome-remote-desktop
+    /// opens the channel only while an application records, `ready` and at
+    /// once `open`, and closes it when recording stops, where a Windows
+    /// server may keep it open for the session: so the group stays once it
+    /// has come, the person's switch as they left it.
     function onMicrophone(event) {
       const kind = event && event.kind;
       pageLog('info', deviceLogLine('microphone', event));
@@ -8370,15 +8391,22 @@
         const frames = kind === 'open' ? event.framesPerPacket : mic.framesPerPacket;
         mic = { ...mic, listening: true, format: event.format, framesPerPacket: frames };
         micStart();
-        // Once a session, as news: the remote desktop listens and hears
-        // silence until the microphone is shared.
-        if (kind === 'open' && mic.state !== 'shared' && mic.state !== 'opening' && !mic.newsSaid) {
-          mic = { ...mic, newsSaid: true };
+        // Left on across the last recording: opened again at once, the
+        // remote desktop hearing silence meanwhile.
+        if (mic.state === 'shared' && !mic.held) micOpen(false);
+        // News, not a notice: the remote desktop listens and hears silence
+        // until the microphone is shared; said at an Open, at most once a
+        // minute (micNewsDue).
+        const now = performance.now();
+        if (kind === 'open' && mic.state !== 'shared' && mic.state !== 'opening' && micNewsDue(mic.newsAt, now)) {
+          mic = { ...mic, newsAt: now };
           sayOnBar(MIC_LISTENING_NEWS);
         }
       } else if (kind === 'closed') {
+        // Nobody listens: the microphone let go, its light off, and the
+        // switch left as the person set it, for the next Open.
         mic = { ...mic, listening: false };
-        if (micEngine) { try { micEngine.stop(); } catch (_) { /* stopped already */ } }
+        micEngineClose();
       }
       drawDevices();
     }
@@ -8390,7 +8418,7 @@
       if (micMeterRunning) return;
       micMeterRunning = true;
       const frame = () => {
-        if (mic.state !== 'shared' || !micEngine || !devicesMenuEl.classList.contains('open')) { micMeterRunning = false; return; }
+        if (mic.state !== 'shared' || !mic.held || !micEngine || !devicesMenuEl.classList.contains('open')) { micMeterRunning = false; return; }
         let peak = 0;
         try { peak = Number(micEngine.level()) || 0; } catch (_) { peak = 0; }
         paintMicLevel(micLevelBars(peak));
@@ -8623,7 +8651,7 @@
       devToken += 1;
       cameraClose();
       micEngineClose();
-      mic = { ...MIC_OFF, deviceId: mic.deviceId, listening: false, format: null, framesPerPacket: 0, newsSaid: false };
+      mic = { ...MIC_OFF, deviceId: mic.deviceId, held: false, listening: false, format: null, framesPerPacket: 0, newsAt: null };
       for (const u of usbShared.values()) usbLetGo(u);
       usbShared.clear();
       usbTally = { requests: 0, bytesIn: 0, bytesOut: 0 };

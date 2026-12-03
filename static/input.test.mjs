@@ -11958,6 +11958,12 @@ test('cameraLine and microphoneLine say each state in the words of the design', 
   eq(input.microphoneLine({ state: 'failed', why: 'Access to the microphone was refused', listening: true }), 'Access to the microphone was refused');
 });
 
+test('micNewsDue says the microphone news at an Open at most once a minute', () => {
+  eq(input.MIC_NEWS_EVERY_MS, 60000);
+  eq([input.micNewsDue(null, 5), input.micNewsDue(undefined, 5)], [true, true], 'not said this session');
+  eq([input.micNewsDue(1000, 60999), input.micNewsDue(1000, 61000)], [false, true], 'a minute after the last');
+});
+
 test('micLevelBars lights the bars over the 60 dB under full scale, none for silence', () => {
   eq([0, -1, NaN, undefined, 0.0005].map((p) => input.micLevelBars(p)), [0, 0, 0, 0, 0], 'silence, and under -60 dBFS');
   eq(input.micLevelBars(1), 10, 'full scale');
@@ -32703,7 +32709,7 @@ pageRun("devices, run: a camera the browser refuses, or the remote desktop canno
      [true, 1, 'The remote desktop sees it while this is on'], 'nothing added, its light off');
 });
 
-pageRun('devices, run: the microphone sends silence while the remote desktop listens, its sound once shared, and the bar says so once', async (text) => {
+pageRun('devices, run: the microphone sends silence while the remote desktop listens, its sound once shared, and the bar says so at most once a minute', async (text) => {
   const run = await barLive(text, { devices: true });
   const { el } = run;
   run.o.onMicrophone({ kind: 'ready' });
@@ -32718,32 +32724,64 @@ pageRun('devices, run: the microphone sends silence while the remote desktop lis
   eq(el('sessionStatus').textContent, 'The remote desktop is listening for a microphone', 'said on the bar');
   silent.send(new Uint8Array(882));
   eq(run.controller.devices, [['microphone_data', new Uint8Array(882)]], 'each packet to the session');
-  // Opened again: said once a session.
+  // gnome-remote-desktop closes the channel when recording stops and opens
+  // it at the next recording: the group stays, and the news is said at an
+  // Open at most once a minute.
   run.o.onMicrophone({ kind: 'closed' });
+  eq([silent.closed, el('devMic').hidden, el('devicesBtn').hidden, el('devMicLine').textContent],
+     [true, false, false, 'The remote desktop is not listening'], 'closed: silence stopped, the group still there');
   el('sessionStatus').textContent = '';
+  run.o.onMicrophone({ kind: 'ready' });
   run.o.onMicrophone({ kind: 'open', format, framesPerPacket: 441 });
-  eq(el('sessionStatus').textContent, '', 'not said twice');
+  eq(el('sessionStatus').textContent, '', 'not said again within the minute');
+  run.o.onMicrophone({ kind: 'closed' });
+  run.clock.now += input.MIC_NEWS_EVERY_MS;
+  run.o.onMicrophone({ kind: 'ready' });
+  run.o.onMicrophone({ kind: 'open', format, framesPerPacket: 441 });
+  eq(el('sessionStatus').textContent, 'The remote desktop is listening for a microphone', 'said again a minute on');
   // Shared: the microphone opened by an engine of its own, which takes
   // over from the silent one at the format the remote desktop listens in.
+  const before = run.dev.mics.length;
   el('devicesBtn').dispatch('click');
   el('devMicShare').checked = true;
   el('devMicShare').dispatch('change');
   await flush();
-  const shared = run.dev.mics[1];
-  eq([shared.calls, silent.closed], [[['open', undefined], ['stop'], ['start', 44100, 441], ['share', true]], true]);
+  const shared = run.dev.mics[before];
+  eq([shared.calls, run.dev.mics[before - 1].closed], [[['open', undefined], ['stop'], ['start', 44100, 441], ['share', true]], true]);
   eq([el('devMicLine').textContent, el('devMicLevel').hidden, el('devicesBtn').dataset.live], ['The remote desktop is listening', false, 'true']);
   run.o.onMicrophone({ kind: 'format', format: { ...format, sampleRate: 48000 } });
   eq(shared.calls.slice(-3), [['stop'], ['start', 48000, 441], ['share', true]], 'another format: started again in it, still shared');
   const mic = run.tab.remoStatistics().find((g) => g.title === 'Devices').rows.map((r) => r.key + '=' + r.value);
   eq(mic, ['Microphone=The remote desktop is listening', 'Microphone format=PCM 16-bit, 48 kHz, 1 channel', 'Microphone packets=7, 3 of silence, 6.0 KiB',
     'Microphone level=-6 dB']);
+  // Recording stops: the microphone let go, its light off, the switch on.
   run.o.onMicrophone({ kind: 'closed' });
-  eq([shared.calls.at(-1), el('devMicLine').textContent], [['stop'], 'The remote desktop is not listening']);
-  // Off: the microphone let go.
+  eq([shared.closed, el('devMicShare').checked, el('devMicLine').textContent, el('devMicLevel').hidden, el('devicesBtn').dataset.live],
+     [true, true, 'The remote desktop is not listening', true, 'true'], 'let go, still shared');
+  // The next recording: opened again at once, no news, silence meanwhile.
+  el('sessionStatus').textContent = '';
+  run.clock.now += input.MIC_NEWS_EVERY_MS;
+  run.o.onMicrophone({ kind: 'ready' });
+  run.o.onMicrophone({ kind: 'open', format, framesPerPacket: 441 });
+  await flush();
+  const again = run.dev.mics.at(-1);
+  eq([again.calls, el('devMicLine').textContent, el('sessionStatus').textContent],
+     [[['open', undefined], ['stop'], ['start', 44100, 441], ['share', true]], 'The remote desktop is listening', ''], 'shared again at once');
+  // Off: the microphone let go, silence while the remote desktop listens.
   el('devMicShare').checked = false;
   el('devMicShare').dispatch('change');
   await flush();
-  eq([shared.closed, el('devMicLevel').hidden, el('devicesBtn').dataset.live], [true, true, 'false']);
+  eq([again.closed, run.dev.mics.at(-1).calls, el('devMicLevel').hidden, el('devicesBtn').dataset.live],
+     [true, [['stop'], ['start', 44100, 441]], true, 'false'], 'off: a silent engine in its place');
+  // Shared before the remote desktop listens: the browser asks then, and
+  // the microphone is let go until the Open.
+  run.o.onMicrophone({ kind: 'closed' });
+  const count = run.dev.mics.length;
+  el('devMicShare').checked = true;
+  el('devMicShare').dispatch('change');
+  await flush();
+  eq([run.dev.mics.length, run.dev.mics.at(-1).calls, run.dev.mics.at(-1).closed, el('devMicShare').checked, el('devMicLine').textContent],
+     [count + 1, [['open', undefined], ['close']], true, true, 'The remote desktop is not listening'], 'asked at the switch, held only while listened to');
 });
 
 pageRun('devices, run: a USB device picked in the chooser is given to the remote desktop, its requests answered once each, and removed', async (text) => {
