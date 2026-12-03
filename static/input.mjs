@@ -8882,3 +8882,316 @@ export function wsUrlFor(location) {
   u.hash = '';
   return u.href;
 }
+
+// ── Devices from this computer (docs/design/2026-12-03-camera-microphone-and-usb.md) ──
+// The page's side of a camera, a microphone and USB devices shared with the
+// remote desktop: what this browser can serve, the Share devices button's
+// state and the words for each device. The engines that read the devices
+// are devices.mjs's; nothing here touches one, and nothing here carries what
+// a device carries (CLAUDE.md, Devices from this computer): the words name
+// states, formats, counts and sizes.
+
+/// The H.264 encoder the camera needs, asked of the browser once at load
+/// (WebCodecs 6.5, isConfigSupported): constrained baseline at level 3.1,
+/// 640 x 480, the question the wasm's contract names.
+export const CAMERA_H264_CHECK = Object.freeze({ codec: 'avc1.42E01F', width: 640, height: 480 });
+
+/// Whether `VideoEncoder` makes H.264 (CAMERA_H264_CHECK): a promise of true
+/// or false that never rejects, false for a browser without one, and for
+/// one whose check throws or rejects (a TypeError for a configuration it
+/// cannot read).
+export function cameraEncodes(VideoEncoder) {
+  if (!VideoEncoder || typeof VideoEncoder.isConfigSupported !== 'function') return Promise.resolve(false);
+  try {
+    return Promise.resolve(VideoEncoder.isConfigSupported({ ...CAMERA_H264_CHECK }))
+      .then((answer) => Boolean(answer && answer.supported === true), () => false);
+  } catch (_) {
+    return Promise.resolve(false);
+  }
+}
+
+/// The devices this browser can serve the remote desktop, which Connect
+/// asks the wasm for (the design, 2): the camera where getUserMedia exists
+/// and its encoder makes H.264 (`h264`, cameraEncodes' answer, read once at
+/// load), the microphone where getUserMedia and AudioWorkletNode exist, and
+/// USB where WebUSB's navigator.usb does (Chromium's browsers alone).
+/// getUserMedia exists in a secure context alone (Media Capture and
+/// Streams 9.2), which the page needs for a session anyway.
+export function deviceSupport(win, h264) {
+  const nav = win && win.navigator;
+  const media = nav && nav.mediaDevices;
+  const capture = Boolean(media && typeof media.getUserMedia === 'function');
+  return {
+    camera: capture && Boolean(win) && typeof win.VideoEncoder === 'function' && h264 === true,
+    microphone: capture && Boolean(win) && typeof win.AudioWorkletNode === 'function',
+    usb: Boolean(nav && nav.usb && typeof nav.usb.requestDevice === 'function'),
+  };
+}
+
+/// No device: what Use all screens asks for for now, since its companion
+/// window would need permission prompts of its own, and a prompt there
+/// ends the fullscreen of every window of the opener chain.
+export const NO_DEVICES = Object.freeze({ camera: false, microphone: false, usb: false });
+
+/// The Share devices button's name, and its explanation while nothing is
+/// shared (the design, 2).
+export const DEVICES_NAME = 'Share devices';
+export const DEVICES_WHY = "Lets the remote desktop use this computer's camera, microphone or USB devices";
+
+/// The Share devices button (the design, 2): shown once the remote desktop
+/// has opened any of the three channels this session (`ready`, each
+/// true once its `ready` came), and live while anything is shared
+/// (`shared`: `camera` and `microphone` true or false, `usb` how many).
+export function devicesButton(ready, shared) {
+  const r = ready && typeof ready === 'object' ? ready : {};
+  const s = shared && typeof shared === 'object' ? shared : {};
+  return {
+    hidden: !(r.camera === true || r.microphone === true || r.usb === true),
+    live: s.camera === true || s.microphone === true || (Number.isInteger(s.usb) && s.usb > 0),
+  };
+}
+
+/// What is shared, in words: the camera, the microphone and the USB
+/// devices by their count, or '' for nothing.
+function sharedList(shared) {
+  const s = shared && typeof shared === 'object' ? shared : {};
+  const parts = [];
+  if (s.camera === true) parts.push('the camera');
+  if (s.microphone === true) parts.push('the microphone');
+  if (Number.isInteger(s.usb) && s.usb > 0) parts.push(s.usb === 1 ? 'a USB device' : `${s.usb} USB devices`);
+  if (parts.length < 2) return parts.join('');
+  return parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
+}
+
+/// The button's explanation, its tooltip's second line: what it does while
+/// nothing is shared, and what is shared while anything is.
+export function devicesWhy(shared) {
+  const what = sharedList(shared);
+  return what ? `Sharing ${what} with the remote desktop` : DEVICES_WHY;
+}
+
+/// The bar's word once a reconnect has brought the session back and shared
+/// its devices again (the design, 2), or '' where nothing was shared.
+export function sharedAgainLine(shared) {
+  const what = sharedList(shared);
+  return what ? `Sharing ${what} again` : '';
+}
+
+/// The bar's news, once a session, when the remote desktop starts listening
+/// while the microphone is not shared (the design, 4).
+export const MIC_LISTENING_NEWS = 'The remote desktop is listening for a microphone';
+
+/// The cameras or the microphones of this computer as a list of choices
+/// (`kind` 'videoinput' or 'audioinput', from enumerateDevices, Media
+/// Capture and Streams 9.2.1), each `{ value, label }`: its deviceId and its
+/// label, which a browser gives only once the page has a permission for
+/// that kind, or `word` while it has none, numbered where there are several.
+/// Before a permission a browser lists one of each kind with an empty
+/// deviceId, which asks for the default.
+export function deviceChoices(devices, kind, word) {
+  const list = (Array.isArray(devices) ? devices : []).filter((d) => d && d.kind === kind && typeof d.deviceId === 'string');
+  return list.map((d, i) => {
+    const label = typeof d.label === 'string' ? d.label.trim() : '';
+    return { value: d.deviceId, label: label || (list.length > 1 ? `${word} ${i + 1}` : word) };
+  });
+}
+
+/// Why a camera or a microphone (`noun`) could not be shared, in the page's
+/// words: from getUserMedia's rejection (Media Capture and Streams 9.2.1,
+/// getUserMedia: NotAllowedError for a permission refused or blocked,
+/// NotFoundError for no such device, NotReadableError where it cannot be
+/// read, as when another program holds it, OverconstrainedError for a
+/// device that has gone; AbortError for any other failure), or `'refused'`
+/// where the session could not take it (core's refusal of add_camera).
+export function deviceFailure(noun, error) {
+  if (error === 'refused') return `The remote desktop could not take the ${noun}`;
+  const name = error && typeof error.name === 'string' ? error.name : '';
+  if (name === 'NotAllowedError' || name === 'SecurityError') return `Access to the ${noun} was refused`;
+  if (name === 'NotFoundError' || name === 'OverconstrainedError') return `No ${noun} found`;
+  if (name === 'NotReadableError') return `Another program may be using the ${noun}`;
+  return `The ${noun} could not be shared`;
+}
+
+/// The camera's line under Share camera (the design, 2 and 3), from
+/// `camera.state`: 'opening' while the browser is asked for it, 'shared'
+/// once the remote desktop has it, 'streaming' while it takes pictures at
+/// `width` x `height`, 'failed' with `why` its words, and anything else
+/// (off) what the switch does.
+export function cameraLine(camera) {
+  const c = camera && typeof camera === 'object' ? camera : {};
+  if (c.state === 'opening') return 'Asking the browser for the camera';
+  if (c.state === 'shared') return 'Shared, not in use by the remote desktop';
+  if (c.state === 'streaming') {
+    return Number.isInteger(c.width) && Number.isInteger(c.height) && c.width > 0 && c.height > 0
+      ? `In use by the remote desktop at ${c.width} × ${c.height}` : 'In use by the remote desktop';
+  }
+  if (c.state === 'failed') return typeof c.why === 'string' && c.why ? c.why : 'The camera could not be shared';
+  return 'The remote desktop sees it while this is on';
+}
+
+/// The microphone's line under Share microphone (the design, 4): while
+/// the browser is asked for it, or why it could not be shared (`state`
+/// 'opening' and 'failed' with `why`); otherwise whether the remote desktop
+/// listens (`listening`, an Open come and not closed) and, while it does,
+/// whether it hears the microphone (`state` 'shared') or silence.
+export function microphoneLine(mic) {
+  const m = mic && typeof mic === 'object' ? mic : {};
+  if (m.state === 'opening') return 'Asking the browser for the microphone';
+  if (m.state === 'failed') return typeof m.why === 'string' && m.why ? m.why : 'The microphone could not be shared';
+  if (m.listening !== true) return 'The remote desktop is not listening';
+  if (m.state === 'shared') return 'The remote desktop is listening';
+  return 'The remote desktop is listening, but your microphone is not shared, so it hears silence';
+}
+
+/// How many of `bars` small bars the microphone's level lights: its peak,
+/// 0 to 1 of full scale, in dBFS over the 60 dB below it, so speech lights
+/// most and a quiet room one or two, and silence none.
+export const MIC_LEVEL_BARS = 10;
+export function micLevelBars(peak, bars = MIC_LEVEL_BARS) {
+  if (typeof peak !== 'number' || !(peak > 0)) return 0;
+  const db = 20 * Math.log10(Math.min(1, peak));
+  return Math.max(0, Math.min(bars, Math.ceil(((db + 60) / 60) * bars)));
+}
+
+/// A USB device's name as the popover says it (WebUSB's USBDevice): its
+/// product name, or its vendor and product ids, four hex digits each.
+export function usbDeviceName(device) {
+  const d = device && typeof device === 'object' ? device : {};
+  const name = typeof d.productName === 'string' ? d.productName.trim() : '';
+  if (name) return name;
+  const hex = (n) => (Number.isInteger(n) && n >= 0 && n <= 0xffff ? n.toString(16).toUpperCase().padStart(4, '0') : '????');
+  return `USB device ${hex(d.vendorId)}:${hex(d.productId)}`;
+}
+
+/// The note under Add a device (the design, 1 and 5): what a browser cannot
+/// share as USB, and what Windows needs for the rest.
+export const USB_NOTE = "Cameras, microphones, keyboards, mice and storage can't be shared as USB devices from a browser. "
+  + 'On Windows this computer needs the WinUSB driver for the device.';
+
+/// Why a USB device could not be shared, or '' where the person closed the
+/// browser's chooser without picking one (WebUSB, requestDevice: a
+/// NotFoundError). Opening one fails with a SecurityError for a device
+/// whose every interface is of a class WebUSB protects, and with a
+/// NetworkError or another for one this computer's own driver holds.
+export function usbFailure(error) {
+  const name = error && typeof error.name === 'string' ? error.name : '';
+  if (name === 'NotFoundError' || name === 'AbortError') return '';
+  if (name === 'SecurityError') return "This browser can't share that device";
+  return 'The device could not be opened';
+}
+
+/// A USB device's line in the popover: `state` 'adding' while the remote
+/// desktop is told of it, 'shared' once it is the remote desktop's,
+/// 'retracted' when the remote desktop gave it back, 'gone' when it was
+/// unplugged or the remote desktop stopped taking devices, 'refused' and
+/// 'failed' with `why` their words, anything else (a device this browser
+/// was allowed before) not shared.
+export function usbLine(state, why) {
+  if (state === 'adding') return 'Giving it to the remote desktop';
+  if (state === 'shared') return 'Shared with the remote desktop';
+  if (state === 'retracted') return 'The remote desktop gave it back';
+  if (state === 'gone') return 'No longer shared';
+  if (state === 'refused') return typeof why === 'string' && why ? why : 'The remote desktop could not take it';
+  if (state === 'failed') return typeof why === 'string' && why ? why : 'The device could not be opened';
+  return 'Not shared';
+}
+
+/// The USB requests a device has in flight (the design, 5): each answered
+/// once, by its own completion or by a cancel the server sent first
+/// (MS-RDPEUSB 2.2.6.1, CANCEL_REQUEST: the server cancels a request it
+/// sent and the client completes it as cancelled), so a completion that
+/// comes after its cancel goes nowhere, and a cancel after its completion
+/// answers nothing.
+export function usbInFlight() {
+  const open = new Set();
+  return {
+    begin(request) { open.add(request); },
+    /// Whether the completion of `request` is to be sent.
+    done(request) { return open.delete(request); },
+    /// Whether a cancel of `request` is to be answered as cancelled now.
+    cancel(request) { return open.delete(request); },
+    clear() { open.clear(); },
+    get size() { return open.size; },
+  };
+}
+
+/// A media type in words: H.264 and its size, and its frame rate.
+const CAMERA_FORMATS = new Map([['h264', 'H.264'], ['mjpg', 'MJPEG'], ['yuy2', 'YUY2'], ['nv12', 'NV12'], ['i420', 'I420'],
+  ['rgb24', 'RGB24'], ['rgb32', 'RGB32']]);
+export function mediaTypeWords(mediaType) {
+  const t = mediaType && typeof mediaType === 'object' ? mediaType : null;
+  if (!t || !Number.isInteger(t.width) || !Number.isInteger(t.height)) return '—';
+  const name = CAMERA_FORMATS.get(t.format) || 'an unknown format';
+  const fps = Number.isFinite(t.fpsNumerator) && Number.isFinite(t.fpsDenominator) && t.fpsDenominator > 0
+    ? Math.round((t.fpsNumerator / t.fpsDenominator) * 100) / 100 : NaN;
+  return `${name} ${t.width} × ${t.height}` + (Number.isFinite(fps) ? ` at ${fps} fps` : '');
+}
+
+/// A microphone format in words: PCM's depth, the rate and the channels
+/// (MS-RDPEAI 2.2.2.1.1, AUDIO_FORMAT; wFormatTag 1 is PCM, 6 A-law and 7
+/// mu-law).
+export function micFormatWords(format) {
+  const f = format && typeof format === 'object' ? format : null;
+  if (!f || !Number.isFinite(f.sampleRate) || !Number.isInteger(f.channels)) return '—';
+  const tag = { 1: 'PCM', 6: 'A-law', 7: 'mu-law' }[f.tag] || 'an unknown format';
+  const bits = Number.isInteger(f.bitsPerSample) && f.bitsPerSample > 0 && f.tag === 1 ? ` ${f.bitsPerSample}-bit` : '';
+  return `${tag}${bits}, ${Number((f.sampleRate / 1000).toFixed(2))} kHz, ${f.channels} channel${f.channels === 1 ? '' : 's'}`;
+}
+
+/// A device's line for Logs (the design, 2): states, formats, counts and
+/// sizes, never what a device carries. Made from `event`, the wasm's
+/// (onCamera, onMicrophone, onUsb) or the page's own (`shared`, `unshared`,
+/// `failed`), by its kind and the fields that name a state, a format, an
+/// id or a number alone, so a sample's, a packet's or a transfer's bytes,
+/// a control transfer's setup and a device's descriptors never reach it,
+/// whatever the event holds. `channel` is 'camera', 'microphone' or 'usb';
+/// an error is named by its name alone, never its message, which a browser
+/// may fill with a device's label.
+export function deviceLogLine(channel, event) {
+  const e = event && typeof event === 'object' ? event : {};
+  const kind = typeof e.kind === 'string' ? e.kind.replace(/[^a-z-]/g, '').slice(0, 24) : '';
+  const id = (v) => (Number.isInteger(v) && v >= 0 ? String(v) : '?');
+  const why = e.error && typeof e.error.name === 'string' ? ': ' + e.error.name.replace(/[^A-Za-z]/g, '').slice(0, 40) : '';
+  if (channel === 'camera') {
+    const cam = 'camera ' + id(e.camera);
+    switch (kind) {
+      case 'ready': return 'camera: the remote desktop takes cameras';
+      case 'gone': return 'camera: the remote desktop no longer takes cameras';
+      case 'shared': return `${cam} shared: ${Array.isArray(e.mediaTypes) ? e.mediaTypes.length : 0} media types offered, the largest ${mediaTypeWords(Array.isArray(e.mediaTypes) ? e.mediaTypes[0] : null)}`;
+      case 'unshared': return `${cam} no longer shared`;
+      case 'failed': return `camera not shared${why}`;
+      // Core's words for why it could not add the camera, which name no
+      // device and carry nothing of one.
+      case 'refused': return `${cam} not added` + (typeof e.reason === 'string' && e.reason ? ': ' + e.reason.slice(0, 120) : '');
+      case 'activated': return `${cam} activated by the remote desktop`;
+      case 'started': return `${cam} stream ${id(e.stream)} started: ${mediaTypeWords(e.mediaType)}`;
+      case 'stopped': return `${cam} stopped by the remote desktop`;
+      case 'deactivated': return `${cam} deactivated by the remote desktop`;
+      default: return `camera event ${kind || '?'}`;
+    }
+  }
+  if (channel === 'microphone') {
+    switch (kind) {
+      case 'ready': return 'microphone: the remote desktop takes a microphone';
+      case 'open': return `microphone: the remote desktop listens, ${micFormatWords(e.format)}, ${Number.isInteger(e.framesPerPacket) ? e.framesPerPacket : '?'} frames a packet`;
+      case 'format': return `microphone: the remote desktop asks for ${micFormatWords(e.format)}`;
+      case 'closed': return 'microphone: the remote desktop stopped listening';
+      case 'shared': return 'microphone shared';
+      case 'unshared': return 'microphone no longer shared';
+      case 'failed': return `microphone not shared${why}`;
+      default: return `microphone event ${kind || '?'}`;
+    }
+  }
+  const dev = 'USB device ' + id(e.device);
+  switch (kind) {
+    case 'ready': return 'usb: the remote desktop takes USB devices';
+    case 'gone': return 'usb: the remote desktop no longer takes USB devices';
+    case 'shared': return `${dev} shared: ${Number.isInteger(e.configurations) ? e.configurations : '?'} configurations`;
+    case 'unshared': return `${dev} no longer shared`;
+    case 'failed': return `usb device not shared${why}`;
+    case 'added': return `${dev} added by the remote desktop`;
+    case 'refused': return `${dev} not added` + (typeof e.reason === 'string' && e.reason ? ': ' + e.reason.slice(0, 120) : '');
+    case 'retracted': return `${dev} given back by the remote desktop`;
+    default: return `usb event ${kind || '?'}`;
+  }
+}

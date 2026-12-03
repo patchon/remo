@@ -11863,6 +11863,194 @@ test('each Connect starts in the mode it is given', () => {
   eq(p.send(WINDOW).actions, [{ type: 'openCompanion', name: 'remo-companion-k1-3' }], 'and the window after it');
 });
 
+// ── Devices from this computer (docs/design/2026-12-03-camera-microphone-and-usb.md) ──
+// The page's pure rules for the camera, the microphone and USB devices:
+// what this browser can serve, the Share devices button, and the words,
+// none of which carries what a device carries.
+
+testAsync('cameraEncodes asks the encoder about H.264 once, and is false for any answer but supported', async () => {
+  const asked = [];
+  const encoder = (answer) => ({ isConfigSupported: (config) => { asked.push(config); return answer(); } });
+  eq(await input.cameraEncodes(encoder(() => Promise.resolve({ supported: true }))), true, 'supported');
+  eq(asked, [{ codec: 'avc1.42E01F', width: 640, height: 480 }], "the contract's question: constrained baseline, 640 x 480");
+  eq(await input.cameraEncodes(encoder(() => Promise.resolve({ supported: false }))), false, 'not supported');
+  eq(await input.cameraEncodes(encoder(() => Promise.reject(new TypeError('bad config')))), false, 'a rejection');
+  eq(await input.cameraEncodes(encoder(() => { throw new TypeError('bad config'); })), false, 'a throw');
+  eq(await input.cameraEncodes(encoder(() => ({ supported: true }))), true, 'an answer that is no promise');
+  eq(await input.cameraEncodes(undefined), false, 'no VideoEncoder');
+  eq(await input.cameraEncodes({}), false, 'one without isConfigSupported');
+});
+
+test('deviceSupport asks for each device only where this browser can serve it', () => {
+  const win = (over = {}) => ({
+    navigator: { mediaDevices: { getUserMedia() {} }, usb: { requestDevice() {} } },
+    VideoEncoder: function VideoEncoder() {}, AudioWorkletNode: function AudioWorkletNode() {}, ...over,
+  });
+  eq(input.deviceSupport(win(), true), { camera: true, microphone: true, usb: true }, 'Chrome on a desktop');
+  eq(input.deviceSupport(win(), false), { camera: false, microphone: true, usb: true }, 'an encoder without H.264: no camera');
+  eq(input.deviceSupport(win({ VideoEncoder: undefined }), true), { camera: false, microphone: true, usb: true }, 'no VideoEncoder');
+  eq(input.deviceSupport(win({ AudioWorkletNode: undefined }), true), { camera: true, microphone: false, usb: true }, 'no AudioWorklet');
+  eq(input.deviceSupport(win({ navigator: { usb: { requestDevice() {} } } }), true), { camera: false, microphone: false, usb: true },
+     'no getUserMedia (off a secure context): neither camera nor microphone');
+  eq(input.deviceSupport(win({ navigator: { mediaDevices: { getUserMedia() {} } } }), true), { camera: true, microphone: true, usb: false },
+     'no WebUSB (Firefox, Safari)');
+  eq(input.deviceSupport(undefined, true), { camera: false, microphone: false, usb: false }, 'no window');
+  eq(input.NO_DEVICES, { camera: false, microphone: false, usb: false }, 'Use all screens asks for none');
+});
+
+test('devicesButton shows the button once any channel is ready, live while anything is shared', () => {
+  eq(input.devicesButton({}, {}), { hidden: true, live: false }, 'nothing opened');
+  for (const k of ['camera', 'microphone', 'usb']) eq(input.devicesButton({ [k]: true }, {}), { hidden: false, live: false }, k + ' ready');
+  eq(input.devicesButton({ camera: true }, { camera: true }), { hidden: false, live: true }, 'a camera shared');
+  eq(input.devicesButton({ microphone: true }, { microphone: true }), { hidden: false, live: true }, 'the microphone shared');
+  eq(input.devicesButton({ usb: true }, { usb: 2 }), { hidden: false, live: true }, 'two USB devices');
+  eq(input.devicesButton({ usb: true }, { usb: 0 }), { hidden: false, live: false }, 'none shared');
+  eq(input.devicesButton(null, undefined), { hidden: true, live: false }, 'nothing given');
+});
+
+test("devicesWhy says what the button does, and what is shared while anything is", () => {
+  eq(input.devicesWhy({}), "Lets the remote desktop use this computer's camera, microphone or USB devices");
+  eq(input.devicesWhy({ camera: true }), 'Sharing the camera with the remote desktop');
+  eq(input.devicesWhy({ camera: true, microphone: true }), 'Sharing the camera and the microphone with the remote desktop');
+  eq(input.devicesWhy({ camera: true, microphone: true, usb: 2 }), 'Sharing the camera, the microphone and 2 USB devices with the remote desktop');
+  eq(input.devicesWhy({ usb: 1 }), 'Sharing a USB device with the remote desktop');
+  eq(input.sharedAgainLine({ camera: true, usb: 1 }), 'Sharing the camera and a USB device again');
+  eq(input.sharedAgainLine({}), '', 'nothing to say');
+});
+
+test('deviceChoices lists the cameras or microphones by label, or by a word while the browser names none', () => {
+  const devices = [
+    { kind: 'videoinput', deviceId: 'a', label: 'Integrated Camera (04f2:b6dd)' }, { kind: 'audioinput', deviceId: 'm', label: 'Built-in' },
+    { kind: 'videoinput', deviceId: 'b', label: '  ' }, { kind: 'audiooutput', deviceId: 'o', label: 'Speakers' }, null, { kind: 'videoinput' },
+  ];
+  eq(input.deviceChoices(devices, 'videoinput', 'Camera'), [{ value: 'a', label: 'Integrated Camera (04f2:b6dd)' }, { value: 'b', label: 'Camera 2' }]);
+  eq(input.deviceChoices(devices, 'audioinput', 'Microphone'), [{ value: 'm', label: 'Built-in' }]);
+  // Before a permission: one of a kind, no id, no label (Media Capture and
+  // Streams 9.2.1, "creating a device info object").
+  eq(input.deviceChoices([{ kind: 'videoinput', deviceId: '', label: '' }], 'videoinput', 'Camera'), [{ value: '', label: 'Camera' }]);
+  eq(input.deviceChoices(undefined, 'videoinput', 'Camera'), []);
+});
+
+test("deviceFailure says why a camera or microphone was not shared, by the error's name alone", () => {
+  const err = (name) => Object.assign(new Error('Could not start video source for Secret Camera'), { name });
+  eq(input.deviceFailure('camera', err('NotAllowedError')), 'Access to the camera was refused');
+  eq(input.deviceFailure('microphone', err('SecurityError')), 'Access to the microphone was refused');
+  eq(input.deviceFailure('camera', err('NotFoundError')), 'No camera found');
+  eq(input.deviceFailure('camera', err('OverconstrainedError')), 'No camera found');
+  eq(input.deviceFailure('microphone', err('NotReadableError')), 'Another program may be using the microphone');
+  eq(input.deviceFailure('camera', err('AbortError')), 'The camera could not be shared');
+  eq(input.deviceFailure('camera', 'refused'), 'The remote desktop could not take the camera');
+  eq(input.deviceFailure('camera', undefined), 'The camera could not be shared');
+});
+
+test('cameraLine and microphoneLine say each state in the words of the design', () => {
+  eq(input.cameraLine({ state: 'off' }), 'The remote desktop sees it while this is on');
+  eq(input.cameraLine({ state: 'opening' }), 'Asking the browser for the camera');
+  eq(input.cameraLine({ state: 'shared' }), 'Shared, not in use by the remote desktop');
+  eq(input.cameraLine({ state: 'streaming', width: 1280, height: 720 }), 'In use by the remote desktop at 1280 × 720');
+  eq(input.cameraLine({ state: 'streaming' }), 'In use by the remote desktop');
+  eq(input.cameraLine({ state: 'failed', why: 'No camera found' }), 'No camera found');
+  eq(input.microphoneLine({ state: 'off', listening: false }), 'The remote desktop is not listening');
+  eq(input.microphoneLine({ state: 'shared', listening: false }), 'The remote desktop is not listening');
+  eq(input.microphoneLine({ state: 'shared', listening: true }), 'The remote desktop is listening');
+  eq(input.microphoneLine({ state: 'off', listening: true }), 'The remote desktop is listening, but your microphone is not shared, so it hears silence');
+  eq(input.microphoneLine({ state: 'opening', listening: true }), 'Asking the browser for the microphone');
+  eq(input.microphoneLine({ state: 'failed', why: 'Access to the microphone was refused', listening: true }), 'Access to the microphone was refused');
+});
+
+test('micLevelBars lights the bars over the 60 dB under full scale, none for silence', () => {
+  eq([0, -1, NaN, undefined, 0.0005].map((p) => input.micLevelBars(p)), [0, 0, 0, 0, 0], 'silence, and under -60 dBFS');
+  eq(input.micLevelBars(1), 10, 'full scale');
+  eq(input.micLevelBars(2), 10, 'past it, held');
+  eq(input.micLevelBars(0.5), 9, '-6 dBFS');
+  eq(input.micLevelBars(0.01), 4, '-40 dBFS');
+  eq(input.micLevelBars(0.5, 5), 5, 'five bars');
+});
+
+test('usbDeviceName names a device by its product, or by its ids', () => {
+  eq(input.usbDeviceName({ productName: ' Pico ', vendorId: 0x2e8a, productId: 0x000a }), 'Pico');
+  eq(input.usbDeviceName({ productName: '', vendorId: 0x2e8a, productId: 0x000a }), 'USB device 2E8A:000A');
+  eq(input.usbDeviceName({}), 'USB device ????:????');
+  eq(input.usbDeviceName(null), 'USB device ????:????');
+});
+
+test("usbFailure is nothing for a chooser closed, and words for a device that cannot be shared", () => {
+  const err = (name) => Object.assign(new Error('x'), { name });
+  eq(input.usbFailure(err('NotFoundError')), '', 'the chooser closed with nothing picked');
+  eq(input.usbFailure(err('SecurityError')), "This browser can't share that device");
+  eq(input.usbFailure(err('NetworkError')), 'The device could not be opened');
+  eq(input.usbFailure(undefined), 'The device could not be opened');
+  eq(input.USB_NOTE.startsWith("Cameras, microphones, keyboards, mice and storage can't be shared as USB devices from a browser. "), true);
+  eq(['adding', 'shared', 'retracted', 'gone', 'refused', 'failed', 'allowed'].map((s) => input.usbLine(s)),
+     ['Giving it to the remote desktop', 'Shared with the remote desktop', 'The remote desktop gave it back', 'No longer shared',
+      'The remote desktop could not take it', 'The device could not be opened', 'Not shared']);
+});
+
+test('usbInFlight answers each request once: its completion, or a cancel that came first', () => {
+  const f = input.usbInFlight();
+  f.begin(1);
+  f.begin(2);
+  eq(f.size, 2);
+  eq(f.done(1), true, 'completed: answered');
+  eq(f.cancel(1), false, 'a cancel after its completion: nothing');
+  eq(f.cancel(2), true, 'cancelled in flight: answered as cancelled');
+  eq(f.done(2), false, 'its completion after the cancel: nothing');
+  eq(f.done(3), false, 'one never begun');
+  f.begin(4);
+  f.clear();
+  eq([f.size, f.done(4)], [0, false], 'cleared at the session\'s end');
+});
+
+test('mediaTypeWords and micFormatWords name a format by its numbers', () => {
+  eq(input.mediaTypeWords({ format: 'h264', width: 1280, height: 720, fpsNumerator: 30, fpsDenominator: 1 }), 'H.264 1280 × 720 at 30 fps');
+  eq(input.mediaTypeWords({ format: 'h264', width: 640, height: 480, fpsNumerator: 30000, fpsDenominator: 1001 }), 'H.264 640 × 480 at 29.97 fps');
+  eq(input.mediaTypeWords({ format: 'mjpg', width: 320, height: 240 }), 'MJPEG 320 × 240');
+  eq(input.mediaTypeWords(undefined), '—');
+  eq(input.micFormatWords({ tag: 1, channels: 2, sampleRate: 44100, bitsPerSample: 16, blockAlign: 4 }), 'PCM 16-bit, 44.1 kHz, 2 channels');
+  eq(input.micFormatWords({ tag: 1, channels: 1, sampleRate: 8000, bitsPerSample: 16 }), 'PCM 16-bit, 8 kHz, 1 channel');
+  eq(input.micFormatWords({ tag: 6, channels: 1, sampleRate: 8000, bitsPerSample: 8 }), 'A-law, 8 kHz, 1 channel');
+  eq(input.micFormatWords(null), '—');
+});
+
+/// The forms a device's bytes take when printed: the text, its UTF-8 bytes
+/// as a list (a typed array's String) and as hex, joined and spaced.
+function deviceMarkerForms(mark) {
+  const b = [...new TextEncoder().encode(mark)];
+  const hex = b.map((x) => x.toString(16).padStart(2, '0'));
+  return [mark, b.join(','), hex.join(''), hex.join(' ')];
+}
+
+test("deviceLogLine says states, formats, ids and counts, and nothing a device carries, whatever the event holds", () => {
+  // Every field an event of the contract may carry bytes in, each holding
+  // the marker: a sample, a packet, a transfer, a setup and descriptors.
+  const MARK = 'SECRETMARK';
+  const bytes = new TextEncoder().encode(MARK);
+  const loaded = { bytes, data: bytes, setup: bytes, deviceDescriptor: bytes, configurations: [bytes], text: MARK,
+    name: MARK, label: MARK, product: MARK, manufacturer: MARK, serial: MARK, error: Object.assign(new Error(MARK), { name: 'NotAllowedError' }) };
+  const t = { format: 'h264', width: 1280, height: 720, fpsNumerator: 30, fpsDenominator: 1 };
+  const f = { tag: 1, channels: 2, sampleRate: 48000, bitsPerSample: 16, blockAlign: 4 };
+  const lines = [
+    ['camera', { kind: 'ready' }, 'camera: the remote desktop takes cameras'],
+    ['camera', { kind: 'shared', camera: 1, mediaTypes: [t] }, 'camera 1 shared: 1 media types offered, the largest H.264 1280 × 720 at 30 fps'],
+    ['camera', { kind: 'started', camera: 1, stream: 0, mediaType: t }, 'camera 1 stream 0 started: H.264 1280 × 720 at 30 fps'],
+    ['camera', { kind: 'sample', camera: 1, stream: 0 }, 'camera event sample'],
+    ['camera', { kind: 'refused', camera: 2, reason: 'too many cameras' }, 'camera 2 not added: too many cameras'],
+    ['camera', { kind: 'failed' }, 'camera not shared: NotAllowedError'],
+    ['microphone', { kind: 'open', format: f, framesPerPacket: 960 }, 'microphone: the remote desktop listens, PCM 16-bit, 48 kHz, 2 channels, 960 frames a packet'],
+    ['microphone', { kind: 'closed' }, 'microphone: the remote desktop stopped listening'],
+    ['usb', { kind: 'shared', device: 3, configurations: 1 }, 'USB device 3 shared: 1 configurations'],
+    ['usb', { kind: 'request', device: 3, request: 9, op: { kind: 'transfer-out', endpoint: 2, data: bytes } }, 'usb event request'],
+    ['usb', { kind: 'retracted', device: 3 }, 'USB device 3 given back by the remote desktop'],
+  ];
+  for (const [channel, event, line] of lines) {
+    // `configurations` is a count on the page's own `shared`, the event's
+    // own key otherwise: the loaded object's array is never a count.
+    const said = input.deviceLogLine(channel, { ...loaded, ...event });
+    eq(said, line, channel + ' ' + event.kind);
+    for (const form of deviceMarkerForms(MARK)) if (said.includes(form)) throw new Error(`${channel} ${event.kind} said the marker as ${form}`);
+  }
+});
+
 // ── Guard: the page connects through connectAttempts, and only through it ──
 // In the style of `mod one_walker` (remo-proxy/src/tests.rs). connectAttempts keeps a
 // superseded attempt off the live session only while the page calls it,
