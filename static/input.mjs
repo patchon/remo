@@ -4013,24 +4013,204 @@ export const AUDIO_DRY_MS = 50;
 /// queue rides out.
 export const AUDIO_SHED_MS = 300;
 
-/// Where the next block of sound starts, in the AudioContext's seconds, or
-/// null to drop it, and whether blocks are being shed, from the clock
-/// `now`, the end of what is queued (`nextAt`, 0 before the first block)
-/// and whether they were (`shedding`). Straight after the queue while
-/// anything is in it, so a late block puts in no silence; a lookahead
-/// ahead once it has run dry; and a lead grown past AUDIO_SHED_MS is shed,
-/// each block dropped until the lead is back at the lookahead, one splice
-/// rather than seconds of delay for the rest of the session. Nothing is
-/// ever scheduled over what is queued (R2-13 in
-/// docs/audit/2026-11-06-release-review/: a stall's burst kept the sound
-/// that late, and a 2 s lead started a second stream on top). Decoded
-/// sound is dropped, never a packet before its decoder, which carries
-/// state from one to the next.
-export function audioSlot(now, nextAt, shedding) {
-  const lead = nextAt - now;
-  if (!(lead >= AUDIO_DRY_MS / 1000)) return { at: now + AUDIO_LOOKAHEAD_MS / 1000, shedding: false };
-  if (lead > (shedding ? AUDIO_LOOKAHEAD_MS : AUDIO_SHED_MS) / 1000) return { at: null, shedding: true };
-  return { at: nextAt, shedding: false };
+// Keep sound whole on a shaky connection
+// (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md): the lead
+// becomes a target, as late as sound has come over the last 20 s, late
+// sound is kept, and a lead over the target is caught up where nobody
+// hears it. Measured on testhost's deployment that day: through Cloudflare's
+// tunnel a moving picture made the one stream arrive in clumps, blocks up
+// to 380 ms late among blocks on time, and the fixed lead turned each clump
+// into a gap and then threw away the late blocks that ended it.
+
+/// The most the target rises to: what is queued is never over it and
+/// AUDIO_SHED_MS less the lookahead more, 1150 ms.
+export const AUDIO_TARGET_MAX_MS = 1000;
+/// How far back the target looks at how late blocks came.
+export const AUDIO_LATE_WINDOW_MS = 20000;
+/// What the target keeps over the latest block of the window: the dry
+/// margin's AUDIO_DRY_MS and this more, or the block's own length where
+/// that is longer. How late a block came is read once a block, so a stall
+/// can be up to a block longer than what was read: Windows sends its sound
+/// in blocks of 186 ms (measured on the lab's Windows 11, 2026-12-03),
+/// where a margin of 20 ms left a second gap in a quarter of the ways three
+/// stalls of 400 ms can fall among them.
+export const AUDIO_TARGET_MARGIN_MS = 20;
+/// How fast a target the window no longer holds up falls, in ms a second.
+export const AUDIO_TARGET_FALL_MS = 10;
+/// A silence between two blocks longer than this starts the stream over:
+/// the remote desktop playing nothing (a Windows server sends no sound
+/// while none plays), not a block that came late. No gap is counted for it.
+export const AUDIO_PAUSE_MS = 2000;
+/// A lead over the target by more than this is caught up, down to the
+/// target.
+export const AUDIO_CATCH_UP_MS = 30;
+/// How long the lead may stay over the target with no quiet block to drop
+/// before blocks play faster.
+export const AUDIO_QUIET_WAIT_MS = 3000;
+/// How much faster a block plays while the lead is caught up: 2 %, a third
+/// of a semitone, 0.4 ms of a 20 ms block.
+export const AUDIO_FASTER = 1.02;
+/// The fade-in of the first block after a gap or a cut, so it does not
+/// click.
+export const AUDIO_FADE_MS = 5;
+
+/// A session's sound before its first block: nothing queued, not
+/// shedding, nothing heard, the target at the lookahead.
+export function soundPlanFresh() {
+  return { nextAt: 0, shedding: false, overSince: null, cut: false, streamAt: null, heardAt: null, late: [], fromPause: true,
+    held: AUDIO_LOOKAHEAD_MS / 1000, heldAt: null };
+}
+
+/// The lead the queue aims for at `now`, in seconds: the lookahead with
+/// the setting off; on, as late as blocks came over the last
+/// AUDIO_LATE_WINDOW_MS and AUDIO_DRY_MS and AUDIO_TARGET_MARGIN_MS (or a
+/// block) more,
+/// as the last block left it (`held`), falling AUDIO_TARGET_FALL_MS a
+/// second since, never under the lookahead nor over AUDIO_TARGET_MAX_MS.
+export function soundTarget(state, now, whole) {
+  const floor = AUDIO_LOOKAHEAD_MS / 1000;
+  if (!whole || !state) return floor;
+  const since = Number.isFinite(state.heldAt) ? Math.max(0, now - state.heldAt) : 0;
+  const target = state.held - since * AUDIO_TARGET_FALL_MS / 1000;
+  return Math.min(AUDIO_TARGET_MAX_MS / 1000, Math.max(floor, Number.isFinite(target) ? target : floor));
+}
+
+/// How late sound has come over the last AUDIO_LATE_WINDOW_MS, in ms: the
+/// latest block's delay over the least late one's, whatever the setting,
+/// for Statistics; 0 before two blocks.
+export function soundLateMs(state) {
+  const late = state && Array.isArray(state.late) ? state.late : [];
+  if (!late.length) return 0;
+  const lo = Math.min(...late.map((b) => b[1]));
+  const hi = Math.max(...late.map((b) => b[2]));
+  return Math.max(0, (hi - lo) * 1000);
+}
+
+/// What becomes of one decoded block of sound, `block` its `duration` in
+/// seconds and whether it is `quiet` (under SOUND_QUIET_PEAK), at the
+/// AudioContext's clock `now`, from the session's `state`
+/// (soundPlanFresh's, then each answer's) and whether the connection keeps
+/// its sound whole (`whole`). Answers `at`, where it starts, or null to
+/// drop it; `rate`, its playback rate; `drop`, why it is dropped (`shed`,
+/// `quiet`) or null; `dry`, whether the queue had run dry, and `gapMs`, the
+/// silence heard for it (null for none, or for a pause past
+/// AUDIO_PAUSE_MS); `fade`, whether it fades in; and `state`, the next.
+///
+/// Straight after the queue while anything is in it, so a late block puts
+/// in no silence; a lookahead ahead once it has run dry, or kept whole
+/// where the target puts this block; a queue past the target and
+/// AUDIO_SHED_MS less the lookahead more is shed, each block dropped until
+/// it is back at the target, one splice rather than seconds of delay for
+/// the rest of the session. Kept whole, the queue is judged as a block on
+/// time finds it, filled 2 % slower while under a target late sound
+/// raised, and caught up while over it. Nothing is ever scheduled over what is
+/// queued (R2-13 in docs/audit/2026-11-06-release-review/: a stall's burst
+/// kept the sound that late, and a 2 s lead started a second stream on
+/// top). Decoded sound is dropped, never a packet before its decoder, which
+/// carries state from one to the next. Off, the target is the lookahead and
+/// nothing else of the whole rule applies: the fixed lead exactly, as it
+/// was before.
+export function soundPlan(state, now, block, whole) {
+  const s = { ...soundPlanFresh(), ...(state && typeof state === 'object' ? state : {}) };
+  const duration = block && Number.isFinite(block.duration) && block.duration > 0 ? block.duration : 0;
+  const lookahead = AUDIO_LOOKAHEAD_MS / 1000;
+  // How late this block came: its delay against the stream's own time (the
+  // blocks before it, played or not, end to end), over the least late of
+  // the window, kept a second at a time. A pause starts the stream over,
+  // and so does the first block; until a block comes after its time, one
+  // that comes before it is the stream's time, so that what a stall past
+  // AUDIO_PAUSE_MS held back, handed over at once, is not taken for blocks
+  // that came early and the first of it for one that came late: a stall
+  // that long is past what the target could hold, and is shed as before.
+  let late = Array.isArray(s.late) ? s.late : [];
+  if (s.streamAt === null || !Number.isFinite(s.streamAt) || (s.heardAt !== null && now - s.heardAt > AUDIO_PAUSE_MS / 1000)) {
+    Object.assign(s, { streamAt: now, fromPause: true });
+    late = [];
+  }
+  let delay = now - s.streamAt;
+  if (s.fromPause && delay < 0) {
+    s.streamAt = now;
+    delay = 0;
+  } else if (delay > 0.001) {
+    s.fromPause = false;
+  }
+  const second = Math.floor(now);
+  late = late.filter((b) => b[0] > second - AUDIO_LATE_WINDOW_MS / 1000);
+  const last = late.at(-1);
+  late = last && last[0] === second
+    ? [...late.slice(0, -1), [second, Math.min(last[1], delay), Math.max(last[2], delay)]]
+    : [...late, [second, delay, delay]];
+  const least = Math.min(...late.map((b) => b[1]));
+  const most = Math.max(...late.map((b) => b[2]));
+  Object.assign(s, { late, streamAt: s.streamAt + duration, heardAt: now });
+  // The target rises at once to what the window holds up, and falls slowly
+  // once it holds up less.
+  const wanted = most - least + AUDIO_DRY_MS / 1000 + Math.max(AUDIO_TARGET_MARGIN_MS / 1000, duration);
+  // Whether sound has come late at all, over the lookahead, whatever the
+  // block's length: only then is a queue under the target filled.
+  const cameLate = most - least + (AUDIO_DRY_MS + AUDIO_TARGET_MARGIN_MS) / 1000 > lookahead;
+  s.held = Math.min(AUDIO_TARGET_MAX_MS / 1000, Math.max(wanted, soundTarget(s, now, true)));
+  s.heldAt = now;
+  const target = soundTarget(s, now, whole);
+  const queued = Number.isFinite(s.nextAt) && s.nextAt > 0;
+  const lead = s.nextAt - now;
+  // A block played: after it the queue ends where it does at its rate. The
+  // first after nothing queued, a gap or a cut fades in, with the setting on.
+  const play = (at, rate, { dry = false, gapMs = null, restart = false } = {}) => ({
+    at, rate, drop: null, dry, gapMs, fade: Boolean(whole) && (restart || s.cut),
+    state: { ...s, nextAt: at + duration / rate, shedding: false, cut: false },
+  });
+  const drop = (why, change) => ({ at: null, rate: 1, drop: why, dry: false, gapMs: null, fade: false, state: { ...s, ...change, cut: true } });
+  if (!queued || !(lead >= AUDIO_DRY_MS / 1000)) {
+    // Kept whole, where the target puts this block: as far ahead as it
+    // came less late than the latest of the window, so the blocks after it
+    // find the queue they need.
+    const at = now + (whole ? Math.max(lookahead, target - (delay - least)) : lookahead);
+    s.overSince = null;
+    if (!queued) return play(at, 1, { restart: true });
+    // The silence heard: from the end of what was queued to this block.
+    const gap = (at - s.nextAt) * 1000;
+    return play(at, 1, { dry: true, gapMs: gap > AUDIO_PAUSE_MS ? null : Math.max(0, gap), restart: true });
+  }
+  // Kept whole, the queue is judged as a block on time would find it: this
+  // block's lead and how late it came itself. A block that came late finds
+  // less queued, and those behind it that come at once find more, so the
+  // queue as each finds it swings by as much as the sound comes late, and
+  // judged by that, a queue right for the clumps would be filled while they
+  // come and then shed when they end. Off, it is judged as it was.
+  const level = whole ? lead + (delay - least) : lead;
+  if (level > (s.shedding ? target : target + (AUDIO_SHED_MS - AUDIO_LOOKAHEAD_MS) / 1000)) return drop('shed', { shedding: true });
+  s.shedding = false;
+  // Caught up from AUDIO_CATCH_UP_MS over the target until back at it.
+  const catching = Boolean(whole) && (level > target + AUDIO_CATCH_UP_MS / 1000 || (s.overSince !== null && level > target));
+  // Filled whenever under a target late sound raised, a block 2 % slower
+  // at a time, the target being the least the queue keeps: a target that
+  // rose with no dry queue (a stall the queue rode out, but later than any
+  // before) leaves the queue where it was, short for the next one.
+  const filling = Boolean(whole) && cameLate && level < target;
+  if (filling) {
+    s.overSince = null;
+    return play(s.nextAt, 1 / AUDIO_FASTER);
+  }
+  if (!catching) {
+    s.overSince = null;
+    return play(s.nextAt, 1);
+  }
+  if (s.overSince === null) s.overSince = now;
+  if (block && block.quiet) return drop('quiet', { overSince: now });
+  return play(s.nextAt, now - s.overSince >= AUDIO_QUIET_WAIT_MS / 1000 ? AUDIO_FASTER : 1);
+}
+
+/// Fades in the start of a block's channels (`planes`, Float32Arrays, in
+/// place) over AUDIO_FADE_MS at `sampleRate`: the first block after a gap
+/// or a cut, which otherwise starts with a click.
+export function fadeIn(planes, sampleRate) {
+  const n = Math.max(1, Math.round(sampleRate * AUDIO_FADE_MS / 1000));
+  for (const plane of Array.isArray(planes) ? planes : []) {
+    if (!ArrayBuffer.isView(plane)) continue;
+    const end = Math.min(n, plane.length);
+    for (let i = 0; i < end; i++) plane[i] *= i / n;
+  }
 }
 
 // ── The sound drawn ─────────────────────────────────────────────────────────

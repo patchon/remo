@@ -7794,28 +7794,132 @@ test('pcmToPlanar has nothing to play for no whole frame or a depth it does not 
   eq(input.pcmToPlanar(0, 16, new Uint8Array(4)), null);
 });
 
-test('audioSlot plays blocks back to back while sound is queued, and a lookahead ahead once the queue has run dry', () => {
+/// soundPlan's answer for one 20 ms block at `now` over a queue ending at
+/// `nextAt`, `shedding` or not, the target at the lookahead: where it
+/// starts and whether blocks are being shed, the fixed lead's two numbers.
+function slot(now, nextAt, shedding, whole = false, quiet = false) {
+  const a = input.soundPlan({ ...input.soundPlanFresh(), nextAt, shedding }, now, { duration: 0.02, quiet }, whole);
+  return { at: a.at === null ? null : Number(a.at.toFixed(6)), shedding: a.state.shedding };
+}
+
+test('soundPlan plays blocks back to back while sound is queued, and a lookahead ahead once the queue has run dry', () => {
   eq([input.AUDIO_LOOKAHEAD_MS, input.AUDIO_DRY_MS, input.AUDIO_SHED_MS], [150, 50, 300]);
-  // Still queued, however little: straight after it, no silence put in
-  // (it was a lookahead ahead, 0.001 s of silence, R2-13).
-  eq(input.audioSlot(10, 10.149, false), { at: 10.149, shedding: false });
-  eq(input.audioSlot(10, 10.05, false), { at: 10.05, shedding: false });
-  // Run dry, behind the clock or the first block: a lookahead ahead.
-  eq(input.audioSlot(10, 10.049, false), { at: 10.15, shedding: false });
-  eq(input.audioSlot(10, 9, false), { at: 10.15, shedding: false });
-  eq(input.audioSlot(10, 0, false), { at: 10.15, shedding: false });
-  eq(input.audioSlot(10, 0, true), { at: 10.15, shedding: false }, 'a queue started over sheds nothing');
-  eq(input.audioSlot(10, NaN, false), { at: 10.15, shedding: false }, 'an unreadable end is no queue');
+  for (const whole of [false, true]) {
+    // Still queued, however little: straight after it, no silence put in
+    // (it was a lookahead ahead, 0.001 s of silence, R2-13).
+    eq(slot(10, 10.149, false, whole), { at: 10.149, shedding: false });
+    eq(slot(10, 10.05, false, whole), { at: 10.05, shedding: false });
+    // Run dry, behind the clock or the first block: a lookahead ahead.
+    eq(slot(10, 10.049, false, whole), { at: 10.15, shedding: false });
+    eq(slot(10, 9, false, whole), { at: 10.15, shedding: false });
+    eq(slot(10, 0, false, whole), { at: 10.15, shedding: false });
+    eq(slot(10, 0, true, whole), { at: 10.15, shedding: false }, 'a queue started over sheds nothing');
+    eq(slot(10, NaN, false, whole), { at: 10.15, shedding: false }, 'an unreadable end is no queue');
+  }
 });
 
-test('audioSlot drops a block that would play seconds late or over what is queued, until the lead is back at the lookahead', () => {
+test('soundPlan drops a block that would play seconds late or over what is queued, until the lead is back at the target', () => {
   // 2.5 s queued: dropped, where it was played over the queue at 10.15.
-  eq(input.audioSlot(10, 12.5, false), { at: null, shedding: true });
-  eq(input.audioSlot(10, 10.31, false), { at: null, shedding: true });
-  eq(input.audioSlot(10, 10.29, false), { at: 10.29, shedding: false }, 'within the jitter allowed, kept');
+  eq(slot(10, 12.5, false), { at: null, shedding: true });
+  eq(slot(10, 10.31, false), { at: null, shedding: true });
+  eq(slot(10, 10.29, false), { at: 10.29, shedding: false }, 'within the jitter allowed, kept');
   // Once shedding, down to the lookahead, not to the threshold.
-  eq(input.audioSlot(10, 10.2, true), { at: null, shedding: true });
-  eq(input.audioSlot(10, 10.14, true), { at: 10.14, shedding: false });
+  eq(slot(10, 10.2, true), { at: null, shedding: true });
+  eq(slot(10, 10.14, true), { at: 10.14, shedding: false });
+  // Kept whole, the target not grown: the same bounds, and nothing ever
+  // queued past 300 ms.
+  eq([slot(10, 12.5, false, true), slot(10, 10.31, false, true), slot(10, 10.14, true, true)],
+     [{ at: null, shedding: true }, { at: null, shedding: true }, { at: 10.14, shedding: false }]);
+});
+
+test('soundPlan with Keep sound whole off is the fixed lead, value for value, whatever the state says of a grown target', () => {
+  const grown = { held: 0.9, heldAt: 9.99, overSince: 1, cut: true, late: [[9, 0, 0.5]], streamAt: 9.9, heardAt: 9.98 };
+  for (const nextAt of [0, NaN, 9, 10.049, 10.05, 10.149, 10.18, 10.2, 10.29, 10.3, 10.31, 11, 12.5]) {
+    for (const shedding of [false, true]) {
+      for (const quiet of [false, true]) {
+        const a = input.soundPlan({ ...input.soundPlanFresh(), ...grown, nextAt, shedding }, 10, { duration: 0.02, quiet }, false);
+        const lead = nextAt - 10;
+        const fixed = !(lead >= 0.05) ? 10.15 : lead > (shedding ? 0.15 : 0.3) ? null : nextAt;
+        eq([a.at === null ? null : Number(a.at.toFixed(6)), a.rate, a.fade, a.drop === null || a.drop === 'shed'],
+           [fixed, 1, false, true], `${nextAt} ${shedding} ${quiet}`);
+      }
+    }
+  }
+  eq(input.soundTarget({ ...input.soundPlanFresh(), ...grown }, 10, false), 0.15, 'off, the target is the lookahead');
+});
+
+/// A state whose blocks have all come on time, the last at `now` less a
+/// block, with `nextAt` queued: the target at the lookahead.
+function onTime(now, nextAt, extra = {}) {
+  return { ...input.soundPlanFresh(), nextAt, streamAt: now, heardAt: now - 0.02, late: [[Math.floor(now), 0, 0]], heldAt: now - 0.02,
+    fromPause: false, ...extra };
+}
+
+test('soundTarget is as late as blocks came over the last 20 s and 70 ms more, rising at once and falling 10 ms a second after', () => {
+  eq([input.AUDIO_TARGET_MAX_MS, input.AUDIO_LATE_WINDOW_MS, input.AUDIO_TARGET_MARGIN_MS, input.AUDIO_TARGET_FALL_MS, input.AUDIO_PAUSE_MS,
+    input.AUDIO_CATCH_UP_MS, input.AUDIO_QUIET_WAIT_MS, input.AUDIO_FASTER, input.AUDIO_FADE_MS], [1000, 20000, 20, 10, 2000, 30, 3000, 1.02, 5]);
+  // Every block on time but those made in [30, 30.3), which come together
+  // at its end: the first of them 300 ms late.
+  const arrive = (made) => (made >= 30 && made < 30.3 ? 30.3 : made);
+  const run = audioRun(4000, arrive, { whole: true });
+  eq([run.target(29), run.target(31), run.target(49), run.target(60), run.target(75)], [0.15, 0.37, 0.37, 0.27, 0.15]);
+  // Statistics' word for it: how late, over the least late, in the window.
+  let state = input.soundPlanFresh();
+  for (let k = 0; k < 1600; k++) state = input.soundPlan(state, arrive(k * 0.02), { duration: 0.02 }, false).state;
+  eq([Math.round(input.soundLateMs(state)), input.soundLateMs(input.soundPlanFresh())], [300, 0], 'off as well: it is measured whatever the setting');
+});
+
+test('soundPlan kept whole starts again after a gap where the target puts the block, and a silence past 2 s is a pause, not a gap', () => {
+  // Blocks on time until the queue runs dry with 250 ms of silence: this
+  // block came 400 ms late, the target is 470 ms, and it starts the
+  // lookahead ahead, the late blocks after it to fill the queue.
+  let a = input.soundPlan(onTime(10, 9.75, { streamAt: 9.6 }), 10, { duration: 0.02 }, true);
+  eq([Number(a.at.toFixed(6)), a.dry, Math.round(a.gapMs), a.fade, Number(input.soundTarget(a.state, 10, true).toFixed(6))],
+     [10.15, true, 400, true, 0.47]);
+  // A block on time after a gap, the window having seen 400 ms: as far
+  // ahead as the target, so the next block as late finds its queue.
+  a = input.soundPlan(onTime(10, 9.9, { late: [[9, 0, 0.4]] }), 10, { duration: 0.02 }, true);
+  eq([Number(a.at.toFixed(6)), Number(input.soundTarget(a.state, 10, true).toFixed(6))], [10.47, 0.47]);
+  // Off, the lookahead.
+  a = input.soundPlan(onTime(10, 9.9, { late: [[9, 0, 0.4]] }), 10, { duration: 0.02 }, false);
+  eq([Number(a.at.toFixed(6)), a.fade], [10.15, false]);
+  // A target never over a second.
+  a = input.soundPlan(onTime(10, 9.9, { late: [[9, 0, 3]] }), 10, { duration: 0.02 }, true);
+  eq(input.soundTarget(a.state, 10, true), 1);
+  // Three seconds since the last block: the stream starts over, the window
+  // with it, and the silence is no gap.
+  a = input.soundPlan(onTime(7, 7.15, { late: [[6, 0, 0.4]] }), 10, { duration: 0.02 }, true);
+  eq([a.dry, a.gapMs, Number(a.at.toFixed(6)), input.soundTarget(a.state, 10, true), input.soundLateMs(a.state)], [true, null, 10.15, 0.15, 0]);
+});
+
+test('soundPlan catches a lead over the target up by dropping quiet blocks, then by playing 2 % faster, and stops at the target', () => {
+  // The target at the lookahead, 220 ms queued: 70 ms over.
+  let a = input.soundPlan(onTime(10, 10.22), 10, { duration: 0.02, quiet: true }, true);
+  eq([a.at, a.drop, a.state.cut, a.state.overSince], [null, 'quiet', true, 10], 'a quiet block is dropped');
+  a = input.soundPlan(onTime(10.02, 10.22, { overSince: 10, cut: true }), 10.02, { duration: 0.02, quiet: false }, true);
+  eq([Number(a.at.toFixed(6)), a.rate, a.fade], [10.22, 1, true], 'a loud one plays, faded in after the cut, at its rate for now');
+  a = input.soundPlan(onTime(12.9, 13.12, { overSince: 10 }), 12.9, { duration: 0.02, quiet: false }, true);
+  eq(a.rate, 1, 'under 3 s since the last quiet block');
+  const fast = input.soundPlan(onTime(13.0, 13.25, { overSince: 10 }), 13.0, { duration: 0.02, quiet: false }, true);
+  eq([fast.rate, Number((fast.state.nextAt - fast.at).toFixed(6))], [1.02, Number((0.02 / 1.02).toFixed(6))], '3 s over: 2 % faster');
+  // Back at the target: the catch-up ends; 30 ms over only starts it.
+  a = input.soundPlan(onTime(13.02, 13.16, { overSince: 10 }), 13.02, { duration: 0.02, quiet: true }, true);
+  eq([a.drop, a.rate, a.state.overSince], [null, 1, null]);
+  a = input.soundPlan(onTime(10, 10.17), 10, { duration: 0.02, quiet: true }, true);
+  eq(a.drop, null, '20 ms over: not yet');
+  // Off, nothing of it.
+  a = input.soundPlan(onTime(10, 10.22), 10, { duration: 0.02, quiet: true }, false);
+  eq([Number(a.at.toFixed(6)), a.drop], [10.22, null]);
+});
+
+test('fadeIn ramps the first 5 ms of each channel up from silence, in place, and leaves the rest', () => {
+  const left = new Float32Array(300).fill(1), right = new Float32Array(300).fill(-0.5);
+  input.fadeIn([left, right], 48000);
+  eq([left[0], left[120], Number(left[239].toFixed(4)), left[240], left[299]], [0, 0.5, 0.9958, 1, 1]);
+  eq([right[0], right[120], right[240]], [-0, -0.25, -0.5]);
+  const short = new Float32Array(10).fill(1);
+  input.fadeIn([short, null, 'x'], 48000);
+  eq([short[0], Number(short[9].toFixed(4))], [0, 0.0375], 'a block shorter than the ramp, and what is not a channel, taken as they come');
 });
 
 // ── The sound drawn (docs/design/2026-11-10-sound-and-pointer-numbers.md, 1) ──
@@ -8140,31 +8244,43 @@ test('channelPeak is the loudest sample of a block, for Monitor\'s and Statistic
 
 /// The page's scheduling over `blocks` blocks of 20 ms the server makes
 /// one after another, block k at k × 20 ms, each reaching the page at
-/// `arrive(made)` on the AudioContext's clock, as playBuffer runs it: the
-/// lead queued after each block, the blocks dropped, the runs of them (one
-/// splice each), and the starts that would play over a block still queued.
-function audioRun(blocks, arrive) {
+/// `arrive(made)` on the AudioContext's clock, as playBuffer runs it, with
+/// Keep sound whole on or off (`whole`) and each block quiet or not
+/// (`quiet(k)`): the lead queued after each block, the target, the blocks
+/// dropped (shed and quiet), the runs of them (one splice each), the dry
+/// queues and the silence heard, the blocks played faster, and the starts
+/// that would play over a block still queued.
+function audioRun(blocks, arrive, { whole = false, quiet = () => false } = {}) {
   const d = 0.02;
-  let nextAt = 0, shedding = false, end = -Infinity, overlaps = 0, dropped = 0, splices = 0, was = false;
-  const leads = [];
+  let state = input.soundPlanFresh(), end = -Infinity, overlaps = 0, dropped = 0, splices = 0, was = false;
+  let shed = 0, quietDrops = 0, dries = 0, gapMs = 0, faster = 0;
+  const leads = [], targets = [];
   for (let k = 0; k < blocks; k++) {
     const now = arrive(k * d);
-    const slot = input.audioSlot(now, nextAt, shedding);
-    shedding = slot.shedding;
-    const drop = slot.at === null;
-    if (drop) { dropped++; if (!was) splices++; }
-    else {
-      if (slot.at < end - 1e-9) overlaps++;
-      nextAt = end = slot.at + d;
+    const a = input.soundPlan(state, now, { duration: d, quiet: quiet(k) }, whole);
+    state = a.state;
+    const drop = a.at === null;
+    if (drop) {
+      dropped++;
+      if (!was) splices++;
+      if (a.drop === 'shed') shed++; else quietDrops++;
+    } else {
+      if (a.at < end - 1e-9) overlaps++;
+      end = state.nextAt;
+      if (k > 0 && a.dry) { dries++; gapMs += a.gapMs ?? 0; }
+      if (a.rate !== 1) faster++;
     }
     was = drop;
-    leads.push(nextAt - now);
+    leads.push(state.nextAt - now);
+    targets.push(input.soundTarget(state, now, whole));
   }
   const at = (s) => Number(leads[Math.round(s / d)].toFixed(3));
-  return { leads, at, dropped, splices, overlaps, most: leads.slice(1).reduce((a, b) => Math.max(a, b), -Infinity) };
+  const target = (s) => Number(targets[Math.round(s / d)].toFixed(3));
+  return { leads, at, target, dropped, splices, overlaps, shed, quietDrops, dries, gapMs: Math.round(gapMs), faster,
+    most: leads.slice(1).reduce((a, b) => Math.max(a, b), -Infinity) };
 }
 
-test('audioSlot brings the sound back in step after a stall, and never plays it over itself (R2-13)', () => {
+test('soundPlan brings the sound back in step after a stall, and never plays it over itself (R2-13)', () => {
   // The 1.2 s stall of the finding, whose blocks TCP hands over at once
   // when it ends: the lead was 0.17 s before it and stayed 1.37 s for good
   // after it. Now one splice, and back at the lookahead within a second.
@@ -8181,6 +8297,109 @@ test('audioSlot brings the sound back in step after a stall, and never plays it 
   // after what was queued, no silence put in, nothing dropped.
   run = audioRun(100, stall(0.6, 0.08));
   eq([run.at(0.58), run.at(0.6), run.at(0.66), run.at(0.68), run.dropped], [0.17, 0.09, 0.15, 0.17, 0]);
+});
+
+// docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 2: each run
+// below is made twice, the fixed lead's failing what the whole rule holds.
+
+test('kept whole, a stall costs one gap, the late blocks after it are played, and the next stall like it costs nothing', () => {
+  const stalls = (list) => (made) => {
+    for (const [from, s] of list) if (made >= from && made < from + s) return from + s;
+    return made;
+  };
+  const arrive = stalls([[60, 0.5], [70, 0.4]]);
+  const off = audioRun(9000, arrive);
+  const on = audioRun(9000, arrive, { whole: true });
+  eq([off.dries, off.shed > 0], [2, true], 'the fixed lead: a gap at each, and the late blocks thrown away');
+  eq([on.dries, on.shed, on.quietDrops, on.overlaps], [1, 0, 0, 0], 'kept whole: one gap, nothing dropped');
+  // The target rose to as late as the first block after the gap came,
+  // 500 ms, and 70 more, and held the second stall.
+  eq([on.target(59), on.target(65), on.at(69) >= 0.57 && on.at(69) <= 0.62], [0.15, 0.57, true]);
+  // Over the target by the late blocks: caught up 2 % faster, since none is
+  // quiet. Once the window holds only the second stall the target falls to
+  // its 470 ms, and once it holds neither to the lookahead, the lead with it.
+  eq([on.faster > 0, on.target(80), on.target(90), on.target(95), on.target(125), on.at(170) <= 0.2], [true, 0.57, 0.47, 0.42, 0.15, true]);
+});
+
+test("kept whole, a stream that comes in clumps, as Cloudflare's leg delivered it, plays whole once the target has learnt them", () => {
+  // For 10 s blocks come later and later, up to 300 ms over 0.6 s, and then
+  // all that was held back at once, again and again: the traced burst's
+  // shape, its blocks up to 380 ms late among blocks on time.
+  const clumps = () => {
+    let last = 0;
+    return (made) => {
+      const late = made >= 30 && made < 40 ? 0.3 * (((made - 30) % 0.6) / 0.6) : 0;
+      last = Math.max(last, made + late);
+      return last;
+    };
+  };
+  const off = audioRun(3000, clumps());
+  const on = audioRun(3000, clumps(), { whole: true });
+  eq([off.dries >= 5, off.shed > 20], [true, true], `the fixed lead: ${off.dries} gaps, ${off.shed} blocks shed`);
+  // Kept whole: gaps only while the first clumps teach the target how late
+  // they come, and nothing thrown away.
+  eq([on.dries <= 3, on.shed, on.overlaps], [true, 0, 0], `kept whole: ${on.dries} gaps`);
+});
+
+test("kept whole, Windows' blocks of 186 ms through three stalls of 400 ms leave one gap, wherever the stalls fall among them", () => {
+  // Measured on the lab's Windows 11, 2026-12-03: its sound comes as PCM
+  // blocks of 186 ms, one every 192, 192, 192 and 171 ms. How late a block
+  // came is read once a block, so a stall can be up to a block longer than
+  // what was read (the target's margin is a block), and a later stall can
+  // raise the target with no gap, the queue then filled up to it.
+  const d = 0.186;
+  const made = [];
+  for (let t = 0, k = 0; k < 70; k++) { made.push(t); t += [0.192, 0.192, 0.192, 0.171][k % 4]; }
+  const gapsOf = (stalls, whole) => {
+    let state = input.soundPlanFresh();
+    let gaps = 0;
+    const arrive = (m) => { for (const [from, s] of stalls) if (m >= from && m < from + s) return from + s; return m; };
+    made.forEach((m, k) => {
+      const a = input.soundPlan(state, arrive(m), { duration: d }, whole);
+      state = a.state;
+      if (k && a.dry && a.gapMs !== null) gaps++;
+    });
+    return gaps;
+  };
+  let on = 0, off = 0, cases = 0;
+  for (let p1 = 0; p1 < 0.19; p1 += 0.02) for (let p2 = 0; p2 < 0.19; p2 += 0.02) for (let p3 = 0; p3 < 0.19; p3 += 0.04) {
+    const stalls = [[2.5 + p1, 0.4], [5 + p2, 0.4], [7.5 + p3, 0.4]];
+    cases++;
+    if (gapsOf(stalls, true) > 1) on++;
+    if (gapsOf(stalls, false) > 1) off++;
+  }
+  eq([on, off === cases], [0, true], `${on} of ${cases} with a second gap kept whole, ${off} with the fixed lead`);
+});
+
+test('kept whole, a queue under a target late sound raised is filled 2 % slower until it is there, and not for a long block\'s margin alone', () => {
+  // Sound came 400 ms late within the window: a target of 470 ms. A block
+  // on time finds 200 ms queued: played 2 % slower.
+  let a = input.soundPlan(onTime(10, 10.2, { late: [[9, 0, 0.4]] }), 10, { duration: 0.02 }, true);
+  eq([Number(a.rate.toFixed(6)), Number((a.state.nextAt - a.at).toFixed(6))], [Number((1 / 1.02).toFixed(6)), Number((0.02 * 1.02).toFixed(6))]);
+  // At the target, or within the catch-up's 30 ms over it: its own rate.
+  a = input.soundPlan(onTime(10, 10.48, { late: [[9, 0, 0.4]] }), 10, { duration: 0.02 }, true);
+  eq(a.rate, 1);
+  // A block that came 350 ms late itself finds 130 ms queued: as a block
+  // on time would find it, 480 ms, which is no queue to fill.
+  a = input.soundPlan(onTime(10, 10.13, { late: [[9, 0, 0.4]], streamAt: 9.65 }), 10, { duration: 0.02 }, true);
+  eq([a.rate, a.dry], [1, false]);
+  // Windows' blocks of 186 ms raise the target to 256 ms by their margin
+  // alone, with nothing late: nothing is filled for it.
+  a = input.soundPlan(onTime(10, 10.2, { late: [[9, 0, 0.02]] }), 10, { duration: 0.186 }, true);
+  eq([Number(input.soundTarget(a.state, 10, true).toFixed(3)), a.rate], [0.256, 1]);
+  // Off, nothing of it.
+  a = input.soundPlan(onTime(10, 10.2, { late: [[9, 0, 0.4]] }), 10, { duration: 0.02 }, false);
+  eq(a.rate, 1);
+});
+
+test('kept whole, a stall past what is kept is shed back to the target, and a silence past 2 s is a pause, not a stall', () => {
+  const stall = (from, s) => (made) => (made >= from && made < from + s ? from + s : made);
+  let run = audioRun(6000, stall(60, 1.5), { whole: true });
+  eq([run.target(65), run.shed > 0, run.most <= 1.15 + 0.02 + 1e-9, run.overlaps], [1, true, true, 0], '1.5 s: a second kept, the rest shed');
+  // 3 s with nothing: the target is not raised, and it is the fixed lead's
+  // one splice.
+  run = audioRun(6000, stall(60, 3), { whole: true });
+  eq([run.target(65), run.most <= 0.3 + 0.02 + 1e-9, run.gapMs], [0.15, true, 0]);
 });
 
 /// WebCodecs' AudioDecoder and EncodedAudioChunk as opusPlayer is given
@@ -8288,7 +8507,7 @@ test("opusPlayer closes its decoder at the session's end, and the next session's
   eq([said, fake.made.length, fake.made[2].chunks.length], [['EncodingError'], 3, 1]);
 });
 
-test("audioSlot holds the lead within the jitter allowed while the server's clock runs ahead or behind", () => {
+test("soundPlan holds the lead within the jitter allowed while the server's clock runs ahead or behind", () => {
   // Two hours with the server's audio clock 100 ppm fast, then slow: the
   // lead never passes the threshold by more than a block, never plays over
   // itself, and comes back to the lookahead (it was 2 s late by 5.5 h,
@@ -8297,6 +8516,20 @@ test("audioSlot holds the lead within the jitter allowed while the server's cloc
     const run = audioRun(360000, (made) => made / (1 + ppm * 1e-6));
     eq([run.most <= input.AUDIO_SHED_MS / 1000 + 0.02 + 1e-9, run.overlaps], [true, 0], ppm + ' ppm');
   }
+  // Kept whole, a clock running fast is caught up where nobody hears it, a
+  // quiet block at a time, or 2 % faster where none is quiet, never by a
+  // cut, the lead within the catch-up's 30 ms of the lookahead and a block.
+  const fast = (made) => made / (1 + 100e-6);
+  const off = audioRun(360000, fast);
+  const loud = audioRun(360000, fast, { whole: true });
+  const pauses = audioRun(360000, fast, { whole: true, quiet: (k) => k % 100 === 0 });
+  eq(off.shed > 0, true, 'the fixed lead cuts');
+  for (const [name, run] of [['loud', loud], ['with quiet blocks', pauses]]) {
+    // The catch-up's 3 s wait for a quiet block lets the lead creep on
+    // meanwhile, 0.3 ms at 100 ppm.
+    eq([run.shed, run.dries, run.most <= 0.15 + 0.03 + 0.02 + 0.001, run.overlaps], [0, 0, true, 0], name);
+  }
+  eq([loud.faster > 0, loud.quietDrops, pauses.quietDrops > 0, pauses.faster], [true, 0, true, 0]);
 });
 
 // ── Key table ──────────────────────────────────────────────────────────────
@@ -16084,7 +16317,7 @@ async function runPage(text, how = {}) {
     // the state a new one starts in (`state`) and whether the person's
     // input is being handled (`press`), the one time WebKit lets resume()
     // start a context (R2-12 in docs/audit/2026-11-06-release-review/).
-    audio: { made: 0, closed: 0, buffers: 0, started: [], resumed: 0, state: 'running', press: false, contexts: [] },
+    audio: { made: 0, closed: 0, buffers: 0, started: [], sources: [], resumed: 0, state: 'running', press: false, contexts: [] },
     silentDecoders: false, mode: how.tab, layout: C_MONITORS, rooms: [], clip: [], written: [], rejected: [], writes: 'ok', local: '',
     clipboardChange: how.clipboardChange === true,
     // Firefox's requestFullscreen, which reads FullscreenOptions'
@@ -16326,9 +16559,16 @@ async function runPage(text, how = {}) {
       createBuffer(channels, frames, rate) {
         if (!(rate >= 8000 && rate <= 96000)) throw new Error('NotSupportedError: sampleRate ' + rate);
         run.audio.buffers++;
-        return { duration: frames / rate, copyToChannel() {} };
+        const data = Array.from({ length: channels }, () => new Float32Array(frames));
+        return { duration: frames / rate, numberOfChannels: channels, sampleRate: rate, length: frames,
+          copyToChannel(from, ch) { data[ch].set(from); }, getChannelData(ch) { return data[ch]; } };
       }
-      createBufferSource() { return { connect() {}, start(at) { run.audio.started.push(at); } }; }
+      // Each source started: when, at what rate, with what buffer.
+      createBufferSource() {
+        const source = { buffer: null, playbackRate: { value: 1 }, connect() {},
+          start(at) { run.audio.started.push(at); run.audio.sources.push({ at, rate: this.playbackRate.value, buffer: this.buffer }); } };
+        return source;
+      }
       // The volume's gain, kept on its context (`gainNode`), its fades
       // landing at once.
       createGain() {
@@ -21225,7 +21465,7 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
   // fallback, drawn over at once.
   const heads = [...text.matchAll(/<h4 class="ghead"[^>]*>([^<]*?)(?: <button type="button" class="help"[^>]*><span aria-hidden="true">\?<\/span><\/button>)? <span class="scope"(?: data-conn="(card|session)")?>([^<]*)<\/span><\/h4>/g)]
     .map((m) => [m[1], m[2] || m[3]]);
-  eq(heads, [['Desktop size', 'card'], ['Decoding', 'Every connection'], ['Use all screens', 'Every connection'], ['Sound', 'card'],
+  eq(heads, [['Desktop size', 'card'], ['Decoding', 'Every connection'], ['Use all screens', 'Every connection'], ['Sound', 'card'], ['Playback', 'card'],
     ['Sharing', 'card'], ['Direction', 'card'], ['Text from the remote desktop', 'card'],
     // Keyboard's first group, named for its keys under a topic named
     // Keyboard (the maintainer's ask of 2026-10-29).
@@ -24155,8 +24395,9 @@ pageRun("the page plays each block of sound after the last, and sheds a grown le
   // T1-19 of docs/audit/2026-11-06-release-review/: audioSlot's own tests
   // held the rule, and nothing held playBuffer to use what it answers: a
   // page that dropped the shed state, or started each block at the slot
-  // rather than after it, played a burst over itself and passed.
-  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 }));
+  // rather than after it, played a burst over itself and passed. The fixed
+  // lead, Keep sound whole on a shaky connection off.
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({ audio: true, soundWhole: false })], lastUsed: 1 }));
   const ctx = run.audio.contexts.at(-1);
   const block = new Uint8Array(960 * 4);  // 20 ms at 48 kHz, two 16-bit channels
   const at = () => run.audio.started.map((t) => Number(t.toFixed(6)));
@@ -24175,6 +24416,61 @@ pageRun("the page plays each block of sound after the last, and sheds a grown le
   run.o.onAudio(48000, 2, 16, block);
   run.o.onAudio(48000, 2, 16, block);
   eq(at().slice(8), [10.31, 10.33], 'back at 120 ms: after the last, back to back');
+});
+
+pageRun("kept whole, the page plays the late blocks after a gap, fades the first in, says the target, and the session window's switch brings the fixed lead back", async (text) => {
+  // docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md: the page
+  // goes by soundPlan's answer, its rate and its fade, and by the
+  // session's setting as the session window changes it.
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 }));
+  const { el } = run;
+  const ctx = run.audio.contexts.at(-1);
+  // 20 ms at 48 kHz, two 16-bit channels, every sample 0x4040: loud.
+  const block = new Uint8Array(960 * 4).fill(0x40);
+  const at = () => run.audio.started.map((t) => Number(t.toFixed(6)));
+  ctx.currentTime = 10;
+  for (let i = 0; i < 3; i++) run.o.onAudio(48000, 2, 16, block);
+  eq(at(), [10.15, 10.17, 10.19], 'the first a lookahead ahead, each next after the last');
+  const first = run.audio.sources[0].buffer.getChannelData(0);
+  eq([first[0], Number(first[120].toFixed(4)), Number(first[300].toFixed(4)), run.audio.sources[1].buffer.getChannelData(0)[0] > 0.5],
+     [0, Number((0x4040 / 32768 / 2).toFixed(4)), Number((0x4040 / 32768).toFixed(4)), true], 'the first faded in over 5 ms, the next not');
+  // Nothing for half a second, then 15 blocks at once, the first of them
+  // 480 ms late: a gap, then every one of them played, back to back.
+  ctx.currentTime = 10.5;
+  for (let i = 0; i < 15; i++) run.o.onAudio(48000, 2, 16, block);
+  eq([at().length, at()[3], at().at(-1)], [18, 10.65, 10.93], 'none thrown away');
+  const sound = () => Object.fromEntries(run.tab.remoStatistics().find((g) => g.title === 'Sound').rows.map((r) => [r.key, r.value]));
+  eq([sound()['Blocks dropped'], sound()['Ran dry'], sound().Target, sound()['Arriving late']],
+     ['0', '1, the longest 440 ms', '550 ms, grown by late sound', 'up to 480 ms in the last 20 s']);
+  eq(el('soundWholeGroup').hidden, false, 'its switch shows in a session with sound');
+  // Off from the session window: the session's at once, and its
+  // connection's; the next block finds 450 ms queued, past the fixed
+  // lead's 300, and is shed.
+  el('settingsBtn').dispatch('click');
+  eq(el('soundWhole').checked, true, "the session window's switch is the session's");
+  el('soundWhole').checked = false;
+  el('soundWhole').dispatch('change');
+  run.o.onAudio(48000, 2, 16, block);
+  eq([at().length, sound()['Blocks dropped'], sound().Target, storedEntries(run)[0].soundWhole], [18, '1: 1 to catch up', '150 ms, fixed', false]);
+});
+
+pageRun("kept whole, a lead over the target is caught up 2 % faster when nothing is quiet, and a quiet block is dropped unheard", async (text) => {
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({ audio: true })], lastUsed: 1 }));
+  const ctx = run.audio.contexts.at(-1);
+  const loud = new Uint8Array(960 * 4).fill(0x40);
+  const quiet = new Uint8Array(960 * 4);
+  // Five blocks at once (a backlog that was on time: no gap), so 250 ms is
+  // queued against a target of 150, then a block every 20 ms for 3.2 s.
+  ctx.currentTime = 10;
+  for (let i = 0; i < 5; i++) run.o.onAudio(48000, 2, 16, loud);
+  for (let k = 1; k <= 160; k++) { ctx.currentTime = 10 + k * 0.02; run.o.onAudio(48000, 2, 16, loud); }
+  const rates = run.audio.sources.map((s) => s.rate);
+  eq([rates.slice(0, 100).every((r) => r === 1), rates.at(-1)], [true, 1.02], 'at its rate for 3 s, then 2 % faster');
+  const played = run.audio.started.length;
+  run.o.onAudio(48000, 2, 16, quiet);
+  eq(run.audio.started.length, played, 'a quiet block, dropped');
+  const rows = Object.fromEntries(run.tab.remoStatistics().find((g) => g.title === 'Sound').rows.map((r) => [r.key, r.value]));
+  eq([rows['Blocks dropped'], Number(rows['Played faster']) > 0], ['1: 1 in quiet stretches', true]);
 });
 
 pageRun("the slider moved while Mute's fade runs keeps the sound it turned back on (R1-04)", async (text) => {
@@ -34688,7 +34984,7 @@ const SESSION_CONTROLS = {
   display: 'sizeSelect', density: 'density', volume: 'barVolume',
   clipboardDirection: 'barClipboardDirection', clipboardControls: 'barClipboardControls', clipboardLimit: 'barClipboardLimit',
   filesClearAfter: 'barFilesClearAfterSwitch', filesBundle: 'barFilesBundleSwitch', filesArchive: 'barFilesArchive',
-  typing: 'typing',
+  typing: 'typing', soundWhole: 'soundWhole',
 };
 
 /// What keeps `html`'s session bar from the inventory of `doc`, the design's

@@ -740,27 +740,61 @@ def loud_span(samples, floor=0.01):
 
 def gaps(blocks):
     """The gaps in what was played, in milliseconds: `blocks` is (when it is
-    to start in seconds, its frames, its rate) in the order they were handed
-    over, and a gap is a block that starts more than a millisecond after the
-    one before it ends."""
+    to start in seconds, its frames, its rate, and the speed it plays at,
+    1 where not given) in the order they were handed over, and a gap is a
+    block that starts more than a millisecond after the one before it ends.
+    A block played 2 % slower lasts 2 % longer (Keep sound whole's fill).
+
+    >>> gaps([(0.0, 8192, 44100), (0.1858, 8192, 44100), (0.5, 8192, 44100)])
+    [128.4]
+    >>> gaps([(0.0, 8192, 44100, 1 / 1.02), (0.1895, 8192, 44100)])
+    []
+    """
     out = []
-    for (when, frames, rate), (after, _, _) in zip(blocks, blocks[1:]):
-        gap = (after - (when + frames / rate)) * 1000
+    for block, after in zip(blocks, blocks[1:]):
+        when, frames, rate = block[:3]
+        speed = block[3] if len(block) > 3 and block[3] else 1
+        gap = (after[0] - (when + frames / rate / speed)) * 1000
         if gap > 1:
             out.append(round(gap, 1))
     return out
 
 
-def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz):
+def stalled_tone_faults(sounded, seconds, during):
+    """What is wrong with a tone of `seconds` played through stalls the page
+    keeps its sound whole through (docs/design/2026-12-03-sound-whole-on-a-
+    shaky-connection.md): `sounded` the seconds of it the page played, end to
+    end, and `during` the gaps between them in ms. Every block played, none
+    thrown away, and a gap at the first stall alone, which comes before the
+    page has seen how late its sound can come.
+
+    >>> stalled_tone_faults(9.98, 10, [380.0])
+    []
+    >>> stalled_tone_faults(9.2, 10, [380.0, 260.5, 270.0])
+    ['0.8 s of the tone was not played', '3 gaps in what was played, where the first stall alone may leave one, the longest 380 ms']
+    """
+    faults = []
+    if sounded < seconds - 0.1:
+        faults.append(f'{round(seconds - sounded, 1)} s of the tone was not played')
+    if len(during) > 1:
+        faults.append(f'{len(during)} gaps in what was played, where the first stall alone may leave one, '
+                      f'the longest {round(max(during))} ms')
+    return faults
+
+
+def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz, stalls=0):
     """What is wrong with what the page played, as samples a side and the
     blocks they came in: `seconds` of `left_hz` on the left and `right_hz` on
-    the right, each side its own tone, with no gap."""
+    the right, each side its own tone, with no gap; through `stalls`, held
+    to stalled_tone_faults' rule instead of no gap."""
     span = loud_span([max(abs(a), abs(b)) for a, b in zip(left, right)])
     if not span:
         return [f'nothing sounded: the page played {len(blocks)} blocks']
     faults = []
     sounded = (span[1] - span[0]) / rate
-    if abs(sounded - seconds) > 0.3:
+    if stalls:
+        faults += stalled_tone_faults(sounded, seconds, gaps(blocks))
+    elif abs(sounded - seconds) > 0.3:
         faults.append(f'a tone of {seconds} s sounded for {round(sounded, 1)} s')
     for name, samples, mine, other, whose in (('left', left, left_hz, right_hz, 'right'),
                                                 ('right', right, right_hz, left_hz, 'left')):
@@ -771,7 +805,7 @@ def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz):
                           f"and {round(cross * 100)} % at {other} Hz, the {whose} side's")
     # The gaps while it sounded: a block that starts within the tone.
     during = gaps(blocks)
-    if during and not faults:
+    if during and not faults and not stalls:
         faults.append('{} gap{} in what was played, the longest {} ms'.format(
             len(during), '' if len(during) == 1 else 's', max(during)))
     return faults
@@ -781,14 +815,22 @@ def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz):
 # be played is kept, with the moment it is to sound, as the page gave them.
 SOUND_TAP_JS = """
 (() => {
-  const heard = window.__remoSound = { blocks: [], rate: 0 };
+  const heard = window.__remoSound = { blocks: [], rate: 0, came: [] };
+  // The moment each decoded block reached the page's player, played or not (the page makes
+  // an AudioBuffer of each), on the context's clock.
+  const make = AudioContext.prototype.createBuffer;
+  AudioContext.prototype.createBuffer = function (...args) {
+    try { heard.came.push(this.currentTime); } catch (_) { /* the block is made all the same */ }
+    return make.apply(this, args);
+  };
   const start = AudioBufferSourceNode.prototype.start;
   AudioBufferSourceNode.prototype.start = function (when, ...rest) {
     try {
       const b = this.buffer;
       if (b) {
         heard.rate = b.sampleRate;
-        heard.blocks.push({ when: when || this.context.currentTime, rate: b.sampleRate,
+        heard.blocks.push({ when: when || this.context.currentTime, rate: b.sampleRate, came: this.context.currentTime,
+                            speed: this.playbackRate.value,
                             left: b.getChannelData(0).slice(), right: b.getChannelData(b.numberOfChannels > 1 ? 1 : 0).slice() });
       }
     } catch (_) { /* a block that cannot be read is played all the same */ }
@@ -796,6 +838,18 @@ SOUND_TAP_JS = """
   };
 })()
 """
+# Keep sound whole on a shaky connection turned off for the session, from the session
+# window's Sound, as a person turns it off: its switch, then the window closed.
+FIXED_LEAD_JS = """
+(() => {
+  document.getElementById('settingsBtn').click();
+  const box = document.getElementById('soundWhole');
+  box.checked = false;
+  box.dispatchEvent(new Event('change', { bubbles: true }));
+  document.getElementById('settingsBtn').click();
+})()
+"""
+
 # What was kept, as the harness takes it: each side's samples as 32-bit
 # floats in base64, and the blocks' moments and lengths.
 SOUND_TAKE_JS = """
@@ -811,7 +865,8 @@ SOUND_TAKE_JS = """
     for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return btoa(s);
   };
-  return { rate: heard.rate, blocks: heard.blocks.map((b) => [b.when, b.left.length, b.rate]), left: side('left'), right: side('right') };
+  return { rate: heard.rate, blocks: heard.blocks.map((b) => [b.when, b.left.length, b.rate, b.speed]), left: side('left'), right: side('right'),
+           timing: heard.blocks.map((b) => [b.came, b.when, b.left.length / b.rate, b.speed]), came: heard.came };
 })()
 """
 
@@ -1324,9 +1379,13 @@ def sound_check(args, out):
         # it gets, and the text on this browser's clipboard before the tone starts, so that
         # the harness's own write is in no measurement.
         pasting = args.paste_bytes > 0
+        stalling = args.stall_ms > 0
         if pasting:
             live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS + ';' + LONG_TASK_TAP_JS, clipboard='both',
                       clipboard_limit=largest_text_for(args.paste_bytes), up_kbit=args.up_kbit)
+        elif stalling:
+            # The ten seconds' tone, through the relay's stalls.
+            live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS, stalls=True)
         else:
             live.open('sound', audio=True, before_load=SOUND_TAP_JS)
         page, stage = live.page, live.stage
@@ -1345,12 +1404,27 @@ def sound_check(args, out):
             time.sleep(0.3)
         page.evaluate("document.getElementById('audioMarker').click()")
         report['began_muted'] = bool(muted)
+        if args.fixed_lead:
+            # Keep sound whole on a shaky connection turned off from the session window, as a
+            # person would, for the session: the check's own check, which has to fail.
+            page.evaluate(FIXED_LEAD_JS)
+            time.sleep(0.3)
+            report['fixed_lead'] = page.evaluate("document.getElementById('soundWhole').checked") is False
         size = page.canvas_size()
         live.press(size['w'] // 2, size['h'] // 2)
         if not stage.wait_for(lambda said: any(e.get('what') == 'playing' for e in said), SAID_WITHIN_S):
             raise RuntimeError('the scene did not say it played: the press did not reach it')
         playing = next(e for e in stage.said if e.get('what') == 'playing')
         report['played'] = {k: playing.get(k) for k in ('seconds', 'left', 'right', 'rate')}
+        if stalling:
+            # Three stalls of the path between the proxy and the server, each held back sound
+            # handed over at once when it ends, 2.5 s apart from 2.5 s into the tone.
+            report['stalls'] = {'ms': args.stall_ms, 'count': 3}
+            began = time.monotonic()
+            for k in range(3):
+                time.sleep(max(0.0, began + 2.5 * (k + 1) - time.monotonic()))
+                live.stall(args.stall_ms)
+                note(f'the path stalls for {args.stall_ms:g} ms')
         if pasting:
             # Two seconds of the tone alone, then the paste chord, which Chrome's paste command
             # turns into the page's paste event, as a person's Ctrl+V does.
@@ -1391,6 +1465,10 @@ def sound_check(args, out):
             'rate': took['rate'], 'blocks': len(blocks), 'seconds': round(len(left) / took['rate'], 2) if took['rate'] else 0,
             'sounded_s': round((span[1] - span[0]) / took['rate'], 2) if span else 0,
             'peak': round(max((abs(x) for x in left + right), default=0), 3), 'gaps_ms': gaps(blocks),
+            # When each block came and was to start, its length and speed, and when every block
+            # came, played or not: times alone, on the context's clock, to say where a gap came from.
+            'timing': [[round(x, 4) for x in t] for t in took.get('timing', [])],
+            'came': [round(x, 4) for x in took.get('came', [])],
         }
         if span:
             for name, samples in (('left', left), ('right', right)):
@@ -1399,7 +1477,7 @@ def sound_check(args, out):
                                          for hz in (playing['left'], playing['right'])}
         report['statistics'] = [g for g in page.evaluate('window.remoStatistics()') if g.get('title') == 'Sound']
         report['faults'] += sound_faults(left, right, took['rate'] or 1, blocks, playing['seconds'],
-                                         playing['left'], playing['right'])
+                                         playing['left'], playing['right'], stalls=3 if stalling else 0)
         if pasting:
             tasks = page.evaluate('window.__remoTasks')
             if tasks is None:
@@ -2908,6 +2986,15 @@ def main():
                           'DevTools); the sampling slows the page, so the times held are not a measurement')
     snd.add_argument('--cpu-slowdown', type=float, default=1, metavar='N',
                      help="run the page N times slower (Chrome's CPU throttling), as on a slower computer")
+    snd.add_argument('--stall-ms', type=float, default=0, metavar='MS',
+                     help='play a tone of ten seconds and stall the path between the proxy and the server for '
+                          'MS three times while it plays, each stall handing over what it held back at once: '
+                          'every block of the tone has to be played, and the first stall alone may leave a gap '
+                          '(Keep sound whole on a shaky connection, '
+                          'docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md)')
+    snd.add_argument('--fixed-lead', action='store_true',
+                     help="with --stall-ms, turn Keep sound whole off for the session from the session window: "
+                          "the check's own check, which has to fail")
     snd.set_defaults(scale=1)
     ap.add_argument('--verbose', action='store_true')
     args = ap.parse_args()

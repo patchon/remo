@@ -1382,6 +1382,9 @@ export function normaliseConnection(raw) {
     // as the last left it; off, every session starts muted
     // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
     rememberSound: r.rememberSound !== false,
+    // Keep sound whole on a shaky connection, on unless stored off
+    // (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 3).
+    soundWhole: r.soundWhole !== false,
   };
 }
 
@@ -1437,7 +1440,7 @@ export function scopeChip(entry, unsaved = { name: 'New connection', title: 'Sav
 
 /// The settings a connection carries, as opposed to what names the
 /// computer (its name, target and domain), its colour and its use.
-const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
+const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
   'clipboardLimit',
   'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'];
 
@@ -2147,8 +2150,10 @@ export function statisticsGroups(state, rates) {
 
 /// Statistics' Sound rows: the state in the visualizer's words
 /// (soundVisualState), the last block's format, the audio bytes received
-/// and their rate, the blocks played and dropped and why, how often the
-/// queue ran dry, the lead buffered and the level now.
+/// and their rate, the blocks played, dropped and why, and played faster
+/// or slower, how often the queue ran dry and the longest gap heard, the lead
+/// buffered, the lead aimed for and how late blocks came, and the level
+/// now (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 4).
 function soundRows(sound, rates) {
   const received = formatBytes(sound.bytes);
   const rate = rates && received !== '—' && Number.isFinite(rates.sound) ? `${received}, ${rateWords(rates.sound)}` : received;
@@ -2158,10 +2163,43 @@ function soundRows(sound, rates) {
     row('Received', rate),
     row('Blocks played', count(sound.played)),
     row('Blocks dropped', droppedText(sound.dropped)),
-    row('Ran dry', count(sound.dry)),
-    row('Buffered', Number.isFinite(sound.bufferedMs) && sound.bufferedMs >= 0 ? `${Math.round(sound.bufferedMs)} ms` : '—'),
+    row('Played faster', count(sound.faster)),
+    row('Played slower', count(sound.slower)),
+    row('Ran dry', dryText(sound.dry, sound.longestGapMs)),
+    row('Buffered', msText(sound.bufferedMs)),
+    row('Target', soundTargetText(sound.targetMs, sound.whole)),
+    row('Arriving late', soundLateText(sound.lateMs)),
     row('Level', levelText(sound.levelL, sound.levelR, sound.channels)),
   ];
+}
+
+/// A lead in whole ms, or a dash for none known.
+function msText(ms) {
+  return Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms)} ms` : '—';
+}
+
+/// How often the queue ran dry, and the longest silence it left.
+function dryText(dry, longestMs) {
+  if (!Number.isInteger(dry) || dry < 0) return '—';
+  return dry > 0 && Number.isFinite(longestMs) && longestMs >= 1 ? `${dry}, the longest ${Math.round(longestMs)} ms` : String(dry);
+}
+
+/// The lead the queue aims for: fixed with Keep sound whole off, grown
+/// over the lookahead by sound that came late.
+function soundTargetText(ms, whole) {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  const t = Math.round(ms);
+  if (whole === false) return `${t} ms, fixed`;
+  return t > AUDIO_LOOKAHEAD_SHOWN_MS ? `${t} ms, grown by late sound` : `${t} ms`;
+}
+/// input.mjs's AUDIO_LOOKAHEAD_MS, the target's floor, as Statistics says
+/// it (store.mjs imports nothing of input.mjs; held to it by a test).
+export const AUDIO_LOOKAHEAD_SHOWN_MS = 150;
+
+/// How late blocks came over the last 20 s, over the least late.
+function soundLateText(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return '—';
+  return ms < 1 ? 'On time' : `up to ${Math.round(ms)} ms in the last 20 s`;
 }
 
 /// A block's format: Opus's or PCM's depth, the rate in kHz and the
@@ -2176,7 +2214,7 @@ function soundFormatText(codec, rate, channels, bits) {
 /// The blocks dropped, and why, each reason with any.
 function droppedText(dropped) {
   if (!dropped || typeof dropped !== 'object') return '—';
-  const reasons = [['shed', 'to catch up'], ['held', 'held by the browser'], ['refused', 'refused by the browser']]
+  const reasons = [['shed', 'to catch up'], ['quiet', 'in quiet stretches'], ['held', 'held by the browser'], ['refused', 'refused by the browser']]
     .map(([key, words]) => [Number.isInteger(dropped[key]) && dropped[key] > 0 ? dropped[key] : 0, words]);
   const total = reasons.reduce((n, [k]) => n + k, 0);
   if (!total) return '0';
@@ -2282,11 +2320,19 @@ export const DEBUG_LINES_A_SESSION = 200;
 /// the reasons would take it past, the dropped blocks are said by their
 /// count alone.
 export function streamLine(state, rates, maxBytes = DEBUG_LINE_BYTES) {
-  const line = streamLineWith(state, rates, true);
-  return new TextEncoder().encode(line).length <= maxBytes ? line : streamLineWith(state, rates, false);
+  // What gives way first: the dropped blocks' reasons, then what Keep sound
+  // whole adds to the sound, then the round trip to the proxy.
+  const levels = [{ reasons: true, more: true, path: true }, { reasons: false, more: true, path: true },
+    { reasons: false, more: false, path: true }, { reasons: false, more: false, path: false }];
+  let line = '';
+  for (const level of levels) {
+    line = streamLineWith(state, rates, level);
+    if (new TextEncoder().encode(line).length <= maxBytes) break;
+  }
+  return line;
 }
 
-function streamLineWith(state, rates, reasons) {
+function streamLineWith(state, rates, { reasons, more, path }) {
   const s = state && typeof state === 'object' ? state : {};
   const r = rates && typeof rates === 'object' ? rates : null;
   const parts = [];
@@ -2296,21 +2342,35 @@ function streamLineWith(state, rates, reasons) {
   if (r && Number.isFinite(r.in)) parts.push('received ' + formatBytes(r.in) + ' a second');
   if (r && Number.isFinite(r.out)) parts.push('sent ' + formatBytes(r.out) + ' a second');
   if (Number.isFinite(Number(s.queuedBytes)) && s.queuedBytes !== undefined && s.queuedBytes !== null) parts.push('queued ' + formatBytes(s.queuedBytes));
-  const sound = streamSound(s.sound, reasons);
+  // It crosses in the stream with the picture, so it says how far behind
+  // the connection is (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 4).
+  const proxy = path ? roundTripRows(s.pathRoundTrip, null)[0] : undefined;
+  if (proxy) parts.push('round trip to the proxy ' + proxy.value);
+  const sound = streamSound(s.sound, reasons, more);
   if (sound) parts.push(sound);
   return 'stats: ' + (parts.length ? parts.join('; ') : 'nothing yet');
 }
 
 /// The sound's part of the stream's line, in the pane's words for each
-/// number, or nothing for a session without sound or with none known yet.
-function streamSound(sound, reasons) {
+/// number, or nothing for a session without sound or with none known yet;
+/// with `more`, also the blocks played faster and slower, the longest gap,
+/// the target and how late blocks came.
+function streamSound(sound, reasons, more) {
   if (!sound || typeof sound !== 'object' || Array.isArray(sound)) return '';
   const parts = [];
   if (Number.isFinite(sound.played)) parts.push(`${sound.played} played`);
   const dropped = droppedText(sound.dropped);
   if (dropped !== '—') parts.push('dropped ' + (reasons ? dropped : dropped.split(':')[0]));
-  if (Number.isFinite(sound.dry)) parts.push(`ran dry ${sound.dry}`);
+  if (more && Number.isInteger(sound.faster) && sound.faster > 0) parts.push(`played faster ${sound.faster}`);
+  if (more && Number.isInteger(sound.slower) && sound.slower > 0) parts.push(`played slower ${sound.slower}`);
+  const dry = more ? dryText(sound.dry, sound.longestGapMs) : Number.isFinite(sound.dry) ? String(sound.dry) : '—';
+  if (dry !== '—') parts.push(`ran dry ${dry}`);
   if (Number.isFinite(sound.bufferedMs) && sound.bufferedMs >= 0) parts.push(`buffered ${Math.round(sound.bufferedMs)} ms`);
+  if (more) {
+    const target = soundTargetText(sound.targetMs, sound.whole);
+    if (target !== '—') parts.push(`target ${target}`);
+    if (Number.isFinite(sound.lateMs) && sound.lateMs >= 1) parts.push(`late up to ${Math.round(sound.lateMs)} ms`);
+  }
   return parts.length ? 'sound ' + parts.join('; ') : '';
 }
 

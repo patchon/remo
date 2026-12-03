@@ -2825,6 +2825,23 @@
                 </div>
               </div>
                           </div>
+              <!-- Keep sound whole on a shaky connection
+                   (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 3):
+                   the connection's, on by default. A group of its own, shown
+                   before connecting while Play remote audio is on and in a
+                   session while it has sound, where a change is the
+                   session's at once and its connection's (holdCardControls),
+                   since unlike the rows above it acts on a running session. -->
+              <div class="pgroup" id="soundWholeGroup" hidden>
+                <h4 class="ghead">Playback <span class="scope" data-conn="card">This connection</span></h4>
+                <div class="boxed">
+                  <label class="prow" for="soundWhole">
+                    <span class="rowtext"><span class="title">Keep sound whole on a shaky connection</span>
+                      <span class="subtitle">Lets the sound fall up to a second behind rather than break up, then catches up</span></span>
+                    <span class="toggle"><input type="checkbox" id="soundWhole" role="switch" /><span class="switch" aria-hidden="true"></span></span>
+                  </label>
+                </div>
+              </div>
               <!-- In a session, its own sound: the visualizer, or why there is
                    none ({D}). -->
               <div class="pgroup" id="soundSession" data-when="session">
@@ -3846,7 +3863,7 @@
              clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE,
              clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
-             closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
+             closesWindow, activatingPointer, pcmToPlanar, soundPlan, soundPlanFresh, soundTarget, soundLateMs, fadeIn, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
              sliderValueFromX, sliderGeometry, sliderKeyStep,
              spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
@@ -4478,7 +4495,7 @@
       // pointer's moves (docs/design/2026-11-10-sound-and-pointer-numbers.md).
       soundMeterTick();
       const sound = sessionAudio ? { soundBytes: soundMeter.bytes, soundPlayed: soundMeter.played,
-        soundDropped: soundMeter.dropped.shed + soundMeter.dropped.held + soundMeter.dropped.refused,
+        soundDropped: soundMeter.dropped.shed + soundMeter.dropped.quiet + soundMeter.dropped.held + soundMeter.dropped.refused,
         buffered: soundBuffered(), levelL: soundMeter.levelL, levelR: soundMeter.levelR } : {};
       const next = monitorTake(monitorSamples, { at: now, bytesIn, bytesOut, frames, dropped: counts.dropped, queued, decodeMs: debugState.decodeMs,
         ...sound, moves: pointerMeter.moves });
@@ -6989,7 +7006,7 @@
     /// card at Connect (doConnect); the session bar's copy of the file rows
     /// changes it, and the session's connection stores the change
     /// (keepSessionChange).
-    let sessionSettings = { reconnect: true, typing: 'auto', filesClearAfter: true, filesBundle: true, filesArchive: FILE_ARCHIVE_OPTIONS[0].value };
+    let sessionSettings = { reconnect: true, typing: 'auto', soundWhole: true, filesClearAfter: true, filesBundle: true, filesArchive: FILE_ARCHIVE_OPTIONS[0].value };
     /// One copy of the file rows, its elements named `<base>ClearAfterSwitch`,
     /// `BundleSwitch`, `Archive` (the hidden select), `ArchiveRow` and
     /// `ArchiveChoices`, the segmented choice at that row's end: `read`
@@ -7213,6 +7230,7 @@
       } else {
         islandEl.appendChild(winEl);
       }
+      showSoundWhole();
     }
     /// The drawn dots of the chips of a connection's settings, by entry id,
     /// so a pick recolours them in place as it does the others.
@@ -7329,16 +7347,18 @@
       showTopic(key);
     }
     /// The settings the card and a session share a control for, Use full
-    /// resolution, Reconnect automatically and Typing: in bar mode they show
+    /// resolution, Reconnect automatically, Typing and Keep sound whole on a
+    /// shaky connection: in bar mode they show
     /// and change the session's, the card's own held meanwhile and drawn back
     /// when the bar's window closes, the session's end included, so a session
     /// never writes the card (docs/design/2026-11-12-one-window.md).
     let cardHeld = null;
     function holdCardControls() {
-      if (!cardHeld) cardHeld = { density: densityEl.checked, reconnect: reconnectEl.checked, typing: typingEl.value };
+      if (!cardHeld) cardHeld = { density: densityEl.checked, reconnect: reconnectEl.checked, typing: typingEl.value, soundWhole: soundWholeEl.checked };
       densityEl.checked = density;
       reconnectEl.checked = sessionSettings.reconnect;
       typingEl.value = sessionSettings.typing;
+      soundWholeEl.checked = sessionSettings.soundWhole;
       drawTypingChoices();
       drawDensityLock();
     }
@@ -7347,15 +7367,18 @@
       densityEl.checked = cardHeld.density;
       reconnectEl.checked = cardHeld.reconnect;
       typingEl.value = cardHeld.typing;
+      soundWholeEl.checked = cardHeld.soundWhole;
       cardHeld = null;
       drawTypingChoices();
       drawDensityLock();
     }
-    /// A change of one of the three in a session: the session's, and its
-    /// connection's (keepSessionChange).
+    /// A change of one of them in a session: the session's, and its
+    /// connection's (keepSessionChange). Keep sound whole's is the next
+    /// block's (playBuffer).
     function changeSession(key) {
       if (key === 'density') { sessionDensity(); return; }
-      const change = { [key]: key === 'typing' ? typingEl.value : reconnectEl.checked };
+      const value = { typing: () => typingEl.value, reconnect: () => reconnectEl.checked, soundWhole: () => soundWholeEl.checked };
+      const change = { [key]: value[key]() };
       sessionSettings = Object.assign({}, sessionSettings, change);
       keepSessionChange(change);
     }
@@ -8521,6 +8544,8 @@
     const rememberSoundEl = document.getElementById('rememberSound');
     const rememberSoundWhyEl = document.getElementById('rememberSoundWhy');
     const soundSettingsEl = document.getElementById('soundSettings');
+    const soundWholeEl = document.getElementById('soundWhole');
+    const soundWholeGroupEl = document.getElementById('soundWholeGroup');
     /// The chosen connection's volume, 0-100. It is set live on the bar's
     /// speaker now, not on the card, so this carries the stored value to
     /// Connect and back to storage without a card control (the maintainer's
@@ -8535,6 +8560,12 @@
     function showSoundSettings() {
       soundSettingsEl.hidden = !audioEl.checked;
       rememberSoundWhyEl.textContent = rememberSoundLine(rememberSoundEl.checked);
+      showSoundWhole();
+    }
+    /// Keep sound whole's group shows where it can act: before connecting
+    /// while Play remote audio is on, in a session while it has sound.
+    function showSoundWhole() {
+      soundWholeGroupEl.hidden = winEl.dataset.mode === 'bar' ? !sessionAudio : !audioEl.checked;
     }
     // Use full resolution does not apply on a touch screen, and says why.
     if (onTouchScreen) {
@@ -8942,6 +8973,9 @@
       chosenVolume = stored.volume;
       chosenStartMuted = stored.startMuted;
       rememberSoundEl.checked = stored.rememberSound;
+      // In bar mode the switch shows the session's (holdCardControls).
+      if (cardHeld) cardHeld.soundWhole = stored.soundWhole;
+      else soundWholeEl.checked = stored.soundWhole;
       showSoundSettings();
       densityEl.checked = stored.density;
       shareClipboardEl.checked = stored.clipboard;
@@ -8965,6 +8999,7 @@
       return {
         domain: domainEl.value, display: displayEl.value, audio: audioEl.checked, density: densityEl.checked,
         volume: chosenVolume, startMuted: chosenStartMuted, rememberSound: rememberSoundEl.checked,
+        soundWhole: cardHeld ? cardHeld.soundWhole : soundWholeEl.checked,
         clipboard: shareClipboardEl.checked, clipboardDirection: clipboardDirectionEl.value,
         clipboardControls: clipboardControlsEl.value, clipboardAuto: clipboardAutoEl.checked,
         clipboardLimit: normaliseClipboardLimit(clipboardLimitEl.value),
@@ -8982,7 +9017,7 @@
       const change = Object.fromEntries(keys.map((key) => [key, card[key]]));
       changeConnections((items) => updateConnection(items, chosenId, change));
     }
-    for (const [el, key] of [[displayEl, 'display'], [densityEl, 'density'], [audioEl, 'audio'], [rememberSoundEl, 'rememberSound'],
+    for (const [el, key] of [[displayEl, 'display'], [densityEl, 'density'], [audioEl, 'audio'], [rememberSoundEl, 'rememberSound'], [soundWholeEl, 'soundWhole'],
       [shareClipboardEl, 'clipboard'], [clipboardDirectionEl, 'clipboardDirection'], [clipboardControlsEl, 'clipboardControls'],
       [clipboardLimitEl, 'clipboardLimit'], [clipboardAutoEl, 'clipboardAuto'], [reconnectEl, 'reconnect'], [typingEl, 'typing']]) {
       // In bar mode the three the card shares with a session are the
@@ -9937,7 +9972,8 @@
     /// alone. Started over at every go-live with Monitor's readings.
     const soundMeter = soundMeterFresh();
     function soundMeterFresh() {
-      return { bytes: 0, played: 0, dropped: { shed: 0, held: 0, refused: 0 }, dry: 0, codec: null, rate: null, channels: null, bits: null,
+      return { bytes: 0, played: 0, dropped: { shed: 0, quiet: 0, held: 0, refused: 0 }, dry: 0, longestGapMs: 0, faster: 0, slower: 0,
+        codec: null, rate: null, channels: null, bits: null,
         peakL: null, peakR: null, levelL: null, levelR: null, heardAt: 0 };
     }
     function soundMeterReset() { Object.assign(soundMeter, soundMeterFresh(), { heardAt: performance.now() }); }
@@ -9946,16 +9982,22 @@
     function soundQuietMs() {
       return audioPlays() ? performance.now() - soundMeter.heardAt : 0;
     }
-    /// A block about to be scheduled: the loudest sample of each channel,
-    /// kept until the tick reads it.
-    function soundMeterLevels(audioBuf) {
-      if (typeof audioBuf.getChannelData !== 'function') return;
-      const peak = (ch) => channelPeak(audioBuf.getChannelData(ch));
-      const left = peak(0);
-      const right = audioBuf.numberOfChannels > 1 ? peak(1) : 0;
-      soundMeter.peakL = Math.max(soundMeter.peakL ?? 0, left);
-      if (audioBuf.numberOfChannels > 1) soundMeter.peakR = Math.max(soundMeter.peakR ?? 0, right);
-      if (Math.max(left, right) >= SOUND_QUIET_PEAK) soundMeter.heardAt = performance.now();
+    /// The loudest sample of a block's left and right channels (the one
+    /// channel's for both, mono), or null where the buffer gives no samples:
+    /// the meter's levels and whether the block is quiet enough to drop
+    /// unheard (soundPlan).
+    function bufferPeaks(audioBuf) {
+      if (typeof audioBuf.getChannelData !== 'function') return null;
+      const left = channelPeak(audioBuf.getChannelData(0));
+      return { left, right: audioBuf.numberOfChannels > 1 ? channelPeak(audioBuf.getChannelData(1)) : 0, stereo: audioBuf.numberOfChannels > 1 };
+    }
+    /// A block scheduled: the loudest sample of each channel (`peaks`,
+    /// bufferPeaks'), kept until the tick reads it.
+    function soundMeterLevels(audioBuf, peaks = bufferPeaks(audioBuf)) {
+      if (!peaks) return;
+      soundMeter.peakL = Math.max(soundMeter.peakL ?? 0, peaks.left);
+      if (peaks.stereo) soundMeter.peakR = Math.max(soundMeter.peakR ?? 0, peaks.right);
+      if (Math.max(peaks.left, peaks.right) >= SOUND_QUIET_PEAK) soundMeter.heardAt = performance.now();
     }
     /// The tick's reading of the levels since the last, as Monitor keeps a
     /// level (levelAboveFloor), null with no block since; the peaks start over.
@@ -9968,7 +10010,7 @@
     }
     /// The queue's lead now in ms, while the sound plays.
     function soundBuffered() {
-      return audioPlays() ? Math.max(0, (audioNextAt - audioCtx.currentTime) * 1000) : null;
+      return audioPlays() ? Math.max(0, (soundState.nextAt - audioCtx.currentTime) * 1000) : null;
     }
     /// Whether the session's sound plays now: its context open and running.
     /// The browser may hold one suspended: WebKit starts a context made
@@ -10000,7 +10042,7 @@
       if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
       audioGain = null;
       audioTap = null;
-      audioNextAt = 0;
+      soundState = soundPlanFresh();
       sessionAudio = false;
       audioRefusedSaid = false;
       opus.close();
@@ -10010,11 +10052,11 @@
     /// BUG-008), and the wasm drops a callback's throw, so it was silence
     /// with no line anywhere.
     let audioRefusedSaid = false;
-    // Where what is queued ends on the context's clock, 0 for nothing, and
-    // whether blocks are being shed to bring a grown lead back (audioSlot).
-    // A queue started over (audioNextAt 0) runs dry, which ends a shed.
-    let audioNextAt = 0;
-    let audioShedding = false;
+    // Where what is queued ends on the context's clock, 0 for nothing,
+    // whether blocks are being shed, and how late blocks have come: what
+    // soundPlan keeps from one block to the next. A context made anew has a
+    // clock of its own, so the queue starts over with it (soundPlanFresh).
+    let soundState = soundPlanFresh();
 
     // Whether this session asked for audio at all, which login settled and
     // nothing here can change, and whether the page is playing what arrives.
@@ -10062,12 +10104,12 @@
       if (muted || !sessionAudio) {
         if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
         audioTap = null;
-        audioNextAt = 0;
+        soundState = soundPlanFresh();
       } else {
         clearTimeout(volCloseTimer);
         // Sound turned on is not a silence: the blocks of a muted session
         // were never read.
-        if (!audioCtx) { audioCtx = openAudioContext(); audioNextAt = 0; soundMeter.heardAt = performance.now(); }
+        if (!audioCtx) { audioCtx = openAudioContext(); soundState = soundPlanFresh(); soundMeter.heardAt = performance.now(); }
         rampGain(sessionVolume / 100, false);
       }
       showAudioState();
@@ -10148,11 +10190,11 @@
         clearTimeout(volCloseTimer);
         volCloseTimer = setTimeout(() => {
           if (audioCtx) { try { audioCtx.close(); } catch (_) {} audioCtx = null; }
-          audioNextAt = 0;
+          soundState = soundPlanFresh();
         }, smooth ? VOL_SLIDE_MS : 0);
       } else {
         clearTimeout(volCloseTimer);
-        if (!audioCtx) { audioCtx = openAudioContext(); audioNextAt = 0; if (audioGain) audioGain.gain.value = 0; }
+        if (!audioCtx) { audioCtx = openAudioContext(); soundState = soundPlanFresh(); if (audioGain) audioGain.gain.value = 0; }
         rampGain(sessionVolume / 100, smooth);
       }
       showAudioState();
@@ -10346,6 +10388,7 @@
       soundVisTabsRowEl.hidden = !sessionAudio;
       soundVisHeadEl.hidden = !sessionAudio;
       soundVisualGroupEl.hidden = !sessionAudio || visual === 'none';
+      showSoundWhole();
       for (const el of monSoundEls) el.hidden = !sessionAudio;
       if (soundVisShown()) startSoundVis();
     }
@@ -11487,22 +11530,34 @@
     });
 
     /// Schedule one decoded buffer on the session's playback clock, through
-    /// the volume gain, where audioSlot puts it, or drop it while a grown
-    /// lead is shed. Shared by the PCM and Opus paths.
+    /// the volume gain, where soundPlan puts it, at its rate, faded in after
+    /// a gap or a cut, or drop it while a grown lead is shed or a quiet one
+    /// caught up, with Keep sound whole on a shaky connection as the session
+    /// has it (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md).
+    /// Shared by the PCM and Opus paths.
     function playBuffer(audioBuf) {
-      const slot = audioSlot(audioCtx.currentTime, audioNextAt, audioShedding);
-      audioShedding = slot.shedding;
-      if (slot.at === null) { soundMeter.dropped.shed++; return; }
-      // A queue that had begun and starts over a lookahead ahead ran dry: a
-      // gap heard.
-      if (audioNextAt > 0 && slot.at !== audioNextAt) soundMeter.dry++;
+      const peaks = bufferPeaks(audioBuf);
+      const quiet = peaks !== null && Math.max(peaks.left, peaks.right) < SOUND_QUIET_PEAK;
+      const plan = soundPlan(soundState, audioCtx.currentTime, { duration: audioBuf.duration, quiet }, sessionSettings.soundWhole);
+      soundState = plan.state;
+      if (plan.at === null) { soundMeter.dropped[plan.drop === 'quiet' ? 'quiet' : 'shed']++; return; }
+      // A queue that had begun and starts over ran dry: a gap heard.
+      if (plan.dry) {
+        soundMeter.dry++;
+        if (plan.gapMs !== null) soundMeter.longestGapMs = Math.max(soundMeter.longestGapMs, plan.gapMs);
+      }
       soundMeter.played++;
-      soundMeterLevels(audioBuf);
+      if (plan.rate > 1) soundMeter.faster++;
+      else if (plan.rate < 1) soundMeter.slower++;
+      soundMeterLevels(audioBuf, peaks);
+      if (plan.fade && typeof audioBuf.getChannelData === 'function') {
+        fadeIn(Array.from({ length: audioBuf.numberOfChannels }, (_, ch) => audioBuf.getChannelData(ch)), audioBuf.sampleRate);
+      }
       const src = audioCtx.createBufferSource();
       src.buffer = audioBuf;
+      if (plan.rate !== 1 && src.playbackRate) src.playbackRate.value = plan.rate;
       src.connect(audioTap ? audioTap.analyser : audioGain || audioCtx.destination);
-      src.start(slot.at);
-      audioNextAt = slot.at + audioBuf.duration;
+      src.start(plan.at);
     }
 
     /// Play one decoded AudioData from the Opus decoder, then release it. A
@@ -12208,7 +12263,12 @@
       const state = soundVisualState(sessionAudio, muted, sessionAudioAgreed, audioCtx ? audioCtx.state : null, soundQuietMs());
       const m = soundMeter;
       return { state: state ? state.words : undefined, codec: m.codec, rate: m.rate, channels: m.channels, bits: m.bits,
-        bytes: m.bytes, played: m.played, dropped: { ...m.dropped }, dry: m.dry, bufferedMs: soundBuffered() ?? undefined,
+        bytes: m.bytes, played: m.played, dropped: { ...m.dropped }, dry: m.dry, longestGapMs: m.longestGapMs, faster: m.faster, slower: m.slower,
+        bufferedMs: soundBuffered() ?? undefined,
+        // What the queue aims for, and how late blocks came over the last
+        // 20 s (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 4).
+        targetMs: audioPlays() ? soundTarget(soundState, audioCtx.currentTime, sessionSettings.soundWhole) * 1000 : undefined,
+        lateMs: soundLateMs(soundState), whole: sessionSettings.soundWhole,
         levelL: m.levelL, levelR: m.levelR };
     }
     /// Statistics' pointer rows: the buttons held, where the last move went
@@ -12693,7 +12753,7 @@
       // Shown in a session as what it signed in with (drawFacts).
       sessionDomain = domain;
       sessionSettings = {
-        reconnect: ran.reconnect, typing: ran.typing,
+        reconnect: ran.reconnect, typing: ran.typing, soundWhole: ran.soundWhole,
         filesClearAfter: ran.filesClearAfter, filesBundle: ran.filesBundle, filesArchive: ran.filesArchive,
       };
       // The session's connection from here, which a reconnect keeps.
