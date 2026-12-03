@@ -273,7 +273,7 @@ test('who you are connected as shows on the bar unless switched off, and is stor
   eq(['barWho' in JSON.parse(serialisePrefs(store.defaultPrefs())), JSON.parse(serialisePrefs({ ...store.defaultPrefs(), barWho: false })).barWho], [false, false]);
   // The bar's order, stored only when it is not the default, read through
   // normaliseBarOrder (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
-  const moved = ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
+  const moved = ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
   eq([store.defaultPrefs().barOrder, parsePrefs(JSON.stringify({ v: PREFS_VERSION, barOrder: moved })).barOrder, parsePrefs(JSON.stringify({ v: PREFS_VERSION, barOrder: 'pin' })).barOrder],
      [null, moved, null]);
   eq(['barOrder' in JSON.parse(serialisePrefs(store.defaultPrefs())), JSON.parse(serialisePrefs({ ...store.defaultPrefs(), barOrder: moved })).barOrder,
