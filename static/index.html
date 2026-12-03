@@ -8133,10 +8133,13 @@
 
     /// The engines' own lines (devices.mjs), states and counts as their
     /// brief has them, into Logs at their level.
-    function engineLine(level, text) {
+    function engineLine(level, ...parts) {
       const levels = ['error', 'warn', 'info', 'debug'];
-      if (text === undefined) step('debug', 'devices', String(level));
-      else step(levels.includes(level) ? level : 'debug', 'devices', String(text));
+      // An error among the parts is said by its name alone: a browser's
+      // message can quote what it was handed, which a device's line may not.
+      const said = (part) => (part && typeof part === 'object' && typeof part.name === 'string' ? part.name : String(part));
+      if (parts.length === 0) step('debug', 'devices', String(level));
+      else step(levels.includes(level) ? level : 'debug', 'devices', parts.map(said).join(' '));
     }
     /// What the engines read the browser by (devices.mjs's deps), wrapped
     /// where the browser's own would throw Illegal invocation off its object.
@@ -8200,7 +8203,7 @@
       // Its name and the camera it was, read now that the browser names it:
       // the default asked for is opened as that one again (Media Capture and
       // Streams 4.3.8, a track's settings' deviceId).
-      const track = opened && opened.stream && typeof opened.stream.getVideoTracks === 'function' ? opened.stream.getVideoTracks()[0] : null;
+      const track = opened && opened.mediaStream && typeof opened.mediaStream.getVideoTracks === 'function' ? opened.mediaStream.getVideoTracks()[0] : null;
       let used = '';
       try { used = track && typeof track.getSettings === 'function' ? String(track.getSettings().deviceId || '') : ''; } catch (_) { used = ''; }
       const deviceId = used || chosen;
@@ -8240,7 +8243,7 @@
       cameraReady = (async () => {
         const opened = await engine.open(camera.deviceId || undefined);
         if (!streaming()) throw new Error('stopped');
-        devCameraPreviewEl.srcObject = opened && opened.stream ? opened.stream : null;
+        devCameraPreviewEl.srcObject = opened && opened.mediaStream ? opened.mediaStream : null;
         engine.start(stream, mediaType);
         drawDevices();
       })();

@@ -12032,6 +12032,8 @@ test("deviceCounts reads an engine's counters as an object or a function, number
      { samples: 3, bytes: 900, keyframes: 1, encodeMs: 2.5 });
   eq(input.deviceCounts({ counters: () => ({ packets: 10, silencePackets: 4 }) }), { packets: 10, silencePackets: 4 });
   eq(input.deviceCounts({ counters: () => { throw new Error('closed'); } }), {});
+  // devices.mjs's engines answer them from stats().
+  eq(input.deviceCounts({ stats: () => ({ packets: 7, bytes: 12348, silence: 2 }) }), { packets: 7, bytes: 12348, silence: 2 });
   eq(input.deviceCounts(null), {});
   eq(input.deviceCounts({}), {});
 });
@@ -16575,7 +16577,7 @@ function fakeDevices(run) {
         open(deviceId) {
           this.calls.push(['open', deviceId]);
           if (dev.cameraOpen) return dev.cameraOpen(deviceId);
-          return Promise.resolve({ stream: { id: 'stream ' + dev.cameras.length,
+          return Promise.resolve({ mediaStream: { id: 'stream ' + dev.cameras.length,
             getVideoTracks: () => [{ label: 'Integrated Camera (04f2:b6dd)', getSettings: () => ({ deviceId: 'cam-a' }) }] },
             settings: { width: 1280, height: 720 }, capabilities: {}, mediaTypes: FAKE_MEDIA_TYPES });
         },
@@ -32790,7 +32792,7 @@ pageRun("devices, run: a camera the browser refuses, or the remote desktop canno
   eq(el('devCameraLine').textContent, 'Asking the browser for the camera');
   el('devCameraShare').checked = false;
   el('devCameraShare').dispatch('change');
-  open({ stream: { id: 'late', getVideoTracks: () => [] }, mediaTypes: FAKE_MEDIA_TYPES });
+  open({ mediaStream: { id: 'late', getVideoTracks: () => [] }, mediaTypes: FAKE_MEDIA_TYPES });
   await flush();
   eq([run.dev.cameras.at(-1).closed, run.controller.devices.filter(([k]) => k === 'add_camera').length, el('devCameraLine').textContent],
      [true, 1, 'The remote desktop sees it while this is on'], 'nothing added, its light off');

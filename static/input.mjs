@@ -9220,13 +9220,14 @@ export function cameraName(label, number) {
 
 /// An engine's counters for Statistics (devices.mjs: the camera's samples,
 /// bytes, keyframes and encode time, the microphone's packets, bytes and
-/// silent packets), whether the engine keeps them as a `counters` object or
-/// answers them from a `counters()`; each a finite number, anything else
+/// silent packets), from its `stats()` as devices.mjs answers them, or from
+/// a `counters` object or `counters()`; each a finite number, anything else
 /// left out, so a counter the engine does not keep reads as a dash.
 export function deviceCounts(engine) {
   let c = null;
   try {
-    c = engine && (typeof engine.counters === 'function' ? engine.counters() : engine.counters);
+    if (engine && typeof engine.stats === 'function') c = engine.stats();
+    else c = engine && (typeof engine.counters === 'function' ? engine.counters() : engine.counters);
   } catch (_) {
     c = null;
   }
