@@ -857,11 +857,24 @@ const SCENES = {
     const secure = window.isSecureContext && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
     say('ready', { width, height, ratio, focus: document.hasFocus(), secure });
     const until = performance.now() + Number(params.get('seconds') || 300) * 1000;
+    // The remote desktop's microphone, never a monitor of an output (a GNOME guest with nothing
+    // else has only "Monitor of Dummy Output", and it is the default until gnome-remote-desktop's
+    // source is there): by its name where it says remote ("Remoteaudio Source" on GNOME, "Remote
+    // Audio" on Windows), else the first other. Names are given once a first open is allowed.
+    const processing = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    const choose = async () => {
+      const inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+      const usable = inputs.filter((d) => !/^monitor of/i.test(d.label));
+      return { chosen: usable.find((d) => /remote/i.test(d.label)) || usable[0], labels: inputs.map((d) => d.label) };
+    };
     let stream = null, tries = 0;
     while (!stream && performance.now() < until) {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+        const first = await navigator.mediaDevices.getUserMedia({ audio: processing });
+        const { chosen, labels } = await choose();
+        first.getTracks().forEach((t) => t.stop());
+        if (!chosen) throw Object.assign(new Error(`no microphone but monitors: ${labels.join(', ')}`), { name: 'OnlyMonitors' });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { ...processing, deviceId: { exact: chosen.deviceId } } });
       } catch (e) {
         if (tries++ % 10 === 0) say('no-microphone', { error: e.name, message: String(e.message || '').slice(0, 200) });
         await wait(1000);
