@@ -1765,6 +1765,98 @@ mod tests {
         assert!(h.channels.is_empty());
     }
 
+    /// The microphone through the multiplexer in gnome-remote-desktop 51.0's
+    /// own sequence (its `grd-rdp-dvc-audio-input.c`): the channel opened,
+    /// its Version and Sound Formats (A-law then PCM, two channels, 44100
+    /// Hz) answered, the Open answered with a Format Change and the Open
+    /// Reply, and a packet of 441 frames sent as an Incoming Data PDU and a
+    /// Data PDU long enough to need DATA_FIRST (MS-RDPEAI 1.3, MS-RDPEDYC
+    /// 3.1.5.1). Each answer is a whole DVC message, in order.
+    #[test]
+    fn a_microphone_runs_through_the_multiplexer_as_gnome_remote_desktop_drives_it() {
+        let format = |tag: u16, avg: u32, align: u16, bits: u16| {
+            let mut f = tag.to_le_bytes().to_vec();
+            f.extend_from_slice(&2u16.to_le_bytes());
+            f.extend_from_slice(&44_100u32.to_le_bytes());
+            f.extend_from_slice(&avg.to_le_bytes());
+            f.extend_from_slice(&align.to_le_bytes());
+            f.extend_from_slice(&bits.to_le_bytes());
+            f.extend_from_slice(&0u16.to_le_bytes());
+            f
+        };
+        let alaw = format(0x0006, 88_200, 2, 8);
+        let pcm = format(0x0001, 176_400, 4, 16);
+        let mut h = DrdynvcHandler::new();
+        h.set_devices(false, true, false);
+        let out = h.process(&create_req(0, 7, "AUDIO_INPUT")).unwrap();
+        assert_eq!(
+            out.outgoing,
+            vec![create_rsp(0, 7, 0)],
+            "the server speaks first"
+        );
+
+        let out = h.process(&data(0, 7, &[0x01, 2, 0, 0, 0])).unwrap();
+        assert_eq!(out.outgoing, wrap_data_pdus(7, 0, &[0x01, 2, 0, 0, 0]));
+
+        let mut formats = vec![0x02];
+        formats.extend_from_slice(&2u32.to_le_bytes());
+        formats.extend_from_slice(&(9 + 2 * 18u32).to_le_bytes());
+        formats.extend_from_slice(&alaw);
+        formats.extend_from_slice(&pcm);
+        let out = h.process(&data(0, 7, &formats)).unwrap();
+        let mut ours = vec![0x02];
+        ours.extend_from_slice(&1u32.to_le_bytes());
+        ours.extend_from_slice(&(9 + 18u32).to_le_bytes());
+        ours.extend_from_slice(&pcm);
+        let mut expected = wrap_data_pdus(7, 0, &[0x05]);
+        expected.extend(wrap_data_pdus(7, 0, &ours));
+        assert_eq!(out.outgoing, expected, "Incoming Data, then PCM alone");
+        assert_eq!(out.microphone, vec![MicEvent::Ready]);
+
+        let mut open = vec![0x03];
+        open.extend_from_slice(&441u32.to_le_bytes());
+        open.extend_from_slice(&0u32.to_le_bytes());
+        open.extend_from_slice(&pcm);
+        let out = h.process(&data(0, 7, &open)).unwrap();
+        let mut expected = wrap_data_pdus(7, 0, &[0x07, 0, 0, 0, 0]);
+        expected.extend(wrap_data_pdus(7, 0, &[0x04, 0, 0, 0, 0]));
+        assert_eq!(
+            out.outgoing, expected,
+            "a Format Change, then the Open Reply"
+        );
+        let [MicEvent::Open {
+            format,
+            frames_per_packet,
+        }] = out.microphone.as_slice()
+        else {
+            panic!("one Open");
+        };
+        assert_eq!(
+            (format.tag, format.channels, format.samples_per_sec),
+            (1, 2, 44_100)
+        );
+        assert_eq!(*frames_per_packet, 441);
+
+        let packet = vec![0u8; 441 * 4];
+        let out = h.microphone_data(&packet);
+        let mut message = vec![0x06];
+        message.extend_from_slice(&packet);
+        let mut expected = wrap_data_pdus(7, 0, &[0x05]);
+        expected.extend(wrap_data_pdus(7, 0, &message));
+        assert_eq!(out.outgoing, expected);
+        assert!(
+            out.outgoing.len() >= 3,
+            "the Data PDU needs DATA_FIRST and DATA"
+        );
+
+        let out = h.process(&close(0, 7)).unwrap();
+        assert_eq!(out.microphone, vec![MicEvent::Closed]);
+        assert!(
+            h.microphone_data(&packet).outgoing.is_empty(),
+            "nothing once closed"
+        );
+    }
+
     /// A camera's own channel is the hub's only once the frontend announced
     /// that camera: a server that opens one it was never told of is refused.
     #[test]
