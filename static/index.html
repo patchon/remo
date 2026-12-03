@@ -152,6 +152,13 @@
       --r-s: 8px; --r-m: 10px; --r-l: 12px; --r-xl: 14px; --r-card: 16px; --r-pill: 999px;
       /* Every button, select and segmented group, and a pane's header row. */
       --control: 32px;
+      /* How far an icon in a heading's row reaches past the row at each end,
+         the row keeping the heading's height: 28 px less 4 at each end, on a
+         touch screen 44 less 12. A scroll area whose first row can be such a
+         heading keeps it as room above its content (Statistics' and
+         Monitor's first sections: the maintainer's screenshots of
+         2026-11-30, the top of a pressed icon's square cut off). */
+      --head-reach: var(--s-1);
       /* The card's fields; its Connect is --control and 6 px. */
       --field-h: 42px;
       /* From any card's, pane's, sheet's or menu's edge to its content. */
@@ -2052,7 +2059,7 @@
        once at load (touchScreen). Every control 44 px tall, every field's
        text 16 px so focusing one does not zoom the page, the dialogs sheets
        against the bottom, the whole desktop centred in the window. */
-    :root[data-touch="true"] { --control: 44px; }
+    :root[data-touch="true"] { --control: 44px; --head-reach: var(--s-3); }
     :root[data-touch="true"] .chip { height: var(--control); }
     /* A segmented choice is a button of its own, so each is the 44 px,
        and the frame grows around them. */
@@ -2140,7 +2147,10 @@
     .nav[aria-current="true"] .navIcon { color: var(--on-accent); }
     /* Never growing: the pane under it takes the room (the maintainer,
        2026-10-29, a gap over Details' Activity). */
-    #winHead { flex: none; display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-4) var(--inset) var(--s-3); }
+    /* Its bottom padding less the reach of a heading's icon, which the
+       scroll area under it keeps above its content instead: the content
+       stands where it stood, and the icon is whole (--head-reach). */
+    #winHead { flex: none; display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-4) var(--inset) calc(var(--s-3) - var(--head-reach)); }
     /* The window's title row, which moves it (the Island's The window
        moves): an open hand over it, a closed one while it carries the
        window, and no text selected by a drag. */
@@ -2159,14 +2169,16 @@
        nothing moves when the scrollbar comes, and takes that room out of its
        right inset (--gutter, measured off #gutterProbe), so its content's
        edge stays in line with Done's; the scrollbar thin and the theme's
-       (the Island's A scroll area). The popovers' .menu does the same. */
+       (the Island's A scroll area). The popovers' .menu does the same. Its
+       top keeps the reach of a heading's icon, which a scroll area clips,
+       taken out of the title row's padding (--head-reach). */
     #win #winBody {
       flex: 1;
       overflow: auto;
       scrollbar-gutter: stable;
       scrollbar-width: thin;
       scrollbar-color: var(--field-line) transparent;
-      padding: 0 calc(var(--inset) - var(--gutter, 0px)) var(--inset) var(--inset);
+      padding: var(--head-reach) calc(var(--inset) - var(--gutter, 0px)) var(--inset) var(--inset);
     }
     /* What the page measures a thin scrollbar's room off: scrolling as the
        scroll areas do, unseen and out of the way. */
@@ -2305,16 +2317,17 @@
     #detailsOrder[aria-pressed="true"] .down { display: none; }
     #detailsOrder:not([aria-pressed="true"]) .up { display: none; }
     .logBtn.copied .check { display: inline; }
-    /* A heading with an icon at its end, the row the heading's height. */
+    /* A heading with an icon at its end, the row the heading's height: the
+       icon gives back what it adds, reaching past the row at each end
+       (--head-reach, 12 px on a touch screen). */
     .gheadRow { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); margin: 0 0 var(--s-2); }
     .gheadRow .ghead { margin-bottom: 0; }
-    .gheadRow .logBtn { margin-block: calc(-1 * var(--s-1)); }
+    .gheadRow .logBtn { margin-block: calc(-1 * var(--head-reach)); }
     /* On a touch screen a 44 px square, as every control there is, giving
        back in a heading's row what it adds, as the ? does: 28 px a few
        pixels apart took a finger meant for one (R1-27 of
        docs/audit/2026-11-06-release-review/). */
     :root[data-touch="true"] .logBtn { width: var(--control); height: var(--control); }
-    :root[data-touch="true"] .gheadRow .logBtn { margin-block: calc(-1 * var(--s-3)); }
     /* Pop out's window (docs/design/2026-10-29-one-log.md, step 4): the
        session view's four topics beside a sidebar of them, as the session
        window lays them. The window and its column never scroll; each pane
@@ -2325,8 +2338,11 @@
     #popSide { width: 180px; flex-shrink: 0; display: flex; flex-direction: column; gap: var(--s-0); padding: var(--s-4) var(--s-2) var(--s-3); background: var(--field); border-right: 1px solid var(--line); overflow: hidden; }
     #popSide .sessConn { padding: 0 var(--s-2); }
     #popMain { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; overflow: hidden; padding: 0 var(--inset) var(--inset); }
-    #popMain > .pane { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; }
-    #popHead { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-2); padding: var(--s-4) 0 var(--s-3); }
+    /* A pane keeps the reach of a heading's icon above its content, out of
+       the title row's padding, as the session window's scroll area does
+       (--head-reach). */
+    #popMain > .pane { flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: var(--field-line) transparent; padding-top: var(--head-reach); }
+    #popHead { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s-2); padding: var(--s-4) 0 calc(var(--s-3) - var(--head-reach)); }
     /* A narrow window lays its topics as a row over the pane, as the
        session window does. */
     @media (max-width: 560px) {

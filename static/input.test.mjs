@@ -20939,6 +20939,73 @@ pageRun("a scroll area keeps its scrollbar's room, thin and in the theme's colou
   eq(root['--gutter'], '10px', 'measured again at a resize, a zoom among them');
 });
 
+/// A box side's padding as a rule's declarations set it, the last of the
+/// shorthand and the side's own longhand winning, as the cascade has it
+/// within one rule; a value is a token list split at the spaces outside
+/// parentheses, so a calc stays whole.
+function paddingSide(decls, side) {
+  const sides = ['top', 'right', 'bottom', 'left'];
+  const words = (value) => {
+    const out = [];
+    let depth = 0, word = '';
+    for (const ch of value.trim()) {
+      if (ch === '(') depth++;
+      if (ch === ')') depth--;
+      if (/\s/.test(ch) && depth === 0) { if (word) out.push(word); word = ''; } else word += ch;
+    }
+    if (word) out.push(word);
+    return out;
+  };
+  let found;
+  for (const decl of decls.split(';')) {
+    const at = decl.indexOf(':');
+    if (at < 0) continue;
+    const prop = decl.slice(0, at).trim();
+    const value = decl.slice(at + 1);
+    if (prop === 'padding') {
+      const [t, r = t, b = t, l = r] = words(value);
+      found = { top: t, right: r, bottom: b, left: l }[side];
+    } else if (prop === 'padding-' + side) found = value.trim();
+    else if (prop === 'padding-block' && (side === 'top' || side === 'bottom')) {
+      const [start, end = start] = words(value);
+      found = side === 'top' ? start : end;
+    }
+  }
+  return sides.includes(side) ? found : undefined;
+}
+
+test('paddingSide reads a side from the shorthand, a longhand or padding-block, a calc kept whole', () => {
+  eq(paddingSide('padding: 0 calc(var(--inset) - var(--gutter, 0px)) var(--inset) var(--inset)', 'right'), 'calc(var(--inset) - var(--gutter, 0px))', 'four values');
+  eq(paddingSide('padding: var(--s-4) var(--inset) var(--s-3)', 'bottom'), 'var(--s-3)', 'three values');
+  eq(paddingSide('padding: var(--s-2) var(--s-1)', 'left'), 'var(--s-1)', 'two values');
+  eq(paddingSide('padding: var(--s-2); padding-top: 0', 'top'), '0', 'a longhand after the shorthand');
+  eq(paddingSide('padding-block: var(--s-1) var(--s-2)', 'bottom'), 'var(--s-2)', 'padding-block');
+  eq(paddingSide('margin: 0', 'top'), undefined, 'none set');
+});
+
+pageRun("a heading's icon at the top of a scroll area is whole: the area keeps the room it reaches past its row, taken out of the title row's", async (text) => {
+  // The maintainer's screenshots of 2026-11-30: Monitor's crosshair toggle
+  // and Statistics' Stream, pressed, had the tops of their squares cut off.
+  // An icon in a heading's row reaches past the row at each end, so that
+  // the row keeps the heading's height (R1-27, the touch screen's test),
+  // and the first section's heading of Statistics and of Monitor stands at
+  // the very top of the window's scroll area and of Pop out's panes, which
+  // kept no room above their content and clipped what reached into it.
+  const rules = styleRules(text);
+  const decls = (selector) => rules.filter(([sel]) => sel === selector).map(([, d]) => d).join(';');
+  const block = (rules.find(([sel, d]) => sel === ':root' && d.includes('--s-0')) || [])[1] || '';
+  const token = (d, name) => (d.match(new RegExp(`${name}:\\s*([^;]+);`)) || [])[1];
+  eq([token(block, '--head-reach'), token(decls(':root[data-touch="true"]') + ';', '--head-reach')], ['var(--s-1)', 'var(--s-3)'],
+     "the reach is one token: 28 px less 4 at each end on a computer, 44 less 12 on a touch screen");
+  eq(/margin-block:\s*calc\(-1 \* var\(--head-reach\)\)/.test(decls('.gheadRow .logBtn')), true, 'the icon reaches that far past its row');
+  eq(rules.filter(([sel, d]) => sel !== '.gheadRow .logBtn' && /\.gheadRow \.logBtn/.test(sel) && /margin/.test(d)).map(([sel]) => sel), [],
+     'and no other rule moves it further');
+  for (const [area, head] of [['#win #winBody', '#winHead'], ['#popMain > .pane', '#popHead']]) {
+    eq([paddingSide(decls(area), 'top'), paddingSide(decls(head), 'bottom')], ['var(--head-reach)', 'calc(var(--s-3) - var(--head-reach))'],
+       `${area} keeps the reach as room above its content, ${head} gives it up below its own, so the content stands where it stood`);
+  }
+});
+
 pageRun("the shape is the Island's: macOS's sizes a few pixels rounder and bigger, two text sizes", async (text) => {
   // docs/design/2026-10-26-island.md, Shape and Text.
   const rules = styleRules(text);
@@ -22168,8 +22235,9 @@ pageRun("on a touch screen every button of the card, its window and the session 
   const icon = decls(':root[data-touch="true"] .logBtn');
   eq([/(?:^|[;\s])width:\s*var\(--control\)/.test(icon), /(?:^|[;\s])height:\s*var\(--control\)/.test(icon)], [true, true], 'the icons 44 px squares');
   // In a heading's row an icon gives back what it adds, so the row stays
-  // the heading's height: 28 less 4 at each end on a computer, 44 less 12.
-  eq([/margin-block:\s*calc\(-1 \* var\(--s-1\)\)/.test(decls('.gheadRow .logBtn')), /margin-block:\s*calc\(-1 \* var\(--s-3\)\)/.test(decls(':root[data-touch="true"] .gheadRow .logBtn'))],
+  // the heading's height: 28 less 4 at each end on a computer, 44 less 12,
+  // one token (--head-reach) the scroll areas keep as room above them too.
+  eq([/margin-block:\s*calc\(-1 \* var\(--head-reach\)\)/.test(decls('.gheadRow .logBtn')), /--head-reach:\s*var\(--s-3\)/.test(decls(':root[data-touch="true"]'))],
      [true, true], 'the heading rows keep their height');
   eq(/(?:^|[;\s])min-height:\s*var\(--control\)/.test(decls(':root[data-touch="true"] .alllink')), true, 'All N at least 44 px tall');
   // Logs' top row cannot hold the filter and four 44 px icons across
