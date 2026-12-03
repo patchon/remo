@@ -11950,6 +11950,7 @@ test('cameraLine and microphoneLine say each state in the words of the design', 
   eq(input.cameraLine({ state: 'streaming', width: 1280, height: 720 }), 'In use by the remote desktop at 1280 × 720');
   eq(input.cameraLine({ state: 'streaming' }), 'In use by the remote desktop');
   eq(input.cameraLine({ state: 'failed', why: 'No camera found' }), 'No camera found');
+  eq(input.cameraLine({ state: 'lost' }), 'The remote desktop lost the camera');
   eq(input.microphoneLine({ state: 'off', listening: false }), 'The remote desktop is not listening');
   eq(input.microphoneLine({ state: 'shared', listening: false }), 'The remote desktop is not listening');
   eq(input.microphoneLine({ state: 'shared', listening: true }), 'The remote desktop is listening');
@@ -12021,7 +12022,7 @@ test('mediaTypeWords and micFormatWords name a format by its numbers', () => {
 test('cameraName names a shared camera by its label, less the ids Chrome adds', () => {
   eq(input.cameraName('Integrated Camera (04f2:b6dd)'), 'Integrated Camera');
   eq(input.cameraName('FaceTime HD Camera'), 'FaceTime HD Camera');
-  eq(input.cameraName('  '), 'Camera');
+  eq(input.cameraName('  ', 2), 'Camera 2', 'unnamed: Camera and its number');
   eq(input.cameraName(undefined), 'Camera');
   eq(Array.from(input.cameraName('ü'.repeat(100))).length, 64, 'at most 64 characters');
 });
@@ -16574,7 +16575,8 @@ function fakeDevices(run) {
         open(deviceId) {
           this.calls.push(['open', deviceId]);
           if (dev.cameraOpen) return dev.cameraOpen(deviceId);
-          return Promise.resolve({ stream: { id: 'stream ' + dev.cameras.length, getVideoTracks: () => [{ label: 'Integrated Camera (04f2:b6dd)' }] },
+          return Promise.resolve({ stream: { id: 'stream ' + dev.cameras.length,
+            getVideoTracks: () => [{ label: 'Integrated Camera (04f2:b6dd)', getSettings: () => ({ deviceId: 'cam-a' }) }] },
             settings: { width: 1280, height: 720 }, capabilities: {}, mediaTypes: FAKE_MEDIA_TYPES });
         },
         start(stream, mediaType) { this.calls.push(['start', stream, mediaType.width, mediaType.height]); },
@@ -32686,7 +32688,7 @@ pageRun('devices, run: Connect asks for each device this browser can serve, with
   eq([noH264.o.camera, noH264.o.microphone, noH264.o.usb], [false, true, true], 'an encoder that makes no H.264: no camera');
 });
 
-pageRun('devices, run: the camera is shared from its popover, its samples answered one each, and stopped at its switch', async (text) => {
+pageRun('devices, run: the camera is shared from its popover, opened only while the remote desktop takes pictures, its samples answered one each in order', async (text) => {
   const run = await barLive(text, { devices: true });
   const { el } = run;
   // The marker for what a camera carries, in every form a dump would print.
@@ -32700,45 +32702,57 @@ pageRun('devices, run: the camera is shared from its popover, its samples answer
   eq([el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraPreview').hidden],
      ['The remote desktop sees it while this is on', false, true]);
   eq(el('devCameraSelect').options.map((o) => o.textContent), ['Camera'], 'the one camera a browser lists before a permission');
-  // Shared: the camera opened, then added under the id the page counts.
+  // Shared: the camera opened to read what it can give and let go at once,
+  // then added under the id the page counts, by the name the browser gives
+  // it once it has the permission.
   run.mediaDevices = [{ kind: 'videoinput', deviceId: 'cam-a', label: 'Integrated Camera (04f2:b6dd)' }, { kind: 'audioinput', deviceId: 'm', label: 'Mic' }];
   el('devCameraShare').checked = true;
   el('devCameraShare').dispatch('change');
   await flush();
   const cam = run.dev.cameras[0];
-  eq(cam.calls[0], ['open', undefined], "the browser's default camera");
+  eq(cam.calls, [['open', undefined], ['close']], "the browser's default camera, its light off again at once");
   eq(run.controller.devices, [['add_camera', 1, 'Integrated Camera', FAKE_MEDIA_TYPES]], 'added by its name, with the media types it can give');
-  eq([el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraPreview').hidden, el('devCameraPreview').srcObject.id,
-      el('devicesBtn').dataset.live, el('devicesBtn').dataset.why],
-     ['Shared, not in use by the remote desktop', true, false, 'stream 1', 'true', 'Sharing the camera with the remote desktop'], 'its preview, the button live');
+  eq([el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraPreview').hidden, el('devicesBtn').dataset.live, el('devicesBtn').dataset.why],
+     ['Shared, not in use by the remote desktop', true, true, 'true', 'Sharing the camera with the remote desktop'], 'shared, the button live');
   eq(el('devCameraSelect').options.map((o) => [o.value, o.textContent]), [['cam-a', 'Integrated Camera (04f2:b6dd)']], 'named, now that it has a permission');
-  // The remote desktop starts it: the encoder at the media type it asked.
+  // An application there opens it: opened again as the camera it was, its
+  // encoder at the media type asked, and the samples asked meanwhile, two
+  // to eight at a time from gnome-remote-desktop, each answered in order.
   run.o.onCamera({ kind: 'activated', camera: 1 });
-  run.o.onCamera({ kind: 'started', camera: 1, stream: 0, mediaType: FAKE_MEDIA_TYPES[0] });
-  eq([cam.calls.at(-1), el('devCameraLine').textContent], [['start', 0, 1280, 720], 'In use by the remote desktop at 1280 × 720']);
-  // A sample asked: one access unit; one the encoder cannot make: its failure.
   run.controller.devices.length = 0;
-  run.o.onCamera({ kind: 'sample', camera: 1, stream: 0 });
+  run.o.onCamera({ kind: 'started', camera: 1, stream: 0, mediaType: FAKE_MEDIA_TYPES[0] });
+  for (let i = 0; i < 3; i++) run.o.onCamera({ kind: 'sample', camera: 1, stream: 0 });
+  eq(el('devCameraLine').textContent, 'In use by the remote desktop at 1280 × 720');
   await flush();
+  eq(cam.calls.slice(2), [['open', 'cam-a'], ['start', 0, 1280, 720], ['sample', 0], ['sample', 0], ['sample', 0]],
+     'opened again, started, then each sample asked of the engine in order');
+  eq(run.controller.devices, [1, 2, 3].map(() => ['camera_sample', 1, 0, run.dev.sampleBytes]), 'one access unit for each');
+  eq([el('devCameraPreview').hidden, el('devCameraPreview').srcObject.id], [false, 'stream 1'], 'its preview while it takes pictures');
+  // One the encoder cannot make: its failure; one for a camera not shared:
+  // failed at once. None goes unanswered.
+  run.controller.devices.length = 0;
   run.dev.sampleFails = true;
   run.o.onCamera({ kind: 'sample', camera: 1, stream: 0 });
   await flush();
   run.o.onCamera({ kind: 'sample', camera: 7, stream: 0 });
-  eq(run.controller.devices, [['camera_sample', 1, 0, run.dev.sampleBytes], ['camera_sample_failed', 1, 0], ['camera_sample_failed', 7, 0]],
-     'answered once each: the sample, the failure, and a camera not shared failed at once');
+  eq(run.controller.devices, [['camera_sample_failed', 1, 0], ['camera_sample_failed', 7, 0]]);
+  run.dev.sampleFails = false;
   // Statistics, while it is shared: counts and the format alone.
   const devices = run.tab.remoStatistics().find((g) => g.title === 'Devices');
   eq(devices.rows.slice(0, 3).map((r) => r.key + '=' + r.value),
      ['Camera=In use by the remote desktop at 1280 × 720', 'Camera format=H.264 1280 × 720 at 30 fps', 'Camera samples=2, 1 keyframes, 10 B']);
+  // The application closes it: let go, its light off, still shared.
   run.o.onCamera({ kind: 'stopped', camera: 1 });
-  eq([cam.calls.at(-1), el('devCameraLine').textContent, cam.closed], [['stop'], 'Shared, not in use by the remote desktop', false],
-     'the encoder stops, the camera stays open while it is shared');
-  // Off: the remote desktop told it is gone, and the camera's light off.
+  eq([cam.calls.at(-1), el('devCameraLine').textContent, el('devCameraPreview').hidden, el('devCameraPreview').srcObject, el('devCameraShare').checked],
+     [['close'], 'Shared, not in use by the remote desktop', true, null, true]);
+  run.controller.devices.length = 0;
+  run.o.onCamera({ kind: 'sample', camera: 1, stream: 0 });
+  eq(run.controller.devices, [['camera_sample_failed', 1, 0]], 'a sample asked after it stopped: failed at once');
+  // Off: the remote desktop told it is gone.
   el('devCameraShare').checked = false;
   el('devCameraShare').dispatch('change');
   await flush();
-  eq([run.controller.devices.at(-1), cam.closed, el('devCameraPreview').hidden, el('devCameraPreview').srcObject, el('devicesBtn').dataset.live],
-     [['remove_camera', 1], true, true, null, 'false']);
+  eq([run.controller.devices.at(-1), el('devCameraPreview').hidden, el('devicesBtn').dataset.live], [['remove_camera', 1], true, 'false']);
   eq(run.tab.remoStatistics().some((g) => g.title === 'Devices'), false, 'nothing shared: no Devices section');
   // Nothing a camera carries reached Logs or the console.
   for (const form of deviceMarkerForms('SECRETMARK')) {
@@ -32780,6 +32794,28 @@ pageRun("devices, run: a camera the browser refuses, or the remote desktop canno
   await flush();
   eq([run.dev.cameras.at(-1).closed, run.controller.devices.filter(([k]) => k === 'add_camera').length, el('devCameraLine').textContent],
      [true, 1, 'The remote desktop sees it while this is on'], 'nothing added, its light off');
+  // The session loses it (an Error Response, gnome-remote-desktop's removal):
+  // said in the group, Share camera to turn on again.
+  run.dev.cameraOpen = null;
+  el('devCameraShare').checked = true;
+  el('devCameraShare').dispatch('change');
+  await flush();
+  run.o.onCamera({ kind: 'started', camera: 2, stream: 0, mediaType: FAKE_MEDIA_TYPES[1] });
+  await flush();
+  run.o.onCamera({ kind: 'deactivated', camera: 2 });
+  eq([el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled, run.dev.cameras.at(-1).closed, el('devCameraPreview').hidden],
+     ['The remote desktop lost the camera', false, false, true, true], 'lost: said, offered again');
+  el('devCameraShare').checked = true;
+  el('devCameraShare').dispatch('change');
+  await flush();
+  eq(run.controller.devices.at(-1).slice(0, 2), ['add_camera', 3], 'shared again under a new id');
+  // The remote desktop no longer takes cameras: the group stays, saying so,
+  // its switch off until it does again.
+  run.o.onCamera({ kind: 'gone' });
+  eq([el('devCamera').hidden, el('devicesBtn').hidden, el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled],
+     [false, false, 'The remote desktop lost the camera', false, true]);
+  run.o.onCamera({ kind: 'ready' });
+  eq(el('devCameraShare').disabled, false, 'ready again: offered again');
 });
 
 pageRun('devices, run: the microphone sends silence while the remote desktop listens, its sound once shared, and the bar says so at most once a minute', async (text) => {

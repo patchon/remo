@@ -8014,6 +8014,7 @@
     const devUsbEl = document.getElementById('devUsb');
     const devUsbListEl = document.getElementById('devUsbList');
     const devUsbSaidEl = document.getElementById('devUsbSaid');
+    const devUsbAddEl = document.getElementById('devUsbAdd');
     document.getElementById('devUsbNote').textContent = USB_NOTE;
     setBarWhy(devicesBtnEl, DEVICES_WHY);
     const drawCameraChoices = choiceList(devCameraSelectEl, document.getElementById('devCameraChoices'), 'devCameraChoice');
@@ -8028,15 +8029,24 @@
     /// `ready` came, false again at its `gone`, a redirect and the end.
     const DEVICES_NONE_READY = { camera: false, microphone: false, usb: false };
     let devReady = { ...DEVICES_NONE_READY };
+    /// Which channels the remote desktop has opened at all this session: a
+    /// group, and the button, stay once they have come, so a switch never
+    /// goes from under the person's finger (gnome-remote-desktop opens and
+    /// closes the microphone's channel with each recording) and a device the
+    /// session lost is said where it was shared.
+    let devSeen = { ...DEVICES_NONE_READY };
     /// One count for every share begun, so an open the browser answers
     /// after its switch went off, or after the session ended, shares nothing.
     let devToken = 0;
-    /// The camera: its engine, made at its first share in a page; the id the
-    /// page gave it; its state, for its line (cameraLine) and Statistics;
-    /// the media type the remote desktop started, and the device chosen.
+    /// The camera: the share's engine, which holds the camera open only while
+    /// the remote desktop takes pictures; the id the page gave it; its state,
+    /// for its line (cameraLine) and Statistics; the media type the remote
+    /// desktop started; the device it is; and the open and start the
+    /// samples asked wait for (cameraReady).
     const CAMERA_OFF = { state: 'off', why: '', id: 0, width: 0, height: 0, mediaType: null, opening: 0, deviceId: '' };
     let camSharer = null;
     let camera = { ...CAMERA_OFF };
+    let cameraReady = null;
     let cameraIds = 0;
     /// The microphone: its engine, its state as the person shares it and
     /// whether the engine holds it open (`held`), whether the remote desktop
@@ -8077,16 +8087,19 @@
     /// has them; the bar placed again when the button comes or goes.
     function drawDevices() {
       const shared = devicesShared();
-      const b = devicesButton(devReady, shared);
+      const b = devicesButton(devSeen, shared);
       devicesBtnEl.dataset.live = String(b.live);
       setBarWhy(devicesBtnEl, devicesWhy(shared));
-      devCameraEl.hidden = !devReady.camera;
-      devMicEl.hidden = !devReady.microphone;
-      devUsbEl.hidden = !devReady.usb;
+      devCameraEl.hidden = !devSeen.camera;
+      devMicEl.hidden = !devSeen.microphone;
+      devUsbEl.hidden = !devSeen.usb;
       devCameraShareEl.checked = camera.state === 'opening' || shared.camera;
+      devCameraShareEl.disabled = !devReady.camera && !shared.camera;
+      devMicShareEl.disabled = !devReady.microphone && mic.state !== 'shared';
+      devUsbAddEl.disabled = !devReady.usb;
       devCameraLineEl.textContent = cameraLine(camera);
-      devCameraLineEl.classList.toggle('warn', camera.state === 'failed');
-      devCameraPreviewEl.hidden = !shared.camera;
+      devCameraLineEl.classList.toggle('warn', camera.state === 'failed' || camera.state === 'lost');
+      devCameraPreviewEl.hidden = camera.state !== 'streaming' || !devCameraPreviewEl.srcObject;
       devMicShareEl.checked = mic.state === 'opening' || shared.microphone;
       devMicLineEl.textContent = microphoneLine(mic);
       devMicLineEl.classList.toggle('warn', mic.state === 'failed');
@@ -8146,15 +8159,17 @@
     }
 
     // ── The camera (the design, 3) ──
-    /// Share camera turned on or off. On: the camera opened (the browser
-    /// asks the person the first time), the media types it can give offered
-    /// to the remote desktop under an id the page counts, and its preview
-    /// shown; off: the remote desktop told it is gone, and the camera
-    /// stopped, its light off.
-    async function cameraShare(on) {
+    /// Share camera turned on or off. On: the camera opened once to read the
+    /// media types it can give (the browser asks the person the first time)
+    /// and let go at once, then offered to the remote desktop under an id
+    /// the page counts; it is opened again only while the remote desktop
+    /// takes pictures (cameraStream), so its light is on only then:
+    /// gnome-remote-desktop activates a camera as soon as its channel opens,
+    /// and starts its stream only when an application there opens it. Off:
+    /// the remote desktop told it is gone, and the camera stopped.
+    async function cameraShare(on, wanted) {
       if (!on) {
-        if (camera.state === 'off' || camera.state === 'failed') { camera = { ...CAMERA_OFF, deviceId: camera.deviceId }; drawDevices(); return; }
-        const id = camera.id;
+        const id = camera.state === 'shared' || camera.state === 'streaming' ? camera.id : 0;
         if (id && controller) { try { controller.remove_camera(id); } catch (_) { /* the session is gone */ } }
         cameraClose();
         if (id) pageLog('info', deviceLogLine('camera', { kind: 'unshared', camera: id }));
@@ -8163,8 +8178,9 @@
       }
       if (!controller || !devReady.camera || camera.state === 'opening') { drawDevices(); return; }
       const token = ++devToken;
-      const deviceId = devCameraSelectEl.value;
-      camera = { ...CAMERA_OFF, state: 'opening', opening: token, deviceId };
+      // The camera chosen, or for a reconnect the one the lost session shared.
+      const chosen = typeof wanted === 'string' ? wanted : devCameraSelectEl.value;
+      camera = { ...CAMERA_OFF, state: 'opening', opening: token, deviceId: chosen };
       drawDevices();
       // An engine a share, so an open the browser answers late closes its
       // own camera and never one shared since.
@@ -8172,51 +8188,82 @@
       let opened;
       try {
         engine = cameraSharer(cameraDeps());
-        opened = await engine.open(deviceId || undefined);
+        opened = await engine.open(chosen || undefined);
       } catch (e) {
         if (engine) { try { engine.close(); } catch (_) { /* nothing open */ } }
         if (camera.opening !== token) return;
-        camera = { ...CAMERA_OFF, state: 'failed', why: deviceFailure('camera', e), deviceId };
+        camera = { ...CAMERA_OFF, state: 'failed', why: deviceFailure('camera', e), deviceId: chosen };
         pageLog('info', deviceLogLine('camera', { kind: 'failed', error: e }));
         drawDevices();
         return;
       }
+      // Its name and the camera it was, read now that the browser names it:
+      // the default asked for is opened as that one again (Media Capture and
+      // Streams 4.3.8, a track's settings' deviceId).
+      const track = opened && opened.stream && typeof opened.stream.getVideoTracks === 'function' ? opened.stream.getVideoTracks()[0] : null;
+      let used = '';
+      try { used = track && typeof track.getSettings === 'function' ? String(track.getSettings().deviceId || '') : ''; } catch (_) { used = ''; }
+      const deviceId = used || chosen;
+      try { engine.close(); } catch (_) { /* closed already */ }
       // Turned off, or the session gone or its camera channel, while the
-      // browser asked: nothing is shared, and the camera's light goes off.
+      // browser asked: nothing is shared.
       if (camera.opening !== token || !controller || !devReady.camera) {
-        try { engine.close(); } catch (_) { /* closed already */ }
         if (camera.opening === token) camera = { ...CAMERA_OFF, deviceId };
         drawDevices();
         return;
       }
-      camSharer = engine;
       const id = ++cameraIds;
-      const track = opened.stream && typeof opened.stream.getVideoTracks === 'function' ? opened.stream.getVideoTracks()[0] : null;
       try {
-        if (controller.add_camera(id, cameraName(track && track.label), opened.mediaTypes) === false) throw new Error('no session');
+        if (controller.add_camera(id, cameraName(track && track.label, id), opened.mediaTypes) === false) throw new Error('no session');
       } catch (e) {
-        cameraEngineClose();
         camera = { ...CAMERA_OFF, state: 'failed', why: deviceFailure('camera', 'refused'), deviceId };
         pageLog('info', deviceLogLine('camera', { kind: 'refused', camera: id }));
         drawDevices();
         return;
       }
+      camSharer = engine;
       camera = { ...CAMERA_OFF, state: 'shared', id, deviceId };
-      devCameraPreviewEl.srcObject = opened.stream;
       pageLog('info', deviceLogLine('camera', { kind: 'shared', camera: id, mediaTypes: opened.mediaTypes }));
       // Named now: a browser names its cameras once it has the permission.
       listDevices();
       drawDevices();
     }
+    /// The camera opened again for the stream the remote desktop started, its
+    /// encoder at the media type it asked for, and its preview shown; the
+    /// samples asked meanwhile wait for it, in the order they came
+    /// (cameraSample). One that can no longer be opened is lost to the
+    /// session, and said so.
+    function cameraStream(stream, mediaType) {
+      const engine = camSharer;
+      const id = camera.id;
+      const streaming = () => camSharer === engine && camera.id === id && camera.state === 'streaming';
+      cameraReady = (async () => {
+        const opened = await engine.open(camera.deviceId || undefined);
+        if (!streaming()) throw new Error('stopped');
+        devCameraPreviewEl.srcObject = opened && opened.stream ? opened.stream : null;
+        engine.start(stream, mediaType);
+        drawDevices();
+      })();
+      cameraReady.catch((e) => {
+        if (!streaming()) {
+          // Stopped, or no longer shared, while it opened: let go again.
+          if (camSharer === engine && camera.id === id) { try { engine.close(); } catch (_) { /* closed already */ } }
+          return;
+        }
+        if (controller) { try { controller.remove_camera(id); } catch (_) { /* the session is gone */ } }
+        cameraClose();
+        camera = { ...camera, state: 'failed', why: deviceFailure('camera', e) };
+        pageLog('info', deviceLogLine('camera', { kind: 'failed', error: e }));
+        drawDevices();
+      });
+    }
     /// The camera stopped and forgotten, its preview gone, its light off.
     function cameraClose() {
-      cameraEngineClose();
-      camera = { ...CAMERA_OFF, deviceId: camera.deviceId };
-    }
-    function cameraEngineClose() {
       if (camSharer) { try { camSharer.close(); } catch (_) { /* closed already */ } }
       camSharer = null;
+      cameraReady = null;
       devCameraPreviewEl.srcObject = null;
+      camera = { ...CAMERA_OFF, deviceId: camera.deviceId };
     }
     devCameraShareEl.addEventListener('change', () => cameraShare(devCameraShareEl.checked));
     // Another camera chosen while one is shared: that one goes, this one
@@ -8237,45 +8284,55 @@
       const ours = event && event.camera === camera.id && camera.id !== 0;
       if (kind === 'ready') {
         devReady = { ...devReady, camera: true };
+        devSeen = { ...devSeen, camera: true };
         listDevices();
         shareAgain('camera');
-      } else if (kind === 'gone') {
-        devReady = { ...devReady, camera: false };
+      } else if (kind === 'gone' || (kind === 'deactivated' && ours)) {
+        // Core sends no Error Response for what the page does right, and
+        // gnome-remote-desktop never deactivates a camera of itself: either
+        // is the session losing it. The group says so, Share camera off to
+        // be turned on again.
+        if (kind === 'gone') devReady = { ...devReady, camera: false };
+        const lost = camera.state === 'shared' || camera.state === 'streaming' || camera.state === 'opening';
         cameraClose();
+        if (lost) camera = { ...camera, state: 'lost' };
       } else if (kind === 'refused' && ours) {
-        cameraEngineClose();
-        camera = { ...CAMERA_OFF, state: 'failed', why: deviceFailure('camera', 'refused'), deviceId: camera.deviceId };
+        cameraClose();
+        camera = { ...camera, state: 'failed', why: deviceFailure('camera', 'refused') };
       } else if (kind === 'started' && ours && camSharer) {
         const t = event.mediaType || {};
-        try { camSharer.start(event.stream, event.mediaType); } catch (_) { /* each sample asked then fails */ }
         camera = { ...camera, state: 'streaming', width: t.width, height: t.height, mediaType: event.mediaType };
-      } else if ((kind === 'stopped' || kind === 'deactivated') && ours && camSharer) {
-        // The encoder stops; the camera stays open while it is shared, so
-        // the next Start Streams has it at once.
-        if (camera.state === 'streaming') { try { camSharer.stop(); } catch (_) { /* stopped already */ } }
+        cameraStream(event.stream, event.mediaType);
+      } else if (kind === 'stopped' && ours && camSharer) {
+        // The application there closed it: let go, its light off, until the
+        // next Start Streams.
+        try { camSharer.close(); } catch (_) { /* closed already */ }
+        cameraReady = null;
+        devCameraPreviewEl.srcObject = null;
         camera = { ...camera, state: 'shared', width: 0, height: 0, mediaType: null };
       }
       drawDevices();
     }
-    /// One access unit for the remote desktop's Sample Request, or the
-    /// failure that lets it ask again; to the session it was asked in only.
+    /// One access unit for each of the remote desktop's Sample Requests, or
+    /// the failure that lets it ask again, never none: a request left
+    /// unanswered freezes the camera in the session, and gnome-remote-desktop
+    /// asks two to eight at a time. Each waits for the camera to be open and
+    /// its encoder started, and calls the engine in the order asked, which
+    /// queues them; to the session it was asked in only.
     function cameraSample(event) {
       const c = controller;
       if (!c) return;
       const { camera: id, stream } = event;
-      if (id !== camera.id || camera.state !== 'streaming' || !camSharer) {
+      const failed = () => {
+        if (controller !== c) return;
         try { c.camera_sample_failed(id, stream); } catch (_) { /* the session is gone */ }
-        return;
-      }
-      let asked;
-      try { asked = Promise.resolve(camSharer.sample(stream)); } catch (e) { asked = Promise.reject(e); }
-      asked.then((bytes) => {
+      };
+      const engine = camSharer;
+      if (id !== camera.id || camera.state !== 'streaming' || !engine || !cameraReady) { failed(); return; }
+      cameraReady.then(() => engine.sample(stream)).then((bytes) => {
         if (controller !== c) return;
         try { c.camera_sample(id, stream, bytes); } catch (_) { /* the session is gone */ }
-      }, () => {
-        if (controller !== c) return;
-        try { c.camera_sample_failed(id, stream); } catch (_) { /* the session is gone */ }
-      });
+      }, failed);
     }
 
     // ── The microphone (the design, 4) ──
@@ -8284,7 +8341,7 @@
     /// off: the microphone let go, its light off, and silence sent while
     /// the remote desktop listens, so an application recording there gets
     /// a quiet microphone rather than one that fails.
-    async function micShare(on) {
+    async function micShare(on, wanted) {
       if (!on) {
         const was = mic.state === 'shared' || mic.state === 'opening';
         micEngineClose();
@@ -8295,7 +8352,7 @@
         return;
       }
       if (!controller || !devReady.microphone || mic.state === 'opening') { drawDevices(); return; }
-      mic = { ...mic, deviceId: devMicSelectEl.value };
+      mic = { ...mic, deviceId: typeof wanted === 'string' ? wanted : devMicSelectEl.value };
       await micOpen(true);
     }
     /// The microphone opened for the share the person turned on (`first`),
@@ -8385,6 +8442,7 @@
       pageLog('info', deviceLogLine('microphone', event));
       if (kind === 'ready') {
         devReady = { ...devReady, microphone: true };
+        devSeen = { ...devSeen, microphone: true };
         listDevices();
         shareAgain('microphone');
       } else if (kind === 'open' || kind === 'format') {
@@ -8463,7 +8521,7 @@
         if (why) usbSay(why);
       });
     }
-    document.getElementById('devUsbAdd').addEventListener('click', usbChoose);
+    devUsbAddEl.addEventListener('click', usbChoose);
     function usbSay(words) {
       devUsbSaidEl.textContent = words;
       devUsbSaidEl.hidden = false;
@@ -8566,6 +8624,8 @@
         button.className = 'ghost';
         button.id = 'devUsbRow' + i;
         button.textContent = live ? 'Remove' : 'Share';
+        // Shared again only while the remote desktop takes devices.
+        button.disabled = !live && !devReady.usb;
         button.addEventListener('click', () => {
           if (live) usbRemove(r.entry);
           else usbShare(r.device);
@@ -8618,12 +8678,17 @@
       const entry = event ? usbShared.get(event.device) : undefined;
       if (kind === 'ready') {
         devReady = { ...devReady, usb: true };
+        devSeen = { ...devSeen, usb: true };
         usbAllowed();
         shareAgain('usb');
       } else if (kind === 'gone') {
+        // Its devices said no longer shared where they were, each with
+        // Share for when the remote desktop takes devices again.
         devReady = { ...devReady, usb: false };
-        for (const u of usbShared.values()) usbLetGo(u);
-        usbShared.clear();
+        for (const u of usbShared.values()) {
+          usbLetGo(u);
+          if (u.state === 'shared' || u.state === 'adding') u.state = 'gone';
+        }
       } else if (kind === 'added' && entry && entry.state === 'adding') {
         entry.state = 'shared';
       } else if (kind === 'refused' && entry) {
@@ -8656,6 +8721,7 @@
       usbShared.clear();
       usbTally = { requests: 0, bytesIn: 0, bytesOut: 0 };
       devReady = { ...DEVICES_NONE_READY };
+      devSeen = { ...DEVICES_NONE_READY };
       devUsbSaidEl.hidden = true;
       drawDevices();
     }
@@ -8665,15 +8731,15 @@
       if (!devAgain || !controller) return;
       const again = {};
       if (kind === 'camera' && devAgain.camera !== null) {
-        devCameraSelectEl.value = devAgain.camera;
+        const deviceId = devAgain.camera;
         devAgain.camera = null;
         again.camera = true;
-        cameraShare(true);
+        cameraShare(true, deviceId);
       } else if (kind === 'microphone' && devAgain.microphone !== null) {
-        devMicSelectEl.value = devAgain.microphone;
+        const deviceId = devAgain.microphone;
         devAgain.microphone = null;
         again.microphone = true;
-        micShare(true);
+        micShare(true, deviceId);
       } else if (kind === 'usb' && devAgain.usb.length) {
         again.usb = devAgain.usb.length;
         for (const device of devAgain.usb.splice(0)) usbShare(device);

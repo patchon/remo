@@ -9024,7 +9024,8 @@ export function deviceFailure(noun, error) {
 /// The camera's line under Share camera (the design, 2 and 3), from
 /// `camera.state`: 'opening' while the browser is asked for it, 'shared'
 /// once the remote desktop has it, 'streaming' while it takes pictures at
-/// `width` x `height`, 'failed' with `why` its words, and anything else
+/// `width` x `height`, 'failed' with `why` its words, 'lost' where the
+/// session lost it (core's `deactivated` or `gone`), and anything else
 /// (off) what the switch does.
 export function cameraLine(camera) {
   const c = camera && typeof camera === 'object' ? camera : {};
@@ -9035,6 +9036,7 @@ export function cameraLine(camera) {
       ? `In use by the remote desktop at ${c.width} × ${c.height}` : 'In use by the remote desktop';
   }
   if (c.state === 'failed') return typeof c.why === 'string' && c.why ? c.why : 'The camera could not be shared';
+  if (c.state === 'lost') return 'The remote desktop lost the camera';
   return 'The remote desktop sees it while this is on';
 }
 
@@ -9207,11 +9209,13 @@ export function deviceLogLine(channel, event) {
 
 /// The name a shared camera goes to the remote desktop by (MS-RDPECAM
 /// 2.2.2.3, the Device Added Notification's DeviceName): its label as the
-/// browser gives it, less the vendor and product ids Chrome adds in
-/// brackets, at most 64 characters, or 'Camera' for one it does not name.
-export function cameraName(label) {
+/// browser gives it once it has the permission, less the vendor and product
+/// ids Chrome adds in brackets, at most 64 characters; or for one it still
+/// does not name, Camera and `number`, the id the page gave it.
+export function cameraName(label, number) {
   const text = typeof label === 'string' ? label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '').trim() : '';
-  return text ? Array.from(text).slice(0, 64).join('') : 'Camera';
+  if (text) return Array.from(text).slice(0, 64).join('');
+  return Number.isInteger(number) && number > 0 ? `Camera ${number}` : 'Camera';
 }
 
 /// An engine's counters for Statistics (devices.mjs: the camera's samples,
