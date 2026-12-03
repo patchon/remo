@@ -14,7 +14,7 @@ import {
   CLIPBOARD_BOTH, CLIPBOARD_TO_REMOTE, CLIPBOARD_TO_LOCAL, CLIPBOARD_PAUSED, clipboardToLocal,
   CONTROLS_STRIP, CONTROLS_STRIP_BIDI, CONTROLS_KEEP, CLIPBOARD_MARKER_TITLE, CLIPBOARD_REFUSED_TITLE,
   CLIPBOARD_PENDING_TITLE, normaliseBarEdge, normaliseBarOrder, BAR_HINT_SESSIONS,
-  VISUALS, VIS_PRESETS, normaliseVisual,
+  VISUALS, VIS_PRESETS, normaliseVisual, mediaTypeWords, micFormatWords,
 } from './input.mjs';
 
 /// The one key these settings live under. localStorage is shared by everything
@@ -2142,10 +2142,56 @@ export function statisticsGroups(state, rates) {
   if (s.clipboard && typeof s.clipboard === 'object' && !Array.isArray(s.clipboard)) {
     groups.push({ title: 'Clipboard', rows: clipboardRows(s.clipboard) });
   }
+  // What this computer shares with the remote desktop, while anything is
+  // (docs/design/2026-12-03-camera-microphone-and-usb.md, 2).
+  if (s.devices && typeof s.devices === 'object' && !Array.isArray(s.devices)) {
+    const rows = devicesRows(s.devices);
+    if (rows.length) groups.push({ title: 'Devices', rows });
+  }
   if (s.screens && typeof s.screens === 'object' && !Array.isArray(s.screens)) {
     groups.push({ title: 'Screens', rows: screensRows(s.screens) });
   }
   return groups;
+}
+
+/// Statistics' Devices rows (the design, 2: states, formats, counts, sizes
+/// and rates, never what a device carries): the camera's state, the media
+/// type the remote desktop asked for, the samples sent with their keyframes
+/// and bytes, and how long one took to encode; the microphone's state, the
+/// format it records in, the packets sent, of which silence, their bytes and
+/// the level now; the USB devices shared, their requests and the bytes each
+/// way. Each part only where `devices` has it, which is while it is shared.
+function devicesRows(d) {
+  const part = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const rows = [];
+  const c = part(d.camera);
+  if (c) {
+    rows.push(
+      row('Camera', shown(c.state)),
+      row('Camera format', mediaTypeWords(c.mediaType)),
+      row('Camera samples', `${count(c.samples)}, ${count(c.keyframes)} keyframes, ${formatBytes(c.bytes)}`),
+      row('Camera encoding', Number.isFinite(c.encodeMs) && c.encodeMs >= 0 ? `${c.encodeMs.toFixed(1)} ms a sample` : '—'),
+    );
+  }
+  const m = part(d.microphone);
+  if (m) {
+    const level = typeof m.level === 'number' && m.level >= 0 ? levelAboveFloor(m.level > 0 ? 20 * Math.log10(m.level) : -Infinity) : null;
+    rows.push(
+      row('Microphone', shown(m.state)),
+      row('Microphone format', micFormatWords(m.format)),
+      row('Microphone packets', `${count(m.packets)}, ${count(m.silence)} of silence, ${formatBytes(m.bytes)}`),
+      row('Microphone level', level === null ? '—' : valueWords(level, 'db')),
+    );
+  }
+  const u = part(d.usb);
+  if (u) {
+    rows.push(
+      row('USB devices', count(u.devices)),
+      row('USB requests', count(u.requests)),
+      row('USB in / out', `${formatBytes(u.bytesIn)} / ${formatBytes(u.bytesOut)}`),
+    );
+  }
+  return rows;
 }
 
 /// Statistics' Sound rows: the state in the visualizer's words
