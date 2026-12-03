@@ -458,6 +458,15 @@ pub struct LoginRequest {
     /// connect: the first login is then `LoginOptions::rejoin` of the rest
     /// (docs/design/2026-10-21-rejoin-after-a-drop.md, D4).
     pub rejoin: Option<Vec<u8>>,
+    /// Whether the login takes cameras (`connect()`'s `camera`; see
+    /// `LoginOptions::camera`).
+    pub camera: bool,
+    /// Whether the login takes a microphone (`connect()`'s `microphone`; see
+    /// `LoginOptions::microphone`).
+    pub microphone: bool,
+    /// Whether the login takes USB devices (`connect()`'s `usb`; see
+    /// `LoginOptions::usb`).
+    pub usb: bool,
 }
 
 impl LoginRequest {
@@ -552,6 +561,12 @@ impl LoginRequest {
         options.clipboard = self.clipboard;
         options.clipboard_controls = self.clipboard_controls;
         options.clipboard_text_limit = self.clipboard_text_limit;
+        // The devices the page can serve in this browser
+        // (docs/design/2026-12-03-camera-microphone-and-usb.md, 2): accepting
+        // their channels shares nothing until the person shares a device.
+        options.camera = self.camera;
+        options.microphone = self.microphone;
+        options.usb = self.usb;
         // The page reads and writes `image/png` (the Clipboard API's
         // mandatory type), so images follow the clipboard switch and no
         // control of their own (D1 of docs/design/2026-10-17-clipboard-images.md).
@@ -598,6 +613,9 @@ mod tests {
 
     fn request(scale: u32) -> LoginRequest {
         LoginRequest {
+            camera: false,
+            microphone: false,
+            usb: false,
             domain: "CORP".into(),
             user: "alice".into(),
             password: "hunter2".into(),

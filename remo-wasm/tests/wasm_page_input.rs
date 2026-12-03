@@ -236,6 +236,17 @@ fn send(controller: &RdpController, event: &InputEvent) {
             stream_id,
             ref bytes,
         } => controller.queue_file_range(stream_id, bytes.clone()),
+        // What the device methods queue once they have read the page's
+        // arguments, which a native test cannot hand them.
+        InputEvent::AddCamera { .. }
+        | InputEvent::RemoveCamera { .. }
+        | InputEvent::CameraSample { .. }
+        | InputEvent::MicrophoneData { .. }
+        | InputEvent::UsbAdd { .. }
+        | InputEvent::UsbRemove { .. }
+        | InputEvent::UsbComplete { .. } => {
+            controller.queue_device(event.clone());
+        }
     }
 }
 
