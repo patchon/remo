@@ -1737,6 +1737,34 @@ mod tests {
         }
     }
 
+    /// What a device hub answers goes out as the DVC PDUs that carry it on
+    /// its channel, a long one as DATA_FIRST and DATA (MS-RDPEDYC 3.1.5.1)
+    /// that read back to the payload, nothing for a channel that is not
+    /// open, and a channel the hub closes as a DYNVC_CLOSE, forgotten.
+    #[test]
+    fn a_hubs_answer_goes_out_wrapped_and_its_closes_close() {
+        let mut h = DrdynvcHandler::new();
+        h.set_devices(true, false, false);
+        h.process(&create_req(0, 9, "RDCamera_Device_Enumerator"))
+            .unwrap();
+        let payload: Vec<u8> = (0..5000u32).map(|i| (i % 251) as u8).collect();
+        let mut out = DvcOutput::default();
+        h.absorb_device(
+            vec![(9, payload.clone()), (12, vec![1; 8])],
+            vec![],
+            &mut out,
+        );
+        assert!(out.outgoing.len() > 1, "a 5000-byte answer is fragmented");
+        assert_eq!(out.outgoing, wrap_data_pdus(9, 0, &payload));
+        for pdu in &out.outgoing {
+            assert!(pdu.len() <= MAX_DVC_PDU);
+        }
+        let mut out = DvcOutput::default();
+        h.absorb_device(vec![], vec![9, 12], &mut out);
+        assert_eq!(out.outgoing, vec![close(0, 9)]);
+        assert!(h.channels.is_empty());
+    }
+
     /// A camera's own channel is the hub's only once the frontend announced
     /// that camera: a server that opens one it was never told of is refused.
     #[test]
