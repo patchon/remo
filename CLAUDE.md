@@ -201,6 +201,7 @@ The browser verifies the RDP server's certificate by the policy the proxy's flag
 | A client's text in a proxy line, `{:?}`-quoted and cut at 300 bytes with its length | `policy::quoted` | |
 | A change to what is stored, read again first and writing only what changes | `changeConnections` (with `updateConnection`) and `changePrefs` over `storePrefs`, in `index.html` | `wiringGuard` in `static/input.test.mjs`: one `saveConnections`, in `changeConnections` over `loadConnections(storage)`; `readPrefs()` in `storePrefs`; no `storePrefs(prefs)` |
 | Every pointer event the page sends (a move, a button, a wheel step), counted and its position kept for Statistics and Monitor | `pointerSend` in `index.html` | `pointerGuard` in `static/input.test.mjs`: no `controller.mouse_` call outside it |
+| MS-RDPEA's AUDIO_FORMAT reader and writer, for sound out and the microphone alike | `protocol::rdpsnd::WaveFormat::{unpack, pack}`, which `protocol::rdpeai` reads and writes through | |
 | Which saved connection a target is: the user, the port, the host in any case (RFC 4343) | `targetKey` in `store.mjs`, read through `entryFor` by the card as the field is typed and by `recordLive` at go-live, and the key of what the page holds per connection (`clipboardAsked`) | the store tests of `entryFor` and `targetKey` |
 
 Notes on those:

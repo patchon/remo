@@ -78,6 +78,15 @@ the remote session. They chose, from the three ways below, all three, the camera
 - Before the person shares, the page sends silence of the open format, so an application recording
   in the session gets a microphone that is quiet rather than one that fails; the popover says the
   remote desktop is listening and the bar says so once as news.
+- gnome-remote-desktop 51.0 (read in its `grd-rdp-dvc-audio-input.c`) opens the channel only
+  while an application in the session records from its PipeWire source and closes it when the
+  recording stops, so `Ready` and `Open` come together for each recording, and the Microphone
+  group shows while something records and stays for the session once shown. It offers A-law and
+  PCM, two channels at 44100 Hz, and asks for 441 frames (10 ms) a packet: about 1.4 Mbit/s of
+  PCM upstream, which A-law would halve (not built). It ends its audio input for the rest of the
+  connection at any misstep: no Open Reply within 10 s, a client Sound Formats or Data PDU not
+  behind an Incoming Data PDU, no exact format match, a Format Change of the client's own, an Open
+  Reply that fails. Core never makes one of these: it answers at once, in that order.
 - The browser's capture: `getUserMedia` with its echo cancellation, noise suppression and gain
   control on, an `AudioWorklet` (`static/mic-worklet.mjs`) handing the page each block, resampled to
   the open rate and channels and converted to 16-bit PCM in pure functions.
