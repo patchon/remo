@@ -15530,6 +15530,79 @@ test("clipboardGuard reads input.mjs and store.mjs as well, which the text passe
 const CLIPBOARD_GUARD = "index.html reads and writes the clipboard only where the design allows, and logs and stores none of it"
   + ', nor do input.mjs and store.mjs';
 
+// ── Guard: what a device carries stays out of the console, Logs and storage ──
+// docs/design/2026-12-03-camera-microphone-and-usb.md, 2, and CLAUDE.md,
+// Devices from this computer: a camera's pictures, a microphone's sound and
+// a USB transfer's bytes are the person's, as the clipboard is, and nothing
+// keeps, logs or shows them but the camera's preview and the microphone's
+// level in the popover. The runs above hold what the page does with one
+// event at a time; this, like clipboardGuard, reads the page, so that a line
+// added later cannot carry an event, a sample or a request out unseen.
+
+/// The page's device functions: every named function whose name says
+/// camera, microphone, USB or device, the wasm's three handlers among them,
+/// as `{ name, body }`, strings blanked. The engines' own lines
+/// (engineLine) are devices.mjs's words, which its own guards hold.
+function deviceFunctions(code) {
+  return functions(code).filter((f) => /camera|mic|usb|device/i.test(f.name)).map((f) => ({ name: f.name, body: code.slice(f.start, f.end) }));
+}
+
+/// Whether `code`, strings blanked, calls pageLog or step with an argument
+/// that is neither a literal nor one call of deviceLogLine, whose words
+/// input.mjs's tests hold to states, formats, ids and counts whatever the
+/// event holds.
+function deviceLogsMore(code) {
+  for (const m of code.matchAll(/(?<![\w$.])(?:pageLog|step)\s*\(/g)) {
+    const at = m.index + m[0].length - 1;
+    const end = closing(code, at);
+    if (end < 0) return true;
+    const helper = (a) => /^deviceLogLine\s*\(/.test(a) && closing(a, a.indexOf('(')) === a.length;
+    if (!topLevel(code.slice(at + 1, end - 1)).every((a) => /^(['"`])\s*\1$/.test(a) || helper(a))) return true;
+  }
+  return false;
+}
+
+/// What `html`'s device functions do with a device's bytes that they must
+/// not, as a list: a console line, a line of Logs of more than literals or
+/// deviceLogLine's words, a storage write; and the wasm's three handlers,
+/// which every event comes through, missing.
+function deviceGuard(html) {
+  const code = blankStrings(pageCode(html));
+  const fns = deviceFunctions(code);
+  const found = ['onCamera', 'onMicrophone', 'onUsb'].filter((n) => !fns.some((f) => f.name === n)).map((n) => 'no ' + n);
+  for (const { name, body } of fns) {
+    if (/(?<![\w$])console\s*\./.test(body)) found.push(`a console line in ${name}`);
+    if (deviceLogsMore(body)) found.push(`a log line of more than literals or deviceLogLine in ${name}`);
+    if (/\b(?:localStorage|sessionStorage|indexedDB)\b|(?<![\w$.])(?:storePrefs|changePrefs|savePrefs|saveConnections|changeConnections)\s*\(/.test(body)) {
+      found.push(`storage in ${name}`);
+    }
+  }
+  return found;
+}
+
+test('deviceGuard passes device functions that log literals and deviceLogLine alone, and finds each other line', () => {
+  const dPage = (lines) => '<script type="module">\n' + [
+    "function onCamera(event) {\n  if (event.kind === 'sample') { cameraSample(event); return; }\n  pageLog('info', deviceLogLine('camera', event));\n}",
+    "function onMicrophone(event) {\n  pageLog('info', deviceLogLine('microphone', event));\n  step('info', 'page', 'microphone opened');\n}",
+    'function onUsb(event) {\n  usbRequest(event);\n}',
+    ...lines].join('\n') + '\n</script>';
+  eq(deviceGuard(dPage([])), []);
+  for (const [what, line] of [
+    ['a console line in cameraSample', 'function cameraSample(event) { console.debug(event.bytes); }'],
+    ['a log line of more than literals or deviceLogLine in usbRequest', "function usbRequest(event) { pageLog('debug', event.op); }"],
+    ['a log line of more than literals or deviceLogLine in micStart', "function micStart(bytes) { step('debug', 'page', `sent ${bytes}`); }"],
+    ['a log line of more than literals or deviceLogLine in usbComplete', "function usbComplete(c) { pageLog('debug', deviceLogLine('usb', c) + c.data); }"],
+    ['storage in devicesEnded', "function devicesEnded() { localStorage.setItem('x', '1'); }"],
+    ['storage in cameraShare', 'function cameraShare() { changePrefs({ camera: true }); }'],
+  ]) {
+    const found = deviceGuard(dPage([line]));
+    if (!found.includes(what)) throw new Error(`passed a page with ${line}: ${JSON.stringify(found)}`);
+  }
+  eq(deviceGuard('<script type="module">\nfunction onCamera() {}\n</script>'), ['no onMicrophone', 'no onUsb']);
+});
+
+const DEVICE_GUARD = "index.html's device functions log only literals and deviceLogLine's words, and store nothing a device carries";
+
 // ── Run: Use all screens' windows, from the page's own script ──────────
 // The guards above read the page; these run it. What becomes of the two
 // windows through a session (a Cmd+W on the companion, the session ending
@@ -35943,6 +36016,7 @@ if (page.reason) {
   console.log('skip - ' + COOKIE_GUARD + ' # ' + page.reason);
   console.log('skip - ' + ALL_SCREENS_GUARD + ' # ' + page.reason);
   console.log('skip - ' + CLIPBOARD_GUARD + ' # ' + page.reason);
+  console.log('skip - ' + DEVICE_GUARD + ' # ' + page.reason);
   console.log('skip - ' + SETTINGS_GUARD + ' # ' + page.reason);
   for (const [name] of PAGE_RUNS) console.log('skip - ' + name + ' # ' + page.reason);
   // A skip that passed would let a runtime that cannot read the page (deno
@@ -35974,6 +36048,7 @@ else {
   test(CLIPBOARD_GUARD, () => eq(clipboardGuard(page.text, {
     'input.mjs': helpers['input.mjs'].text, 'store.mjs': helpers['store.mjs'].text,
   }), []));
+  test(DEVICE_GUARD, () => eq(deviceGuard(page.text), []));
   test('noticeBlocks on the committed notices: every licence text a block of its own, the blocks the text as served', () => {
     // docs/design/2026-11-10-sound-page-volume-password-notices.md, 5.
     eq(servedNotices.reason || null, null, 'the notices read');
