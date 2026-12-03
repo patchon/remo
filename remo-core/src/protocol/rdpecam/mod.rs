@@ -357,7 +357,7 @@ impl CameraHub {
     /// channel's is (Q1-03 of `docs/audit/2026-11-06-release-review/`).
     pub fn opened(&mut self, channel: u32, name: &str) -> CameraOutput {
         let mut out = CameraOutput::default();
-        self.let_go(channel, &mut out);
+        self.let_go(channel, "opened again in place", &mut out);
         if name == ENUMERATOR_CHANNEL {
             if let Some(old) = self.enumerator.as_ref().map(|e| e.channel) {
                 log::warn!(
@@ -434,7 +434,7 @@ impl CameraHub {
     /// stays announced, for the server may open its channel again.
     pub fn closed(&mut self, channel: u32) -> CameraOutput {
         let mut out = CameraOutput::default();
-        self.let_go(channel, &mut out);
+        self.let_go(channel, "closed", &mut out);
         out
     }
 
@@ -643,18 +643,19 @@ impl CameraHub {
             .position(|c| c.device.as_ref().is_some_and(|d| d.channel == channel))
     }
 
-    /// Let go of what the hub holds on `channel`, as at its close.
-    fn let_go(&mut self, channel: u32, out: &mut CameraOutput) {
+    /// Let go of what the hub holds on `channel`, as at its close; `why`
+    /// says what happened to the channel, for the line.
+    fn let_go(&mut self, channel: u32, why: &str, out: &mut CameraOutput) {
         if self
             .enumerator
             .as_ref()
             .is_some_and(|e| e.channel == channel)
         {
-            log::debug!("[rdpecam] the camera enumeration channel ch={channel} closed");
+            log::debug!("[rdpecam] the camera enumeration channel ch={channel} {why}");
             self.forget_enumerator(out);
         } else if let Some(at) = self.device_at(channel) {
             log::debug!(
-                "[rdpecam] camera {}'s channel ch={channel} closed",
+                "[rdpecam] camera {}'s channel ch={channel} {why}",
                 self.cameras[at].id
             );
             self.forget_device(at, out);
@@ -892,7 +893,7 @@ fn answer<'a>(
         ServerMessage::DeactivateDeviceRequest => {
             // Streaming ends at a Deactivate as at a Stop (3.1.1).
             stop(id, device, events);
-            device.activations -= 1;
+            device.activations = device.activations.saturating_sub(1);
             if device.activations == 0 {
                 log::debug!("[rdpecam] camera {id} deactivated");
                 events.push(CameraEvent::Deactivated { camera: id });
