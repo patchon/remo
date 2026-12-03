@@ -4452,6 +4452,88 @@ mod tests {
             );
         }
 
+        /// docs/design/2026-12-03-camera-microphone-and-usb.md: what a
+        /// camera channel says reaches the frontend as `RdpEvent::Camera`
+        /// from the drdynvc message that said it, and a sample the frontend
+        /// makes leaves on drdynvc as the DVC PDUs that carry it, each a
+        /// static channel message of one chunk (MS-RDPEDYC 3.1.5.1), in order.
+        #[test]
+        fn a_camera_sample_leaves_as_its_dvc_pdus_and_the_cameras_news_is_an_event() {
+            let (mut session, _, sent) = session();
+            session.drdynvc_channel = Some(DRDYNVC_CHANNEL);
+            session.drdynvc_handler.set_devices(true, false, false);
+            let message = |dvc: &[u8]| {
+                let mut chunk = u32::try_from(dvc.len()).unwrap().to_le_bytes().to_vec();
+                chunk.extend_from_slice(&3u32.to_le_bytes());
+                chunk.extend_from_slice(dvc);
+                chunk
+            };
+            let mut create = vec![0x10, 5];
+            create.extend_from_slice(b"RDCamera_Device_Enumerator\0");
+            block_on(session.handle_drdynvc_data(&message(&create))).unwrap();
+            block_on(session.handle_drdynvc_data(&message(&[0x30, 5, 0x02, 0x04]))).unwrap();
+            assert!(matches!(
+                session.pending_events.pop_front(),
+                Some(RdpEvent::Camera(
+                    crate::protocol::rdpecam::CameraEvent::Ready
+                ))
+            ));
+            let media = crate::protocol::rdpecam::MediaType {
+                format: crate::protocol::rdpecam::VideoFormat::H264,
+                width: 640,
+                height: 480,
+                frame_rate_numerator: 30,
+                frame_rate_denominator: 1,
+                pixel_aspect_ratio_numerator: 1,
+                pixel_aspect_ratio_denominator: 1,
+                flags: 0x01,
+            };
+            block_on(session.add_camera(1, "Camera", &[media])).unwrap();
+            let mut create = vec![0x10, 6];
+            create.extend_from_slice(b"RDCamera_Device_1\0");
+            block_on(session.handle_drdynvc_data(&message(&create))).unwrap();
+            let mut start = vec![0x30, 6, 0x02, 0x0F, 0x00, 0x01];
+            for v in [640u32, 480, 30, 1, 1, 1] {
+                start.extend_from_slice(&v.to_le_bytes());
+            }
+            start.push(0x01);
+            block_on(session.handle_drdynvc_data(&message(&[0x30, 6, 0x02, 0x07]))).unwrap();
+            block_on(session.handle_drdynvc_data(&message(&start))).unwrap();
+            block_on(session.handle_drdynvc_data(&message(&[0x30, 6, 0x02, 0x11, 0x00]))).unwrap();
+            let events: Vec<_> = session.pending_events.drain(..).collect();
+            assert!(events.iter().any(|e| matches!(
+                e,
+                RdpEvent::Camera(crate::protocol::rdpecam::CameraEvent::SampleWanted {
+                    camera: 1,
+                    stream: 0
+                })
+            )));
+
+            sent.borrow_mut().clear();
+            let sample: Vec<u8> = (0..4000u32).map(|i| (i % 249) as u8).collect();
+            block_on(session.camera_sample(1, 0, &sample)).unwrap();
+            let mut response = vec![0x02, 0x12, 0x00];
+            response.extend_from_slice(&sample);
+            let pdus: Vec<Vec<u8>> =
+                crate::testing::sent_on_channel(&sent.borrow(), DRDYNVC_CHANNEL)
+                    .into_iter()
+                    .map(|chunk| {
+                        assert_eq!(chunk.flags & 0x03, 0x03, "one chunk a message");
+                        chunk.data
+                    })
+                    .collect();
+            let mut whole = Vec::new();
+            for pdu in &pdus {
+                // DATA_FIRST (cmd 2, Sp 1: a 16-bit length) then DATA (cmd 3),
+                // each on channel 6.
+                let skip = if pdu[0] >> 4 == 2 { 4 } else { 2 };
+                assert_eq!(pdu[1], 6);
+                whole.extend_from_slice(&pdu[skip..]);
+            }
+            assert!(pdus.len() >= 3);
+            assert_eq!(whole, response);
+        }
+
         /// docs/design/2026-09-23-frame-acks.md: a frame the page decodes is
         /// acknowledged when the page says so, on the next `recv_event`.
         #[test]

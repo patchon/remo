@@ -1857,6 +1857,121 @@ mod tests {
         );
     }
 
+    /// A camera through the multiplexer in gnome-remote-desktop 51.0's own
+    /// sequence (its `grd-rdp-dvc-camera-enumerator.c` and
+    /// `grd-rdp-dvc-camera-device.c`): the enumerator opened and the
+    /// version agreed, the camera announced by the frontend, its channel
+    /// opened and accepted, activated, its stream and media types listed,
+    /// no property, a stream started, a sample asked for and answered with
+    /// one longer than a DVC PDU (DATA_FIRST and DATA, MS-RDPEDYC 3.1.5.1),
+    /// the stream stopped. MS-RDPECAM 1.3, 2.2.
+    #[test]
+    fn a_camera_runs_through_the_multiplexer_as_gnome_remote_desktop_drives_it() {
+        let media = MediaType {
+            format: crate::protocol::rdpecam::VideoFormat::H264,
+            width: 640,
+            height: 480,
+            frame_rate_numerator: 30,
+            frame_rate_denominator: 1,
+            pixel_aspect_ratio_numerator: 1,
+            pixel_aspect_ratio_denominator: 1,
+            flags: 0x01,
+        };
+        let mut media_bytes = vec![0x01];
+        for v in [640u32, 480, 30, 1, 1, 1] {
+            media_bytes.extend_from_slice(&v.to_le_bytes());
+        }
+        media_bytes.push(0x01);
+
+        let mut h = DrdynvcHandler::new();
+        h.set_devices(true, false, false);
+        let out = h
+            .process(&create_req(0, 5, "RDCamera_Device_Enumerator"))
+            .unwrap();
+        let mut expected = vec![create_rsp(0, 5, 0)];
+        expected.extend(wrap_data_pdus(5, 0, &[0x02, 0x03]));
+        assert_eq!(out.outgoing, expected, "the client asks for version 2");
+        assert!(
+            h.add_camera(1, "Camera", &[media]).is_err(),
+            "not before the version"
+        );
+
+        let out = h.process(&data(0, 5, &[0x02, 0x04])).unwrap();
+        assert_eq!(out.camera, vec![CameraEvent::Ready]);
+
+        let out = h.add_camera(1, "Camera", &[media]).unwrap();
+        let mut added = vec![0x02, 0x05];
+        for unit in "Camera".encode_utf16().chain([0]) {
+            added.extend_from_slice(&unit.to_le_bytes());
+        }
+        added.extend_from_slice(b"RDCamera_Device_1\0");
+        assert_eq!(out.outgoing, wrap_data_pdus(5, 0, &added));
+
+        let out = h.process(&create_req(0, 6, "RDCamera_Device_1")).unwrap();
+        assert_eq!(out.outgoing.first(), Some(&create_rsp(0, 6, 0)));
+
+        let ask = |h: &mut DrdynvcHandler, msg: &[u8]| h.process(&data(0, 6, msg)).unwrap();
+        let out = ask(&mut h, &[0x02, 0x07]);
+        assert_eq!(out.outgoing, wrap_data_pdus(6, 0, &[0x02, 0x01]));
+        assert_eq!(out.camera, vec![CameraEvent::Activated { camera: 1 }]);
+        let out = ask(&mut h, &[0x02, 0x09]);
+        assert_eq!(
+            out.outgoing,
+            wrap_data_pdus(6, 0, &[0x02, 0x0A, 0x01, 0x00, 0x01, 0x01, 0x01])
+        );
+        let out = ask(&mut h, &[0x02, 0x0B, 0x00]);
+        let mut list = vec![0x02, 0x0C];
+        list.extend_from_slice(&media_bytes);
+        assert_eq!(out.outgoing, wrap_data_pdus(6, 0, &list));
+        let out = ask(&mut h, &[0x02, 0x14]);
+        assert_eq!(out.outgoing, wrap_data_pdus(6, 0, &[0x02, 0x15]));
+
+        let mut start = vec![0x02, 0x0F, 0x00];
+        start.extend_from_slice(&media_bytes);
+        let out = ask(&mut h, &start);
+        assert_eq!(out.outgoing, wrap_data_pdus(6, 0, &[0x02, 0x01]));
+        assert_eq!(
+            out.camera,
+            vec![CameraEvent::Started {
+                camera: 1,
+                stream: 0,
+                media_type: media,
+            }]
+        );
+
+        let out = ask(&mut h, &[0x02, 0x11, 0x00]);
+        assert!(
+            out.outgoing.is_empty(),
+            "the sample is the frontend's to make"
+        );
+        assert_eq!(
+            out.camera,
+            vec![CameraEvent::SampleWanted {
+                camera: 1,
+                stream: 0
+            }]
+        );
+        let sample: Vec<u8> = (0..4000u32).map(|i| (i % 253) as u8).collect();
+        let out = h.camera_sample(1, 0, &sample);
+        let mut response = vec![0x02, 0x12, 0x00];
+        response.extend_from_slice(&sample);
+        assert_eq!(out.outgoing, wrap_data_pdus(6, 0, &response));
+        assert!(out.outgoing.len() >= 3, "longer than a DVC PDU");
+        assert!(
+            h.camera_sample(1, 0, &sample).outgoing.is_empty(),
+            "a sample no request owes is not sent"
+        );
+
+        let out = ask(&mut h, &[0x02, 0x10]);
+        assert_eq!(out.outgoing, wrap_data_pdus(6, 0, &[0x02, 0x01]));
+        assert_eq!(out.camera, vec![CameraEvent::Stopped { camera: 1 }]);
+
+        let out = h.remove_camera(1);
+        let mut removed = vec![0x02, 0x06];
+        removed.extend_from_slice(b"RDCamera_Device_1\0");
+        assert_eq!(out.outgoing, wrap_data_pdus(5, 0, &removed));
+    }
+
     /// A camera's own channel is the hub's only once the frontend announced
     /// that camera: a server that opens one it was never told of is refused.
     #[test]
