@@ -465,6 +465,10 @@ test('a connection keeps its playback volume (0-100, default 100) and whether it
   // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
   const rs = (v) => normaliseConnection({ host: 'testhost', rememberSound: v }).rememberSound;
   eq([rs(undefined), rs(true), rs(false), rs('false'), rs(0)], [true, true, false, true, true]);
+  // Keep sound whole on a shaky connection, on unless stored false
+  // (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 3).
+  const sw = (v) => normaliseConnection({ host: 'testhost', soundWhole: v }).soundWhole;
+  eq([sw(undefined), sw(true), sw(false), sw('false'), sw(0)], [true, true, false, true, true]);
 });
 
 test('startsMuted: a session starts as the last left it while Remember the volume is on, and muted while it is off', () => {
@@ -672,7 +676,7 @@ const ENTRY_MOVED = Object.freeze({ reconnect: true, filesClearAfter: true, file
 const CONNECTION_KEYS = [
   'audio', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'clipboardLimit', 'colour',
   'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'name', 'port', 'reconnect',
-  'rememberSound', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
+  'rememberSound', 'soundWhole', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
 ];
 
 function conn(over) {
@@ -680,7 +684,7 @@ function conn(over) {
     id: 1, name: 'testhost', host: 'testhost', port: 3389, user: 'testuser',
     domain: '', display: '1280 × 800', audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false, rememberSound: true,
+    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false, rememberSound: true, soundWhole: true,
   }, over || {});
 }
 
@@ -722,7 +726,7 @@ test('parseConnections repairs a field of the wrong type and keeps the entry', (
     id: 4, name: 'testhost', host: 'testhost', port: DEFAULT_PORT, user: '',
     domain: '', display: DEFAULT_DISPLAY, audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true, rememberSound: true,
+    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true, rememberSound: true, soundWhole: true,
   }]);
 });
 
@@ -751,7 +755,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
     conn({ id: 2, usedAt: 200, host: 'other', name: 'Other', user: 'me', domain: 'CORP', audio: true, clipboard: true,
       clipboardDirection: 'to-local', colour: 5 })];
   const d = store.newEntrySettings(items);
-  eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
+  eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
     'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'],
      'the settings, and no name, target, domain, colour or id');
   eq([d.display, d.audio, d.clipboard, d.clipboardDirection], ['1280 × 800', true, true, 'to-local'], "the last one's");
@@ -767,6 +771,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
   // (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
   const left = store.newEntrySettings([conn({ id: 1, usedAt: 5, startMuted: false, rememberSound: false })]);
   eq([left.startMuted, left.rememberSound], [true, false], 'first session muted; the switch carried');
+  eq(store.newEntrySettings([conn({ id: 1, usedAt: 5, soundWhole: false })]).soundWhole, false, 'Keep sound whole carried as well');
   // Never used, the newest saved is the last one.
   eq(store.newEntrySettings([conn({ id: 1 }), conn({ id: 2, audio: true })]).audio, true, 'the newest');
 });
@@ -1795,24 +1800,41 @@ test("streamLine ends with the sound's numbers in a session that asked for sound
   // what the five seconds between them cost the sound.
   eq(store.streamLine(liveState({ sound: soundState() }), { in: 1536, out: 120, pictures: 23.6 }),
      'stats: 312 shown, 24 a second; decode 6.4 ms; received 1.5 KiB a second; sent 120 B a second; queued 0 B; '
-     + 'sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms');
+     + 'sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms; target 150 ms; late up to 40 ms');
   eq(store.streamLine(liveState({ sound: soundState({ dropped: { shed: 0, held: 0, refused: 0 }, dry: 0, bufferedMs: 0 }) })),
-     'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 0; ran dry 0; buffered 0 ms', 'a nought is a number');
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 0; ran dry 0; buffered 0 ms; target 150 ms; late up to 40 ms', 'a nought is a number');
   eq(store.streamLine(liveState()), 'stats: 312 shown; decode 6.4 ms; queued 0 B', 'no sound asked, none said');
   eq(store.streamLine(liveState({ sound: {} })), 'stats: 312 shown; decode 6.4 ms; queued 0 B', 'nothing known of it yet');
-  eq(store.streamLine(liveState({ sound: soundState({ played: undefined, dropped: null, bufferedMs: -1 }) })),
+  eq(store.streamLine(liveState({ sound: soundState({ played: undefined, dropped: null, bufferedMs: -1, targetMs: undefined, lateMs: NaN }) })),
      'stats: 312 shown; decode 6.4 ms; queued 0 B; sound ran dry 1', 'what is not known is left out');
-  eq(store.streamLine({ sound: soundState() }), 'stats: sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms');
+  eq(store.streamLine({ sound: soundState() }),
+     'stats: sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms; target 150 ms; late up to 40 ms');
   for (const junk of [null, 'x', 7, []]) eq(store.streamLine(liveState({ sound: junk })), 'stats: 312 shown; decode 6.4 ms; queued 0 B', String(junk));
   // Never over a line: where the reasons would take it past one, the
   // dropped blocks are said by their count alone.
   const bytes = (t) => new TextEncoder().encode(t).length;
   const most = 99999999;
   const long = store.streamLine(liveState({ frames: most, dropped: most, decodeMs: 9999.99, queuedBytes: 2 ** 40,
-    sound: soundState({ played: most, dropped: { shed: most, held: most, refused: most }, dry: most, bufferedMs: 99999 }) }),
+    pathRoundTrip: { ms: 99999, ageMs: 0, waitingMs: 99999999 },
+    sound: soundState({ played: most, dropped: { shed: most, held: most, refused: most }, dry: most, bufferedMs: 99999, faster: most,
+      slower: most, longestGapMs: 99999, targetMs: 1000, lateMs: 99999 }) }),
     { in: 2 ** 40, out: 2 ** 40, pictures: 9999 });
   eq(bytes(long) <= store.DEBUG_LINE_BYTES, true, bytes(long) + ' bytes: ' + long);
   eq(long.endsWith('; sound 99999999 played; dropped 299999997; ran dry 99999999; buffered 99999 ms'), true, long);
+});
+
+test("streamLine carries the round trip to the proxy, and the sound's target, longest gap, blocks played faster and lateness", () => {
+  // docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 4: the
+  // trace that day needed the cause beside the result.
+  eq(store.streamLine(liveState({ pathRoundTrip: { ms: 42.3, ageMs: 100, waitingMs: 0 } })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; round trip to the proxy 42 ms');
+  eq(store.streamLine(liveState({ pathRoundTrip: { ms: 42.3, ageMs: 100, waitingMs: 3500 } })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; round trip to the proxy 42 ms, no answer for 3 s');
+  eq(store.streamLine(liveState({ sound: soundState({ faster: 159, slower: 41, dry: 3, longestGapMs: 120.4, targetMs: 452, lateMs: 380, dropped: { shed: 0, quiet: 2, held: 0, refused: 0 } }) })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 2: 2 in quiet stretches; played faster 159; played slower 41; '
+     + 'ran dry 3, the longest 120 ms; buffered 142 ms; target 452 ms, grown by late sound; late up to 380 ms');
+  eq(store.streamLine(liveState({ sound: soundState({ whole: false, lateMs: 0 }) })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms; target 150 ms, fixed');
 });
 
 test("streamStep keeps one line of the journal's room for the stream's stop line", () => {
@@ -2128,7 +2150,8 @@ test('Statistics says what it does not know instead of printing NaN', () => {
 /// (docs/design/2026-11-10-sound-and-pointer-numbers.md, 3).
 function soundState(over) {
   return Object.assign({ state: 'Playing', codec: 'opus', rate: 48000, channels: 2, bits: 16, bytes: 1_234_567, played: 3000,
-    dropped: { shed: 2, held: 1, refused: 0 }, dry: 1, bufferedMs: 142.4, levelL: 48, levelR: 46 }, over || {});
+    dropped: { shed: 2, held: 1, refused: 0 }, dry: 1, longestGapMs: 0, faster: 0, slower: 0, bufferedMs: 142.4, targetMs: 150, lateMs: 40.2, whole: true,
+    levelL: 48, levelR: 46 }, over || {});
 }
 
 test('a session that asked for sound has a Sound section after Video, and one that did not has none', () => {
@@ -2136,7 +2159,8 @@ test('a session that asked for sound has a Sound section after Video, and one th
   const groups = statisticsGroups(liveState({ sound: soundState() }));
   eq(groups.map((g) => g.title), ['Network', 'Video', 'Sound', 'Display', 'Input']);
   eq(rowsOf(groups, 'Sound'), ['State=Playing', 'Format=Opus, 48 kHz, 2 channels', 'Received=1.2 MiB', 'Blocks played=3000',
-    'Blocks dropped=3: 2 to catch up, 1 held by the browser', 'Ran dry=1', 'Buffered=142 ms', 'Level=-12 dB left, -14 dB right']);
+    'Blocks dropped=3: 2 to catch up, 1 held by the browser', 'Played faster=0', 'Played slower=0', 'Ran dry=1', 'Buffered=142 ms', 'Target=150 ms',
+    'Arriving late=up to 40 ms in the last 20 s', 'Level=-12 dB left, -14 dB right']);
   eq(rowsOf(statisticsGroups(liveState({ sound: soundState() }), { in: 0, out: 0, pictures: 0, sound: 16000 }), 'Sound')[2],
      'Received=1.2 MiB, 15.6 KiB a second', 'its rate once measured');
   for (const junk of [null, 'x', 7, []]) eq(statisticsGroups(liveState({ sound: junk })).map((g) => g.title), BASE, String(junk));
@@ -2145,12 +2169,24 @@ test('a session that asked for sound has a Sound section after Video, and one th
 test("Statistics' Sound says PCM's depth, a mono level, every reason a block was dropped, and what it does not know", () => {
   const rows = (over) => rowsOf(statisticsGroups(liveState({ sound: soundState(over) })), 'Sound');
   eq(rows({ codec: 'pcm', rate: 44100, channels: 1, levelR: null })[1], 'Format=PCM 16-bit, 44.1 kHz, 1 channel');
-  eq(rows({ channels: 1, levelR: null })[7], 'Level=-12 dB');
-  eq(rows({ levelL: 0, levelR: 0 })[7], 'Level=Silence left, Silence right');
+  eq(rows({ channels: 1, levelR: null })[11], 'Level=-12 dB');
+  eq(rows({ levelL: 0, levelR: 0 })[11], 'Level=Silence left, Silence right');
   eq(rows({ dropped: { shed: 0, held: 0, refused: 0 } })[4], 'Blocks dropped=0');
   eq(rows({ dropped: { shed: 0, held: 0, refused: 4 } })[4], 'Blocks dropped=4: 4 refused by the browser');
   eq(rowsOf(statisticsGroups(liveState({ sound: {} })), 'Sound'),
-     ['State=—', 'Format=—', 'Received=—', 'Blocks played=—', 'Blocks dropped=—', 'Ran dry=—', 'Buffered=—', 'Level=—']);
+     ['State=—', 'Format=—', 'Received=—', 'Blocks played=—', 'Blocks dropped=—', 'Played faster=—', 'Played slower=—', 'Ran dry=—', 'Buffered=—',
+       'Target=—', 'Arriving late=—', 'Level=—']);
+});
+
+test("Statistics' Sound says the target, how late sound came, the longest gap, the blocks dropped while quiet and those played faster or slower", () => {
+  // docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 4.
+  const rows = (over) => rowsOf(statisticsGroups(liveState({ sound: soundState(over) })), 'Sound');
+  eq(rows({ targetMs: 452.4, lateMs: 380.2, dry: 3, longestGapMs: 120.4, faster: 159, slower: 41, dropped: { shed: 0, quiet: 4, held: 0, refused: 0 } }).slice(4, 11),
+     ['Blocks dropped=4: 4 in quiet stretches', 'Played faster=159', 'Played slower=41', 'Ran dry=3, the longest 120 ms', 'Buffered=142 ms',
+       'Target=452 ms, grown by late sound', 'Arriving late=up to 380 ms in the last 20 s']);
+  eq(rows({ whole: false })[9], 'Target=150 ms, fixed', 'with the setting off');
+  eq([rows({ lateMs: 0.4 })[10], rows({ dry: 0, longestGapMs: 300 })[7]], ['Arriving late=On time', 'Ran dry=0']);
+  eq(rows({ dropped: { shed: 2, quiet: 3, held: 1, refused: 0 } })[4], 'Blocks dropped=6: 2 to catch up, 3 in quiet stretches, 1 held by the browser');
 });
 
 /// The pointer's numbers as the page hands them to Statistics' Input.

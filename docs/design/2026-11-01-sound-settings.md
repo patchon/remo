@@ -290,7 +290,10 @@ a block, started on the session's `AudioContext` through the volume gain.
   since 2026-11-22 is not owed: no change waits for a check in Safari
   (CLAUDE.md, Browser page).
 - **Where a block starts** is one rule, `audioSlot` in `input.mjs` (R2-13 in
-  the same audit): straight after what is queued while anything is, a late
+  the same audit; since 2026-12-03 `soundPlan`, which is this rule exactly
+  with Keep sound whole on a shaky connection off and a target as late as
+  sound has come with it on,
+  `docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md`): straight after what is queued while anything is, a late
   block putting in no silence; a lookahead (`AUDIO_LOOKAHEAD_MS`, 150 ms)
   ahead of the clock once the queue has run dry, under `AUDIO_DRY_MS` (50 ms,
   over twice the device buffer the browser renders ahead by: 21 ms under

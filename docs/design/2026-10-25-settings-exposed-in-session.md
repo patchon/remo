@@ -46,6 +46,7 @@ is running.
 | Play remote audio | `audio` | fixed at login (names `rdpsnd`) | Mute and the volume on the bar's speaker, which a session without sound does not have; the session window's Sound says where to turn it on for the next sign-in, with no switch (2026-11-08) | correct |
 | Volume | `volume` | **mid-session** (client-side gain; the server keeps sending full-scale PCM) | bar audio popover (the speaker) | exposed |
 | Remember the volume | `rememberSound` | applied at go-live (the bar's Mute and volume change playback after, and write `startMuted` and `volume`); Start muted until 2026-11-10 | — | correct: card only |
+| Keep sound whole on a shaky connection | `soundWhole` | **mid-session** (read at each block of sound, `soundPlan`) | session window, Sound, its Playback group, while the session has sound (2026-12-03, `docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md`) | exposed |
 | Desktop size | `display` | **mid-session** (`request_desktop_size`) | session window, Display | exposed |
 | Use full resolution | `density` | **mid-session** (MS-RDPEDISP carries scale) | session window, Display | exposed |
 | Share clipboard (on/off) | `clipboard` | fixed at login (names `cliprdr`) | Paused is the mid-session form, on the bar's Share clipboard switch | correct |
