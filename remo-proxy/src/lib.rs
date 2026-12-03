@@ -107,6 +107,13 @@ const SW_JS: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/sw.js"));
 const SW_JS_CODINGS: Codings = codings!(SW_JS, "sw.js");
 const WORKER_MJS: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/video-worker.mjs"));
 const WORKER_MJS_CODINGS: Codings = codings!(WORKER_MJS, "video-worker.mjs");
+/// The page's engines for a camera, a microphone and USB devices of the
+/// person's computer (docs/design/2026-12-03-camera-microphone-and-usb.md).
+const DEVICES_MJS: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/devices.mjs"));
+const DEVICES_MJS_CODINGS: Codings = codings!(DEVICES_MJS, "devices.mjs");
+/// The microphone's capture, an AudioWorklet module (the same design, 4).
+const MIC_WORKLET_MJS: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/mic-worklet.mjs"));
+const MIC_WORKLET_MJS_CODINGS: Codings = codings!(MIC_WORKLET_MJS, "mic-worklet.mjs");
 /// What the page is: the commit the build comes from, which the Makefile
 /// writes from git (CLAUDE.md, Browser page).
 const VERSION_JSON: &[u8] = include_bytes!(concat!(env!("REMO_ASSET_DIR"), "/version.json"));
@@ -1478,6 +1485,19 @@ async fn serve_worker_mjs() -> impl IntoResponse {
     serve_js(WORKER_MJS_CODINGS)
 }
 
+/// The device engines the page imports
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md).
+async fn serve_devices_mjs() -> impl IntoResponse {
+    serve_js(DEVICES_MJS_CODINGS)
+}
+
+/// The microphone's AudioWorklet module, which `audioWorklet.addModule`
+/// loads like any module script, so it is JavaScript like the others (Web
+/// Audio 1.32.1, HTML's fetch a module worker script graph).
+async fn serve_mic_worklet_mjs() -> impl IntoResponse {
+    serve_js(MIC_WORKLET_MJS_CODINGS)
+}
+
 /// What this proxy takes from the page, read by the page once at its
 /// load: whether it logs the page's debug lines (`--log-browser-debug`),
 /// so the page shows the buttons that send them only where they land
@@ -1789,6 +1809,8 @@ pub fn build_router_with(
                 .route("/store.mjs", get(serve_store_mjs))
                 .route("/sw.js", get(serve_sw_js))
                 .route("/video-worker.mjs", get(serve_worker_mjs))
+                .route("/devices.mjs", get(serve_devices_mjs))
+                .route("/mic-worklet.mjs", get(serve_mic_worklet_mjs))
                 .route("/version.json", get(serve_version_json))
                 .route("/favicon.ico", get(serve_favicon_ico))
                 .route("/robot-at-laptop.webp", get(serve_robot_webp))
