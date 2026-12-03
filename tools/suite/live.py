@@ -100,6 +100,28 @@ on the whole, no tile's colour off one way, and no tile with detail that fits
 better moved a pixel. `--alter-shot` alters the canvas on its way there, and
 the check has to fail.
 
+`camera` gives the harness's Chrome a fake camera that plays a computed
+picture (tools/suite/devices.py: each frame its number as a row of cells, and
+colour patches), signs in, turns the page's Share camera on, as a person would
+from the bar's Share devices, and has the guest's browser show the stage's
+`camera` scene, which opens the camera the session gives it and draws it
+large. The page's canvas is read where the scene draws it, at every animation
+frame, for some seconds. So **the camera the guest gets is this computer's,
+moving**: its frame numbers move on, so many different ones a second, and never
+go back but where the picture loops; **its colours are its own**, within a
+codec's loss; and **Share camera off takes it away** from the guest. How long a
+frame took from the page's encoder to the remote screen is said too.
+`--alter-camera` has the page answer every sample with the camera's first
+picture, and the check has to fail by it.
+
+`microphone` gives Chrome a fake microphone that plays 440 Hz for two seconds
+and 880 Hz for two, signs in, and has the guest's browser show the stage's
+`microphone` scene, which opens the microphone the session gives it and draws
+the frequency it hears as cells, read off the page's canvas. So **with Share
+microphone off the guest hears silence** (the page sends silence), and **with
+it on it hears both tones, each within a bin of its frequency**. `--alter-tone`
+plays other frequencies, and the check has to fail by it.
+
 A pixel is the colour of the scene's it lies nearest:
 
     >>> size_region(0, 0, 64, 48), size_region(63, 0, 64, 48), size_region(3, 47, 64, 48), size_region(60, 44, 64, 48)
@@ -294,6 +316,7 @@ import zlib
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import browser_repro as br  # tools/browser_repro.py, found through the path above
+import devices  # beside this file: the camera's and the microphone's files, readers and rules
 import harness_log
 import record  # beside this file: the stage's server
 
@@ -948,13 +971,14 @@ class Live:
                 time.sleep(0.05)
 
     def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False,
-             clipboard_limit=None, up_kbit=0):
+             clipboard_limit=None, up_kbit=0, chrome_args=()):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
         card's control holds it, or None for the page's own. With `delay_ms` or `stalls`, the page reaches the server through
         the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`). With
         `up_kbit`, what the page sends is held to that rate by a relay between the browser and the
-        proxy, as a slow uplink holds it."""
+        proxy, as a slow uplink holds it. `chrome_args` are the check's own flags for the harness's
+        Chrome: its fake camera or microphone."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
         self.stage = Stage(args.stage_listen)
@@ -981,7 +1005,7 @@ class Live:
                 '--user-data-dir=' + os.path.join(self.scratch, 'chrome-profile'),
                 f'--window-size={width + 40},{height + 120}', '--disable-background-timer-throttling',
                 '--disable-renderer-backgrounding', '--autoplay-policy=no-user-gesture-required',
-                br.MUTE_AUDIO, '--headless=new', 'about:blank']
+                br.MUTE_AUDIO, *chrome_args, '--headless=new', 'about:blank']
         self.cdp = br.Cdp(argv, open(os.path.join(out, 'chrome.log'), 'w'))  # noqa: SIM115
         page = self.page = br.Page(self.cdp, os.path.join(out, 'console.log'))
         if getattr(args, 'scale', 1) != 1:
@@ -2839,6 +2863,234 @@ def shot_check(args, out):
     return report
 
 
+# The page's Share devices button shows once the remote desktop has opened a device's channel, a
+# moment after the session is up: it and a switch in its popover are waited for this long.
+DEVICES_WITHIN_S = 30
+# From Share camera on to the guest's scene showing the camera: the page opens its camera, the
+# server makes a device of it, and the guest's browser finds it at its next try, a second apart.
+CAMERA_WITHIN_S = 45
+# The camera's picture is let reach the page for this long, then watched for this long.
+CAMERA_SETTLE_S, CAMERA_WATCH_S = 2, 6
+# The fewest different frame numbers a second the page has to show of the guest's camera: the fake
+# camera plays 30 and the server asks for samples at its own pace. A start, set before any lab ran;
+# to be set from what the lab measures.
+CAMERA_RATE_FLOOR = 10
+# How far a patch's mean colour may lie from its own in one channel: two lossy codecs and whatever
+# colour matrix and range each side reads it by. A start, to be set from what the lab measures.
+CAMERA_COLOUR_BOUND = 48
+# How long the guest's camera is given to end once Share camera is off.
+CAMERA_OFF_WITHIN_S = 15
+# The microphone: the scene is given this long to open one, then silence is held for MIC_QUIET_S
+# before the person shares, the tones for MIC_SHARED_S while shared, and silence after, each but
+# the first from MIC_SETTLE_S after its switch, for what is on its way.
+MIC_WITHIN_S = 30
+MIC_QUIET_S, MIC_SHARED_S, MIC_SETTLE_S = 4, 10, 2
+# The fake devices: Chrome's own, playing the check's files, granted to the page with no prompt.
+FAKE_DEVICES = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
+
+
+def share_device(page, name, on):
+    """The Share devices popover's switch `name` turned `on` or off, as a person would, once the
+    button and the switch are there: the switch's state a moment later, and what the popover says."""
+    deadline = time.monotonic() + DEVICES_WITHIN_S
+    while True:
+        answer = page.evaluate(devices.devices_js(name, on)) or {}
+        if answer.get('found') and not answer.get('disabled'):
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError('{}: {} within {} s; the popover says {!r}'.format(
+                name, answer.get('why') or 'the switch stayed disabled', DEVICES_WITHIN_S, answer.get('said')))
+        time.sleep(0.5)
+    # What the page makes of the press: a device it could not open turns its switch back off.
+    time.sleep(1.5)
+    answer = page.evaluate(devices.devices_js(name, on, press=False)) or {}
+    page.evaluate(devices.DEVICES_CLOSE_JS)
+    note(f'{name} {"on" if on else "off"}: the popover says {answer.get("said")!r}')
+    if answer.get('on') != on:
+        raise RuntimeError(f'{name} is {"off" if on else "on"} again after it was pressed; the popover says '
+                           f'{answer.get("said")!r}')
+    return {'on': answer.get('on'), 'said': answer.get('said')}
+
+
+def save_canvas(page, path):
+    """The page's canvas as a PNG, for a person reading a failure: the remote screen."""
+    shot = page.evaluate('window.remoScreenshot()', await_promise=True)
+    if isinstance(shot, str) and ',' in shot:
+        with open(path, 'wb') as f:
+            f.write(base64.b64decode(shot.split(',', 1)[1]))
+
+
+def camera_check(args, out):
+    """The `camera` check: the report, with `passed`."""
+    import replay  # beside this file: the percentiles
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    report = {'check': 'camera', 'server': args.server, 'passed': False, 'faults': [], 'alter': args.alter_camera,
+              'floor_per_s': CAMERA_RATE_FLOOR, 'colour_bound': CAMERA_COLOUR_BOUND}
+    live = Live(args, out, report)
+    try:
+        # The fake camera's file in the run's scratch, which goes with the run: 8 s of 640 x 480.
+        y4m = os.path.join(live.scratch, 'camera.y4m')
+        devices.write_y4m(y4m)
+        ready = live.open('camera', seconds=600, before_load=devices.camera_tap_js(args.alter_camera),
+                          chrome_args=FAKE_DEVICES + [f'--use-file-for-fake-video-capture={y4m}'])
+        page, stage = live.page, live.stage
+        if not ready.get('secure'):
+            raise RuntimeError("the guest's browser does not take the stage as a secure context, where getUserMedia "
+                               'is (the lab starts it so)')
+        size = page.canvas_size()
+        if (ready.get('width'), ready.get('height')) != (size['w'], size['h']):
+            raise RuntimeError("the scene is {}x{} of the screen's pixels and the desktop {}x{}: where it draws the "
+                               "camera is not where the page's canvas shows it".format(
+                                   ready.get('width'), ready.get('height'), size['w'], size['h']))
+
+        def said_of(what):
+            return [e for e in stage.take() if e.get('what') == what]
+
+        began = time.monotonic()
+        report['shared'] = share_device(page, 'Share camera', True)
+        if not stage.wait_for(lambda said: any(e.get('what') == 'camera' for e in said), CAMERA_WITHIN_S):
+            why = said_of('no-camera')
+            raise RuntimeError(f"the guest's scene got no camera within {CAMERA_WITHIN_S} s of Share camera on"
+                               + (f": its last try said {why[-1].get('error')} {why[-1].get('message')!r}" if why else ''))
+        cam = said_of('camera')[-1]
+        report['guest_camera'] = {k: cam.get(k) for k in ('label', 'width', 'height', 'frameRate', 'rect')}
+        report['camera_after_s'] = round(time.monotonic() - began, 1)
+        note('the guest has the camera {!r}, {} x {} at {} a second, drawn at {}'.format(
+            cam.get('label'), cam.get('width'), cam.get('height'), cam.get('frameRate'), cam.get('rect')))
+        rect = cam['rect']
+        page.evaluate(devices.strips_js([devices.camera_strip(rect)]))
+        boxes = devices.patch_boxes(rect)
+        time.sleep(CAMERA_SETTLE_S)
+        start = page.evaluate('Date.now()')
+        reads = []
+        for _ in range(CAMERA_WATCH_S):
+            time.sleep(1)
+            reads.append(page.evaluate(devices.patches_js(boxes), await_promise=True) or {})
+        end = page.evaluate('Date.now()')
+        seen = page.evaluate('(window.__remoStrips.stop = true, window.__remoStrips)')
+        save_canvas(page, os.path.join(out, 'camera.png'))
+        watched = devices.window_of([(int(d), v[0]) for d, _, v in seen['samples']], start, end)
+        faults, facts = devices.camera_faults(watched, round((end - start) / 1000, 1), CAMERA_RATE_FLOOR)
+        report['frames'] = {**facts, 'reads': seen['frames'], 'unreadable': seen['unreadable']}
+        if not watched:
+            faults = [("the page's canvas showed no frame number where the guest's scene draws the camera "
+                       f"({seen['unreadable']} of {seen['frames']} reads had none)")]
+        report['faults'] += faults
+        report['colours'] = devices.mean_colours(reads)
+        report['faults'] += devices.colour_faults(report['colours'], CAMERA_COLOUR_BOUND)
+        # How long a frame took from the page's encoder to the remote screen, where the tap saw the
+        # page encode it: both on the page's clock.
+        tap = page.evaluate('window.__remoCamera ? { calls: window.__remoCamera.calls, unread: window.__remoCamera.unread, '
+                            'froze: window.__remoCamera.froze, encoded: window.__remoCamera.encoded } : null') or {}
+        report['encoder'] = {k: tap.get(k) for k in ('calls', 'unread', 'froze')}
+        if args.alter_camera and not tap.get('froze'):
+            raise RuntimeError('--alter-camera did not take: the page encoded no second frame through the VideoEncoder '
+                               'of its window, where the harness reaches')
+        delays = devices.camera_delays(tap.get('encoded') or [], [(p, v[0]) for _, p, v in seen['samples']])
+        if delays:
+            report['delay_ms'] = {'frames': len(delays), 'p50': replay.percentile(delays, 50),
+                                  'p95': replay.percentile(delays, 95), 'max': max(delays)}
+        note('the page showed {distinct} frame numbers in {s} s, {per_second} a second, the longest standing {longest_ms} '
+             'ms; colours {colours}; from encoder to screen {delay}'.format(
+                 s=round((end - start) / 1000, 1), colours=report['colours'], delay=report.get('delay_ms'), **facts))
+        # Share camera off takes the camera from the guest.
+        ended = len(said_of('camera-ended'))
+        report['unshared'] = share_device(page, 'Share camera', False)
+        if not stage.wait_for(lambda said: len([e for e in said if e.get('what') == 'camera-ended']) > ended,
+                              CAMERA_OFF_WITHIN_S):
+            report['faults'].append(f"the guest's camera did not end within {CAMERA_OFF_WITHIN_S} s of Share camera off")
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
+def microphone_check(args, out):
+    """The `microphone` check: the report, with `passed`."""
+    os.makedirs(out, mode=0o700, exist_ok=True)
+    tones = devices.ALTERED_TONES if args.alter_tone else devices.MIC_TONES
+    report = {'check': 'microphone', 'server': args.server, 'passed': False, 'faults': [], 'alter': args.alter_tone,
+              'played': [hz for hz, _ in tones], 'held_to': [hz for hz, _ in devices.MIC_TONES]}
+    live = Live(args, out, report)
+    try:
+        wav = os.path.join(live.scratch, 'tone.wav')
+        with open(wav, 'wb') as f:
+            f.write(devices.tone_wav(tones))
+        ready = live.open('microphone', seconds=600,
+                          chrome_args=FAKE_DEVICES + [f'--use-file-for-fake-audio-capture={wav}'])
+        page, stage = live.page, live.stage
+        if not ready.get('secure'):
+            raise RuntimeError("the guest's browser does not take the stage as a secure context, where getUserMedia "
+                               'is (the lab starts it so)')
+        size = page.canvas_size()
+        if (ready.get('width'), ready.get('height')) != (size['w'], size['h']):
+            raise RuntimeError("the scene is {}x{} of the screen's pixels and the desktop {}x{}: where it draws what it "
+                               "hears is not where the page's canvas shows it".format(
+                                   ready.get('width'), ready.get('height'), size['w'], size['h']))
+        # The scene's audio context starts at a press, which the page carries to it.
+        live.press(size['w'] // 2, size['h'] * 3 // 4)
+        if not stage.wait_for(lambda said: any(e.get('what') == 'listening' for e in said), MIC_WITHIN_S):
+            why = [e for e in stage.take() if e.get('what') == 'no-microphone']
+            raise RuntimeError(f"the guest's scene did not open a microphone within {MIC_WITHIN_S} s"
+                               + (f": its last try said {why[-1].get('error')} {why[-1].get('message')!r}" if why else ''))
+        listening = next(e for e in stage.take() if e.get('what') == 'listening')
+        report['guest_microphone'] = {k: listening.get(k) for k in ('label', 'rate', 'fftSize', 'binHz')}
+        note('the guest listens to {!r} at {} Hz, a bin {:.2f} Hz wide'.format(
+            listening.get('label'), listening.get('rate'), listening.get('binHz')))
+        page.evaluate(devices.strips_js([devices.stage_strip(place) for place in listening['strips']]))
+
+        def now():
+            return page.evaluate('Date.now()')
+
+        began = now()
+        time.sleep(MIC_QUIET_S)
+        on_at = now()
+        report['shared'] = share_device(page, 'Share microphone', True)
+        on_done = now()
+        time.sleep(MIC_SHARED_S)
+        off_at = now()
+        report['unshared'] = share_device(page, 'Share microphone', False)
+        off_done = now()
+        time.sleep(MIC_QUIET_S)
+        end = now()
+        seen = page.evaluate('(window.__remoStrips.stop = true, window.__remoStrips)')
+        samples = [(int(d), v[0]) for d, _, v in seen['samples']]
+        settle = MIC_SETTLE_S * 1000
+        phases = [('before Share microphone', began, on_at, 'silence'),
+                  ('shared', on_done + settle, off_at, 'tones'),
+                  ('after Share microphone off', off_done + settle, end, 'silence')]
+        report['reads'] = {'frames': seen['frames'], 'unreadable': seen['unreadable'], 'changes': len(samples)}
+        report['heard'] = {}
+        for name, start, stop, _ in phases:
+            spans = devices.heard_spans(samples, start, stop)
+            total = sum(ms for ms, _ in spans) or 1
+            by_peak = {}
+            for ms, peak in spans:
+                by_peak[peak] = by_peak.get(peak, 0) + ms
+            report['heard'][name] = [[peak, round(100 * ms / total)] for peak, ms in
+                                     sorted(by_peak.items(), key=lambda kv: -kv[1])[:4]]
+        loud = next((t for t, peak in samples if t >= on_done and peak), None)
+        report['tone_after_ms'] = None if loud is None else loud - on_done
+        report['guest_said'] = len([e for e in stage.take() if e.get('what') == 'heard'])
+        if not samples:
+            report['faults'].append("the page's canvas showed no reading where the guest's scene draws what it hears "
+                                    f"({seen['unreadable']} of {seen['frames']} reads had none)")
+        else:
+            report['faults'] += devices.mic_faults(samples, phases, listening['binHz'])
+        note(f'heard, by phase, peak Hz and share of the time: {report["heard"]}; the tone '
+             f'{report["tone_after_ms"]} ms after Share microphone on')
+        report['passed'] = not report['faults']
+    except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
+        report['error'] = f'{type(e).__name__}: {e}'
+        note(report['error'])
+    finally:
+        live.close()
+    return report
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = ap.add_subparsers(dest='what', required=True)
@@ -2866,6 +3118,16 @@ def main():
                      help="a command that reads the files on the guest's clipboard in its own session, a line "
                           "each, name|size|SHA256 (the lab's read-files): the guest's word on what reached it, "
                           "where without it the scene's field is, which a guest's browser may not paste files into")
+    cam = sub.add_parser('camera', help="a fake camera's computed picture shared through the page, held to what the "
+                                        "guest's browser shows of it on the remote screen")
+    cam.add_argument('--alter-camera', action='store_true',
+                     help="have the page answer every sample with the camera's first picture: the check's own check, "
+                          'which has to fail')
+    mic = sub.add_parser('microphone', help="a fake microphone's tones shared through the page, held to what the "
+                                            "guest's browser hears")
+    mic.add_argument('--alter-tone', action='store_true',
+                     help="play 494 and 988 Hz where 440 and 880 are held to: the check's own check, which has to "
+                          'fail')
     sht = sub.add_parser('shot', help="the page's canvas at rest held to the guest's own screenshot of its screen")
     sht.add_argument('--guest-shot', required=True, metavar='COMMAND',
                      help="a command that prints the guest's screen as its own session has it, a PNG in base64, "
@@ -2878,7 +3140,7 @@ def main():
     sht.add_argument('--scale', type=float, default=1,
                      help='show the page this devicePixelRatio, so that it asks for a desktop of that many pixels '
                           'to each of its own (1)')
-    for check in (inp, snd, siz, clp, img, fil, rec, lat, sht):
+    for check in (inp, snd, siz, clp, img, fil, rec, lat, sht, cam, mic):
         check.add_argument('--stage-listen', required=True, metavar='ADDRESS:PORT',
                            help='where the stage is served: an address of this machine the guest reaches')
         check.add_argument('--start', required=True,
@@ -3034,6 +3296,17 @@ def main():
         report = files_check(args, where)
         summary = 'to the remote desktop {}, from it {}; {} faults'.format(
             [e.get('name') for e in report.get('to_remote') or []], report.get('from_remote'), len(report['faults']))
+    elif args.what == 'camera':
+        report = camera_check(args, where)
+        f, d = report.get('frames') or {}, report.get('delay_ms') or {}
+        summary = ('{} different frame numbers, {} a second, the longest standing {} ms, {} of {} reads unreadable; '
+                   'from encoder to screen {} ms at the median, {} at 95 in 100; {} faults').format(
+            f.get('distinct'), f.get('per_second'), f.get('longest_ms'), f.get('unreadable'), f.get('reads'),
+            d.get('p50'), d.get('p95'), len(report['faults']))
+    elif args.what == 'microphone':
+        report = microphone_check(args, where)
+        summary = 'heard {}; the tone {} ms after Share microphone on; {} faults'.format(
+            report.get('heard'), report.get('tone_after_ms'), len(report['faults']))
     elif args.what == 'shot':
         report = shot_check(args, where)
         v = report.get('verdict') or {}

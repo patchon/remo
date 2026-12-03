@@ -51,6 +51,7 @@ no seam. The guest's stage scene measures the frequency it hears and draws
 it as cells the harness reads off the remote screen.
 """
 import array
+import itertools
 import math
 import struct
 
@@ -214,7 +215,7 @@ def camera_strip(rect):
     >>> camera_strip((100, 50, 960, 720))
     {'name': 'frame', 'x': 100, 'y': 137, 'w': 960, 'centres': [48, 102, 156, 210, 264, 318, 372, 426, 480, 534, 588, 642, 696, 750, 804, 858, 912], 'half': 13}
     """
-    rx, ry, rw, rh = (int(round(v)) for v in rect)
+    rx, _, rw, _ = (round(v) for v in rect)
     _, y = picture_point(rect, 0, CELL_Y0 + CELL // 2)
     return {'name': 'frame', 'x': rx, 'y': y, 'w': rw, 'centres': cell_centres_x(rw),
             'half': max(1, int(CELL * rw / CAMERA_W / 4))}
@@ -290,12 +291,12 @@ def camera_faults(seen, seconds, floor, loop=CAMERA_LOOP):
     """
     numbers = [n for _, n in seen]
     distinct = len(set(numbers))
-    back = [(a, b) for a, b in zip(numbers, numbers[1:]) if (b - a) % loop >= loop // 2]
+    back = [(a, b) for a, b in itertools.pairwise(numbers) if (b - a) % loop >= loop // 2]
     times = [t for t, _ in seen]
     facts = {'distinct': distinct, 'changes': max(0, len(seen) - 1), 'back': len(back),
              'per_second': round(distinct / seconds, 1) if seconds else 0,
-             'longest_ms': max((b - a for a, b in zip(times, times[1:])), default=None),
-             'longest_step': max(((b - a) % loop for a, b in zip(numbers, numbers[1:])), default=None)}
+             'longest_ms': max((b - a for a, b in itertools.pairwise(times)), default=None),
+             'longest_step': max(((b - a) % loop for a, b in itertools.pairwise(numbers)), default=None)}
     faults = []
     if seconds and distinct / seconds < floor:
         faults.append(f'the camera showed {distinct} different frame number{"" if distinct == 1 else "s"} in '
@@ -347,8 +348,8 @@ def tone_wav(tones=MIC_TONES, rate=MIC_RATE, level=0.5):
         cycles = hz * seconds
         if abs(cycles - round(cycles)) > 1e-9:
             raise ValueError(f'{hz} Hz for {seconds} s is no whole number of cycles')
-        frames = int(round(seconds * rate))
-        samples.extend(int(round(level * 32767 * math.sin(2 * math.pi * hz * k / rate))) for k in range(frames))
+        frames = round(seconds * rate)
+        samples.extend(round(level * 32767 * math.sin(2 * math.pi * hz * k / rate)) for k in range(frames))
     body = samples.tobytes()
     return (b'RIFF' + struct.pack('<I', 36 + len(body)) + b'WAVE'
             + b'fmt ' + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate * 2, 2, 16)
@@ -565,18 +566,19 @@ def camera_tap_js(freeze):
 # The page's Share devices popover (static/index.html: the bar's #devicesBtn opens #devicesMenu),
 # and in it the switch whose name says `wanted` turned on or off, as a person would: the button
 # pressed to open the popover where it is closed, then the switch pressed where it is not already
-# as wanted. What it finds, and what the popover says, is the answer; nothing of the page's
-# internals is read but those two elements and the switches in the popover.
+# as wanted; or, without `press`, the switch's state read and nothing pressed. What it finds, and
+# what the popover says, is the answer; nothing of the page's internals is read but those two
+# elements and the switches in the popover.
 DEVICES_JS = """
-((wanted, on) => {
+((wanted, on, press) => {
   const button = document.getElementById('devicesBtn');
   const menu = document.getElementById('devicesMenu');
   const shown = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
   const said = () => (menu ? menu.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 600);
   if (!button || !menu) return { found: false, why: 'the page has no Share devices button' };
   if (!shown(button)) return { found: false, why: 'the Share devices button is not shown' };
-  if (!shown(menu)) button.click();
-  if (!shown(menu)) return { found: false, why: 'the Share devices popover did not open', said: said() };
+  if (press && !shown(menu)) button.click();
+  if (press && !shown(menu)) return { found: false, why: 'the Share devices popover did not open', said: said() };
   const text = (el) => (el ? el.textContent : '').replace(/\\s+/g, ' ').trim();
   const own = (el) => {
     const parts = [el.getAttribute('aria-label') || ''];
@@ -601,20 +603,23 @@ DEVICES_JS = """
   if (control.disabled || control.getAttribute('aria-disabled') === 'true') {
     return { found: true, disabled: true, on: state(), said: said() };
   }
-  if (state() !== on) control.click();
+  if (press && state() !== on) control.click();
   return { found: true, on: state(), said: said() };
-})(WANTED, ON)
+})(WANTED, ON, PRESS)
 """
 
 
-def devices_js(wanted, on):
-    """DEVICES_JS for the switch named `wanted`, to be turned `on`.
+def devices_js(wanted, on, press=True):
+    """DEVICES_JS for the switch named `wanted`, to be turned `on`, or only read.
 
-    >>> devices_js('Share camera', True).rstrip().endswith('})("Share camera", true)')
+    >>> devices_js('Share camera', True).rstrip().endswith('})("Share camera", true, true)')
+    True
+    >>> devices_js('Share microphone', False, press=False).rstrip().endswith('})("Share microphone", false, false)')
     True
     """
     import json
-    return DEVICES_JS.replace('WANTED, ON', f'{json.dumps(wanted)}, {"true" if on else "false"}')
+    return DEVICES_JS.replace('WANTED, ON, PRESS', f'{json.dumps(wanted)}, {"true" if on else "false"}, '
+                                                   f'{"true" if press else "false"}')
 
 
 # The Share devices popover closed again, where it is open.
@@ -626,3 +631,52 @@ DEVICES_CLOSE_JS = """
   return true;
 })()
 """
+
+
+# Each colour patch's mean colour where the remote screen shows it, read off the page's canvas
+# (window.remoPixels): (red, green, blue) by name, or null for a box with no pixel.
+PATCHES_JS = """
+(async (boxes) => {
+  const out = {};
+  for (const [name, x0, y0, x1, y1] of boxes) {
+    const d = await window.remoPixels(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
+    let r = 0, g = 0, b = 0, n = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+    out[name] = n ? [r / n, g / n, b / n] : null;
+  }
+  return out;
+})(BOXES)
+"""
+
+
+def patches_js(boxes):
+    """PATCHES_JS for `boxes` (patch_boxes)."""
+    import json
+    return PATCHES_JS.replace('BOXES', json.dumps(boxes))
+
+
+def mean_colours(reads):
+    """The patches' colours over several reads of PATCHES_JS, each patch the mean of its reads.
+
+    >>> mean_colours([{'red': [200, 40, 40], 'blue': None}, {'red': [202, 42, 38], 'blue': [40, 60, 200]}])
+    {'red': (201.0, 41.0, 39.0), 'blue': (40.0, 60.0, 200.0)}
+    """
+    out = {}
+    for name in dict.fromkeys(name for read in reads for name in read):
+        got = [read[name] for read in reads if read.get(name)]
+        out[name] = tuple(round(sum(c[i] for c in got) / len(got), 1) for i in range(3)) if got else None
+    return out
+
+
+def window_of(samples, start, end):
+    """The numbers read from `start` to `end` (ms), each (when, number): the one showing at
+    `start`, as at `start`, and each read after it until `end`.
+
+    >>> window_of([(0, 5), (900, 6), (1500, 7), (3000, 9)], 1000, 2000)
+    [(1000, 6), (1500, 7)]
+    >>> window_of([(1500, 7)], 1000, 2000)
+    [(1500, 7)]
+    """
+    before = [s for s in samples if s[0] <= start]
+    inside = [s for s in samples if start < s[0] <= end]
+    return ([(start, before[-1][1])] if before else []) + inside
