@@ -136,6 +136,8 @@ async fn every_script_is_served_as_javascript_with_no_store() {
         "/store.mjs",
         "/sw.js",
         "/video-worker.mjs",
+        "/devices.mjs",
+        "/mic-worklet.mjs",
         "/pkg/rdp_wasm.js",
     ] {
         let resp = http_get(addr, path).await;

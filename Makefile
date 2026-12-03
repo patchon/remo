@@ -68,6 +68,8 @@ PROXY_ASSETS     := $(PROXY_ASSETS_DIR)/index.html \
                     $(PROXY_ASSETS_DIR)/store.mjs \
                     $(PROXY_ASSETS_DIR)/sw.js \
                     $(PROXY_ASSETS_DIR)/video-worker.mjs \
+                    $(PROXY_ASSETS_DIR)/devices.mjs \
+                    $(PROXY_ASSETS_DIR)/mic-worklet.mjs \
                     $(PROXY_ASSETS_DIR)/version.json \
                     $(PROXY_ASSETS_DIR)/favicon.ico \
                     $(PROXY_ASSETS_DIR)/robot-at-laptop.webp \
@@ -213,6 +215,17 @@ $(PROXY_ASSETS_DIR)/sw.js: static/sw.js
 	cp $< $@
 
 $(PROXY_ASSETS_DIR)/video-worker.mjs: static/video-worker.mjs
+	@mkdir -p $(PROXY_ASSETS_DIR)
+	cp $< $@
+
+# The engines for a camera, a microphone and USB devices of the person's
+# computer, and the microphone's AudioWorklet
+# (docs/design/2026-12-03-camera-microphone-and-usb.md).
+$(PROXY_ASSETS_DIR)/devices.mjs: static/devices.mjs
+	@mkdir -p $(PROXY_ASSETS_DIR)
+	cp $< $@
+
+$(PROXY_ASSETS_DIR)/mic-worklet.mjs: static/mic-worklet.mjs
 	@mkdir -p $(PROXY_ASSETS_DIR)
 	cp $< $@
 

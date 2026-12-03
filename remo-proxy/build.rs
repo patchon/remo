@@ -34,12 +34,14 @@ use std::path::{Path, PathBuf};
 /// copy rule in the Makefile plus the file in `PROXY_ASSETS`, and a route
 /// with its `serve_*` function in `src/lib.rs`; all four, or the page loads
 /// without it.
-pub const ASSETS: [&str; 16] = [
+pub const ASSETS: [&str; 18] = [
     "index.html",
     "input.mjs",
     "store.mjs",
     "sw.js",
     "video-worker.mjs",
+    "devices.mjs",
+    "mic-worklet.mjs",
     "version.json",
     "favicon.ico",
     "robot-at-laptop.webp",
@@ -258,13 +260,18 @@ pub fn page_policy(html: &[u8]) -> String {
 /// docs/audit/2026-11-06-release-review/, P-17), and
 /// what each is written in: the page, its two modules, the service worker,
 /// the video worker and wasm-bindgen's glue, whose comments were 52 to 66 %
-/// of their brotli bytes, sent on every visit (`Cache-Control: no-store`).
-pub const STRIPPED: [(&str, Language); 6] = [
+/// of their brotli bytes, sent on every visit (`Cache-Control: no-store`),
+/// and the device engines and the microphone's worklet
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md), written the same
+/// way.
+pub const STRIPPED: [(&str, Language); 8] = [
     ("index.html", Language::Html),
     ("input.mjs", Language::Js),
     ("store.mjs", Language::Js),
     ("sw.js", Language::Js),
     ("video-worker.mjs", Language::Js),
+    ("devices.mjs", Language::Js),
+    ("mic-worklet.mjs", Language::Js),
     ("pkg/rdp_wasm.js", Language::Js),
 ];
 
