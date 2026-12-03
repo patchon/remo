@@ -12012,6 +12012,23 @@ test('mediaTypeWords and micFormatWords name a format by its numbers', () => {
   eq(input.micFormatWords(null), '—');
 });
 
+test('cameraName names a shared camera by its label, less the ids Chrome adds', () => {
+  eq(input.cameraName('Integrated Camera (04f2:b6dd)'), 'Integrated Camera');
+  eq(input.cameraName('FaceTime HD Camera'), 'FaceTime HD Camera');
+  eq(input.cameraName('  '), 'Camera');
+  eq(input.cameraName(undefined), 'Camera');
+  eq(Array.from(input.cameraName('ü'.repeat(100))).length, 64, 'at most 64 characters');
+});
+
+test("deviceCounts reads an engine's counters as an object or a function, numbers alone", () => {
+  eq(input.deviceCounts({ counters: { samples: 3, bytes: 900, keyframes: 1, encodeMs: 2.5, junk: 'x', bad: NaN } }),
+     { samples: 3, bytes: 900, keyframes: 1, encodeMs: 2.5 });
+  eq(input.deviceCounts({ counters: () => ({ packets: 10, silencePackets: 4 }) }), { packets: 10, silencePackets: 4 });
+  eq(input.deviceCounts({ counters: () => { throw new Error('closed'); } }), {});
+  eq(input.deviceCounts(null), {});
+  eq(input.deviceCounts({}), {});
+});
+
 /// The forms a device's bytes take when printed: the text, its UTF-8 bytes
 /// as a list (a typed array's String) and as hex, joined and spaced.
 function deviceMarkerForms(mark) {
@@ -14585,6 +14602,26 @@ function strayLeavePrompts(raw) {
   return found;
 }
 
+/// The device prompts the page makes (docs/design/2026-12-03-camera-microphone-and-usb.md):
+/// getUserMedia in the camera's and the microphone's engines alone, through
+/// the deps the page builds them with, and WebUSB's chooser in usbChoose
+/// alone, each only for a channel the remote desktop opened, which Connect
+/// asks for in no Use all screens session (devicesAsked answers NO_DEVICES
+/// there, and is what Connect hands connect()). So neither can prompt over
+/// C's fullscreen windows. `m` is a match of the never-called list's
+/// permission prompt in `code`.
+const DEVICE_PROMPTS = { getUserMedia: ['cameraDeps', 'micDeps'], requestDevice: ['usbChoose'] };
+function devicePromptHeld(code, m) {
+  const name = (m[0].match(/^([\w$]+)/) || [])[1];
+  const fn = innermostFunction(code, m.index);
+  if (!DEVICE_PROMPTS[name] || !fn || !DEVICE_PROMPTS[name].includes(fn.name)) return false;
+  const asked = /\bfunction\s+devicesAsked\s*\(\s*allScreens\s*\)\s*\{\s*return\s+allScreens\s*\?\s*\{\s*\.\.\.NO_DEVICES\s*\}/.test(code)
+    && /\bconst\s+devices\s*=\s*devicesAsked\(\s*Boolean\(\s*windows\s*\)\s*\)/.test(code);
+  // The chooser opens only for a channel the remote desktop opened.
+  const ready = name !== 'requestDevice' || /\bdevReady\.usb\b/.test(code.slice(fn.start, m.index));
+  return asked && ready;
+}
+
 /// What on item 5's never-called list `html` calls, as a list: each drops
 /// fullscreen in both windows (Chromium's ForSecurityDropFullscreen). A call
 /// through another name, or from a library, is the runtime guards' to catch.
@@ -14607,8 +14644,8 @@ function neverCalled(code, raw, html) {
      'a permission prompt'],
   ];
   for (const [pattern, what] of calls) {
-    const m = code.match(pattern);
-    if (m) found.push(what + ' (' + m[0].trim() + ')');
+    const all = [...code.matchAll(new RegExp(pattern.source, 'g'))].filter((m) => !devicePromptHeld(code, m));
+    if (all.length) found.push(what + ' (' + all[0][0].trim() + ')');
   }
   for (const what of strayLeavePrompts(raw)) found.push(what);
   // The clipboard's entries (docs/design/2026-09-28-clipboard.md, "Use all
@@ -15716,7 +15753,7 @@ class FakeImageData {
 /// The page's selects, by id: a select's value is its chosen option's.
 const SELECTS = ['display', 'connDisplay', 'sizeSelect', 'clipboardDirection', 'clipboardControls',
   'connClipboardDirection', 'connClipboardControls', 'barClipboardDirection', 'barClipboardControls', 'filesArchive',
-  'barFilesArchive'];
+  'barFilesArchive', 'devCameraSelect', 'devMicSelect'];
 
 class FakeDocument extends FakeTarget {
   constructor(win) {
@@ -16385,6 +16422,13 @@ function fakeWasm(run) {
   };
 }
 
+/// RdpController's methods for the devices shared with the remote desktop
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md; js-contract's
+/// controller methods): kept apart from the input, on `devices`, each
+/// answering true as a call queued is answered.
+const DEVICE_CALLS = ['add_camera', 'remove_camera', 'camera_sample', 'camera_sample_failed', 'microphone_data', 'usb_add', 'usb_remove',
+  'usb_complete'];
+
 /// RdpController's methods that put input on the wire, the clipboard's
 /// among them, since an offer goes on the same queue as the keys.
 const WIRE_CALLS = ['key_down', 'key_up', 'key_tap', 'unicode_key', 'mouse_button', 'mouse_move', 'mouse_wheel', 'mouse_hwheel', 'sync',
@@ -16401,7 +16445,7 @@ const WIRE_CALLS = ['key_down', 'key_up', 'key_tap', 'unicode_key', 'mouse_butto
 /// desktop sizes it is asked for go in `sizes`, `[width, height, scale]`,
 /// and those it is told to keep without asking go in `kept`, the same way.
 function fakeController(layouts = []) {
-  const c = { freed: 0, reported: [], wire: [], layouts, refuse: null, sizes: [], kept: [], debugLines: [] };
+  const c = { freed: 0, reported: [], wire: [], layouts, refuse: null, sizes: [], kept: [], debugLines: [], devices: [] };
   return new Proxy(c, {
     get(t, k) {
       if (k in t) return t[k];
@@ -16421,9 +16465,79 @@ function fakeController(layouts = []) {
         };
       }
       if (WIRE_CALLS.includes(k)) return (...args) => { t.wire.push([k, ...args]); };
+      if (DEVICE_CALLS.includes(k)) return (...args) => { t.devices.push([k, ...args]); return true; };
       return () => 0;
     },
   });
+}
+
+/// The media types devices.mjs's faked camera offers: H.264, the largest
+/// first, as cameraMediaTypes gives them.
+const FAKE_MEDIA_TYPES = [{ format: 'h264', width: 1280, height: 720, fpsNumerator: 30, fpsDenominator: 1 },
+  { format: 'h264', width: 640, height: 480, fpsNumerator: 30, fpsDenominator: 1 }];
+
+/// devices.mjs's engines, faked (its API as docs/design/2026-12-03-camera-microphone-and-usb.md's
+/// page track has it): every engine made kept on `run.dev`, with each call
+/// made of it, the test settling what a browser would. A camera's open
+/// answers a stream of one labelled track and FAKE_MEDIA_TYPES, or
+/// `run.dev.cameraOpen(deviceId)`'s answer; its sample `run.dev.sampleBytes`,
+/// or a rejection while `run.dev.sampleFails`. A microphone keeps the `send`
+/// its start was given, for the test to call as the engine would. A USB
+/// runner answers each op with `run.dev.usbAnswer(op, request)`, or ok
+/// with two bytes.
+function fakeDevices(run) {
+  const dev = { cameras: [], mics: [], runners: [], sampleBytes: new Uint8Array([0, 0, 0, 1, 0x65]), sampleFails: false };
+  run.dev = dev;
+  return {
+    cameraSharer(deps) {
+      const engine = {
+        deps, calls: [], closed: false, counters: { samples: 2, bytes: 10, keyframes: 1, encodeMs: 1.5 },
+        open(deviceId) {
+          this.calls.push(['open', deviceId]);
+          if (dev.cameraOpen) return dev.cameraOpen(deviceId);
+          return Promise.resolve({ stream: { id: 'stream ' + dev.cameras.length, getVideoTracks: () => [{ label: 'Integrated Camera (04f2:b6dd)' }] },
+            settings: { width: 1280, height: 720 }, capabilities: {}, mediaTypes: FAKE_MEDIA_TYPES });
+        },
+        start(stream, mediaType) { this.calls.push(['start', stream, mediaType.width, mediaType.height]); },
+        sample(stream) {
+          this.calls.push(['sample', stream]);
+          return dev.sampleFails ? Promise.reject(new Error('EncodingError')) : Promise.resolve(dev.sampleBytes);
+        },
+        stop() { this.calls.push(['stop']); },
+        close() { this.calls.push(['close']); this.closed = true; },
+      };
+      dev.cameras.push(engine);
+      return engine;
+    },
+    micSharer(deps) {
+      const engine = {
+        deps, calls: [], closed: false, send: null, counters: () => ({ packets: 7, bytes: 6174, silencePackets: 3 }),
+        open(deviceId) { this.calls.push(['open', deviceId]); return dev.micOpen ? dev.micOpen(deviceId) : Promise.resolve(); },
+        start(format, framesPerPacket, send) { this.calls.push(['start', format.sampleRate, framesPerPacket]); this.send = send; },
+        share(on) { this.calls.push(['share', on]); },
+        level() { return 0.5; },
+        stop() { this.calls.push(['stop']); },
+        close() { this.calls.push(['close']); this.closed = true; },
+      };
+      dev.mics.push(engine);
+      return engine;
+    },
+    usbDescriptors(device) {
+      return Promise.resolve({ deviceDescriptor: new Uint8Array(18), configurations: [new Uint8Array(9)], product: device.productName, highSpeed: true });
+    },
+    usbRunner(device, deps) {
+      const runner = {
+        device, deps, runs: [], cancels: [],
+        run(op, request) {
+          this.runs.push([op.kind, request]);
+          return dev.usbAnswer ? dev.usbAnswer(op, request) : Promise.resolve({ status: 'ok', data: new Uint8Array([1, 2]) });
+        },
+        cancel(request) { this.cancels.push(request); },
+      };
+      dev.runners.push(runner);
+      return runner;
+    },
+  };
 }
 
 /// The input the controller was given since the last call, less the lock
@@ -16876,6 +16990,30 @@ async function runPage(text, how = {}) {
     };
   }
   globals.MessageChannel = FakeChannel;
+  // The devices this browser can serve the remote desktop
+  // (docs/design/2026-12-03-camera-microphone-and-usb.md), where the run
+  // says `devices`: getUserMedia, which devices.mjs's faked engines call
+  // and never this, and enumerateDevices, answering `run.mediaDevices`; an
+  // H.264 VideoEncoder and an AudioWorkletNode; and WebUSB, whose chooser
+  // gives `run.usbPick` (none, as a chooser closed, without one) and
+  // whose getDevices the devices allowed before, `run.usbAllowed`.
+  if (how.devices) {
+    run.mediaDevices = [{ kind: 'videoinput', deviceId: '', label: '' }, { kind: 'audioinput', deviceId: '', label: '' }];
+    globals.navigator.mediaDevices = {
+      getUserMedia: () => Promise.reject(new Error('the engines are faked')),
+      enumerateDevices: () => Promise.resolve(run.mediaDevices),
+    };
+    tab.VideoEncoder = class { static isConfigSupported(config) { return Promise.resolve({ supported: true, config }); } };
+    tab.AudioWorkletNode = class {};
+    run.usbAllowed = [];
+    globals.navigator.usb = {
+      requestDevice: (options) => {
+        run.usbAsked = options;
+        return run.usbPick ? Promise.resolve(run.usbPick) : Promise.reject(Object.assign(new Error('No device selected.'), { name: 'NotFoundError' }));
+      },
+      getDevices: () => Promise.resolve(run.usbAllowed),
+    };
+  }
   // The video worker (docs/design/2026-10-29-video-worker.md), where the
   // run says `videoWorker`: a Worker the page can make, whose messages the
   // test answers (`run.workers`), an OffscreenCanvas the canvas can hand
@@ -16941,7 +17079,7 @@ async function runPage(text, how = {}) {
     };
   }
   tab.navigator = globals.navigator;
-  const modules = { './pkg/rdp_wasm.js': fakeWasm(run), './input.mjs': input, './store.mjs': store };
+  const modules = { './pkg/rdp_wasm.js': fakeWasm(run), './input.mjs': input, './store.mjs': store, './devices.mjs': fakeDevices(run) };
   const bindings = {};
   // `how.storageBlocked`: the window's localStorage getter throws, as it
   // does where site data is blocked (HTML 12.2.3), at every bare reference.
@@ -18626,24 +18764,25 @@ pageRun("Typing's ? opens a bubble on the four modes in the card's window and th
 test('normaliseBarOrder keeps a stored order of the bar whole: every name once, a missing one after its default neighbour, the default as nothing', () => {
   // docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The bar's order.
   const D = input.BAR_ORDER;
-  eq(D, ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], "the markup's order");
+  eq(D, ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], "the markup's order");
   for (const bad of [undefined, null, 'pin', 7, {}, [], ['nothing', 3, null], D, D.slice()]) eq(input.normaliseBarOrder(bad), null, JSON.stringify(bad) + ': the default');
-  const moved = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'];
+  const moved = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd'];
   eq(input.normaliseBarOrder(moved), moved, 'a whole order is kept');
-  eq(input.normaliseBarOrder(['settings', 'settings', 'bogus', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'sep2', 'full', 'kbd', 'disconnect']),
-     ['settings', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'sep2', 'full', 'kbd', 'disconnect'], 'each once, the unknown dropped');
+  eq(input.normaliseBarOrder(['settings', 'settings', 'bogus', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'devices', 'sep2', 'full', 'kbd', 'disconnect']),
+     ['settings', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'devices', 'sep2', 'full', 'kbd', 'disconnect'], 'each once, the unknown dropped');
   // An older build's list, from before a control existed: the new one goes
   // after the one before it in the default order.
   eq(input.normaliseBarOrder(['disconnect', 'conn', 'sep1', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full']),
-     ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'], 'the speaker after the pin, the keyboard after Full screen');
+     ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd'],
+     'the speaker after the pin, Share devices after the clipboard, the keyboard after Full screen');
   eq(input.normaliseBarOrder(['pin']), null, 'one name, the rest around it: the default');
 });
 
 test('barOrderMoved puts a carried control before or after another, among all the names', () => {
   const D = input.BAR_ORDER;
-  eq(input.barOrderMoved(D, 'pin', 'keys', true), ['conn', 'sep1', 'audio', 'keys', 'pin', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'after Keys');
-  eq(input.barOrderMoved(D, 'disconnect', 'conn', false), ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'], 'before the connection');
-  eq(input.barOrderMoved(D, 'pin', 'sep2', true).indexOf('pin'), 7, 'past a divider, into the next group');
+  eq(input.barOrderMoved(D, 'pin', 'keys', true), ['conn', 'sep1', 'audio', 'keys', 'pin', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'after Keys');
+  eq(input.barOrderMoved(D, 'disconnect', 'conn', false), ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd'], 'before the connection');
+  eq(input.barOrderMoved(D, 'pin', 'sep2', true).indexOf('pin'), 8, 'past a divider, into the next group');
   // A hidden control between the two keeps its place: the phone's keyboard
   // stays after Full screen when Disconnect is put before Full screen.
   eq(input.barOrderMoved(D, 'disconnect', 'full', false).slice(-3), ['disconnect', 'full', 'kbd']);
@@ -21245,14 +21384,17 @@ pageRun("the bar's buttons keep one grammar: a dimmed square while open, a pictu
   const tag = (id) => (bar.match(new RegExp(`<button[^>]*id="${id}"[^>]*>`)) || [''])[0];
   const svg = (id) => { const at = bar.indexOf(`id="${id}"`); return bar.slice(at, bar.indexOf('</button>', at)); };
   // What opens a window or a panel says so, and nothing else.
-  const OPENS = ['keysBtn', 'audioMarker', 'clipboardMarker', 'settingsBtn', 'disconnectBtn', 'kbdBtn'];
+  const OPENS = ['keysBtn', 'audioMarker', 'clipboardMarker', 'devicesBtn', 'settingsBtn', 'disconnectBtn', 'kbdBtn'];
   // Who you are connected as opens nothing: a <div>, out of the Tab order,
   // with no hover square (docs/design/2026-11-12-signal-and-quiet-name.md).
   eq([/<div id="connBtn" class="iconbtn" role="group" aria-label="Connection"[^>]*>/.test(bar), /<button[^>]*id="connBtn"/.test(bar),
       /cursor:\s*default/.test(cssRule(text, '#connBtn'))], [true, false, true], 'the name: no button, no hand');
   eq(OPENS.filter((id) => !/aria-expanded="false"/.test(tag(id)) || /aria-pressed/.test(tag(id))), [], 'each opener: aria-expanded, never aria-pressed');
   // What is on or off has a picture for each, the "on" one shown by its state.
-  const TOGGLES = { pinBtn: '[aria-pressed="true"]', fullBtn: '[data-live="true"]' };
+  // Share devices opens its popover and is live while anything is shared:
+  // its lens filled and its light lit then
+  // (docs/design/2026-12-03-camera-microphone-and-usb.md, 2).
+  const TOGGLES = { pinBtn: '[aria-pressed="true"]', fullBtn: '[data-live="true"]', devicesBtn: '[data-live="true"]' };
   for (const [id, on] of Object.entries(TOGGLES)) {
     eq([/<g class="off"[ >]/.test(svg(id)), /<g class="on"[ >]/.test(svg(id))], [true, true], id + ': a picture when off and one when on');
     eq([/display:\s*none/.test(cssRule(text, `#session #${id} .on`)), /display:\s*none/.test(cssRule(text, `#session #${id}${on} .off`)),
@@ -22611,7 +22753,7 @@ pageRun("every control of the bar is named by the tooltip card on a mouse's hove
   const names = text.match(/const BAR_NAMES = (\[[\s\S]*?\]\]);/);
   eq(Boolean(names), true, 'the page lists its bar controls');
   const ids = [...names[1].matchAll(/\['(\w+)', '[^']*'\]/g)].map((m) => m[1]).concat(['barGrip', 'barGrip2']);
-  eq(ids.length, 11, 'nine controls and two grips');
+  eq(ids.length, 12, 'ten controls and two grips');
   const run = await barLive(text);
   const { el } = run;
   // Disconnect is named by its words, which a browser's textContent
@@ -25941,8 +26083,8 @@ pageRun("a bar control carried along the bar is put where it is let go: the DOM'
   pin.dispatch('pointermove', at(30));
   const up = pin.dispatch('pointerup', at(30));
   eq([session.classList.contains('carrying'), pin.classList.contains('carried'), lying.map(moved).join('')], [false, false, ''], 'let go: nothing drawn out of its place');
-  eq(storedPrefs(run).barOrder, ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'the order kept, every name in it');
-  eq(units(), ['connBtn', 'barSep1', 'audioMarker', 'pinBtn', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'],
+  eq(storedPrefs(run).barOrder, ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'the order kept, every name in it');
+  eq(units(), ['connBtn', 'barSep1', 'audioMarker', 'pinBtn', 'keysWrap', 'clipboardWrap', 'devicesWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'],
      "the DOM's order is the order shown: a control with its popover moves as its wrap");
   eq(el('barOrderReset').disabled, false, 'Reset can be pressed');
   // The click the release makes is dropped; the next one presses.
@@ -25969,7 +26111,7 @@ pageRun("a bar control carried along the bar is put where it is let go: the DOM'
   // Reset puts the markup's order back and stores none.
   el('barOrderReset').dispatch('click');
   eq(['barOrder' in storedPrefs(run), units(), el('barOrderReset').disabled],
-     [false, ['connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'], true], 'Reset: the default, nothing stored');
+     [false, ['connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'devicesWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'], true], 'Reset: the default, nothing stored');
 });
 
 pageRun("a stored order of the bar is drawn at the page's load, a standing bar carries along its own axis, and the style moves a control by its translate alone", async (text) => {
@@ -25978,7 +26120,8 @@ pageRun("a stored order of the bar is drawn at the page's load, a standing bar c
   const { el } = run;
   const session = el('session');
   eq(session.children.map((c) => c.id).filter((id) => /Btn$|Marker$|Wrap$|^barSep/.test(id)),
-     ['disconnectWrap', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn'], 'as stored');
+     ['disconnectWrap', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'devicesWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn'],
+     'as stored, Share devices, which came after the order was stored, after the clipboard');
   eq([el('barOrderReset').disabled, session.dataset.stand], [false, 'true']);
   const starts = layBar(el, ['disconnectBtn', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker'], true);
   const cross = el('disconnectBtn');
@@ -30954,7 +31097,7 @@ pageRun('the clipboard popover keeps Share clipboard and the Direction choices i
   // docs/design/2026-10-22-bar-tidy.md, 4: the choices a radiogroup inside the
   // box, the switches its next rows, so choiceList redraws the choices alone.
   // Its own popover since the one-grammar revision (5): the marker's menu.
-  const menu = text.slice(text.indexOf('id="clipboardMenu"'), text.indexOf('id="settingsBtn"'));
+  const menu = text.slice(text.indexOf('id="clipboardMenu"'), text.indexOf('id="devicesWrap"'));
   eq(menu.includes('id="clipboardMarker"') === false && text.indexOf('id="clipboardMarker"') < text.indexOf('id="clipboardMenu"'), true, 'the menu after its marker, in one wrap');
   const box = menu.slice(menu.indexOf('<h2 class="ghead">Clipboard '));
   // Two boxes: what is on the remote clipboard, first

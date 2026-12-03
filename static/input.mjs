@@ -1973,9 +1973,10 @@ export function normaliseBarEdge(value) {
 /// in the order the page's markup has them
 /// (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The bar's
 /// order): the connection, the pin, the speaker, Keys, the clipboard,
+/// Share devices (docs/design/2026-12-03-camera-microphone-and-usb.md, 2),
 /// Settings, Full screen, the phone's keyboard and Disconnect. The grips
 /// stay at the ends.
-export const BAR_ORDER = ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
+export const BAR_ORDER = ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
 /// How far a press on a bar control moves before it carries the control,
 /// for a mouse or a pen and for a finger, in CSS pixels.
 export const BAR_CARRY_SLOP_PX = 6;
@@ -9194,4 +9195,31 @@ export function deviceLogLine(channel, event) {
     case 'retracted': return `${dev} given back by the remote desktop`;
     default: return `usb event ${kind || '?'}`;
   }
+}
+
+/// The name a shared camera goes to the remote desktop by (MS-RDPECAM
+/// 2.2.2.3, the Device Added Notification's DeviceName): its label as the
+/// browser gives it, less the vendor and product ids Chrome adds in
+/// brackets, at most 64 characters, or 'Camera' for one it does not name.
+export function cameraName(label) {
+  const text = typeof label === 'string' ? label.replace(/\s*\([0-9a-f]{4}:[0-9a-f]{4}\)\s*$/i, '').trim() : '';
+  return text ? Array.from(text).slice(0, 64).join('') : 'Camera';
+}
+
+/// An engine's counters for Statistics (devices.mjs: the camera's samples,
+/// bytes, keyframes and encode time, the microphone's packets, bytes and
+/// silent packets), whether the engine keeps them as a `counters` object or
+/// answers them from a `counters()`; each a finite number, anything else
+/// left out, so a counter the engine does not keep reads as a dash.
+export function deviceCounts(engine) {
+  let c = null;
+  try {
+    c = engine && (typeof engine.counters === 'function' ? engine.counters() : engine.counters);
+  } catch (_) {
+    c = null;
+  }
+  const out = {};
+  if (!c || typeof c !== 'object') return out;
+  for (const [key, value] of Object.entries(c)) if (typeof value === 'number' && Number.isFinite(value)) out[key] = value;
+  return out;
 }
