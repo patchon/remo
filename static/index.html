@@ -2537,6 +2537,82 @@
     #canvasWrapper canvas { transition: filter var(--slide) var(--ease); }
     #canvasWrapper[data-quiet="true"] canvas { filter: grayscale(1) brightness(0.7); }
     @media (prefers-reduced-motion: reduce) { #canvasWrapper canvas { transition: none; } }
+    /* And a popup at the top of the window says what the grey means, and
+       for a moment that the connection is back
+       (docs/design/2026-11-30-an-unstable-connection-at-the-top.md): a pill
+       in the bar's look, its ground and border tinted with its tone, placed
+       by quietToastPlace as --toast-x and --toast-y and moving there by its
+       transform at the bar's pace, so it follows the bar as the bar tucks
+       and comes out; over the picture, under the bar, its popovers and the
+       Disconnect question's dim, taking no pointer from the remote desktop. */
+    #quietToast {
+      --tone: var(--warn);
+      --tone-ink: var(--warn-text);
+      position: fixed;
+      top: 0;
+      left: 0;
+      z-index: 4;
+      pointer-events: none;
+      transform: translate(var(--toast-x, 0px), var(--toast-y, 0px));
+      transition: transform var(--slide) var(--ease);
+    }
+    #quietToast[hidden] { display: none; }
+    /* Placed where it first shows with no glide from where it last stood. */
+    #quietToast[data-placing="now"] { transition: none; }
+    #quietToast[data-tone="ok"] { --tone: var(--ok); --tone-ink: var(--ok-text); }
+    #quietToastCard {
+      display: flex;
+      align-items: center;
+      gap: var(--s-3);
+      width: max-content;
+      max-width: var(--toast-room, calc(100vw - 2 * var(--s-2)));
+      padding: var(--s-2) var(--s-4) var(--s-2) var(--s-2);
+      border: 1px solid color-mix(in srgb, var(--tone) 45%, var(--line));
+      border-radius: var(--r-xl);
+      /* 8 %: the muted line under it holds 4.5:1 in every theme, which 10 %
+         did not (Steel's light, Silver's dark). */
+      background: color-mix(in srgb, var(--tone) 8%, var(--card));
+      box-shadow: 0 var(--s-2) var(--s-6) var(--shadow);
+      color: var(--text);
+      font-size: var(--t-s);
+      opacity: 0;
+      transform: translateY(-6px);
+      transition: opacity var(--open) ease, transform var(--open) var(--ease);
+    }
+    #quietToast[data-shown="true"] #quietToastCard { opacity: 1; transform: none; }
+    /* The electricity the maintainer asked for: a bolt on a disc of its
+       tone, a ring growing from it and fading by transform and opacity
+       alone, so the compositor runs it; back, a tick, still. The bolt and
+       the tick in the tone's text colour, held to 3:1 on their disc in every
+       theme, where the mark colour fell to 2.5:1 in the light ones. */
+    #quietToastMark {
+      position: relative;
+      flex: none;
+      width: 28px;
+      height: 28px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 50%;
+      color: var(--tone-ink);
+      background: color-mix(in srgb, var(--tone) 18%, transparent);
+    }
+    #quietToastMark::after { content: ""; position: absolute; inset: 0; border-radius: 50%; border: 2px solid var(--tone); opacity: 0; }
+    #quietToast[data-tone="warn"][data-shown="true"] #quietToastMark::after { animation: quietPulse 1.8s var(--ease) infinite; }
+    @keyframes quietPulse {
+      0% { transform: scale(1); opacity: 0.6; }
+      70%, 100% { transform: scale(1.5); opacity: 0; }
+    }
+    #quietToastMark .tick, #quietToast[data-tone="ok"] #quietToastMark .bolt { display: none; }
+    #quietToast[data-tone="ok"] #quietToastMark .tick { display: block; }
+    #quietToastWords { display: flex; flex-direction: column; gap: var(--s-0); min-width: 0; }
+    #quietToastTitle { font-weight: 600; }
+    /* Tabular digits, so a second's change does not shake the line. */
+    #quietToastLine { font-size: var(--t-xs); color: var(--muted); font-variant-numeric: tabular-nums; }
+    @media (prefers-reduced-motion: reduce) {
+      #quietToast, #quietToastCard { transition: none; }
+      #quietToast[data-tone="warn"][data-shown="true"] #quietToastMark::after { animation: none; }
+    }
     /* While files are dragged over the desktop, what a drop will do
        (docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 1):
        over the stage, which is the whole window, under the bar, and
@@ -3791,6 +3867,17 @@
        and where a drop pastes, what Shift does
        (docs/design/2026-10-23-files-made-clear.md, 1). -->
   <div id="dropHint" hidden><span id="dropHintCard"><span id="dropHintText"></span><span id="dropHintLine" hidden></span></span></div>
+  <!-- While the connection is quiet, what the grey means, at the top of the
+       window, and for a moment once it is heard again (quietToastWords,
+       quietToastPlace; docs/design/2026-11-30-an-unstable-connection-at-the-top.md).
+       Hidden from assistive technology: the bar's live region says the
+       same lines. -->
+  <div id="quietToast" aria-hidden="true" data-shown="false" hidden>
+    <div id="quietToastCard">
+      <span id="quietToastMark"><svg class="bolt" width="16" height="16" viewBox="0 0 16 16" fill="currentColor" stroke="currentColor" stroke-width="1" stroke-linejoin="round"><path d="M9.5 1.5 3.5 9h4l-1 5.5 6-7.5h-4z"/></svg><svg class="tick" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg></span>
+      <span id="quietToastWords"><span id="quietToastTitle"></span><span id="quietToastLine"></span></span>
+    </div>
+  </div>
   <!-- What a phone's keyboard types into: read by difference and put back
        (softKeyDiff), never kept. Outside the bar, which its focus would
        hold out. -->
@@ -3859,7 +3946,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
              clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, audioSlot, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
@@ -4122,6 +4209,12 @@
     const barLineEl = document.getElementById('barLine');
     const barTipEl = document.getElementById('barTip');
     const barTabEl = document.getElementById('barTab');
+    // The popup at the top while the connection is quiet, which follows the
+    // bar (docs/design/2026-11-30-an-unstable-connection-at-the-top.md).
+    const quietToastEl = document.getElementById('quietToast');
+    const quietToastCardEl = document.getElementById('quietToastCard');
+    const quietToastTitleEl = document.getElementById('quietToastTitle');
+    const quietToastLineEl = document.getElementById('quietToastLine');
     const fullBtn = document.getElementById('fullBtn');
     const kbdBtn = document.getElementById('kbdBtn');
     const softKeysEl = document.getElementById('softKeys');
@@ -4144,6 +4237,8 @@
         barRest.cancel();
         showBarTab();
         showBarLine();
+        // The popup at the top follows the bar (quietToastPlace).
+        placeQuietToast(false);
       },
     });
     /// What the bar says, the one writer of it, in no words on the bar
@@ -4543,6 +4638,8 @@
       // not count clears nothing, nor does a quiet the offline event set.
       if (quiet) setQuiet(true);
       else if (linkQuiet && state && state.wokeAt === now) setQuiet(false);
+      // The popup's count of the silence, on the tick it is read on.
+      if (linkQuiet) drawQuietToast(now);
     }
     /// The connection quiet or heard again: the picture, the dot and a word
     /// on the bar; `said` false clears it without a word (a new login, an
@@ -4554,11 +4651,112 @@
       drawSignal();
       if (said) sayOnBar(on ? QUIET_LINE : ANSWERING_LINE, on ? 'notice' : 'news');
       else showConnState();
+      quietToastSays(on, said);
     }
-    /// The watch started over, a quiet connection cleared without a word.
+    /// The watch started over, a quiet connection cleared without a word,
+    /// and the popup at the top gone at once, a "back" it was saying with it.
     function linkReset() {
       linkState = null;
       setQuiet(false, false);
+      quietToastSays(false, false);
+    }
+
+    // ── The popup at the top while the connection is quiet ─────────────────
+    // docs/design/2026-11-30-an-unstable-connection-at-the-top.md.
+    /// Whether it says the connection is back, and the timer that ends it.
+    let quietBack = false;
+    let quietBackTimer = null;
+    /// The timer that hides it once its fade is over.
+    let quietToastHideTimer = null;
+    /// Whether the browser said it went offline while the connection was quiet.
+    let quietOffline = false;
+    /// The connection gone quiet, or heard again (`said`: a word on the bar
+    /// went with it), or cleared without a word, which takes the popup away
+    /// at once, since what cleared it (an end, a redirect, a reconnect)
+    /// says its own.
+    function quietToastSays(on, said) {
+      window.clearTimeout(quietBackTimer);
+      quietBackTimer = null;
+      if (on) {
+        quietBack = false;
+        drawQuietToast(performance.now());
+        return;
+      }
+      quietOffline = false;
+      if (said && !quietToastEl.hidden && quietToastEl.dataset.shown === 'true') {
+        quietBack = true;
+        drawQuietToast(performance.now());
+        quietBackTimer = window.setTimeout(() => {
+          quietBackTimer = null;
+          quietBack = false;
+          drawQuietToast(performance.now());
+        }, QUIET_BACK_MS);
+        return;
+      }
+      quietBack = false;
+      hideQuietToast(true);
+    }
+    /// What it says now (quietToastWords), the silence counted from the
+    /// last thing the watch heard, written only where it changed; shown
+    /// where it was hidden, placed first with no glide, so it fades in where
+    /// it stands.
+    function drawQuietToast(now) {
+      const words = quietToastWords({ quiet: linkQuiet, back: quietBack, offline: quietOffline,
+        silentMs: linkQuiet && linkState ? now - linkState.wokeAt : undefined });
+      if (!words) { hideQuietToast(false); return; }
+      window.clearTimeout(quietToastHideTimer);
+      quietToastHideTimer = null;
+      if (quietToastEl.dataset.tone !== words.tone) quietToastEl.dataset.tone = words.tone;
+      if (quietToastTitleEl.textContent !== words.title) quietToastTitleEl.textContent = words.title;
+      if (quietToastLineEl.textContent !== words.line) quietToastLineEl.textContent = words.line;
+      if (quietToastEl.hidden || quietToastEl.dataset.shown !== 'true') {
+        quietToastEl.hidden = false;
+        // Laid out at its opacity 0 before it is shown, so its fade runs.
+        placeQuietToast(true);
+        quietToastEl.dataset.shown = 'true';
+      } else {
+        placeQuietToast(false);
+      }
+    }
+    /// It fades out and is hidden once the fade is over; `now`, at once.
+    function hideQuietToast(now) {
+      if (quietToastEl.hidden) return;
+      quietToastEl.dataset.shown = 'false';
+      window.clearTimeout(quietToastHideTimer);
+      quietToastHideTimer = null;
+      if (now) { quietToastEl.hidden = true; return; }
+      // --open is 180 ms; under reduced motion it is gone at once all the same.
+      quietToastHideTimer = window.setTimeout(() => {
+        quietToastHideTimer = null;
+        quietToastEl.hidden = true;
+      }, 200);
+    }
+    /// Where it stands (quietToastPlace): under the bar where the bar lies
+    /// along the top and is out, its resting place and not where its slide
+    /// has got to, under a tucked bar's tab, beside a standing column.
+    /// `first`: placed with no glide from where it last stood.
+    function placeQuietToast(first) {
+      if (quietToastEl.hidden) return;
+      const view = barView();
+      const barRect = barSpot && !sessionEl.hidden && bar.shown() ? inLayout(barSpot.rect, view) : null;
+      let tab = null;
+      if (!barTabEl.hidden) {
+        const r = barTabEl.getBoundingClientRect();
+        tab = { x: r.left, y: r.top, width: r.width, height: r.height };
+      }
+      const measure = () => quietToastPlace({ view, bar: barRect, tab, width: quietToastCardEl.offsetWidth, height: quietToastCardEl.offsetHeight });
+      if (first) quietToastEl.dataset.placing = 'now';
+      // Twice: the room it is held to can change the width it measures.
+      let at = measure();
+      quietToastEl.style.setProperty('--toast-room', at.room + 'px');
+      at = measure();
+      quietToastEl.style.setProperty('--toast-x', Math.round(at.left) + 'px');
+      quietToastEl.style.setProperty('--toast-y', Math.round(at.top) + 'px');
+      if (first) {
+        // The style flushed at its place before the glide is put back.
+        void quietToastCardEl.offsetWidth;
+        delete quietToastEl.dataset.placing;
+      }
     }
     /// The bar's signal from the round trip last reported and the quiet
     /// watch, as Statistics' Connection row rates it (connectionSignal;
@@ -4584,7 +4782,17 @@
     /// The browser says it went offline (HTML 8.10.1): quiet at once, in a
     /// live session the watch would judge, until something is heard.
     window.addEventListener('offline', () => {
-      if (controller && !stageEl.hidden && !reconnecting && linkWatched()) setQuiet(true);
+      if (controller && !stageEl.hidden && !reconnecting && linkWatched()) {
+        quietOffline = true;
+        if (linkQuiet) drawQuietToast(performance.now());
+        setQuiet(true);
+      }
+    });
+    /// Online again while still quiet: the popup counts the silence again.
+    window.addEventListener('online', () => {
+      if (!quietOffline) return;
+      quietOffline = false;
+      if (linkQuiet) drawQuietToast(performance.now());
     });
     /// The connection taken for lost: ended as a dead socket's end would be,
     /// its rejoin token kept, and reconnected. The ending task's own word on
@@ -5316,6 +5524,7 @@
       placeMenus();
       showBarTab();
       showBarLine();
+      placeQuietToast(false);
     }
     /// Each of the bar's menus, opened sideways from a standing bar, level
     /// with its button and moved up only as far as the window needs; the
