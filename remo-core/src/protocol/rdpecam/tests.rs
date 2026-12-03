@@ -904,6 +904,81 @@ fn gnome_remote_desktops_whole_sequence_is_answered() {
     assert_eq!(one(&out, ENUM, 2).id(), pdu::DEVICE_REMOVED_NOTIFICATION);
 }
 
+/// The specification's own sequences, request for request in the bytes of
+/// section 4, each answered in the bytes section 4 shows: Device
+/// Initialization (1.3.4), Video Capture (1.3.5) and Device Control
+/// Initialization (1.3.6), each opened by an Activate and closed by a
+/// Deactivate. gnome-remote-desktop sends no Current Media Type Request and
+/// no Deactivate; Windows' sequence is the specification's.
+#[test]
+fn the_specifications_sequences_are_answered_in_section_4s_bytes() {
+    let mut hub = agreed(2);
+    hub.add_camera(CAMERA, "Front", &spec_media_types())
+        .unwrap();
+    hub.opened(DEV, &device_channel_name(CAMERA));
+    let mut answer = |request: &[u8]| {
+        let out = hub.process(DEV, request);
+        assert_eq!(out.sends.len(), 1, "{request:02x?}");
+        out.sends[0].1.clone()
+    };
+    // 1.3.4.
+    assert_eq!(answer(&ACTIVATE_4_4_1), SUCCESS_4_4_2);
+    assert_eq!(
+        answer(&STREAM_LIST_REQUEST_4_4_3),
+        STREAM_LIST_RESPONSE_4_4_4[..7],
+        "4.4.4's first stream, the one this camera has"
+    );
+    assert_eq!(
+        answer(&MEDIA_TYPE_LIST_REQUEST_4_4_5),
+        MEDIA_TYPE_LIST_RESPONSE_4_4_6
+    );
+    let first = {
+        let mut bytes = CURRENT_MEDIA_TYPE_RESPONSE_4_4_8;
+        bytes[2..].copy_from_slice(&MEDIA_TYPE_LIST_RESPONSE_4_4_6[2..28]);
+        bytes
+    };
+    assert_eq!(
+        answer(&CURRENT_MEDIA_TYPE_REQUEST_4_4_7),
+        first,
+        "the first media type, none being started yet"
+    );
+    assert_eq!(answer(&DEACTIVATE_4_4_9), SUCCESS_4_4_2);
+    // 1.3.5: the sample is the frontend's, sent once it is made.
+    assert_eq!(answer(&ACTIVATE_4_4_1), SUCCESS_4_4_2);
+    assert_eq!(answer(&START_STREAMS_4_5_1), SUCCESS_4_4_2);
+    let out = hub.process(DEV, &SAMPLE_REQUEST_4_5_2);
+    assert!(out.sends.is_empty());
+    let out = hub.sample(CAMERA, 0, &SAMPLE_RESPONSE_4_5_3[3..]);
+    assert_eq!(out.sends, [(DEV, SAMPLE_RESPONSE_4_5_3.to_vec())]);
+    let mut answer = |request: &[u8]| {
+        let out = hub.process(DEV, request);
+        assert_eq!(out.sends.len(), 1, "{request:02x?}");
+        out.sends[0].1.clone()
+    };
+    assert_eq!(
+        answer(&CURRENT_MEDIA_TYPE_REQUEST_4_4_7),
+        CURRENT_MEDIA_TYPE_RESPONSE_4_4_8,
+        "4.5.1's media type, started"
+    );
+    assert_eq!(answer(&STOP_STREAMS_4_5_4), SUCCESS_4_4_2);
+    assert_eq!(answer(&DEACTIVATE_4_4_9), SUCCESS_4_4_2);
+    // 1.3.6, with no property to list: section 4.6.2's list is a camera's
+    // with Focus and Brightness, and this one has none (the design's 8).
+    assert_eq!(answer(&ACTIVATE_4_4_1), SUCCESS_4_4_2);
+    assert_eq!(answer(&PROPERTY_LIST_REQUEST_4_6_1), [0x02, 0x15]);
+    assert_eq!(answer(&DEACTIVATE_4_4_9), SUCCESS_4_4_2);
+    // 1.3.7: a property set on a camera that lists none is one it does not
+    // support. 4.8's bytes are an Error Response of NotInitialized: the
+    // device, deactivated, refuses the request before it is read.
+    assert_eq!(answer(&SET_PROPERTY_VALUE_4_7_1), ERROR_RESPONSE_4_8);
+    assert_eq!(answer(&ACTIVATE_4_4_1), SUCCESS_4_4_2);
+    assert_eq!(
+        answer(&SET_PROPERTY_VALUE_4_7_1),
+        [0x02, 0x02, 0x08, 0x00, 0x00, 0x00],
+        "ItemNotFound"
+    );
+}
+
 // ── what a camera carries ────────────────────────────────────────────
 
 /// No log line and no `Debug` carries a byte of a sample, nor the
