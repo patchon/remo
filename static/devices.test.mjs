@@ -1156,7 +1156,33 @@ test('WebUSB\'s statuses are the completion\'s, and a thrown error is one too', 
   eq((await usbRunner(fakeUsb()).run({ kind: 'mystery' })).status, 'error');
 });
 
-test('a request cancelled completes as cancelled at once, and its late result is dropped', async () => {
+test('the late answer of a read the server cancelled is the next read of that endpoint, in order', async () => {
+  // WebUSB cannot abort one transfer, so a read Windows gave up on (a
+  // timeout of its own) still takes the device's next answer; dropped, the
+  // reads after it came back short by it (measured on Windows 10 with the
+  // virtual test device: every echo short by a packet).
+  const finishers = [];
+  const d = fakeUsb({ results: { transferIn: () => new Promise((resolve) => { finishers.push(resolve); }) } });
+  const run = usbRunner(d);
+  const stale = run.run({ kind: 'transfer-in', endpoint: 0x81, length: 512 }, 1);
+  await settle();
+  eq(run.cancel(1), true);
+  eq(await stale, { status: 'cancelled' });
+  // The next read waits behind the one still due rather than asking again.
+  const next = run.run({ kind: 'transfer-in', endpoint: 0x81, length: 2 }, 2);
+  await settle();
+  eq(d.calls.filter((c) => c[0] === 'transferIn').length, 1, 'no second transfer while one is due');
+  finishers[0]({ status: 'ok', data: new DataView(new Uint8Array([7, 8, 9]).buffer) });
+  eq(await next, { status: 'ok', data: new Uint8Array([7, 8]) });
+  eq(await run.run({ kind: 'transfer-in', endpoint: 0x81, length: 8 }, 3), { status: 'ok', data: new Uint8Array([9]) }, 'the rest, kept');
+  const fresh = run.run({ kind: 'transfer-in', endpoint: 0x81, length: 4 }, 4);
+  await settle();
+  eq(d.calls.filter((c) => c[0] === 'transferIn').length, 2, 'nothing kept: a transfer of its own');
+  finishers[1]({ status: 'ok', data: new DataView(new Uint8Array([1]).buffer) });
+  eq(await fresh, { status: 'ok', data: new Uint8Array([1]) });
+});
+
+test('a request cancelled completes as cancelled at once', async () => {
   let finish;
   const d = fakeUsb({ results: { transferIn: () => new Promise((resolve) => { finish = resolve; }) } });
   const run = usbRunner(d);

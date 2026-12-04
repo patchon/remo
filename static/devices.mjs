@@ -1248,8 +1248,12 @@ function statusOfError(e) {
 /// - `cancel(request)` completes a request still running as 'cancelled'
 ///   at once and answers true, or false where none runs. WebUSB cannot
 ///   abort one transfer (only all of an interface's, by changing its
-///   setting, or the device's, by a reset), so the transfer goes on and its
-///   result, when it comes, is dropped.
+///   setting, or the device's, by a reset), so the transfer goes on, and a
+///   read's answer, when it comes, is the next read of that endpoint's: a
+///   read waits behind one still due, takes what it brought, and leaves
+///   what it does not take for the read after. A host's driver gives up on
+///   a read by a timeout of its own, and a dropped answer left every read
+///   after it short by it (measured on Windows 10, 2026-12-04).
 ///
 /// A standard SET_CONFIGURATION, SET_INTERFACE or CLEAR_FEATURE of an
 /// endpoint's halt sent as a control transfer goes as selectConfiguration,
@@ -1262,6 +1266,20 @@ function statusOfError(e) {
 /// it) failing only what uses it.
 export function usbRunner(device, { log = () => {} } = {}) {
   const running = new Map();
+  // The reads WebUSB is doing now by the server's request id, so that a
+  // cancel can keep the answer still due for the endpoint's next read.
+  const reading = new Map();
+  // By IN endpoint address: `due`, the answers of cancelled reads still to
+  // come, and `kept`, what came that no read has taken yet.
+  const inbound = new Map();
+  const inboundOf = (endpoint) => {
+    let state = inbound.get(endpoint);
+    if (!state) {
+      state = { due: null, kept: null };
+      inbound.set(endpoint, state);
+    }
+    return state;
+  };
   // The interfaces of the configuration selected that could not be
   // claimed, tried again only once another configuration is selected: a
   // driver polling a protected interface would otherwise try and say so at
@@ -1327,12 +1345,17 @@ export function usbRunner(device, { log = () => {} } = {}) {
     return { requestType: s.requestType, recipient: s.recipient, request: s.request, value: s.value, index: s.index };
   }
 
-  async function perform(op) {
+  async function perform(op, track) {
     switch (op && op.kind) {
       case 'select-configuration':
+        // A configuration's endpoints are new ones: nothing kept carries over.
+        inbound.clear();
         await selectConfiguration(op.value);
         return { status: 'ok' };
       case 'select-interface':
+        // An alternate setting's endpoints are new ones too (WebUSB aborts
+        // the interface's transfers as it selects one).
+        inbound.clear();
         await selectInterface(op.interface, op.alternate);
         return { status: 'ok' };
       case 'control-in': {
@@ -1373,7 +1396,21 @@ export function usbRunner(device, { log = () => {} } = {}) {
       }
       case 'transfer-in': {
         await claim(interfaceOfEndpoint(op.endpoint));
-        const r = await device.transferIn(op.endpoint & 0x0f, op.length);
+        const state = inboundOf(op.endpoint);
+        while (state.due) {
+          const due = state.due;
+          await due;
+          if (state.due === due) state.due = null;
+        }
+        if (state.kept) {
+          const take = state.kept.slice(0, op.length);
+          const rest = state.kept.subarray(take.length);
+          state.kept = rest.length ? rest : null;
+          return { status: 'ok', data: take };
+        }
+        const transfer = device.transferIn(op.endpoint & 0x0f, op.length);
+        if (track) track(op.endpoint, transfer);
+        const r = await transfer;
         return { status: r.status, data: bytesOf(r.data) };
       }
       case 'transfer-out': {
@@ -1403,6 +1440,8 @@ export function usbRunner(device, { log = () => {} } = {}) {
         await clearHalt(op.endpoint);
         return { status: 'ok' };
       case 'reset':
+        // Whatever reads had kept or still awaited is the reset device's.
+        inbound.clear();
         await device.reset();
         return { status: 'ok' };
       default:
@@ -1422,7 +1461,12 @@ export function usbRunner(device, { log = () => {} } = {}) {
           resolve(completion);
         };
         if (request !== undefined) running.set(request, settle);
-        perform(op).then(settle, (e) => {
+        const track = request === undefined ? null : (endpoint, transfer) => reading.set(request, { endpoint, transfer });
+        perform(op, track).then((completion) => {
+          reading.delete(request);
+          settle(completion);
+        }, (e) => {
+          reading.delete(request);
           failuresSaid += 1;
           if (failuresSaid <= USB_FAILURES_SAID) {
             log('debug', 'usb: ' + (op && op.kind) + ' failed: ' + (e && e.name ? e.name : 'error'));
@@ -1437,6 +1481,27 @@ export function usbRunner(device, { log = () => {} } = {}) {
       const settle = running.get(request);
       if (!settle) return false;
       running.delete(request);
+      const read = reading.get(request);
+      if (read) {
+        reading.delete(request);
+        // Its answer is still due from the device: kept for the endpoint's
+        // next read, which waits for it.
+        const state = inboundOf(read.endpoint);
+        const before = state.due;
+        const due = read.transfer.then((r) => {
+          const bytes = r && r.status === 'ok' ? bytesOf(r.data) : new Uint8Array(0);
+          if (!bytes.length) return;
+          if (!state.kept) {
+            state.kept = bytes;
+            return;
+          }
+          const joined = new Uint8Array(state.kept.length + bytes.length);
+          joined.set(state.kept);
+          joined.set(bytes, state.kept.length);
+          state.kept = joined;
+        }, () => {});
+        state.due = before ? Promise.all([before, due]) : due;
+      }
       settle({ status: 'cancelled' });
       return true;
     },
