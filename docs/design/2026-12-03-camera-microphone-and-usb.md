@@ -156,3 +156,48 @@ methods wrap what a hub answers in DVC PDUs (`wrap_data_pdus`) on `drdynvc`.
 - A USB device in a class WebUSB protects, and so any webcam, microphone, keyboard, mouse, disk or
   smart card as USB: not possible from a browser.
 - Firefox and Safari: best effort (no WebUSB; Safari's `VideoEncoder` H.264 untested).
+
+## 9. What the lab showed (2026-12-04)
+
+Each check run in the lab from this branch, and its fault run, which has to fail:
+
+| Check | Server | Result | Fault run |
+|---|---|---|---|
+| `camera` | gnome-remote-desktop 51.0 (lab-grd-fedora) | pass: 180 frame numbers in 6 s, 30 a second, the longest standing 99 ms; from the page's encoder to the screen 51 ms at the median, 68 at 95 in 100 | `--alter-camera` fails |
+| `microphone` | gnome-remote-desktop 51.0 | pass: 439 and 879 Hz while shared, silence before and after, the tone 102 ms after Share microphone | `--alter-tone` fails |
+| `microphone` | Windows 11 | pass: 441 and 877 Hz, the tone 22 ms after Share microphone | |
+| `usb` | Windows 10 (Plug and Play redirection allowed by policy) | pass: the device under WinUSB, every echo, the counter and the vendor requests as the device computes them | `--alter-usb` fails |
+| `camera` | Windows 11 | fails: see below | |
+
+What the runs found, each fixed and held by a test:
+
+- A microphone engine's `close()` lets the microphone go but keeps its packets coming as silence:
+  the page closed the silence engine when the person shared and the two streams went on together,
+  which gnome-remote-desktop's rate matching played off pitch (440 Hz heard as 422). The page
+  stops an engine before letting it go.
+- A Windows server opens a camera's channel more than once at a time; the camera hub took the
+  second for a replacement and closed the first, and the page took a deactivation for the camera
+  lost. The hub holds each channel, what the frontend hears is the camera's own state, and a
+  deactivated camera stays shared.
+- The Remote Desktop USB Hub reads no Microsoft OS descriptor: a vendor device came up with no
+  driver until core named `USB\MS_COMP_WINUSB` among its compatible ids.
+- WebUSB cannot abort one transfer: a read Windows cancelled by its own timeout took the device's
+  next answer, and every read after it came back short by it. Its late answer now goes to the
+  endpoint's next read.
+
+Open:
+
+- **A camera on Windows 11 never streams.** The server asks for the stream list, media types,
+  current media type and properties, all answered, and its frame server sets the output to NV12
+  and waits five seconds for a stream that no Start Streams Request asks the client for, then
+  starts over; Edge says `NotReadableError`. Windows' H.264 decoder is there. Neither the stream's
+  shareable flag nor the channels held changed it. Next: a FreeRDP client with a real camera
+  against the same guest, to see what Windows asks of a client it streams from.
+- **gnome-remote-desktop's microphone after a channel it closed at once.** When the guest's
+  recording paused and resumed within milliseconds, grd opened a new `AUDIO_INPUT` before the
+  client saw the old one close, the protocol ran on the new one, and the guest heard silence
+  (once in four runs). Next: the run again with grd's debug log (`G_MESSAGES_DEBUG`).
+- Windows Server 2019 and 2025 open no camera and no USB channel without the Remote Desktop
+  Session Host role; Windows 10 and 11 open `URBDRC` only with the policy "Do not allow supported
+  Plug and Play device redirection" disabled and Remote Desktop Services restarted.
+
