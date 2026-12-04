@@ -282,6 +282,27 @@ and what was found, is [the compatibility round](docs/audit/2026-11-16-server-co
   transitions. Your own animations setting is not changed, and at the
   computer's own screen they are back
   ([the round's SC-38](docs/audit/2026-11-16-server-compatibility.md)).
+- **On gnome-remote-desktop, a microphone you share can stay silent for a
+  whole recording,** whatever the client: its microphone source asks
+  [PipeWire](https://pipewire.org/) to suspend it when idle, and when the
+  application that records pauses and resumes within milliseconds of
+  starting, as Firefox does, the source is left running with nothing in it.
+  Disconnecting and connecting again gives the next recording a new source.
+  To be rid of it, save this on the computer that runs gnome-remote-desktop
+  as a file in `/etc/pipewire/client.conf.d/`, `50-grd-microphone.conf` for
+  example; the next connection has it, with nothing restarted:
+
+  ```
+  stream.rules = [
+    {
+      matches = [ { node.name = "grd_remote_audio_source" } ]
+      actions = { update-props = { node.suspend-on-idle = false } }
+    }
+  ]
+  ```
+
+  It turns that one setting off for that one source, and nothing else
+  ([the round's SC-39](docs/audit/2026-11-16-server-compatibility.md)).
 
 ### gnome-remote-desktop without a hardware H.264 encoder
 

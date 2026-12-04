@@ -193,10 +193,24 @@ Open:
   starts over; Edge says `NotReadableError`. Windows' H.264 decoder is there. Neither the stream's
   shareable flag nor the channels held changed it. Next: a FreeRDP client with a real camera
   against the same guest, to see what Windows asks of a client it streams from.
-- **gnome-remote-desktop's microphone after a channel it closed at once.** When the guest's
-  recording paused and resumed within milliseconds, grd opened a new `AUDIO_INPUT` before the
-  client saw the old one close, the protocol ran on the new one, and the guest heard silence
-  (once in four runs). Next: the run again with grd's debug log (`G_MESSAGES_DEBUG`).
+- **gnome-remote-desktop's microphone gives no sound for a whole recording, at some recording
+  starts, and it is its own doing** (SC-39 of `docs/audit/2026-11-16-server-compatibility.md`):
+  7 of 15 runs were silent on the morning of 2026-12-04 and 1 of 8 that afternoon; in each the
+  page sent the sound and the protocol ran as in a run that works, and the guest's source node
+  gave a second listener nothing, at whose link gnome-remote-desktop logged a PipeWire error and
+  shut its audio input for the connection. **The cause, traced the same afternoon, is a PipeWire
+  race that gnome-remote-desktop's stream walks into by asking to be suspended when idle**
+  (`node.suspend-on-idle`): a recorder that pauses and resumes its capture within milliseconds
+  of starting it, as Firefox does, leaves the source running with no format on its ports. It is
+  settled before `AUDIO_INPUT` is opened and was made with PipeWire's tools alone, so nothing a
+  client does changes it; a stream rule in the remote desktop's PipeWire configuration that
+  turns the property off for that node removed it (0 silent of 48 recording starts against 4 of
+  33, and the `microphone` check 0 of 12 against 1 of 8, then 0 of 20 with the rule where
+  every account reads it, `/etc/pipewire/client.conf.d/`). gnome-remote-desktop reads it at each
+  connection, so nothing is restarted for it; the readme's Compatibility gives it, and testhost and
+  the lab's guest have it since the same day. The channel opened twice, taken for the cause on
+  the first night ("once in four runs"), is not: a run with two channels within 5 ms played the
+  tones whole. On a server without the rule, a person reconnects.
 - Windows Server 2019 and 2025 open no camera and no USB channel without the Remote Desktop
   Session Host role; Windows 10 and 11 open `URBDRC` only with the policy "Do not allow supported
   Plug and Play device redirection" disabled and Remote Desktop Services restarted.

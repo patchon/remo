@@ -889,6 +889,127 @@ core skips.
   desktop's own animations too, more picture to send for no gain. Said in
   the readme's Compatibility.
 
+- **SC-39. gnome-remote-desktop's microphone gives no sound for a whole
+  recording, at some recording starts. A PipeWire race that its own
+  stream setting walks into; nothing of remo's, and nothing a client can
+  change. One setting on the server removes it, which testhost and the lab's
+  guest have. Not reported upstream.** Found
+  2026-12-04 with the `microphone` check
+  (`docs/design/2026-12-03-camera-microphone-and-usb.md`) on the lab's
+  Fedora guest, gnome-remote-desktop 51.0 with PipeWire 1.6.11, WirePlumber
+  0.5.19 and Firefox 160 as the guest's browser: 7 of 15 runs that morning
+  heard silence while the microphone was shared, and 1 of 8 that afternoon.
+  In the silent runs the page had sent the sound (Statistics' Devices:
+  about 759 packets in 6 s, 1 or 2 of them silence, the level -6 to -8 dB),
+  and gnome-remote-desktop's own debug log is the log of a run that works:
+  an `AUDIO_INPUT` channel, the client's version and formats, the Format
+  Change, `Received Open Reply PDU, HRESULT: 0`, and no warning. A second
+  listener on its source (`parec -d grd_remote_audio_source`) read the
+  tones in runs that worked and nothing in silent ones, and as it linked
+  gnome-remote-desktop logged `PipeWire stream error: error get output
+  format: No such file or directory` and tore its audio input down for the
+  rest of the connection. The channel opened twice within milliseconds,
+  which the first night's run took for the cause, is not it: such runs
+  played the tones whole as often as not.
+
+  **The cause, traced that afternoon** with PipeWire's debug logging on
+  both its daemon and gnome-remote-desktop, a silent start read line by
+  line (the traces, the scripts and the counts are kept outside the tree).
+  gnome-remote-desktop makes its microphone source as a PipeWire stream
+  with `node.suspend-on-idle = true` (`set_up_audio_source` in
+  `src/grd-rdp-dvc-audio-input.c`, the same in 51.0 and on its master). A
+  stream's node lives twice, in the PipeWire daemon and in the client that
+  exports it, and both copies read that property. When the daemon sends the
+  client a Pause, the client's copy goes idle and suspends itself, which
+  clears the format of its two output ports. Normally the daemon suspends
+  its own copy at the same moment and negotiates the formats again at the
+  next start. Two orders of events leave the daemon's copy unsuspended:
+  (1) a pause that comes while the node's Start has not been answered:
+  PipeWire 1.6's `suspend_node()` returns at once because the node's state
+  still reads suspended, and only a Pause goes out (mended on PipeWire's
+  master by its commit 52b23384 of 2026-03-23, "impl-node: correctly
+  synchronize suspend state with remote node", which is in no 1.6 release
+  up to 1.6.12); (2) a pause followed by a start before the daemon has
+  completed the idle state: the pending idle is cancelled, and the daemon's
+  own suspend-on-idle with it (not mended by that commit: measured with
+  it). After either, the node runs with no format on its output ports and
+  gives nothing; the daemon still holds its ports as configured, so a
+  recorder that connects then is refused with the error above, and
+  gnome-remote-desktop ends its audio input for the connection. What sets
+  it off is a recording application that pauses and resumes its capture
+  stream within milliseconds of starting it: Firefox does (6 ms after the
+  stream starts, for 7 ms, in the traced start); `parec` does not, 0 silent
+  of 16.
+
+  **Nothing in remo changes it, and nothing in remo can see it.** It is
+  settled before gnome-remote-desktop opens `AUDIO_INPUT` (in the traced
+  start the source was broken 276 ms before `Trying to open DVC`), or
+  before its client's first answer has arrived; MS-RDPEAI carries no word
+  back of what the server did with the sound; and the same silence was
+  made with PipeWire's own tools alone, a `pw-cat` source with the property
+  and a recorder that pauses and resumes: 8 silent of 81 under the logging,
+  0 of 45 with the property off, no gnome-remote-desktop and no RDP in it.
+
+  **What removes it, measured**: a stream rule in the remote desktop's
+  PipeWire client configuration that turns the property off for this one
+  node, a file of any name ending `.conf` in `/etc/pipewire/client.conf.d/`,
+  for every account, or in one account's own
+  `~/.config/pipewire/client.conf.d/`:
+
+  ```
+  stream.rules = [
+    {
+      matches = [ { node.name = "grd_remote_audio_source" } ]
+      actions = { update-props = { node.suspend-on-idle = false } }
+    }
+  ]
+  ```
+
+  With it in the account's own directory, recording starts by Firefox in
+  running sessions: 0 silent of 48, where the guest as installed gave 4 of
+  33 and lost the source in 1 of 3 sessions (under the debug logging, which
+  slows both processes, 0 of 12 against 7 of 7); and the `microphone` check
+  itself, a session a run: 0 silent of 12, against 1 of 8 the same hour
+  without it. With it in `/etc/pipewire/client.conf.d/`, later that day: the
+  `microphone` check 0 silent of 20, and in each of those sessions the
+  source's own property, read off the session's PipeWire graph
+  (`pw-dump`), was `false`, where the guest as installed says `true`. With
+  the daemon on a libpipewire 1.6.11 carrying 52b23384 and no rule: 2 of 20
+  under the logging, the source never lost. gnome-remote-desktop closes its
+  channel when its stream is paused, which a Pause alone gives, so it loses
+  nothing by not asking to be suspended as well.
+
+  **gnome-remote-desktop reads the rule at each connection, so nothing is
+  restarted for it.** A PipeWire client reads its configuration as it
+  makes its context, and gnome-remote-desktop makes one for a connection's
+  microphone (`set_up_pipewire`, from `grd_rdp_dvc_audio_input_new`).
+  Measured with the `reconnect` check, the file put in place while its
+  session was running: the connection under way kept `true`, and the next
+  connection to the same session, 3 s later, had `false`.
+
+  **Where the rule is.** The readme's Compatibility gives it to whoever
+  runs a gnome-remote-desktop server. testhost and the lab's Fedora guest have
+  it since 2026-12-04, one file both get from the lab's configuration as
+  `/etc/pipewire/client.conf.d/50-remo-grd-microphone.conf`, whose
+  comments say that it is this workaround, what was measured and when it
+  can go: once gnome-remote-desktop no longer sets the property on this
+  stream, or the PipeWire a server runs keeps both copies of a node in
+  step.
+
+  Not measured: a recording on testhost itself, whose gnome-remote-desktop
+  51.0 and PipeWire 1.6.12 have the same code; an application other than
+  Firefox and `parec`; a busy desktop, as in a call, where both windows are
+  wider; which of the two orders the silent starts without logging were.
+  Not reported: a report to gnome-remote-desktop (not to set the property
+  on this stream) and a request to PipeWire to backport 52b23384 are
+  drafted, and the maintainer's word on 2026-12-04 was not now
+  (`ideas.md`). For a person on a server without the rule: a remote
+  application that hears nothing while Devices says `In use by the remote
+  desktop` is helped by disconnecting and connecting again, the source
+  being the connection's; stopping and starting the recording there may
+  only end it, since the next listener is what makes gnome-remote-desktop
+  shut its audio input.
+
 - **SC-36. On Windows the sound breaks for seconds while a large text
   uploads slowly. Open.** Found 2026-11-24 with the check SC-35 brought
   (`live.py sound --paste-bytes 5200000 --up-kbit 10000`, Windows 11): the
