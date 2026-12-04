@@ -8421,9 +8421,17 @@
         if (mic.held) micEngine.share(true);
       } catch (_) { /* nothing sent: the remote desktop hears no packet */ }
     }
-    /// The engine stopped and let go, the microphone's light off.
+    /// The engine stopped and let go, the microphone's light off. Stopped
+    /// first: an engine's close() lets the microphone go but keeps its
+    /// packets coming as silence (devices.mjs), and an engine left so beside
+    /// the next one sent the remote desktop two streams at once, which its
+    /// rate matching played at the wrong pitch (measured on lab-grd-fedora,
+    /// 440 Hz heard as 422 and 880 as 891).
     function micEngineClose() {
-      if (micEngine) { try { micEngine.close(); } catch (_) { /* closed already */ } }
+      if (micEngine) {
+        try { micEngine.stop(); } catch (_) { /* stopped already */ }
+        try { micEngine.close(); } catch (_) { /* closed already */ }
+      }
       micEngine = null;
       mic = { ...mic, held: false };
     }
