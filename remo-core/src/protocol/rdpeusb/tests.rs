@@ -341,7 +341,8 @@ fn a_device_asks_for_a_channel_and_its_add_device_follows_that_channel_s_setup()
         [
             "USB\\Class_ff&SubClass_00&Prot_00",
             "USB\\Class_ff&SubClass_00",
-            "USB\\Class_ff"
+            "USB\\Class_ff",
+            "USB\\MS_COMP_WINUSB"
         ]
     );
     assert!(device.container_id.starts_with('{'));

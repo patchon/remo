@@ -236,6 +236,12 @@ impl DrdynvcHandler {
         self.usb = usb;
     }
 
+    /// The session's clock, for the USB hub's frame numbers
+    /// (`UsbHub::set_clock`, from `LoginOptions::clock`).
+    pub fn set_clock(&mut self, clock: crate::client::Clock) {
+        self.usb_hub.set_clock(clock);
+    }
+
     /// Which device hub takes a channel of this name, when the login asked
     /// for that device.
     fn device_for(&self, name: &str) -> Option<DeviceKind> {

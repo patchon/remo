@@ -615,6 +615,9 @@ impl<T: Transport> RdpSession<T> {
                 h.set_announce_opus(options.audio_opus);
                 h.set_ack_frames_when_decoded(options.ack_frames_when_decoded);
                 h.set_devices(options.camera, options.microphone, options.usb);
+                if let Some(clock) = &options.clock {
+                    h.set_clock(std::rc::Rc::clone(clock));
+                }
                 h
             },
             drdynvc_reassembly: Reassembly::new("drdynvc", MAX_CHANNEL_MESSAGE_LEN),

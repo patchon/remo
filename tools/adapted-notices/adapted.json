@@ -3,7 +3,7 @@
     {
       "name": "FreeRDP",
       "version": "3.33.1",
-      "adapted": "remo-core's decoders of the graphics channel's bitmap codecs, written in Rust from the Microsoft specifications, follow FreeRDP where those leave the arithmetic or a case open: the inverse wavelet transforms, the dequantisation shifts, the upgrade passes and the colour conversion of the Progressive codec (libfreerdp/codec/progressive.c, libfreerdp/codec/rfx_dwt.c, libfreerdp/primitives/prim_colors.c) and what ClearCodec does with a pixel no layer covers, a stored column of another height and the sequence number after a reset (libfreerdp/codec/clear.c)",
+      "adapted": "remo-core's decoders of the graphics channel's bitmap codecs, written in Rust from the Microsoft specifications, follow FreeRDP where those leave the arithmetic or a case open: the inverse wavelet transforms, the dequantisation shifts, the upgrade passes and the colour conversion of the Progressive codec (libfreerdp/codec/progressive.c, libfreerdp/codec/rfx_dwt.c, libfreerdp/primitives/prim_colors.c) and what ClearCodec does with a pixel no layer covers, a stored column of another height and the sequence number after a reset (libfreerdp/codec/clear.c); and remo-core's USB redirection client (MS-RDPEUSB) follows FreeRDP 3.34.1's where the specification leaves an order or a value open: when a device's ADD_DEVICE goes, the version and capabilities it answers, how a failed URB and an idle notification are completed, the OS feature descriptor's request and the device capabilities' values (channels/urbdrc/client/urbdrc_main.c, data_transfer.c, libusb/libusb_udevice.c, channels/urbdrc/common/urbdrc_types.h)",
       "into": [
         "the browser's bundle"
       ],

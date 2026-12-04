@@ -10,6 +10,16 @@
 //! the device descriptor leaves the class to the interfaces, and for a
 //! composite device the `USB\DevClass_` triple and `USB\COMPOSITE`, which
 //! loads Windows' generic parent driver for it on the server.
+//!
+//! # Attribution
+//!
+//! USB_DEVICE_CAPABILITIES' values the specification leaves to the client
+//! (the bus interface version, the USBDI version and the isochronous jitter
+//! buffer) are FreeRDP 3.34.1's client's (`channels/urbdrc/client/urbdrc_main.c`:
+//! Copyright 2012 Atrust corp., Copyright 2012 Alfred Liu; Apache License,
+//! Version 2.0). The licence's text and these notices are in
+//! `tools/adapted-notices/` and in the notices the proxy serves
+//! (`static/third-party-notices.txt`, Adapted code).
 
 use super::descriptors::{Configuration, DeviceDescriptor};
 use super::messages::Capabilities;
@@ -69,19 +79,44 @@ pub(crate) fn compatibility_ids(
         ids.push("USB\\COMPOSITE".to_owned());
         return ids;
     }
-    if device.class != 0 {
-        return triple("Class", device.class, device.subclass, device.protocol);
-    }
-    // The class is the interfaces': a device of one function has one, the
-    // first interface's first setting.
-    match configurations
+    let mut ids = if device.class != 0 {
+        triple("Class", device.class, device.subclass, device.protocol)
+    } else {
+        // The class is the interfaces': a device of one function has one,
+        // the first interface's first setting.
+        match configurations
+            .first()
+            .and_then(|c| c.settings.iter().find(|s| s.alternate == 0))
+        {
+            Some(s) => triple("Class", s.class, s.subclass, s.protocol),
+            None => triple("Class", 0, 0, 0),
+        }
+    };
+    if ids
         .first()
-        .and_then(|c| c.settings.iter().find(|s| s.alternate == 0))
+        .is_some_and(|id| id.starts_with("USB\\Class_ff"))
     {
-        Some(s) => triple("Class", s.class, s.subclass, s.protocol),
-        None => triple("Class", 0, 0, 0),
+        ids.push(WINUSB_COMPATIBLE_ID.to_owned());
     }
+    ids
 }
+
+/// The compatible id Windows gives a device whose Microsoft OS descriptor
+/// names WINUSB, which binds Windows' generic WinUSB driver to it, added for
+/// a single-function vendor-specific device (class 0xFF).
+///
+/// MS-RDPEUSB 2.2.4.2 has the client send "the compatibility IDs of the
+/// client-side device", and a Windows client's list carries this one for
+/// such a device; a browser cannot read that list. On the server the device
+/// sits under the Remote Desktop USB Hub with exactly the ids the client
+/// sends, and that hub reads no OS descriptor itself (measured on Windows
+/// 10, 2026-12-04: with the class triple alone the device had no driver,
+/// problem code 28). A device this client shares is one WebUSB opens, which
+/// on a Windows client means one already running WinUSB, so WinUSB is its
+/// driver in the session too, unless the session has a driver for its
+/// hardware id, which ranks above every compatible id and keeps it
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md, 5).
+pub(crate) const WINUSB_COMPATIBLE_ID: &str = "USB\\MS_COMP_WINUSB";
 
 /// Sixteen bytes that name the device as long as its ids and serial are the
 /// same, and differ between two devices of one model with no serial, which
@@ -199,7 +234,8 @@ mod tests {
             [
                 "USB\\Class_ff&SubClass_01&Prot_02",
                 "USB\\Class_ff&SubClass_01",
-                "USB\\Class_ff"
+                "USB\\Class_ff",
+                "USB\\MS_COMP_WINUSB"
             ]
         );
     }

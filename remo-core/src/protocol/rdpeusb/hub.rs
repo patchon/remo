@@ -2,6 +2,24 @@
 //! device's setup on its own channel, and the server's requests, answered
 //! here where nothing of the device is needed and handed to the frontend as
 //! one [`UsbOp`] each where it is.
+//!
+//! # Attribution
+//!
+//! The hub is written from the specification. Where that leaves the order
+//! or a value open it does what FreeRDP 3.34.1's USB redirection client
+//! does, and says so at each place: waiting for the server's release of the
+//! notification interface before a device's ADD_DEVICE and the control
+//! channel's readiness, sending no interface release of its own, answering a
+//! later minor version or other capabilities with 1.0, failing a URB with
+//! HRESULT_FROM_WIN32(ERROR_GEN_FAILURE), completing an idle notification at
+//! once, leaving RequestTypeReservedBits clear, the OS feature descriptor's
+//! wValue and wIndex, isochronous IN data packed, and device interface ids
+//! from 5 (`channels/urbdrc/client/urbdrc_main.c`, `data_transfer.c`,
+//! `libusb/libusb_udevice.c` and `channels/urbdrc/common/urbdrc_types.h`:
+//! Copyright 2012 Atrust corp., Copyright 2012 Alfred Liu; Apache License,
+//! Version 2.0). The licence's text and these notices are in
+//! `tools/adapted-notices/` and in the notices the proxy serves
+//! (`static/third-party-notices.txt`, Adapted code).
 
 use super::descriptors::{self, AltSetting, Configuration, DeviceDescriptor};
 use super::identity;
