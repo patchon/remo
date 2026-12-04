@@ -982,7 +982,7 @@ class Live:
                 time.sleep(0.05)
 
     def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False,
-             clipboard_limit=None, up_kbit=0, chrome_args=(), saved=None, grant=()):
+             clipboard_limit=None, up_kbit=0, chrome_args=(), saved=None, grant=(), clipboard_auto=False):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
         card's control holds it, or None for the page's own. `saved` is what the connection has
@@ -990,6 +990,8 @@ class Live:
         Share camera, say): the page's own store writes it, and the page reads it at a load of its
         own. `grant` names permissions the browser gives the page with no question, as a person's
         Allow would have (the DevTools protocol's names: videoCapture, audioCapture). With
+        `clipboard_auto` the connection's Sync automatically is on, so a copy made in this browser
+        is offered with no key (the clipboard's permission is granted with `clipboard`). With
         `delay_ms` or `stalls`, the page reaches the server through
         the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`). With
         `up_kbit`, what the page sends is held to that rate by a relay between the browser and the
@@ -1052,7 +1054,7 @@ class Live:
             page.navigate(f'http://localhost:{page_port}/?log=debug')
         ns = argparse.Namespace(user=os.environ['RDP_USER'], host=host, port=port, domain='', display=None,
                                 width=width, height=height, expect_refusal=False, clipboard=clipboard,
-                                clipboard_controls=None, clipboard_auto=False, audio=audio,
+                                clipboard_controls=None, clipboard_auto=clipboard_auto, audio=audio,
                                 clipboard_limit=clipboard_limit)
         if not br.connect(page, ns, os.environ['RDP_PASSWORD']):
             raise RuntimeError(f'the page did not sign in: {page.status()}')
@@ -1093,11 +1095,16 @@ class Live:
                 except (KeyError, ValueError):
                     raise RuntimeError(f'{value} is not set, or has a character the harness cannot type') from None
 
-    def cut(self, down_s):
+    def cut(self, down_s, meanwhile=None, after_s=0.0):
         """The connection lost: the proxy killed, so the page's socket and the server's are cut as
-        a network that drops them cuts them, and started again on its port `down_s` later."""
+        a network that drops them cuts them, and started again on its port `down_s` later.
+        `meanwhile` is called `after_s` into the cut, while the connection is down."""
         self.proxy.kill()
         self.proxy.wait(5)
+        if meanwhile is not None:
+            time.sleep(after_s)
+            meanwhile()
+            down_s = max(0.0, down_s - after_s)
         time.sleep(down_s)
         self.proxy = subprocess.Popen(self.proxy_argv, stdout=self.proxy_log, stderr=self.proxy_log)
 
@@ -1961,18 +1968,136 @@ def text_fault(what, got, want):
     return f'{what}: {len(got)} characters where {len(want)} were sent, parting at character {at} ({mine} for {theirs})'
 
 
+# `--away`: the two texts copied here, one before the connection is cut and one while it is down,
+# and how far into the cut the second is copied: the page has seen the loss by then, and its
+# first attempt back is still to come or under way (RECONNECT_DOWN_S, the reconnect check's).
+# In ASCII: gnome-remote-desktop's own side escapes what is beyond it (SC-24), which is no part of
+# what this mode asks.
+AWAY_BEFORE = 'remo: copied here before the connection was lost'
+AWAY_MEANWHILE = 'remo: copied here while the session was coming back'
+AWAY_COPY_AFTER_S = 1.0
+# Ctrl+V to the remote desktop by its keys alone, as a phone's row of keys or the remote desktop's
+# own Paste makes it: key events the page handles and the browser does nothing more with, so no
+# paste event comes here and nothing is offered by one. (A key press made through the DevTools
+# protocol runs the browser's Paste command, whose paste event has the page offer this browser's
+# clipboard then and there, which is how a keyboard's Ctrl+V mends a stale remote clipboard and a
+# phone's does not.) The page lets the chord's keys go once no paste event has come (pasteHold).
+KEYS_ALONE_JS = """
+(() => {
+  const canvas = document.getElementById('rdp-canvas');
+  const key = (type, code, name, ctrl) => canvas.dispatchEvent(
+    new KeyboardEvent(type, { code, key: name, ctrlKey: ctrl, bubbles: true, cancelable: true }));
+  key('keydown', 'ControlLeft', 'Control', true);
+  key('keydown', 'KeyV', 'v', true);
+  key('keyup', 'KeyV', 'v', true);
+  key('keyup', 'ControlLeft', 'Control', false);
+  return true;
+})()
+"""
+# How long the offer of the copy is given once the page says it is back: the login's clipboard
+# has to start first.
+AWAY_OFFER_WITHIN_S = 5
+
+
+def away_fault(got, meanwhile, before):
+    """What the guest's paste says of a text copied while the session was coming back: nothing
+    where it is that text, else what it is instead, said by lengths alone.
+
+    >>> away_fault('copied meanwhile', 'copied meanwhile', 'copied before') is None
+    True
+    >>> away_fault('copied before', 'copied meanwhile', 'copied before')
+    'after the cut: the guest pasted the text copied before the connection was lost (13 characters), not the one copied while it was down'
+    >>> away_fault(None, 'copied meanwhile', 'copied before')
+    'after the cut: the guest pasted nothing'
+    >>> away_fault('else', 'copied meanwhile', 'copied before')
+    'after the cut: the guest pasted 4 characters that are neither text copied here'
+    """
+    if got is None:
+        return 'after the cut: the guest pasted nothing'
+    if same_text(got) == same_text(meanwhile):
+        return None
+    if same_text(got) == same_text(before):
+        return (f'after the cut: the guest pasted the text copied before the connection was lost ({len(got)} characters), '
+                'not the one copied while it was down')
+    return f'after the cut: the guest pasted {len(got)} characters that are neither text copied here'
+
+
+def clipboard_away(args, live, report, field):
+    """`clipboard --away`: in a session that syncs the clipboard automatically, a text copied in
+    this browser while the connection is cut has to be what the remote desktop pastes once the
+    page is back. A phone does this at every return from another app: Android cuts a hidden
+    page's connection, and Chrome says the clipboard changed once, as the page gets the focus,
+    which is while it reconnects. With `--away-no-copy` no text is copied during the cut, so the
+    guest pastes the one from before: the check's own check, which has to fail."""
+    page, stage = live.page, live.stage
+
+    def pastes():
+        return [e for e in stage.take() if e.get('what') == 'pasted']
+
+    def paste_there():
+        # Ctrl+V by its keys alone: what the guest's field gets is what the remote clipboard holds.
+        before = len(pastes())
+        page.evaluate(KEYS_ALONE_JS)
+        if not stage.wait_for(lambda said: len([e for e in said if e.get('what') == 'pasted']) > before, CLIPBOARD_WITHIN_S):
+            return None
+        return pastes()[before].get('text')
+
+    live.press(*field)
+    time.sleep(1)
+    # Automatic mode at work before the cut: a copy made here is offered with no key.
+    sent = br.offers_sent(page.evaluate(br.CLIPBOARD_STATE_JS))
+    br.local_clipboard(page, AWAY_BEFORE)
+    if not br.offer_went(page, sent):
+        raise RuntimeError('a copy made here was not offered, so automatic mode is not what runs: ' + br.clipboard_counts(page))
+    got = paste_there()
+    fault = text_fault('before the cut', None if got is None else same_text(got), same_text(AWAY_BEFORE))
+    if fault:
+        report['faults'].append(fault)
+    note('before the cut: the guest pasted ' + ('the text copied here' if not fault else 'something else'))
+    time.sleep(CLIPBOARD_PAUSE_S)
+
+    # The cut, the copy made while the connection is down, and the page back by itself.
+    page.evaluate(BAR_SAID_JS)
+    cut_at = time.monotonic()
+    copied = not args.away_no_copy
+    live.cut(RECONNECT_DOWN_S, (lambda: br.local_clipboard(page, AWAY_MEANWHILE)) if copied else None, AWAY_COPY_AFTER_S)
+    back = None
+    while time.monotonic() - cut_at < RECONNECT_WITHIN_S:
+        if RECONNECTED_WORD in (page.evaluate('window.__remoBarSaid') or []):
+            back = time.monotonic() - cut_at
+            break
+        time.sleep(0.1)
+    if back is None:
+        raise RuntimeError(f'the page was not back within {RECONNECT_WITHIN_S} s of the cut: {page.status()}')
+    live.type_sign_in(args.reconnect_sign_in)
+    # The copy is offered once the login's clipboard has started: Statistics counts it.
+    offered = wait_until(lambda: (br.offers_sent(page.evaluate(br.CLIPBOARD_STATE_JS)) or 0) > 0, AWAY_OFFER_WITHIN_S)
+    report['away'] = {'back_s': round(back, 1), 'copied_meanwhile': copied, 'offered_once_back': bool(offered)}
+    note(f'back {back:.1f} s after the cut; ' + ('the copy made meanwhile was offered' if offered else 'nothing was offered once back'))
+    got = paste_there()
+    fault = away_fault(got, AWAY_MEANWHILE, AWAY_BEFORE)
+    if fault:
+        report['faults'].append(fault + '; ' + br.clipboard_counts(page))
+    note('after the cut: the guest pasted ' + ('the text copied while the connection was down' if not fault else 'something else'))
+
+
 def clipboard_check(args, out):
     """The `clipboard` check: the report, with `passed`."""
     os.makedirs(out, mode=0o700, exist_ok=True)
     report = {'check': 'clipboard', 'server': args.server, 'passed': False, 'faults': [], 'texts': 0}
     live = Live(args, out, report)
     try:
-        ready = live.open('clipboard', seconds=600, clipboard='both')
+        away = args.away or args.away_no_copy
+        ready = live.open('clipboard', seconds=600, clipboard='both', clipboard_auto=away)
         page, stage = live.page, live.stage
         texts = ready.get('texts') or []
         report['texts'] = len(texts)
         width, height = ready['width'], ready['height']
         field, copier = (width // 4, height // 2), (3 * width // 4, height // 2)
+        if away:
+            clipboard_away(args, live, report, field)
+            report['passed'] = not report['faults']
+            return report
 
         # To the remote desktop: each text put on this browser's clipboard and pasted into the
         # scene's field with the paste chord, which Chrome's paste command turns into the page's
@@ -3275,6 +3400,16 @@ def main():
     lat.add_argument('--stall-untold', action='store_true',
                      help='time the pictures a stall held from their inputs, as if the check did not know of it: '
                           'a stall longer than the budget has to fail')
+    clp.add_argument('--away', action='store_true',
+                     help='in a session that syncs the clipboard automatically, cut the connection, copy a text '
+                          'here while it is down, and hold what the guest pastes once the page is back to that '
+                          'text (a phone back from another app)')
+    clp.add_argument('--away-no-copy', action='store_true',
+                     help="as --away with no text copied during the cut, so the guest pastes the one from before: "
+                          "the check's own check, which has to fail")
+    clp.add_argument('--reconnect-sign-in', metavar='STEPS',
+                     help="with --away, the sign-in typed again once the page is back, for a server that asks at "
+                          "a window of its own (xrdp): the same steps as --sign-in")
     rec.add_argument('--kill-scene', action='store_true',
                      help="close the guest's scene while the connection is down (--stop): the check's own "
                           'check, which has to fail')
@@ -3383,7 +3518,12 @@ def main():
         summary = 'back {} s after the cut; {} faults'.format(report.get('back_s'), len(report['faults']))
     elif args.what == 'clipboard':
         report = clipboard_check(args, where)
-        summary = '{} texts each way; {} faults'.format(report.get('texts'), len(report['faults']))
+        if report.get('away'):
+            summary = 'back {} s after the cut, the copy made meanwhile {}; {} faults'.format(
+                report['away'].get('back_s'), 'offered' if report['away'].get('offered_once_back') else 'not offered',
+                len(report['faults']))
+        else:
+            summary = '{} texts each way; {} faults'.format(report.get('texts'), len(report['faults']))
     elif args.what == 'images':
         report = images_check(args, where)
         summary = 'to the remote desktop {}, from it {}; {} faults'.format(

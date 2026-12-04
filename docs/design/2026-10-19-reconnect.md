@@ -241,6 +241,60 @@ Checked by `live.py reconnect --hidden` (the page told it is hidden before
 the cut, and back while it still is), with `--hidden-offline` as its own
 check, which has to fail.
 
+## A copy made on the way back (2026-12-04)
+
+The maintainer, from the phone: text copied in another app and pasted on
+the remote desktop gave the text copied before it, "it just pastes old
+buffer". The proxy's journal had both of their returns to the page as
+reconnects (`page hidden, online; back after 1 attempt, 7.6 s later`).
+
+A phone does this at every return from another app that lasted more than
+a few seconds. Android cuts a hidden page's connection, so the page shown
+again reconnects; and in a session that syncs the clipboard automatically,
+Chrome says `clipboardchange` once, as the page gets the focus again
+(`docs/design/2026-09-28-clipboard.md`, spike B), which is that same
+moment. The page read the clipboard only where there was a session to
+offer it to (`autoReading`), so the copy was heard and dropped, nothing
+said it again once the session was back, and the remote desktop went on
+holding the text offered before: gnome-remote-desktop fetches an offered
+text at once, and GNOME keeps it when the connection that offered it goes.
+A keyboard's Ctrl+V mends that by itself, since its paste event offers
+this computer's clipboard then and there; a paste made on the remote
+desktop's side, a phone's row of keys or the remote desktop's own Paste,
+has no paste event here.
+
+The copy is automatic mode's to carry, so it is now offered once the
+session is back:
+
+- **What is kept is that a copy was heard, never its text** (`autoMissed`,
+  the view it was heard in): while a reconnect waits or logs in, or a
+  login under way, a redirect's, has not said whether it has the channel
+  (`autoAwaitsSession`), in a session whose automatic mode would read but
+  for that.
+- **It is read once the session can take it** (`autoCatchUp`): live, its
+  login's channel there and its clipboard started (core's first Monitor
+  Ready, SC-10), the window it was heard in focused, which a read needs.
+  Tried at the clipboard's start, at go-live and at a window's focus. What
+  is read is what the clipboard holds then, by the read automatic mode
+  makes for any copy, and it is offered as any copy is.
+- **Only to the session that was coming back.** A login without the
+  channel drops it; so do the card (a reconnect given up, Disconnect), a
+  Connect from the card, and a change of what is shared. A session still
+  offers nothing of this computer's as it starts (the first Format List is
+  always empty), a copy made while its first login runs included.
+
+Checked by page runs that fail without it, and against the lab's
+gnome-remote-desktop 51.0 by `live.py clipboard --away`: in a session that
+syncs automatically, a text is copied here and pasted there by keys alone,
+the connection is cut, another text is copied here while it is down, and
+once the page is back the guest's paste, by keys alone again, has to be
+that text. With the page as it was: nothing offered once back, and the
+guest pasted the text from before the cut. With this: 3 runs of 3 pass.
+`--away-no-copy` makes no copy during the cut and has to fail, and does.
+Not measured on a phone itself, whose Chrome I could not drive that day:
+that its `clipboardchange` comes while the reconnect is under way is read
+off the journal's two reconnects and the page's code, not off the phone.
+
 ## As built, 2026-10-31 (D-7, docs/audit/2026-10-30-full-review/)
 
 The wasm classifies the end itself, where it writes the text, and hands the
