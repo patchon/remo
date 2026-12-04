@@ -10,7 +10,7 @@ use super::urb::{
     self, InterfaceRequest, InterfaceResult, IsoPacket, PipeResult, TsUrb, UrbHeader,
 };
 use super::wire::{
-    Header, Mask, Reader, CAPABILITIES_INTERFACE, CHANNEL_CREATED, INTERFACE_ID_MASK,
+    len_u32, Header, Mask, Reader, CAPABILITIES_INTERFACE, CHANNEL_CREATED, INTERFACE_ID_MASK,
     RIMCALL_QUERYINTERFACE, RIMCALL_RELEASE, RIM_EXCHANGE_CAPABILITY_REQUEST,
     SERVER_NOTIFICATION_INTERFACE,
 };
@@ -118,8 +118,6 @@ struct Pipe {
 /// The configuration a select made the device's, as the hub keeps it.
 struct Active {
     value: u8,
-    /// Each interface's alternate setting now.
-    settings: Vec<(u8, u8)>,
     pipes: Vec<Pipe>,
 }
 
@@ -131,7 +129,8 @@ enum Change {
     Nothing,
 }
 
-/// The step an OS feature descriptor request is at (3.3.5.3.9).
+/// An OS feature descriptor request (2.2.9.15) waiting for its first step,
+/// the OS string descriptor (3.3.5.3.9).
 #[derive(Clone, Copy, Debug)]
 struct OsFeature {
     recipient: u8,
@@ -166,7 +165,7 @@ enum Kind {
     /// TS_URB_SELECT_CONFIGURATION without a descriptor: unconfigure.
     Unconfigure,
     SelectInterface(InterfaceRequest),
-    /// A pipe request or CLEAR_FEATURE(ENDPOINT_HALT), run as a clear.
+    /// A pipe request, run as a clear of the endpoint's halt.
     ClearHalt,
     IsochIn {
         max: Vec<u32>,
@@ -177,16 +176,37 @@ enum Kind {
         lengths: Vec<u32>,
         start_frame: u32,
     },
-    /// TS_URB_OS_FEATURE_DESCRIPTOR_REQUEST's first step, the OS string
-    /// descriptor whose vendor code the second asks with.
+    /// The OS string descriptor, whose vendor code the feature descriptor
+    /// is then asked with.
     OsString(OsFeature),
 }
 
-struct Pending {
+/// Where a request's completion goes and whether it goes at all.
+#[derive(Clone, Copy, Debug)]
+struct Reply {
+    /// The server's MessageId, which a completion carries back.
     message: u32,
-    /// The URB function, `None` for an IO control.
-    function: Option<u16>,
+    /// The RequestId.
+    request: u32,
+    /// The server wants no completion (2.2.9.1.1).
     no_ack: bool,
+}
+
+/// What a URB completion carries after its TS_URB_RESULT.
+#[derive(Clone, Copy, Debug)]
+enum Data<'a> {
+    /// Nothing: URB_COMPLETION_NO_DATA with OutputBufferSize 0.
+    Nothing,
+    /// The data read: URB_COMPLETION, or URB_COMPLETION_NO_DATA when empty.
+    Read(&'a [u8]),
+    /// The bytes written: URB_COMPLETION_NO_DATA with OutputBufferSize so.
+    Written(u32),
+}
+
+struct Pending {
+    reply: Reply,
+    /// The URB function, 0 for an IO control, which has none.
+    function: u16,
     /// The endpoint, for an ABORT_PIPE to find what runs on its pipe.
     endpoint: Option<u8>,
     cancelled: bool,
@@ -195,9 +215,7 @@ struct Pending {
 
 /// An ABORT_PIPE waiting for its pipe's requests to end.
 struct Abort {
-    request: u32,
-    message: u32,
-    no_ack: bool,
+    reply: Reply,
     endpoint: u8,
 }
 
@@ -221,20 +239,28 @@ struct Device {
 
 impl Device {
     fn pipe(&self, handle: u32) -> Option<Pipe> {
-        self.active
-            .as_ref()?
-            .pipes
-            .iter()
-            .find(|p| p.handle == handle)
-            .copied()
+        let active = self.active.as_ref()?;
+        active.pipes.iter().find(|p| p.handle == handle).copied()
     }
 
     fn configuration(&self, value: u8) -> Option<&Configuration> {
         self.configurations.iter().find(|c| c.value == value)
     }
 
+    /// The setting of the configuration selected now, if it has it.
+    fn active_setting(&self, number: u8, alternate: u8) -> Option<(u8, &AltSetting)> {
+        let value = self.active.as_ref()?.value;
+        let setting = self.configuration(value)?.setting(number, alternate)?;
+        Some((value, setting))
+    }
+
     fn busy(&self, request: u32) -> bool {
-        self.pending.contains_key(&request) || self.aborts.iter().any(|a| a.request == request)
+        self.pending.contains_key(&request)
+            || self.aborts.iter().any(|a| a.reply.request == request)
+    }
+
+    fn running(&self) -> usize {
+        self.pending.len() + self.aborts.len()
     }
 }
 
@@ -283,18 +309,18 @@ fn setup(request_type: u8, request: u8, value: u16, index: u16, length: u16) -> 
 }
 
 /// The device text a server shows for the device: its product string, or
-/// a name made of its ids, without control characters (a NUL would end
-/// the string early), cut to what a string descriptor holds.
+/// a name made of its maker's or its ids, without control characters (a
+/// NUL would end the string early), cut to what a string descriptor holds.
 fn device_text(info: &UsbDeviceInfo, d: &DeviceDescriptor) -> String {
-    let named = info
-        .product
-        .as_deref()
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .map_or_else(
-            || format!("USB device VID_{:04X}&PID_{:04X}", d.vendor, d.product),
-            str::to_owned,
-        );
+    let given = |s: &Option<String>| {
+        s.as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    let named = given(&info.product)
+        .or_else(|| given(&info.manufacturer).map(|maker| format!("{maker} USB device")))
+        .unwrap_or_else(|| format!("USB device VID_{:04X}&PID_{:04X}", d.vendor, d.product));
     let mut text = String::new();
     let mut units = 0;
     for c in named.chars().filter(|c| !c.is_control()) {
@@ -305,6 +331,112 @@ fn device_text(info: &UsbDeviceInfo, d: &DeviceDescriptor) -> String {
         text.push(c);
     }
     text
+}
+
+/// A TS_USBD_INTERFACE_INFORMATION_RESULT of a setting the device has:
+/// its pipes from its endpoint descriptors, handles the hub makes, and
+/// MaximumTransferSize and PipeFlags echoed from the driver's request
+/// (Windows ignores the first, 2.2.9.1.3's note).
+fn interface_result(value: u8, setting: &AltSetting, asked: &InterfaceRequest) -> InterfaceResult {
+    InterfaceResult {
+        number: setting.number,
+        alternate: setting.alternate,
+        class: setting.class,
+        subclass: setting.subclass,
+        protocol: setting.protocol,
+        handle: interface_handle(value, setting.number, setting.alternate),
+        pipes: setting
+            .endpoints
+            .iter()
+            .enumerate()
+            .map(|(at, ep)| {
+                let given = asked.pipes.get(at);
+                PipeResult {
+                    max_packet: ep.bytes_a_frame(),
+                    endpoint: ep.address,
+                    interval: ep.interval,
+                    pipe_type: u32::from(ep.transfer_type()),
+                    handle: pipe_handle(value, setting.number, ep.address),
+                    max_transfer: given.map_or(u32::MAX, |p| p.max_transfer),
+                    flags: given.map_or(0, |p| p.flags),
+                }
+            })
+            .collect(),
+    }
+}
+
+/// The result of an interface that could not be selected: the numbers
+/// asked, no handle, no pipe.
+fn no_interface(number: u8, alternate: u8) -> InterfaceResult {
+    InterfaceResult {
+        number,
+        alternate,
+        class: 0,
+        subclass: 0,
+        protocol: 0,
+        handle: 0,
+        pipes: Vec::new(),
+    }
+}
+
+fn pipes_of(value: u8, setting: &AltSetting) -> Vec<Pipe> {
+    setting
+        .endpoints
+        .iter()
+        .map(|ep| Pipe {
+            handle: pipe_handle(value, setting.number, ep.address),
+            interface: setting.number,
+            endpoint: ep.address,
+            transfer_type: ep.transfer_type(),
+        })
+        .collect()
+}
+
+/// An isochronous read's result (2.2.10.5): the data of the packets that
+/// came without error one after another, each packet's Offset where its
+/// data starts in it, and a packet in error carrying none, which 2.2.10.5
+/// says the client copies "if and only if" a packet has no error. FreeRDP's
+/// client packs the data the same way.
+fn isoch_in_result(max: &[u32], completion: &UsbCompletion) -> (Vec<u8>, Vec<IsoPacket>, u32) {
+    let mut data = Vec::new();
+    let mut packets = Vec::with_capacity(max.len());
+    let mut errors = 0u32;
+    let mut from = 0usize;
+    // A packet the frontend said nothing of failed as the whole did, or
+    // failed if the whole did not.
+    let missing = match completion.status {
+        UsbStatus::Ok => UsbStatus::Error,
+        other => other,
+    };
+    for (at, &room) in max.iter().enumerate() {
+        let (packet_status, length) = completion.packets.get(at).copied().unwrap_or((missing, 0));
+        let length = usize::try_from(length).unwrap_or(usize::MAX);
+        let taken = length.min(completion.data.len().saturating_sub(from));
+        let bytes = completion.data.get(from..from + taken).unwrap_or_default();
+        from += taken;
+        let offset = len_u32(data.len());
+        let fits = taken == length && usize::try_from(room).is_ok_and(|room| taken <= room);
+        if packet_status == UsbStatus::Ok && fits {
+            data.extend_from_slice(bytes);
+            packets.push(IsoPacket {
+                offset,
+                length: len_u32(taken),
+                status: urb::USBD_STATUS_SUCCESS,
+            });
+        } else {
+            errors += 1;
+            let status = match packet_status {
+                UsbStatus::Ok => urb::USBD_STATUS_BABBLE_DETECTED,
+                other => usbd_status(other),
+            };
+            packets.push(IsoPacket {
+                offset,
+                length: 0,
+                status,
+            });
+        }
+    }
+    (data, packets, errors)
 }
 
 /// Every `URBDRC` channel of a session (MS-RDPEUSB 3.3, the client's side).
@@ -320,7 +452,10 @@ fn device_text(info: &UsbDeviceInfo, d: &DeviceDescriptor) -> String {
 /// 3.3.5.2.2 says only that Device Sink messages begin after CHANNEL_CREATED;
 /// waiting for the release as well is the order of FreeRDP's client
 /// (`urbdrc_main.c`), the one known to work with Windows servers, the only
-/// servers of this channel.
+/// servers of this channel. The hub releases no interface of its own,
+/// which 3.1.5.2 asks of a side finished with one: FreeRDP's client
+/// releases none either, and a release Windows does not expect is not sent
+/// untried.
 pub struct UsbHub {
     channels: Vec<Channel>,
     devices: Vec<Device>,
@@ -401,10 +536,8 @@ impl UsbHub {
     }
 
     fn control_channel(&self) -> Option<u32> {
-        self.channels
-            .iter()
-            .find(|c| c.role == Role::Control)
-            .map(|c| c.id)
+        let control = self.channels.iter().find(|c| c.role == Role::Control);
+        control.map(|c| c.id)
     }
 
     fn device_index(&self, device: UsbId) -> Option<usize> {
@@ -418,6 +551,11 @@ impl UsbHub {
             log::warn!("[rdpeusb] channel {channel} opened again, taken as closed first");
             out = self.closed(channel);
         }
+        let idle = self
+            .channels
+            .iter()
+            .filter(|c| c.role == Role::Idle)
+            .count();
         let role = if self.control_channel().is_none() {
             log::debug!("[rdpeusb] control channel {channel} opened");
             Role::Control
@@ -428,14 +566,8 @@ impl UsbHub {
                 device.id
             );
             Role::Device(device.id)
-        } else if self
-            .channels
-            .iter()
-            .filter(|c| c.role == Role::Idle)
-            .count()
-            >= MAX_IDLE_CHANNELS
-        {
-            log::warn!("[rdpeusb] channel {channel} opened with no device waiting and too many idle, closed");
+        } else if idle >= MAX_IDLE_CHANNELS {
+            log::warn!("[rdpeusb] channel {channel} opened with no device waiting, {idle} idle already, closed");
             out.closes.push(channel);
             return out;
         } else {
@@ -497,43 +629,32 @@ impl UsbHub {
         device: UsbId,
         info: &UsbDeviceInfo,
     ) -> Result<UsbOutput, RdpError> {
+        let refuse = |why: String| Err(RdpError::Protocol(format!("usb: {why}")));
         let control = match self.control_channel() {
             Some(control) if self.ready => control,
-            _ => {
-                return Err(RdpError::Protocol(
-                    "usb: the server has not opened its USB channel".into(),
-                ))
-            }
+            _ => return refuse("the server has not opened its USB channel".into()),
         };
         if self.device_index(device).is_some() {
-            return Err(RdpError::Protocol(format!(
-                "usb: device {device} is already shared"
-            )));
+            return refuse(format!("device {device} is already shared"));
         }
         if self.devices.len() >= MAX_DEVICES {
-            return Err(RdpError::Protocol(format!(
-                "usb: {MAX_DEVICES} devices are shared already"
-            )));
+            return refuse(format!("{MAX_DEVICES} devices are shared already"));
         }
-        let descriptor = descriptors::read_device(&info.device_descriptor).map_err(|e| {
-            RdpError::Protocol(format!("usb: the device descriptor cannot be read: {e}"))
-        })?;
+        let descriptor = match descriptors::read_device(&info.device_descriptor) {
+            Ok(descriptor) => descriptor,
+            Err(e) => return refuse(format!("the device descriptor cannot be read: {e}")),
+        };
         if info.configurations.is_empty() {
-            return Err(RdpError::Protocol(
-                "usb: the device has no configuration descriptor".into(),
-            ));
+            return refuse("the device has no configuration descriptor".into());
         }
         let mut configurations: Vec<Configuration> = Vec::with_capacity(info.configurations.len());
         for bytes in info.configurations.iter().take(usize::from(u8::MAX)) {
-            let config = descriptors::read_configuration(bytes).map_err(|e| {
-                RdpError::Protocol(format!(
-                    "usb: a configuration descriptor cannot be read: {e}"
-                ))
-            })?;
+            let config = match descriptors::read_configuration(bytes) {
+                Ok(config) => config,
+                Err(e) => return refuse(format!("a configuration descriptor cannot be read: {e}")),
+            };
             if configurations.iter().any(|c| c.value == config.value) {
-                return Err(RdpError::Protocol(
-                    "usb: two configurations have the same bConfigurationValue".into(),
-                ));
+                return refuse("two configurations have the same bConfigurationValue".into());
             }
             configurations.push(config);
         }
@@ -634,7 +755,10 @@ impl UsbHub {
         let header = match Header::read(&mut r) {
             Ok(header) => header,
             Err(e) => {
-                log::warn!("[rdpeusb] channel {channel}: a message of {} bytes with no whole header ({e}), dropped", data.len());
+                log::warn!(
+                    "[rdpeusb] channel {channel}: {} bytes with no whole header ({e}), dropped",
+                    data.len()
+                );
                 return out;
             }
         };
@@ -655,9 +779,10 @@ impl UsbHub {
             }
             (interface, Mask::Proxy) => {
                 let device = match self.channels.get(at).map(|c| c.role) {
-                    Some(Role::Device(id)) => self
-                        .device_index(id)
-                        .filter(|&d| self.devices[d].interface == interface && self.devices[d].added),
+                    Some(Role::Device(id)) => self.device_index(id).filter(|&d| {
+                        let dev = &self.devices[d];
+                        dev.interface == interface && dev.added
+                    }),
                     _ => None,
                 };
                 match device {
@@ -703,10 +828,8 @@ impl UsbHub {
             _ => {
                 // MS-RDPEXPS 3.1.5.1: a function the receiver does not know
                 // is answered with the failure packet.
-                out.sends.push((
-                    channel,
-                    messages::failure_response(CAPABILITIES_INTERFACE, header.message),
-                ));
+                let failure = messages::failure_response(CAPABILITIES_INTERFACE, header.message);
+                out.sends.push((channel, failure));
             }
         }
     }
@@ -731,7 +854,6 @@ impl UsbHub {
                         created.minor
                     );
                     let more = self.closed(channel);
-                    out.sends.extend(more.sends);
                     out.closes.push(channel);
                     out.closes.extend(more.closes);
                     out.events.extend(more.events);
@@ -763,10 +885,9 @@ impl UsbHub {
                 // QI_REQ gets the failure QI_RSP (MS-RDPEXPS 3.1.5.2.1.2);
                 // any other function the failure packet (3.1.5.1): the same
                 // two fields.
-                out.sends.push((
-                    channel,
-                    messages::failure_response(SERVER_NOTIFICATION_INTERFACE, header.message),
-                ));
+                let failure =
+                    messages::failure_response(SERVER_NOTIFICATION_INTERFACE, header.message);
+                out.sends.push((channel, failure));
             }
         }
     }
@@ -827,10 +948,11 @@ impl UsbHub {
                 if function != RIMCALL_QUERYINTERFACE {
                     log::debug!("[rdpeusb] device {id}: function 0x{function:x} not known, the failure packet answered");
                 }
-                if let Some(channel) = self.devices[d].channel {
+                let dev = &self.devices[d];
+                if let Some(channel) = dev.channel {
                     out.sends.push((
                         channel,
-                        messages::failure_response(self.devices[d].interface, header.message),
+                        messages::failure_response(dev.interface, header.message),
                     ));
                 }
                 return;
@@ -860,7 +982,14 @@ impl UsbHub {
                 output_size,
                 request,
                 ..
-            } => self.on_io_control(out, d, header.message, internal, code, output_size, request),
+            } => {
+                let reply = Reply {
+                    message: header.message,
+                    request,
+                    no_ack: false,
+                };
+                self.on_io_control(out, d, reply, internal, code, output_size);
+            }
             DeviceRequest::QueryText { text_type, .. } => {
                 let dev = &self.devices[d];
                 // 2.2.6.5: the text types of IRP_MN_QUERY_DEVICE_TEXT,
@@ -872,23 +1001,28 @@ impl UsbHub {
                     _ => (String::new(), HRESULT_NOT_SUPPORTED),
                 };
                 if let Some(channel) = dev.channel {
-                    out.sends.push((
-                        channel,
-                        messages::query_text_response(
-                            dev.interface,
-                            header.message,
-                            &text,
-                            hresult,
-                        ),
-                    ));
+                    let response = messages::query_text_response(
+                        dev.interface,
+                        header.message,
+                        &text,
+                        hresult,
+                    );
+                    out.sends.push((channel, response));
                 }
             }
             DeviceRequest::TransferIn { urb, output_size } => {
                 self.on_transfer(out, d, header.message, Dir::In, urb, output_size, &[]);
             }
             DeviceRequest::TransferOut { urb, data } => {
-                let size = super::wire::len_u32(data.len());
-                self.on_transfer(out, d, header.message, Dir::Out, urb, size, data);
+                self.on_transfer(
+                    out,
+                    d,
+                    header.message,
+                    Dir::Out,
+                    urb,
+                    len_u32(data.len()),
+                    data,
+                );
             }
             DeviceRequest::Retract { reason } => {
                 // 3.3.5.3.8: the client ends the channel and stops sharing
@@ -908,20 +1042,10 @@ impl UsbHub {
     fn on_cancel(&mut self, out: &mut UsbOutput, d: usize, request: u32) {
         let dev = &mut self.devices[d];
         let id = dev.id;
-        if let Some(at) = dev.aborts.iter().position(|a| a.request == request) {
+        if let Some(at) = dev.aborts.iter().position(|a| a.reply.request == request) {
             let abort = dev.aborts.remove(at);
-            let result = urb::plain_result(urb::ABORT_PIPE, urb::USBD_STATUS_CANCELED);
-            self.send_urb(
-                out,
-                d,
-                abort.message,
-                request,
-                abort.no_ack,
-                &result,
-                urb::USBD_STATUS_CANCELED,
-                None,
-                0,
-            );
+            let status = urb::USBD_STATUS_CANCELED;
+            self.send_plain(out, d, abort.reply, urb::ABORT_PIPE, status, Data::Nothing);
             return;
         }
         match dev.pending.get_mut(&request) {
@@ -938,16 +1062,14 @@ impl UsbHub {
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // the fields of one IO_CONTROL message
     fn on_io_control(
         &mut self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
+        reply: Reply,
         internal: bool,
         code: u32,
         output_size: u32,
-        request: u32,
     ) {
         let id = self.devices[d].id;
         if !matches!(self.devices[d].callback, Callback::Set(_)) {
@@ -957,37 +1079,35 @@ impl UsbHub {
         match (internal, code) {
             (true, IOCTL_TSUSBGD_IOCTL_USBDI_QUERY_BUS_TIME) => {
                 let frame = self.frame();
-                self.answer_u32(out, d, message, request, output_size, frame);
+                self.answer_u32(out, d, reply, output_size, frame);
             }
             (false, IOCTL_INTERNAL_USB_GET_PORT_STATUS) => {
-                self.answer_u32(
-                    out,
-                    d,
-                    message,
-                    request,
-                    output_size,
-                    PORT_ENABLED_AND_CONNECTED,
-                );
+                self.answer_u32(out, d, reply, output_size, PORT_ENABLED_AND_CONNECTED);
             }
             (false, IOCTL_INTERNAL_USB_RESET_PORT) => {
-                if self.devices[d].busy(request) {
-                    log::warn!("[rdpeusb] device {id}: request {request} given again while it runs, dropped");
-                    return;
-                }
-                self.begin(
-                    out,
-                    d,
-                    request,
-                    Pending {
-                        message,
-                        function: None,
-                        no_ack: false,
+                let dev = &self.devices[d];
+                if dev.busy(reply.request) {
+                    log::warn!(
+                        "[rdpeusb] device {id}: request {} given again while it runs, dropped",
+                        reply.request
+                    );
+                } else if dev.running() >= MAX_PENDING {
+                    log::warn!(
+                        "[rdpeusb] device {id}: {} requests running, reset {} refused",
+                        dev.running(),
+                        reply.request
+                    );
+                    self.send_io(out, d, reply, HRESULT_GEN_FAILURE, 0, &[]);
+                } else {
+                    let pending = Pending {
+                        reply,
+                        function: 0,
                         endpoint: None,
                         cancelled: false,
                         kind: Kind::IoReset,
-                    },
-                    UsbOp::Reset,
-                );
+                    };
+                    self.begin(out, d, pending, UsbOp::Reset);
+                }
             }
             // A port cycle would have the device enumerated again, which a
             // shared device cannot be; an idle notification is completed at
@@ -997,11 +1117,11 @@ impl UsbHub {
                 false,
                 IOCTL_INTERNAL_USB_CYCLE_PORT | IOCTL_INTERNAL_USB_SUBMIT_IDLE_NOTIFICATION,
             ) => {
-                self.send_io(out, d, message, request, 0, 0, &[]);
+                self.send_io(out, d, reply, 0, 0, &[]);
             }
             _ => {
                 log::debug!("[rdpeusb] device {id}: IO control 0x{code:08x} not supported");
-                self.send_io(out, d, message, request, HRESULT_NOT_SUPPORTED, 0, &[]);
+                self.send_io(out, d, reply, HRESULT_NOT_SUPPORTED, 0, &[]);
             }
         }
     }
@@ -1013,97 +1133,104 @@ impl UsbHub {
         &mut self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
-        request: u32,
+        reply: Reply,
         output_size: u32,
         value: u32,
     ) {
         if output_size >= 4 {
-            self.send_io(out, d, message, request, 0, 4, &value.to_le_bytes());
+            self.send_io(out, d, reply, 0, 4, &value.to_le_bytes());
         } else {
             let zeros = vec![0u8; usize::try_from(output_size).unwrap_or_default()];
-            self.send_io(
-                out,
-                d,
-                message,
-                request,
-                HRESULT_INSUFFICIENT_BUFFER,
-                4,
-                &zeros,
-            );
+            self.send_io(out, d, reply, HRESULT_INSUFFICIENT_BUFFER, 4, &zeros);
         }
     }
 
-    #[allow(clippy::too_many_arguments)] // the fields of one IOCONTROL_COMPLETION
+    /// IOCONTROL_COMPLETION (2.2.7.1).
     fn send_io(
         &self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
-        request: u32,
+        reply: Reply,
         hresult: u32,
         information: u32,
         output: &[u8],
     ) {
         let dev = &self.devices[d];
         let (Callback::Set(completion), Some(channel)) = (dev.callback, dev.channel) else {
-            log::debug!("[rdpeusb] device {}: IO control {request} done, no completion interface to answer on", dev.id);
+            log::debug!(
+                "[rdpeusb] device {}: IO control {} done, no completion interface to answer on",
+                dev.id,
+                reply.request
+            );
             return;
         };
-        out.sends.push((
-            channel,
-            messages::iocontrol_completion(
-                completion,
-                message,
-                request,
-                hresult,
-                information,
-                output,
-            ),
-        ));
+        let bytes = messages::iocontrol_completion(
+            completion,
+            reply.message,
+            reply.request,
+            hresult,
+            information,
+            output,
+        );
+        out.sends.push((channel, bytes));
     }
 
     /// A URB's completion: URB_COMPLETION when data comes back, else
-    /// URB_COMPLETION_NO_DATA with `written` (3.3.5.4.2, 3.3.5.4.3), nothing
-    /// for a request the server marked NoAck (2.2.9.1.1).
-    #[allow(clippy::too_many_arguments)] // the fields of one completion
+    /// URB_COMPLETION_NO_DATA (3.3.5.4.2, 3.3.5.4.3), nothing for a request
+    /// the server marked NoAck (2.2.9.1.1).
     fn send_urb(
         &self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
-        request: u32,
-        no_ack: bool,
-        result: &[u8],
+        reply: Reply,
         status: u32,
-        data: Option<&[u8]>,
-        written: u32,
+        result: &[u8],
+        data: Data<'_>,
     ) {
-        if no_ack {
+        if reply.no_ack {
             return;
         }
         let dev = &self.devices[d];
         let (Callback::Set(completion), Some(channel)) = (dev.callback, dev.channel) else {
             log::debug!(
-                "[rdpeusb] device {}: request {request} done, no completion interface to answer on",
-                dev.id
+                "[rdpeusb] device {}: request {} done, no completion interface to answer on",
+                dev.id,
+                reply.request
             );
             return;
         };
-        let hresult = urb_hresult(status);
+        let (message, request, hresult) = (reply.message, reply.request, urb_hresult(status));
         let bytes = match data {
-            Some(data) if !data.is_empty() => {
-                messages::urb_completion(completion, message, request, result, hresult, data)
+            Data::Read(read) if !read.is_empty() => {
+                messages::urb_completion(completion, message, request, result, hresult, read)
             }
-            _ => messages::urb_completion_no_data(
+            Data::Written(written) => messages::urb_completion_no_data(
                 completion, message, request, result, hresult, written,
             ),
+            Data::Read(_) | Data::Nothing => {
+                messages::urb_completion_no_data(completion, message, request, result, hresult, 0)
+            }
         };
         out.sends.push((channel, bytes));
     }
 
-    fn begin(&mut self, out: &mut UsbOutput, d: usize, request: u32, pending: Pending, op: UsbOp) {
+    /// A URB with no more than its TS_URB_RESULT_HEADER to say.
+    fn send_plain(
+        &self,
+        out: &mut UsbOutput,
+        d: usize,
+        reply: Reply,
+        function: u16,
+        status: u32,
+        data: Data<'_>,
+    ) {
+        let result = urb::plain_result(function, status);
+        self.send_urb(out, d, reply, status, &result, data);
+    }
+
+    fn begin(&mut self, out: &mut UsbOutput, d: usize, pending: Pending, op: UsbOp) {
         let dev = &mut self.devices[d];
+        let request = pending.reply.request;
         log::trace!("[rdpeusb] device {} request {request}: {op:?}", dev.id);
         dev.pending.insert(request, pending);
         out.events.push(UsbEvent::Request {
@@ -1136,33 +1263,34 @@ impl UsbHub {
                 return;
             }
         };
+        let request = header.request;
         if !matches!(self.devices[d].callback, Callback::Set(_)) {
-            log::warn!(
-                "[rdpeusb] device {id}: request {} before REGISTER_REQUEST_CALLBACK, dropped",
-                header.request
-            );
+            log::warn!("[rdpeusb] device {id}: request {request} before REGISTER_REQUEST_CALLBACK, dropped");
             return;
         }
-        if self.devices[d].busy(header.request) {
+        if self.devices[d].busy(request) {
             log::warn!(
-                "[rdpeusb] device {id}: request {} given again while it runs, dropped",
-                header.request
+                "[rdpeusb] device {id}: request {request} given again while it runs, dropped"
             );
             return;
         }
         // From here the request is answered whatever is wrong with it, so
         // that no request of the server's waits for ever.
+        let reply = Reply {
+            message,
+            request,
+            no_ack: header.no_ack,
+        };
         if usize::from(header.size) != bytes.len() {
             log::warn!(
-                "[rdpeusb] device {id}: request {} TS_URB Size {} is not its CbTsUrb {}",
-                header.request,
+                "[rdpeusb] device {id}: request {request} TS_URB Size {} is not its CbTsUrb {}",
                 header.size,
                 bytes.len()
             );
             self.fail(
                 out,
                 d,
-                message,
+                reply,
                 &header,
                 None,
                 urb::USBD_STATUS_INVALID_PARAMETER,
@@ -1173,14 +1301,13 @@ impl UsbHub {
             Ok(body) => body,
             Err(e) => {
                 log::warn!(
-                    "[rdpeusb] device {id}: request {} function 0x{:x} {e}",
-                    header.request,
+                    "[rdpeusb] device {id}: request {request} function 0x{:x} {e}",
                     header.function
                 );
                 self.fail(
                     out,
                     d,
-                    message,
+                    reply,
                     &header,
                     None,
                     urb::USBD_STATUS_INVALID_PARAMETER,
@@ -1188,23 +1315,22 @@ impl UsbHub {
                 return;
             }
         };
-        let running = self.devices[d].pending.len() + self.devices[d].aborts.len();
+        let running = self.devices[d].running();
         if running >= MAX_PENDING {
             log::warn!(
-                "[rdpeusb] device {id}: {running} requests running, request {} refused",
-                header.request
+                "[rdpeusb] device {id}: {running} requests running, request {request} refused"
             );
             self.fail(
                 out,
                 d,
-                message,
+                reply,
                 &header,
                 Some(&body),
                 urb::USBD_STATUS_INSUFFICIENT_RESOURCES,
             );
             return;
         }
-        self.on_urb(out, d, message, header, dir, body, output_size, data);
+        self.on_urb(out, d, reply, &header, dir, body, output_size, data);
     }
 
     /// A failed URB's result, shaped as its function's (2.2.10), so a server
@@ -1213,47 +1339,28 @@ impl UsbHub {
         &self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
+        reply: Reply,
         header: &UrbHeader,
         body: Option<&TsUrb>,
         status: u32,
     ) {
-        let result = match (header.function, body) {
+        let function = header.function;
+        let result = match (function, body) {
             (urb::SELECT_CONFIGURATION, _) => {
-                urb::select_configuration_result(header.function, status, 0, &[])
+                urb::select_configuration_result(function, status, 0, &[])
             }
             (urb::SELECT_INTERFACE, Some(TsUrb::SelectInterface { interface, .. })) => {
                 urb::select_interface_result(
-                    header.function,
+                    function,
                     status,
-                    &InterfaceResult {
-                        number: interface.number,
-                        alternate: interface.alternate,
-                        class: 0,
-                        subclass: 0,
-                        protocol: 0,
-                        handle: 0,
-                        pipes: Vec::new(),
-                    },
+                    &no_interface(interface.number, interface.alternate),
                 )
             }
-            (urb::GET_CURRENT_FRAME_NUMBER, _) => {
-                urb::frame_number_result(header.function, status, 0)
-            }
-            (urb::ISOCH_TRANSFER, _) => urb::isoch_result(header.function, status, 0, 0, &[]),
-            _ => urb::plain_result(header.function, status),
+            (urb::GET_CURRENT_FRAME_NUMBER, _) => urb::frame_number_result(function, status, 0),
+            (urb::ISOCH_TRANSFER, _) => urb::isoch_result(function, status, 0, 0, &[]),
+            _ => urb::plain_result(function, status),
         };
-        self.send_urb(
-            out,
-            d,
-            message,
-            header.request,
-            header.no_ack,
-            &result,
-            status,
-            None,
-            0,
-        );
+        self.send_urb(out, d, reply, status, &result, Data::Nothing);
     }
 
     #[allow(clippy::too_many_arguments)] // the fields of one TS_URB and its message
@@ -1261,24 +1368,23 @@ impl UsbHub {
         &mut self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
-        header: UrbHeader,
+        reply: Reply,
+        header: &UrbHeader,
         dir: Dir,
         body: TsUrb,
         output_size: u32,
         data: &[u8],
     ) {
-        let request = header.request;
-        let function = header.function;
+        let (request, function) = (reply.request, header.function);
         let pending = |kind: Kind, endpoint: Option<u8>| Pending {
-            message,
-            function: Some(function),
-            no_ack: header.no_ack,
+            reply,
+            function,
             endpoint,
             cancelled: false,
             kind,
         };
-        // A function whose direction 2.2.9 fixes, come the other way.
+        // A function whose direction 2.2.9 fixes as IN, come in a
+        // TRANSFER_OUT_REQUEST.
         let fixed_in = matches!(
             body,
             TsUrb::SelectConfiguration { .. }
@@ -1297,8 +1403,8 @@ impl UsbHub {
             self.fail(
                 out,
                 d,
-                message,
-                &header,
+                reply,
+                header,
                 Some(&body),
                 urb::USBD_STATUS_INVALID_PARAMETER,
             );
@@ -1306,13 +1412,8 @@ impl UsbHub {
         }
         match body {
             TsUrb::SelectConfiguration { value: None, .. } => {
-                self.begin(
-                    out,
-                    d,
-                    request,
-                    pending(Kind::Unconfigure, None),
-                    UsbOp::SelectConfiguration { value: 0 },
-                );
+                let op = UsbOp::SelectConfiguration { value: 0 };
+                self.begin(out, d, pending(Kind::Unconfigure, None), op);
             }
             TsUrb::SelectConfiguration {
                 value: Some(value),
@@ -1328,8 +1429,8 @@ impl UsbHub {
                     self.fail(
                         out,
                         d,
-                        message,
-                        &header,
+                        reply,
+                        header,
                         None,
                         urb::USBD_STATUS_INVALID_PARAMETER,
                     );
@@ -1342,34 +1443,22 @@ impl UsbHub {
                     .filter(|i| i.alternate != 0)
                     .map(|i| (i.number, i.alternate))
                     .collect();
+                let kind = Kind::SelectConfiguration {
+                    value,
+                    interfaces,
+                    steps,
+                };
                 self.begin(
                     out,
                     d,
-                    request,
-                    pending(
-                        Kind::SelectConfiguration {
-                            value,
-                            interfaces,
-                            steps,
-                        },
-                        None,
-                    ),
+                    pending(kind, None),
                     UsbOp::SelectConfiguration { value },
                 );
             }
             TsUrb::SelectInterface { interface, .. } => {
-                let known = self.devices[d].active.as_ref().is_some_and(|a| {
-                    self.devices[d]
-                        .configuration(a.value)
-                        .and_then(|c| c.setting(interface.number, interface.alternate))
-                        .is_some()
-                });
-                if !known {
-                    log::warn!(
-                        "[rdpeusb] request {request}: interface {} setting {} is not the configuration's",
-                        interface.number,
-                        interface.alternate
-                    );
+                let (number, alternate) = (interface.number, interface.alternate);
+                if self.devices[d].active_setting(number, alternate).is_none() {
+                    log::warn!("[rdpeusb] request {request}: interface {number} setting {alternate} is not the configuration's");
                     let body = TsUrb::SelectInterface {
                         configuration: 0,
                         interface,
@@ -1377,24 +1466,18 @@ impl UsbHub {
                     self.fail(
                         out,
                         d,
-                        message,
-                        &header,
+                        reply,
+                        header,
                         Some(&body),
                         urb::USBD_STATUS_INVALID_PARAMETER,
                     );
                     return;
                 }
                 let op = UsbOp::SelectInterface {
-                    interface: interface.number,
-                    alternate: interface.alternate,
+                    interface: number,
+                    alternate,
                 };
-                self.begin(
-                    out,
-                    d,
-                    request,
-                    pending(Kind::SelectInterface(interface), None),
-                    op,
-                );
+                self.begin(out, d, pending(Kind::SelectInterface(interface), None), op);
             }
             TsUrb::Pipe { pipe } => {
                 let Some(found) = self.devices[d].pipe(pipe) else {
@@ -1404,78 +1487,75 @@ impl UsbHub {
                     self.fail(
                         out,
                         d,
-                        message,
-                        &header,
+                        reply,
+                        header,
                         None,
                         urb::USBD_STATUS_INVALID_PIPE_HANDLE,
                     );
                     return;
                 };
                 if function == urb::ABORT_PIPE {
-                    self.abort_pipe(out, d, message, &header, found.endpoint);
+                    self.abort_pipe(out, d, reply, found.endpoint);
                 } else {
+                    // The three resets, each a clear of the halt to the
+                    // device, which resets WebUSB's own side of the pipe.
                     let op = UsbOp::ClearHalt {
                         endpoint: found.endpoint,
                     };
-                    self.begin(
-                        out,
-                        d,
-                        request,
-                        pending(Kind::ClearHalt, Some(found.endpoint)),
-                        op,
-                    );
+                    self.begin(out, d, pending(Kind::ClearHalt, Some(found.endpoint)), op);
                 }
             }
             TsUrb::FrameNumber => {
                 let frame = self.frame();
-                let result = urb::frame_number_result(function, urb::USBD_STATUS_SUCCESS, frame);
-                self.send_urb(out, d, message, request, header.no_ack, &result, 0, None, 0);
+                let status = urb::USBD_STATUS_SUCCESS;
+                let result = urb::frame_number_result(function, status, frame);
+                self.send_urb(out, d, reply, status, &result, Data::Nothing);
             }
             TsUrb::Control { setup: s, .. } => {
-                // The pipe handle is not read: WebUSB moves control
-                // transfers on the default pipe alone.
-                self.control(out, d, message, &header, dir, s, output_size, data);
+                // Neither the pipe handle nor the _EX timeout is read:
+                // WebUSB moves control transfers on the default pipe alone,
+                // and times none.
+                self.control(out, d, reply, header, dir, s, output_size, data);
             }
             TsUrb::BulkOrInterrupt { pipe, .. } => {
-                let Some(found) = self.transfer_pipe(out, d, message, &header, dir, pipe, &[2, 3])
+                let Some(found) = self.transfer_pipe(out, d, reply, header, dir, pipe, &[2, 3])
                 else {
                     return;
                 };
+                let endpoint = found.endpoint;
                 match dir {
+                    Dir::In if output_size > MAX_TRANSFER_BYTES => {
+                        log::warn!("[rdpeusb] request {request}: a read of {output_size} bytes");
+                        self.fail(
+                            out,
+                            d,
+                            reply,
+                            header,
+                            None,
+                            urb::USBD_STATUS_INVALID_PARAMETER,
+                        );
+                    }
                     Dir::In => {
-                        if output_size > MAX_TRANSFER_BYTES {
-                            self.fail(
-                                out,
-                                d,
-                                message,
-                                &header,
-                                None,
-                                urb::USBD_STATUS_INVALID_PARAMETER,
-                            );
-                            return;
-                        }
                         let op = UsbOp::TransferIn {
-                            endpoint: found.endpoint,
+                            endpoint,
                             length: output_size,
                         };
                         self.begin(
                             out,
                             d,
-                            request,
-                            pending(Kind::In { max: output_size }, Some(found.endpoint)),
+                            pending(Kind::In { max: output_size }, Some(endpoint)),
                             op,
                         );
                     }
                     Dir::Out => {
                         let op = UsbOp::TransferOut {
-                            endpoint: found.endpoint,
+                            endpoint,
                             data: data.to_vec(),
                         };
                         self.begin(
                             out,
                             d,
-                            request,
-                            pending(Kind::Out { size: output_size }, Some(found.endpoint)),
+                            pending(Kind::Out { size: output_size }, Some(endpoint)),
                             op,
                         );
                     }
@@ -1488,20 +1568,20 @@ impl UsbHub {
                 packets,
                 ..
             } => {
-                let Some(found) = self.transfer_pipe(out, d, message, &header, dir, pipe, &[1])
-                else {
+                let Some(found) = self.transfer_pipe(out, d, reply, header, dir, pipe, &[1]) else {
                     return;
                 };
+                let offsets: Vec<u32> = packets.iter().map(|p| p.offset).collect();
                 self.isoch(
                     out,
                     d,
-                    message,
-                    &header,
+                    reply,
+                    header,
                     dir,
                     found.endpoint,
                     flags,
                     start_frame,
-                    &packets,
+                    offsets,
                     output_size,
                     data,
                 );
@@ -1511,7 +1591,6 @@ impl UsbHub {
                 descriptor_type,
                 language,
             } => {
-                let recipient = urb::recipient(function);
                 let get = matches!(
                     function,
                     urb::GET_DESCRIPTOR_FROM_DEVICE
@@ -1519,37 +1598,30 @@ impl UsbHub {
                         | urb::GET_DESCRIPTOR_FROM_INTERFACE
                 );
                 if get != (dir == Dir::In) {
+                    log::warn!("[rdpeusb] request {request}: function 0x{function:x} in the other transfer message");
                     self.fail(
                         out,
                         d,
-                        message,
-                        &header,
+                        reply,
+                        header,
                         None,
                         urb::USBD_STATUS_INVALID_PARAMETER,
                     );
                     return;
                 }
-                let value = u16::from_le_bytes([index, descriptor_type]);
                 // GET_DESCRIPTOR is request 6 and SET_DESCRIPTOR 7 (USB 2.0
-                // table 9-4).
+                // table 9-4), wValue the type over the index.
+                let recipient = urb::recipient(function);
                 let (request_type, code) = if get {
                     (0x80 | recipient, 6)
                 } else {
                     (recipient, 7)
                 };
-                self.control(
-                    out,
-                    d,
-                    message,
-                    &header,
-                    dir,
-                    setup(request_type, code, value, language, 0),
-                    output_size,
-                    data,
-                );
+                let value = u16::from_le_bytes([index, descriptor_type]);
+                let s = setup(request_type, code, value, language, 0);
+                self.control(out, d, reply, header, dir, s, output_size, data);
             }
             TsUrb::Feature { selector, index } => {
-                let recipient = urb::recipient(function);
                 let set = matches!(
                     function,
                     urb::SET_FEATURE_TO_DEVICE
@@ -1560,12 +1632,19 @@ impl UsbHub {
                 // SET_FEATURE (3) and CLEAR_FEATURE (1) have no data stage
                 // and go to the device (USB 2.0 9.4.1, 9.4.9), whichever
                 // message 2.2.9.10 carries them in.
-                let s = setup(recipient, if set { 3 } else { 1 }, selector, index, 0);
-                self.control(out, d, message, &header, Dir::Out, s, 0, &[]);
+                let s = setup(
+                    urb::recipient(function),
+                    if set { 3 } else { 1 },
+                    selector,
+                    index,
+                    0,
+                );
+                self.control(out, d, reply, header, Dir::Out, s, 0, &[]);
             }
             TsUrb::GetStatus { index } => {
+                // GET_STATUS is request 0 (USB 2.0 9.4.5).
                 let s = setup(0x80 | urb::recipient(function), 0, 0, index, 0);
-                self.control(out, d, message, &header, Dir::In, s, output_size, &[]);
+                self.control(out, d, reply, header, Dir::In, s, output_size, &[]);
             }
             TsUrb::VendorOrClass {
                 request: code,
@@ -1585,31 +1664,27 @@ impl UsbHub {
                     _ => 0x20,
                 };
                 let s = setup(kind | urb::recipient(function), code, value, index, 0);
-                self.control(out, d, message, &header, dir, s, output_size, data);
+                self.control(out, d, reply, header, dir, s, output_size, data);
             }
             TsUrb::GetConfiguration => {
                 // Answered from what the hub selected (2.2.9.13): the
-                // device's configuration value, 0 when unconfigured.
+                // configuration's value, 0 when unconfigured.
                 let value = self.devices[d].active.as_ref().map_or(0, |a| a.value);
                 if output_size >= 1 {
-                    let result = urb::plain_result(function, urb::USBD_STATUS_SUCCESS);
-                    self.send_urb(
+                    self.send_plain(
                         out,
                         d,
-                        message,
-                        request,
-                        header.no_ack,
-                        &result,
-                        0,
-                        Some(&[value]),
-                        0,
+                        reply,
+                        function,
+                        urb::USBD_STATUS_SUCCESS,
+                        Data::Read(&[value]),
                     );
                 } else {
                     self.fail(
                         out,
                         d,
-                        message,
-                        &header,
+                        reply,
+                        header,
                         None,
                         urb::USBD_STATUS_BUFFER_TOO_SMALL,
                     );
@@ -1618,7 +1693,7 @@ impl UsbHub {
             TsUrb::GetInterface { interface } => {
                 // GET_INTERFACE is request 10 to the interface (USB 2.0 9.4.4).
                 let s = setup(0x81, 10, 0, interface, 0);
-                self.control(out, d, message, &header, Dir::In, s, output_size, &[]);
+                self.control(out, d, reply, header, Dir::In, s, output_size, &[]);
             }
             TsUrb::OsFeatureDescriptor {
                 recipient,
@@ -1630,8 +1705,8 @@ impl UsbHub {
                     self.fail(
                         out,
                         d,
-                        message,
-                        &header,
+                        reply,
+                        header,
                         None,
                         urb::USBD_STATUS_INVALID_PARAMETER,
                     );
@@ -1650,7 +1725,7 @@ impl UsbHub {
                     feature,
                     length,
                 };
-                self.begin(out, d, request, pending(Kind::OsString(os), None), op);
+                self.begin(out, d, pending(Kind::OsString(os), None), op);
             }
             TsUrb::Unsupported => {
                 log::debug!(
@@ -1659,8 +1734,8 @@ impl UsbHub {
                 self.fail(
                     out,
                     d,
-                    message,
-                    &header,
+                    reply,
+                    header,
                     None,
                     USBD_STATUS_INVALID_URB_FUNCTION,
                 );
@@ -1676,7 +1751,7 @@ impl UsbHub {
         &self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
+        reply: Reply,
         header: &UrbHeader,
         dir: Dir,
         handle: u32,
@@ -1685,12 +1760,12 @@ impl UsbHub {
         let Some(pipe) = self.devices[d].pipe(handle) else {
             log::warn!(
                 "[rdpeusb] request {}: pipe 0x{handle:08x} is not one of the device's",
-                header.request
+                reply.request
             );
             self.fail(
                 out,
                 d,
-                message,
+                reply,
                 header,
                 None,
                 urb::USBD_STATUS_INVALID_PIPE_HANDLE,
@@ -1700,15 +1775,15 @@ impl UsbHub {
         let input = pipe.endpoint & 0x80 != 0;
         if !types.contains(&pipe.transfer_type) || input != (dir == Dir::In) {
             log::warn!(
-                "[rdpeusb] request {}: function 0x{:x} on endpoint 0x{:02x}, which is not of its type or direction",
-                header.request,
+                "[rdpeusb] request {}: function 0x{:x} on endpoint 0x{:02x}, not of its type or direction",
+                reply.request,
                 header.function,
                 pipe.endpoint
             );
             self.fail(
                 out,
                 d,
-                message,
+                reply,
                 header,
                 None,
                 urb::USBD_STATUS_INVALID_PARAMETER,
@@ -1726,25 +1801,27 @@ impl UsbHub {
         &mut self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
+        reply: Reply,
         header: &UrbHeader,
         dir: Dir,
         mut s: [u8; 8],
         output_size: u32,
         data: &[u8],
     ) {
-        let request = header.request;
         let length = match dir {
             Dir::In => output_size,
-            Dir::Out => super::wire::len_u32(data.len()),
+            Dir::Out => len_u32(data.len()),
         };
         // A control transfer's data stage is wLength's 16 bits at most.
         let Ok(length16) = u16::try_from(length) else {
-            log::warn!("[rdpeusb] request {request}: a control transfer of {length} bytes");
+            log::warn!(
+                "[rdpeusb] request {}: a control transfer of {length} bytes",
+                reply.request
+            );
             self.fail(
                 out,
                 d,
-                message,
+                reply,
                 header,
                 None,
                 urb::USBD_STATUS_INVALID_PARAMETER,
@@ -1759,9 +1836,8 @@ impl UsbHub {
         let value = u16::from_le_bytes([s[2], s[3]]);
         let index = u16::from_le_bytes([s[4], s[5]]);
         let pending = |kind: Kind| Pending {
-            message,
-            function: Some(header.function),
-            no_ack: header.no_ack,
+            reply,
+            function: header.function,
             endpoint: None,
             cancelled: false,
             kind,
@@ -1769,60 +1845,39 @@ impl UsbHub {
         // USB 2.0 table 9-4: SET_CONFIGURATION 9 to the device, SET_INTERFACE
         // 11 to an interface, CLEAR_FEATURE 1 of ENDPOINT_HALT (0) to an
         // endpoint.
-        match (s[0] & 0x7F, s[1]) {
-            (0x00, 9) => {
-                let configuration = low(value);
-                let op = UsbOp::SelectConfiguration {
-                    value: configuration,
-                };
-                self.begin(
-                    out,
-                    d,
-                    request,
-                    pending(Kind::Standard(Change::Configuration(configuration))),
-                    op,
-                );
-            }
-            (0x01, 11) => {
-                let (interface, alternate) = (low(index), low(value));
-                let op = UsbOp::SelectInterface {
-                    interface,
-                    alternate,
-                };
-                self.begin(
-                    out,
-                    d,
-                    request,
-                    pending(Kind::Standard(Change::Interface(interface, alternate))),
-                    op,
-                );
-            }
-            (0x02, 1) if value == 0 => {
-                let op = UsbOp::ClearHalt {
+        let (kind, op) = match (s[0] & 0x7F, s[1]) {
+            (0x00, 9) => (
+                Kind::Standard(Change::Configuration(low(value))),
+                UsbOp::SelectConfiguration { value: low(value) },
+            ),
+            (0x01, 11) => (
+                Kind::Standard(Change::Interface(low(index), low(value))),
+                UsbOp::SelectInterface {
+                    interface: low(index),
+                    alternate: low(value),
+                },
+            ),
+            (0x02, 1) if value == 0 => (
+                Kind::Standard(Change::Nothing),
+                UsbOp::ClearHalt {
                     endpoint: low(index),
-                };
-                self.begin(
-                    out,
-                    d,
-                    request,
-                    pending(Kind::Standard(Change::Nothing)),
-                    op,
-                );
-            }
+                },
+            ),
             _ => match dir {
-                Dir::In => {
-                    let op = UsbOp::ControlIn { setup: s, length };
-                    self.begin(out, d, request, pending(Kind::In { max: length }), op);
-                }
-                Dir::Out => {
-                    let op = UsbOp::ControlOut {
+                Dir::In => (
+                    Kind::In { max: length },
+                    UsbOp::ControlIn { setup: s, length },
+                ),
+                Dir::Out => (
+                    Kind::Out { size: length },
+                    UsbOp::ControlOut {
                         setup: s,
                         data: data.to_vec(),
-                    };
-                    self.begin(out, d, request, pending(Kind::Out { size: length }), op);
-                }
+                    },
+                ),
             },
-        }
+        };
+        self.begin(out, d, pending(kind), op);
     }
 
     /// TS_URB_ISOCH_TRANSFER (2.2.9.8): each packet's room is from its
@@ -1832,48 +1887,51 @@ impl UsbHub {
         &mut self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
+        reply: Reply,
         header: &UrbHeader,
         dir: Dir,
         endpoint: u8,
         flags: u32,
         start_frame: u32,
-        packets: &[IsoPacket],
+        offsets: Vec<u32>,
         output_size: u32,
         data: &[u8],
     ) {
-        let request = header.request;
         let total = match dir {
             Dir::In => output_size,
-            Dir::Out => super::wire::len_u32(data.len()),
+            Dir::Out => len_u32(data.len()),
         };
-        if total > MAX_TRANSFER_BYTES {
-            self.fail(
-                out,
-                d,
-                message,
-                header,
-                None,
-                urb::USBD_STATUS_INVALID_PARAMETER,
-            );
-            return;
-        }
-        let mut lengths = Vec::with_capacity(packets.len());
-        for (at, packet) in packets.iter().enumerate() {
-            let end = packets.get(at + 1).map_or(total, |next| next.offset);
-            if packet.offset > end || end > total {
-                log::warn!("[rdpeusb] request {request}: isochronous packet offsets out of order or past the buffer");
+        let mut lengths = Vec::with_capacity(offsets.len());
+        for (at, &offset) in offsets.iter().enumerate() {
+            let end = offsets.get(at + 1).copied().unwrap_or(total);
+            if offset > end || end > total {
+                log::warn!("[rdpeusb] request {}: isochronous packet offsets out of order or past the buffer", reply.request);
                 self.fail(
                     out,
                     d,
-                    message,
+                    reply,
                     header,
                     None,
                     urb::USBD_STATUS_INVALID_PARAMETER,
                 );
                 return;
             }
-            lengths.push(end - packet.offset);
+            lengths.push(end - offset);
+        }
+        if total > MAX_TRANSFER_BYTES {
+            log::warn!(
+                "[rdpeusb] request {}: an isochronous transfer of {total} bytes",
+                reply.request
+            );
+            self.fail(
+                out,
+                d,
+                reply,
+                header,
+                None,
+                urb::USBD_STATUS_INVALID_PARAMETER,
+            );
+            return;
         }
         // USBD_START_ISO_TRANSFER_ASAP has the host choose the frame, which
         // the result says; otherwise it is the driver's.
@@ -1882,21 +1940,15 @@ impl UsbHub {
         } else {
             start_frame
         };
-        if packets.is_empty() {
-            let result = urb::isoch_result(
-                header.function,
-                urb::USBD_STATUS_SUCCESS,
-                start_frame,
-                0,
-                &[],
-            );
-            self.send_urb(out, d, message, request, header.no_ack, &result, 0, None, 0);
+        if offsets.is_empty() {
+            let status = urb::USBD_STATUS_SUCCESS;
+            let result = urb::isoch_result(header.function, status, start_frame, 0, &[]);
+            self.send_urb(out, d, reply, status, &result, Data::Nothing);
             return;
         }
         let pending = |kind: Kind| Pending {
-            message,
-            function: Some(header.function),
-            no_ack: header.no_ack,
+            reply,
+            function: header.function,
             endpoint: Some(endpoint),
             cancelled: false,
             kind,
@@ -1910,7 +1962,6 @@ impl UsbHub {
                 self.begin(
                     out,
                     d,
-                    request,
                     pending(Kind::IsochIn {
                         max: lengths,
                         start_frame,
@@ -1919,39 +1970,27 @@ impl UsbHub {
                 );
             }
             Dir::Out => {
-                let first = packets.first().map_or(0, |p| p.offset);
-                let from = usize::try_from(first).unwrap_or_default();
+                let from = offsets
+                    .first()
+                    .map_or(0, |&o| usize::try_from(o).unwrap_or_default());
                 let op = UsbOp::IsochOut {
                     endpoint,
                     data: data.get(from..).unwrap_or_default().to_vec(),
                     packets: lengths.clone(),
                 };
-                let offsets = packets.iter().map(|p| p.offset).collect();
-                self.begin(
-                    out,
-                    d,
-                    request,
-                    pending(Kind::IsochOut {
-                        offsets,
-                        lengths,
-                        start_frame,
-                    }),
-                    op,
-                );
+                let kind = Kind::IsochOut {
+                    offsets,
+                    lengths,
+                    start_frame,
+                };
+                self.begin(out, d, pending(kind), op);
             }
         }
     }
 
     /// ABORT_PIPE: every request running on the pipe is cancelled, and the
     /// abort completes once none runs, as Windows completes it.
-    fn abort_pipe(
-        &mut self,
-        out: &mut UsbOutput,
-        d: usize,
-        message: u32,
-        header: &UrbHeader,
-        endpoint: u8,
-    ) {
+    fn abort_pipe(&mut self, out: &mut UsbOutput, d: usize, reply: Reply, endpoint: u8) {
         let dev = &mut self.devices[d];
         let id = dev.id;
         let mut running = false;
@@ -1970,24 +2009,15 @@ impl UsbHub {
             }
         }
         if running {
-            dev.aborts.push(Abort {
-                request: header.request,
-                message,
-                no_ack: header.no_ack,
-                endpoint,
-            });
+            dev.aborts.push(Abort { reply, endpoint });
         } else {
-            let result = urb::plain_result(urb::ABORT_PIPE, urb::USBD_STATUS_SUCCESS);
-            self.send_urb(
+            self.send_plain(
                 out,
                 d,
-                message,
-                header.request,
-                header.no_ack,
-                &result,
-                0,
-                None,
-                0,
+                reply,
+                urb::ABORT_PIPE,
+                urb::USBD_STATUS_SUCCESS,
+                Data::Nothing,
             );
         }
     }
@@ -2004,17 +2034,13 @@ impl UsbHub {
                 return;
             };
             let abort = self.devices[d].aborts.remove(at);
-            let result = urb::plain_result(urb::ABORT_PIPE, urb::USBD_STATUS_SUCCESS);
-            self.send_urb(
+            self.send_plain(
                 out,
                 d,
-                abort.message,
-                abort.request,
-                abort.no_ack,
-                &result,
-                0,
-                None,
-                0,
+                abort.reply,
+                urb::ABORT_PIPE,
+                urb::USBD_STATUS_SUCCESS,
+                Data::Nothing,
             );
         }
     }
@@ -2038,7 +2064,7 @@ impl UsbHub {
             return out;
         };
         log::trace!("[rdpeusb] device {device} request {request} done: {completion:?}");
-        self.finish(&mut out, d, request, pending, completion);
+        self.finish(&mut out, d, pending, completion);
         self.settle_aborts(&mut out, d);
         out
     }
@@ -2047,63 +2073,50 @@ impl UsbHub {
         &mut self,
         out: &mut UsbOutput,
         d: usize,
-        request: u32,
         pending: Pending,
         completion: &UsbCompletion,
     ) {
         let status = usbd_status(completion.status);
         let ok = completion.status == UsbStatus::Ok;
-        let Some(function) = pending.function else {
-            // The one IO control run on the device, the reset.
-            let hresult = if ok { 0 } else { HRESULT_GEN_FAILURE };
-            self.send_io(out, d, pending.message, request, hresult, 0, &[]);
-            return;
-        };
-        let (message, no_ack) = (pending.message, pending.no_ack);
+        let (reply, function) = (pending.reply, pending.function);
         match pending.kind {
-            Kind::IoReset => {}
+            Kind::IoReset => {
+                let hresult = if ok { 0 } else { HRESULT_GEN_FAILURE };
+                self.send_io(out, d, reply, hresult, 0, &[]);
+            }
             Kind::In { max } => {
                 let room = usize::try_from(max).unwrap_or(usize::MAX);
-                let (status, data) = if completion.data.len() > room {
+                if completion.data.len() > room {
                     // More than the server's buffer: the device babbled, and
                     // nothing past the buffer goes (3.3.5.3.6).
-                    (urb::USBD_STATUS_BABBLE_DETECTED, &[][..])
+                    self.send_plain(
+                        out,
+                        d,
+                        reply,
+                        function,
+                        urb::USBD_STATUS_BABBLE_DETECTED,
+                        Data::Nothing,
+                    );
                 } else {
-                    (status, &completion.data[..])
-                };
-                let result = urb::plain_result(function, status);
-                self.send_urb(
-                    out,
-                    d,
-                    message,
-                    request,
-                    no_ack,
-                    &result,
-                    status,
-                    Some(data),
-                    0,
-                );
+                    self.send_plain(
+                        out,
+                        d,
+                        reply,
+                        function,
+                        status,
+                        Data::Read(&completion.data),
+                    );
+                }
             }
             Kind::Out { size } => {
-                let result = urb::plain_result(function, status);
-                self.send_urb(
-                    out,
-                    d,
-                    message,
-                    request,
-                    no_ack,
-                    &result,
-                    status,
-                    None,
-                    completion.written.min(size),
-                );
+                let written = Data::Written(completion.written.min(size));
+                self.send_plain(out, d, reply, function, status, written);
             }
             Kind::Standard(change) => {
                 if ok {
                     self.apply(d, change);
                 }
-                let result = urb::plain_result(function, status);
-                self.send_urb(out, d, message, request, no_ack, &result, status, None, 0);
+                self.send_plain(out, d, reply, function, status, Data::Nothing);
             }
             Kind::SelectConfiguration {
                 value,
@@ -2112,10 +2125,8 @@ impl UsbHub {
             } => {
                 if !ok {
                     let result = urb::select_configuration_result(function, status, 0, &[]);
-                    self.send_urb(out, d, message, request, no_ack, &result, status, None, 0);
-                    return;
-                }
-                if let Some((interface, alternate)) = steps.pop_front() {
+                    self.send_urb(out, d, reply, status, &result, Data::Nothing);
+                } else if let Some((interface, alternate)) = steps.pop_front() {
                     let next = Pending {
                         kind: Kind::SelectConfiguration {
                             value,
@@ -2127,87 +2138,48 @@ impl UsbHub {
                     self.begin(
                         out,
                         d,
-                        request,
                         next,
                         UsbOp::SelectInterface {
                             interface,
                             alternate,
                         },
                     );
-                    return;
+                } else {
+                    self.configured(out, d, reply, function, value, &interfaces);
                 }
-                self.configured(
-                    out,
-                    d,
-                    message,
-                    request,
-                    no_ack,
-                    function,
-                    value,
-                    &interfaces,
-                );
             }
             Kind::Unconfigure => {
                 if ok {
                     self.devices[d].active = None;
                 }
                 let result = urb::select_configuration_result(function, status, 0, &[]);
-                self.send_urb(out, d, message, request, no_ack, &result, status, None, 0);
+                self.send_urb(out, d, reply, status, &result, Data::Nothing);
             }
-            Kind::SelectInterface(interface) => {
-                let found = self.devices[d].active.as_ref().and_then(|a| {
-                    let setting = self.devices[d]
-                        .configuration(a.value)?
-                        .setting(interface.number, interface.alternate)?;
-                    Some((a.value, setting.clone()))
-                });
-                let (status, built) = match (ok, found) {
-                    (true, Some((value, setting))) => {
-                        self.apply(d, Change::Interface(interface.number, interface.alternate));
-                        (
-                            urb::USBD_STATUS_SUCCESS,
-                            interface_result(value, &setting, &interface),
-                        )
+            Kind::SelectInterface(asked) => {
+                let (number, alternate) = (asked.number, asked.alternate);
+                let found = self.devices[d]
+                    .active_setting(number, alternate)
+                    .map(|(value, setting)| interface_result(value, setting, &asked));
+                let (status, interface) = match (ok, found) {
+                    (true, Some(interface)) => {
+                        self.apply(d, Change::Interface(number, alternate));
+                        (urb::USBD_STATUS_SUCCESS, interface)
                     }
-                    _ => {
-                        let status = if ok {
-                            urb::USBD_STATUS_INVALID_PARAMETER
-                        } else {
-                            status
-                        };
-                        let empty = InterfaceResult {
-                            number: interface.number,
-                            alternate: interface.alternate,
-                            class: 0,
-                            subclass: 0,
-                            protocol: 0,
-                            handle: 0,
-                            pipes: Vec::new(),
-                        };
-                        (status, empty)
-                    }
+                    // The configuration changed under the request.
+                    (true, None) => (
+                        urb::USBD_STATUS_INVALID_PARAMETER,
+                        no_interface(number, alternate),
+                    ),
+                    (false, _) => (status, no_interface(number, alternate)),
                 };
-                let result = urb::select_interface_result(function, status, &built);
-                self.send_urb(out, d, message, request, no_ack, &result, status, None, 0);
+                let result = urb::select_interface_result(function, status, &interface);
+                self.send_urb(out, d, reply, status, &result, Data::Nothing);
             }
-            Kind::ClearHalt => {
-                let result = urb::plain_result(function, status);
-                self.send_urb(out, d, message, request, no_ack, &result, status, None, 0);
-            }
+            Kind::ClearHalt => self.send_plain(out, d, reply, function, status, Data::Nothing),
             Kind::IsochIn { max, start_frame } => {
                 let (data, packets, errors) = isoch_in_result(&max, completion);
                 let result = urb::isoch_result(function, status, start_frame, errors, &packets);
-                self.send_urb(
-                    out,
-                    d,
-                    message,
-                    request,
-                    no_ack,
-                    &result,
-                    status,
-                    Some(&data),
-                    0,
-                );
+                self.send_urb(out, d, reply, status, &result, Data::Read(&data));
             }
             Kind::IsochOut {
                 offsets,
@@ -2227,7 +2199,6 @@ impl UsbHub {
                             .copied()
                             .unwrap_or((completion.status, 0));
                         let sent = sent.min(length);
-                        let code = usbd_status(packet_status);
                         if packet_status == UsbStatus::Ok {
                             written = written.saturating_add(sent);
                         } else {
@@ -2236,14 +2207,12 @@ impl UsbHub {
                         IsoPacket {
                             offset,
                             length: sent,
-                            status: code,
+                            status: usbd_status(packet_status),
                         }
                     })
                     .collect();
                 let result = urb::isoch_result(function, status, start_frame, errors, &packets);
-                self.send_urb(
-                    out, d, message, request, no_ack, &result, status, None, written,
-                );
+                self.send_urb(out, d, reply, status, &result, Data::Written(written));
             }
             Kind::OsString(os) => {
                 // The OS string descriptor (3.3.5.3.9): type 3, signature
@@ -2255,29 +2224,25 @@ impl UsbHub {
                 let vendor = completion
                     .data
                     .get(..18)
-                    .filter(|d| ok && d[1] == 0x03 && d[2..16] == signature[..])
-                    .map(|d| d[16]);
+                    .filter(|s| {
+                        ok && s.get(1) == Some(&0x03) && s.get(2..16) == Some(&signature[..])
+                    })
+                    .and_then(|s| s.get(16).copied());
                 let Some(vendor) = vendor else {
-                    // No OS descriptor: the device stalls or answers another
-                    // string (3.3.5.3.9).
-                    let result = urb::plain_result(function, urb::USBD_STATUS_STALL_PID);
-                    self.send_urb(
-                        out,
-                        d,
-                        message,
-                        request,
-                        no_ack,
-                        &result,
-                        urb::USBD_STATUS_STALL_PID,
-                        None,
-                        0,
-                    );
+                    // A device with no OS descriptor stalls or answers
+                    // another string (3.3.5.3.9); a cancelled step says so.
+                    let status = if ok {
+                        urb::USBD_STATUS_STALL_PID
+                    } else {
+                        status
+                    };
+                    self.send_plain(out, d, reply, function, status, Data::Nothing);
                     return;
                 };
-                // The feature descriptor is a vendor request with that
-                // code, wValue the interface over the page and wIndex the
-                // feature, as FreeRDP's client asks it; 3.3.5.3.9 says only
-                // that the code is the request.
+                // The feature descriptor is a vendor request with that code,
+                // wValue the interface over the page and wIndex the feature,
+                // as FreeRDP's client asks it; 3.3.5.3.9 says only that the
+                // code is the request.
                 let s = setup(
                     0xC0 | os.recipient,
                     vendor,
@@ -2285,66 +2250,47 @@ impl UsbHub {
                     os.feature,
                     os.length,
                 );
+                let length = u32::from(os.length);
                 let next = Pending {
-                    kind: Kind::In {
-                        max: u32::from(os.length),
-                    },
+                    kind: Kind::In { max: length },
                     ..pending
                 };
-                let op = UsbOp::ControlIn {
-                    setup: s,
-                    length: u32::from(os.length),
-                };
-                self.begin(out, d, request, next, op);
+                self.begin(out, d, next, UsbOp::ControlIn { setup: s, length });
             }
         }
     }
 
     /// Sends the result of a selected configuration and makes it the
     /// device's.
-    #[allow(clippy::too_many_arguments)] // the request and the configuration
     fn configured(
         &mut self,
         out: &mut UsbOutput,
         d: usize,
-        message: u32,
-        request: u32,
-        no_ack: bool,
+        reply: Reply,
         function: u16,
         value: u8,
         interfaces: &[InterfaceRequest],
     ) {
-        let Some(config) = self.devices[d].configuration(value) else {
-            let result = urb::select_configuration_result(
-                function,
-                urb::USBD_STATUS_INVALID_PARAMETER,
-                0,
-                &[],
-            );
-            self.send_urb(
-                out,
-                d,
-                message,
-                request,
-                no_ack,
-                &result,
-                urb::USBD_STATUS_INVALID_PARAMETER,
-                None,
-                0,
-            );
-            return;
-        };
-        let mut results = Vec::with_capacity(interfaces.len());
-        for asked in interfaces {
-            if let Some(setting) = config.setting(asked.number, asked.alternate) {
-                results.push(interface_result(value, setting, asked));
+        let results: Vec<InterfaceResult> = match self.devices[d].configuration(value) {
+            Some(config) => interfaces
+                .iter()
+                .filter_map(|asked| {
+                    let setting = config.setting(asked.number, asked.alternate)?;
+                    Some(interface_result(value, setting, asked))
+                })
+                .collect(),
+            None => {
+                let status = urb::USBD_STATUS_INVALID_PARAMETER;
+                let result = urb::select_configuration_result(function, status, 0, &[]);
+                self.send_urb(out, d, reply, status, &result, Data::Nothing);
+                return;
             }
-        }
+        };
         let size = 16 + results.iter().map(InterfaceResult::len).sum::<usize>();
         if size > urb::MAX_RESULT_LEN {
             let status = urb::USBD_STATUS_INSUFFICIENT_RESOURCES;
             let result = urb::select_configuration_result(function, status, 0, &[]);
-            self.send_urb(out, d, message, request, no_ack, &result, status, None, 0);
+            self.send_urb(out, d, reply, status, &result, Data::Nothing);
             return;
         }
         let pipes = results
@@ -2358,22 +2304,19 @@ impl UsbHub {
                 })
             })
             .collect();
-        self.devices[d].active = Some(Active {
-            value,
-            settings: interfaces.iter().map(|i| (i.number, i.alternate)).collect(),
-            pipes,
-        });
+        self.devices[d].active = Some(Active { value, pipes });
         log::debug!(
             "[rdpeusb] device {}: configuration {value} selected",
             self.devices[d].id
         );
+        let status = urb::USBD_STATUS_SUCCESS;
         let result = urb::select_configuration_result(
             function,
-            urb::USBD_STATUS_SUCCESS,
+            status,
             configuration_handle(value),
             &results,
         );
-        self.send_urb(out, d, message, request, no_ack, &result, 0, None, 0);
+        self.send_urb(out, d, reply, status, &result, Data::Nothing);
     }
 
     /// What a standard request changed of the device's state, once done.
@@ -2385,131 +2328,32 @@ impl UsbHub {
             Change::Configuration(value) => {
                 // A configuration set as a plain request starts every
                 // interface at its setting 0 (USB 2.0 9.1.1.5).
-                dev.active = dev.configuration(value).map(|config| {
-                    let zero: Vec<&AltSetting> = config
+                dev.active = dev.configuration(value).map(|config| Active {
+                    value,
+                    pipes: config
                         .settings
                         .iter()
                         .filter(|s| s.alternate == 0)
-                        .collect();
-                    Active {
-                        value,
-                        settings: zero.iter().map(|s| (s.number, 0)).collect(),
-                        pipes: zero.iter().flat_map(|s| pipes_of(value, s)).collect(),
-                    }
+                        .flat_map(|s| pipes_of(value, s))
+                        .collect(),
                 });
             }
             Change::Interface(number, alternate) => {
-                let Some(active) = dev.active.as_mut() else {
+                let Some(value) = dev.active.as_ref().map(|a| a.value) else {
                     return;
                 };
-                let Some(setting) = dev
-                    .configurations
-                    .iter()
-                    .find(|c| c.value == active.value)
+                let Some(new) = dev
+                    .configuration(value)
                     .and_then(|c| c.setting(number, alternate))
+                    .map(|s| pipes_of(value, s))
                 else {
                     return;
                 };
-                active.settings.retain(|&(n, _)| n != number);
-                active.settings.push((number, alternate));
-                active.pipes.retain(|p| p.interface != number);
-                active.pipes.extend(pipes_of(active.value, setting));
+                if let Some(active) = dev.active.as_mut() {
+                    active.pipes.retain(|p| p.interface != number);
+                    active.pipes.extend(new);
+                }
             }
         }
     }
-}
-
-fn pipes_of(value: u8, setting: &AltSetting) -> Vec<Pipe> {
-    setting
-        .endpoints
-        .iter()
-        .map(|ep| Pipe {
-            handle: pipe_handle(value, setting.number, ep.address),
-            interface: setting.number,
-            endpoint: ep.address,
-            transfer_type: ep.transfer_type(),
-        })
-        .collect()
-}
-
-/// A TS_USBD_INTERFACE_INFORMATION_RESULT of a setting the device has:
-/// its pipes from its endpoint descriptors, handles the hub makes, and
-/// MaximumTransferSize and PipeFlags echoed from the driver's request
-/// (Windows ignores the first, 2.2.9.1.3's note).
-fn interface_result(value: u8, setting: &AltSetting, asked: &InterfaceRequest) -> InterfaceResult {
-    InterfaceResult {
-        number: setting.number,
-        alternate: setting.alternate,
-        class: setting.class,
-        subclass: setting.subclass,
-        protocol: setting.protocol,
-        handle: interface_handle(value, setting.number, setting.alternate),
-        pipes: setting
-            .endpoints
-            .iter()
-            .enumerate()
-            .map(|(at, ep)| {
-                let given = asked.pipes.get(at);
-                PipeResult {
-                    max_packet: ep.bytes_a_frame(),
-                    endpoint: ep.address,
-                    interval: ep.interval,
-                    pipe_type: u32::from(ep.transfer_type()),
-                    handle: pipe_handle(value, setting.number, ep.address),
-                    max_transfer: given.map_or(u32::MAX, |p| p.max_transfer),
-                    flags: given.map_or(0, |p| p.flags),
-                }
-            })
-            .collect(),
-    }
-}
-
-/// An isochronous read's result (2.2.10.5): the data of the packets that
-/// came without error one after another, each packet's Offset where its
-/// data starts in it, and a packet in error carrying none, which 2.2.10.5
-/// says the client copies "if and only if" a packet has no error. FreeRDP's
-/// client packs the data the same way.
-fn isoch_in_result(max: &[u32], completion: &UsbCompletion) -> (Vec<u8>, Vec<IsoPacket>, u32) {
-    let mut data = Vec::new();
-    let mut packets = Vec::with_capacity(max.len());
-    let mut errors = 0u32;
-    let mut from = 0usize;
-    for (at, &room) in max.iter().enumerate() {
-        let (packet_status, length) = completion.packets.get(at).copied().unwrap_or((
-            if completion.status == UsbStatus::Ok {
-                UsbStatus::Error
-            } else {
-                completion.status
-            },
-            0,
-        ));
-        let length = usize::try_from(length).unwrap_or(usize::MAX);
-        let available = completion.data.len().saturating_sub(from);
-        let taken = length.min(available);
-        let bytes = completion.data.get(from..from + taken).unwrap_or_default();
-        from += taken;
-        let offset = super::wire::len_u32(data.len());
-        let fits = usize::try_from(room).is_ok_and(|room| taken <= room) && taken == length;
-        if packet_status == UsbStatus::Ok && fits {
-            data.extend_from_slice(bytes);
-            packets.push(IsoPacket {
-                offset,
-                length: super::wire::len_u32(taken),
-                status: urb::USBD_STATUS_SUCCESS,
-            });
-        } else {
-            errors += 1;
-            let status = if packet_status == UsbStatus::Ok {
-                urb::USBD_STATUS_BABBLE_DETECTED
-            } else {
-                usbd_status(packet_status)
-            };
-            packets.push(IsoPacket {
-                offset,
-                length: 0,
-                status,
-            });
-        }
-    }
-    (data, packets, errors)
 }

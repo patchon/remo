@@ -1546,6 +1546,71 @@ fn a_transfer_s_bytes_are_in_no_line_and_no_debug() {
     assert_eq!(output, marker.as_bytes());
 }
 
+#[test]
+fn a_cancelled_os_descriptor_step_says_cancelled() {
+    let mut lab = lab();
+    let body = TsUrb::OsFeatureDescriptor {
+        recipient: 0,
+        interface: 0,
+        page: 0,
+        feature: 4,
+    };
+    lab.transfer_in(urb::GET_MS_FEATURE_DESCRIPTOR, 92, &body, 40);
+    let out = lab.send(&DeviceRequest::Cancel { request: 92 });
+    assert_eq!(
+        out.events,
+        [UsbEvent::Cancel {
+            device: DEVICE,
+            request: 92
+        }]
+    );
+    let done = lab.complete(
+        92,
+        &UsbCompletion {
+            status: UsbStatus::Cancelled,
+            ..ok()
+        },
+    );
+    let ClientMessage::UrbCompletionNoData { result, .. } = the_send(&done) else {
+        panic!("no URB_COMPLETION_NO_DATA");
+    };
+    assert_eq!(read_result(&result).status, urb::USBD_STATUS_CANCELED);
+}
+
+#[test]
+fn the_device_text_falls_back_to_the_maker_then_the_ids() {
+    let text_of = |product: Option<&str>, manufacturer: Option<&str>| {
+        let mut hub = ready_hub();
+        let mut device = info();
+        device.product = product.map(str::to_owned);
+        device.manufacturer = manufacturer.map(str::to_owned);
+        hub.add_device(DEVICE, &device).unwrap();
+        hub.opened(DEVICE_CHANNEL);
+        let outs = set_up(&mut hub, DEVICE_CHANNEL);
+        let ClientMessage::AddDevice { device, .. } = read_client(&outs[2].sends[0].1) else {
+            panic!("no ADD_DEVICE");
+        };
+        let request = DeviceRequest::QueryText {
+            text_type: 0,
+            locale: 0x409,
+        };
+        let out = hub.process(
+            DEVICE_CHANNEL,
+            &peer::device_request(device.usb_device, 1, &request),
+        );
+        let ClientMessage::QueryTextResponse { text, .. } = the_send(&out) else {
+            panic!("no QUERY_DEVICE_TEXT_RSP");
+        };
+        text
+    };
+    assert_eq!(text_of(Some("Board\0X"), None), "BoardX");
+    assert_eq!(text_of(Some(" Probe\u{0}\u{7} "), Some("remo")), "Probe");
+    assert_eq!(text_of(None, Some("Acme")), "Acme USB device");
+    assert_eq!(text_of(Some("  "), None), "USB device VID_1209&PID_0001");
+    let long = "x".repeat(300);
+    assert_eq!(text_of(Some(&long), None).len(), 126);
+}
+
 /// One call into the hub, as a property drives it.
 #[derive(Clone, Debug)]
 enum Call {
