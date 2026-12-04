@@ -13,8 +13,28 @@
 //! What a transfer carries is the person's (CLAUDE.md, Devices from this
 //! computer): its bytes are never logged, and every type here that holds
 //! them prints lengths in `Debug`.
+//!
+//! The frontend's part: it answers every [`UsbEvent::Request`] once with
+//! [`UsbHub::complete`], a cancelled one too ([`UsbEvent::Cancel`]), with
+//! [`UsbStatus::Cancelled`] as soon as it has stopped it, or at once when it
+//! cannot stop it (WebUSB cancels no single transfer), dropping whatever
+//! comes of it later. A request can come back as a second
+//! [`UsbEvent::Request`] with the same id, the next step of the same
+//! server request (a configuration and then an interface's alternate
+//! setting; an OS descriptor's string and then its feature descriptor).
+//! After [`UsbEvent::Retracted`] or [`UsbEvent::Gone`] nothing of that
+//! device is answered.
 
-use crate::error::RdpError;
+mod descriptors;
+mod hub;
+mod identity;
+mod messages;
+#[cfg(test)]
+mod tests;
+mod urb;
+mod wire;
+
+pub use hub::UsbHub;
 
 /// Every channel's name (MS-RDPEUSB 2.1).
 pub const CHANNEL: &str = "URBDRC";
@@ -57,12 +77,15 @@ impl std::fmt::Debug for UsbDeviceInfo {
 /// One operation on the device the frontend runs for the server.
 #[derive(Clone, PartialEq, Eq)]
 pub enum UsbOp {
-    /// Select a configuration by its `bConfigurationValue`; 0 unconfigures.
+    /// Select a configuration by its `bConfigurationValue` and claim every
+    /// interface of it; 0 unconfigures, which a frontend that cannot
+    /// (WebUSB) answers as done, leaving the device as it is.
     SelectConfiguration {
         /// `bConfigurationValue`.
         value: u8,
     },
-    /// Select an interface's alternate setting.
+    /// Select an interface's alternate setting, claiming the interface
+    /// first if it is not.
     SelectInterface {
         /// `bInterfaceNumber`.
         interface: u8,
@@ -70,14 +93,16 @@ pub enum UsbOp {
         alternate: u8,
     },
     /// A control transfer from the device: the setup packet (USB 2.0 9.3) and
-    /// the most bytes to read.
+    /// the most bytes to read. Its direction bit is set and its `wLength` is
+    /// `length`.
     ControlIn {
         /// `bmRequestType`, `bRequest`, `wValue`, `wIndex`, `wLength`.
         setup: [u8; 8],
         /// The most bytes to read.
         length: u32,
     },
-    /// A control transfer to the device, with its data stage.
+    /// A control transfer to the device, with its data stage. Its direction
+    /// bit is clear and its `wLength` is the data's length.
     ControlOut {
         /// `bmRequestType`, `bRequest`, `wValue`, `wIndex`, `wLength`.
         setup: [u8; 8],
@@ -184,12 +209,14 @@ pub enum UsbStatus {
 pub struct UsbCompletion {
     /// How it ended.
     pub status: UsbStatus,
-    /// What was read, for an operation from the device; every isochronous
-    /// packet's bytes one after another.
+    /// What was read, for an operation from the device; for an isochronous
+    /// one, each packet's bytes one after another, as many of them as its
+    /// entry in `packets` says (WebUSB's `packets[i].data` joined).
     pub data: Vec<u8>,
     /// How many bytes were written, for an operation to the device.
     pub written: u32,
-    /// Each isochronous packet's status and length.
+    /// Each isochronous packet's status and its bytes read or written, in
+    /// the order of the operation's packets.
     pub packets: Vec<(UsbStatus, u32)>,
 }
 
@@ -227,7 +254,9 @@ pub enum UsbEvent {
         /// What to run.
         op: UsbOp,
     },
-    /// The server cancelled a request still running.
+    /// The server cancelled a request still running: stop it and complete
+    /// it with [`UsbStatus::Cancelled`], or with what it got if it ended
+    /// first (MS-RDPEUSB 3.3.5.3.1).
     Cancel {
         /// The device.
         device: UsbId,
@@ -263,73 +292,5 @@ impl std::fmt::Debug for UsbOutput {
             .field("closes", &self.closes)
             .field("events", &self.events)
             .finish()
-    }
-}
-
-/// Every `URBDRC` channel of a session (MS-RDPEUSB 3.2, the client's side).
-#[derive(Default)]
-pub struct UsbHub {}
-
-impl UsbHub {
-    /// A hub with no channel open.
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Whether a channel the server opens by this name is the hub's.
-    pub fn wants(&self, name: &str) -> bool {
-        name == CHANNEL
-    }
-
-    /// The server opened a `URBDRC` channel on `channel`.
-    pub fn opened(&mut self, _channel: u32) -> UsbOutput {
-        UsbOutput::default()
-    }
-
-    /// One whole message of `channel`.
-    pub fn process(&mut self, _channel: u32, _data: &[u8]) -> UsbOutput {
-        UsbOutput::default()
-    }
-
-    /// `channel` closed.
-    pub fn closed(&mut self, _channel: u32) -> UsbOutput {
-        UsbOutput::default()
-    }
-
-    /// Whether a device can be added now.
-    pub fn ready(&self) -> bool {
-        false
-    }
-
-    /// Share a device (ADD_VIRTUAL_CHANNEL now, its ADD_DEVICE on the channel
-    /// the server opens for it).
-    ///
-    /// # Errors
-    ///
-    /// [`RdpError::Protocol`] while the control channel is not ready, for an
-    /// id already shared, or descriptors that cannot be read.
-    pub fn add_device(
-        &mut self,
-        _device: UsbId,
-        _info: &UsbDeviceInfo,
-    ) -> Result<UsbOutput, RdpError> {
-        Err(RdpError::Protocol(
-            "usb: the server has not opened its USB channel".into(),
-        ))
-    }
-
-    /// The person stopped sharing the device.
-    pub fn remove_device(&mut self, _device: UsbId) -> UsbOutput {
-        UsbOutput::default()
-    }
-
-    /// The frontend's answer to a [`UsbEvent::Request`].
-    pub fn complete(
-        &mut self,
-        _device: UsbId,
-        _request: u32,
-        _completion: &UsbCompletion,
-    ) -> UsbOutput {
-        UsbOutput::default()
     }
 }
