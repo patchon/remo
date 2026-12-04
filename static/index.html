@@ -6464,7 +6464,31 @@
       softSend([{ key: code }]);
     });
     softKeysEl.addEventListener('focus', () => { softReset(); softWasShown = false; showSoftKeys(); });
-    softKeysEl.addEventListener('blur', () => { softLatched = []; softComposing = false; showSoftKeys(); });
+    softKeysEl.addEventListener('blur', softClosed);
+    /// The keyboard closed: what the row held and what was being composed
+    /// forgotten, the button and the row drawn as the focus is.
+    function softClosed() { softLatched = []; softComposing = false; showSoftKeys(); }
+    /// The text area's focus let go, and the closing drawn here, never left
+    /// to the blur event alone: Chrome sends none to a page that lacks the
+    /// focus, a tab or an app behind another, where blur() moves the focus
+    /// and says nothing (measured in Chrome 160, 2026-12-04). The phone
+    /// takes its keyboard down with the app, the visual viewport grows back
+    /// while the page is behind, and the row of keys and the open button
+    /// stood there with no keyboard under them (the maintainer's
+    /// screenshot of that day).
+    function softClose() {
+      softKeysEl.blur();
+      softClosed();
+    }
+    /// The page shown again, or its window focused again: the keyboard drawn
+    /// as the focus is now, whatever moved it meanwhile and whether or not
+    /// an event said so.
+    function softSeenAgain() {
+      if (!onTouchScreen) return;
+      if (softOpen()) showSoftKeys(); else softClosed();
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) softSeenAgain(); });
+    window.addEventListener('focus', softSeenAgain);
     function showSoftLatched() {
       for (const b of softRowEl.querySelectorAll('[data-latch]')) {
         b.setAttribute('aria-pressed', String(softLatched.includes(b.dataset.latch)));
@@ -6492,13 +6516,13 @@
     // under a key and a tap on Hide finds it open.
     kbdBtn.addEventListener('pointerdown', (e) => e.preventDefault());
     kbdBtn.addEventListener('click', () => {
-      if (softOpen()) softKeysEl.blur(); else softKeysEl.focus({ preventScroll: true });
+      if (softOpen()) softClose(); else softKeysEl.focus({ preventScroll: true });
     });
     softRowEl.addEventListener('pointerdown', (e) => e.preventDefault());
     softRowEl.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.id === 'softHide') { softKeysEl.blur(); return; }
+      if (b.id === 'softHide') { softClose(); return; }
       const latch = b.dataset.latch;
       if (latch) {
         softLatched = softLatched.includes(latch) ? softLatched.filter((c) => c !== latch) : [...softLatched, latch];
@@ -6507,14 +6531,15 @@
       }
       if (b.dataset.key) { clipboardGesture(0); softSend([{ key: b.dataset.key }]); }
     });
-    // The keyboard closed by the phone (its back gesture, its own hide key)
-    // leaves the text area focused: noticed by the visual viewport growing
-    // back, and the focus let go so the button and the row say so.
+    // The keyboard closed by the phone (its back gesture, its own hide key,
+    // or with the app, the page then behind it) leaves the text area
+    // focused: noticed by the visual viewport growing back, and the focus
+    // let go and the button and the row drawn so (softClose).
     if (window.visualViewport) {
       const onView = () => {
         if (!softOpen()) return;
         const shown = softKeyboardShown(window.visualViewport.height, window.innerHeight);
-        if (softWasShown && !shown) { softKeysEl.blur(); return; }
+        if (softWasShown && !shown) { softClose(); return; }
         softWasShown = softWasShown || shown;
         placeSoftRow();
       };
@@ -6644,7 +6669,7 @@
       if (onTouchScreen) {
         document.documentElement.style.touchAction = '';
         viewportEl.setAttribute('content', viewportContent);
-        if (softOpen()) softKeysEl.blur();
+        if (softOpen()) softClose();
         kbdBtn.hidden = true;
         // The session's zoom goes with it: the next session's box can be
         // laid out the same, which alone would leave its first picture
