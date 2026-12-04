@@ -89,18 +89,33 @@ pub struct AudioEvent {
     pub data: Vec<u8>,
 }
 
+/// An AUDIO_FORMAT (MS-RDPEA 2.2.2.1.1, a WAVEFORMATEX with its extra data).
+///
+/// Its reader and writer, [`unpack`](Self::unpack) and [`pack`](Self::pack),
+/// are the only ones in the tree: MS-RDPEAI's Sound Formats PDU (2.2.2.2)
+/// lists the same structure, and the microphone's handler
+/// (`protocol::rdpeai`) reads and writes it through these, since a second
+/// copy of a parser of the same bytes drifts (CLAUDE.md, One copy of each
+/// rule).
 #[derive(Clone)]
 // Test-only: proptest prints the generated formats on failure and the
 // round-trip tests compare them whole.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-struct WaveFormat {
-    tag: u16,
-    channels: u16,
-    samples_per_sec: u32,
-    avg_bytes_per_sec: u32,
-    block_align: u16,
-    bits_per_sample: u16,
-    extra_data: Vec<u8>,
+pub(crate) struct WaveFormat {
+    /// `wFormatTag`: 0x0001 for PCM.
+    pub(crate) tag: u16,
+    /// `nChannels`.
+    pub(crate) channels: u16,
+    /// `nSamplesPerSec`.
+    pub(crate) samples_per_sec: u32,
+    /// `nAvgBytesPerSec`.
+    pub(crate) avg_bytes_per_sec: u32,
+    /// `nBlockAlign`.
+    pub(crate) block_align: u16,
+    /// `wBitsPerSample`.
+    pub(crate) bits_per_sample: u16,
+    /// `data`, `cbSize` bytes of it.
+    pub(crate) extra_data: Vec<u8>,
 }
 
 impl WaveFormat {
@@ -113,7 +128,9 @@ impl WaveFormat {
         }
     }
 
-    fn pack(&self) -> Vec<u8> {
+    /// The format as the wire has it: the 18 bytes of WAVEFORMATEX, its
+    /// `cbSize` included, then the extra data.
+    pub(crate) fn pack(&self) -> Vec<u8> {
         let mut b = Vec::new();
         b.extend_from_slice(&self.tag.to_le_bytes());
         b.extend_from_slice(&self.channels.to_le_bytes());
@@ -132,7 +149,10 @@ impl WaveFormat {
         b
     }
 
-    fn unpack(data: &[u8], offset: usize) -> Option<(WaveFormat, usize)> {
+    /// The format that starts at `offset` of `data`, and where it ends; or
+    /// `None` when `data` ends before its 18 bytes or before the `cbSize`
+    /// bytes of extra data it announces.
+    pub(crate) fn unpack(data: &[u8], offset: usize) -> Option<(WaveFormat, usize)> {
         if data.len() < offset + 18 {
             return None;
         }

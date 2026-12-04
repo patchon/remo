@@ -78,6 +78,7 @@ pub mod canvas;
 pub mod cursors;
 pub mod deliver;
 pub mod desk;
+pub mod devices;
 pub mod events;
 pub mod input;
 pub mod late;

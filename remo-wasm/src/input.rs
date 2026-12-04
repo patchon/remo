@@ -305,6 +305,58 @@ pub enum InputEvent {
         /// The bytes, or none.
         bytes: Option<Vec<u8>>,
     },
+    /// The person shares a camera (`add_camera`), under the page's id, with
+    /// the media types it offers
+    /// (docs/design/2026-12-03-camera-microphone-and-usb.md).
+    AddCamera {
+        /// The page's id for it.
+        camera: remo_core::protocol::rdpecam::CameraId,
+        /// The camera's name, as the remote desktop's applications show it.
+        name: String,
+        /// What it offers.
+        media_types: Vec<remo_core::protocol::rdpecam::MediaType>,
+    },
+    /// The person stopped sharing a camera (`remove_camera`).
+    RemoveCamera {
+        /// The page's id for it.
+        camera: remo_core::protocol::rdpecam::CameraId,
+    },
+    /// One access unit for a sample the server asked for, or `None` for one
+    /// that could not be made (`camera_sample`, `camera_sample_failed`).
+    CameraSample {
+        /// The camera.
+        camera: remo_core::protocol::rdpecam::CameraId,
+        /// The stream.
+        stream: u8,
+        /// The person's camera picture, printed by its length.
+        bytes: Option<crate::devices::DeviceBytes>,
+    },
+    /// One packet of the microphone (`microphone_data`).
+    MicrophoneData {
+        /// The person's microphone, printed by its length.
+        bytes: crate::devices::DeviceBytes,
+    },
+    /// The person shares a USB device (`usb_add`).
+    UsbAdd {
+        /// The page's id for it.
+        device: remo_core::protocol::rdpeusb::UsbId,
+        /// Its descriptors and strings.
+        info: Box<crate::devices::UsbAdd>,
+    },
+    /// The person stopped sharing a USB device (`usb_remove`).
+    UsbRemove {
+        /// The page's id for it.
+        device: remo_core::protocol::rdpeusb::UsbId,
+    },
+    /// The page's answer to a USB request (`usb_complete`).
+    UsbComplete {
+        /// The device.
+        device: remo_core::protocol::rdpeusb::UsbId,
+        /// The server's request id.
+        request: u32,
+        /// How it ended and what it read, printed by lengths.
+        completion: Box<remo_core::protocol::rdpeusb::UsbCompletion>,
+    },
 }
 
 /// Drop every mouse move that is directly followed by another mouse move, so a
@@ -684,6 +736,21 @@ impl RdpController {
             .input_tx
             .unbounded_send(InputEvent::ClipboardControls { controls });
     }
+}
+
+impl RdpController {
+    /// Queue a device call for the session task, as the page's device
+    /// methods do once they have read their arguments, and answer whether
+    /// a session took it: what native tests call.
+    pub fn queue_device(&self, event: InputEvent) -> bool {
+        self.input_tx.unbounded_send(event).is_ok()
+    }
+}
+
+/// A `TypeError` with `message`, what a device method throws for an argument
+/// of the wrong shape.
+fn type_error(message: &str) -> JsValue {
+    js_sys::TypeError::new(message).into()
 }
 
 // The integer arguments below are taken as wasm-bindgen integers, which the
@@ -1089,6 +1156,122 @@ impl RdpController {
     /// 'file-failed' }` after `{ kind: 'fetch' }`.
     pub fn fetch_file_size(&self, index: usize) {
         self.queue_fetch_file(index, 0, None);
+    }
+
+    /// Share a camera under `camera`, an id the page chose, named `name`
+    /// for the remote desktop's applications, offering `mediaTypes`, an
+    /// array of `{ format, width, height, fpsNumerator, fpsDenominator }`
+    /// (docs/design/2026-12-03-camera-microphone-and-usb.md). Answers whether
+    /// a session took it; a refusal of core's comes as `onCamera`'s `{ kind:
+    /// 'refused' }`.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` for media types of the wrong shape.
+    pub fn add_camera(
+        &self,
+        camera: u32,
+        name: &str,
+        media_types: &JsValue,
+    ) -> Result<bool, JsValue> {
+        let media_types =
+            crate::options::camera_media_types("RdpController.add_camera", media_types)
+                .map_err(|why| type_error(&why))?;
+        Ok(self.queue_device(InputEvent::AddCamera {
+            camera,
+            name: name.to_owned(),
+            media_types,
+        }))
+    }
+
+    /// Stop sharing camera `camera`.
+    pub fn remove_camera(&self, camera: u32) -> bool {
+        self.queue_device(InputEvent::RemoveCamera { camera })
+    }
+
+    /// Answer `onCamera`'s `{ kind: 'sample' }` with `bytes`, one access
+    /// unit as a `Uint8Array`. The bytes are the person's camera picture,
+    /// copied and never logged.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` when `bytes` is not a `Uint8Array`.
+    pub fn camera_sample(&self, camera: u32, stream: u8, bytes: &JsValue) -> Result<bool, JsValue> {
+        let bytes = crate::options::js_bytes("RdpController.camera_sample", "bytes", bytes)
+            .map_err(|why| type_error(&why))?;
+        Ok(self.queue_device(InputEvent::CameraSample {
+            camera,
+            stream,
+            bytes: Some(crate::devices::DeviceBytes(bytes)),
+        }))
+    }
+
+    /// Say that the sample `onCamera` asked for could not be made.
+    pub fn camera_sample_failed(&self, camera: u32, stream: u8) -> bool {
+        self.queue_device(InputEvent::CameraSample {
+            camera,
+            stream,
+            bytes: None,
+        })
+    }
+
+    /// One packet of the microphone in the format `onMicrophone`'s `{ kind:
+    /// 'open' }` named, as a `Uint8Array`: silence until the person shares
+    /// the microphone. The bytes are the person's, copied and never logged.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` when `bytes` is not a `Uint8Array`.
+    pub fn microphone_data(&self, bytes: &JsValue) -> Result<bool, JsValue> {
+        let bytes = crate::options::js_bytes("RdpController.microphone_data", "bytes", bytes)
+            .map_err(|why| type_error(&why))?;
+        Ok(self.queue_device(InputEvent::MicrophoneData {
+            bytes: crate::devices::DeviceBytes(bytes),
+        }))
+    }
+
+    /// Share a USB device under `device`, an id the page chose: `info` is `{
+    /// deviceDescriptor, configurations, product?, manufacturer?, serial?,
+    /// highSpeed }`, the descriptors as `Uint8Array`s. A refusal of core's
+    /// comes as `onUsb`'s `{ kind: 'refused' }`.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` for an `info` of the wrong shape.
+    pub fn usb_add(&self, device: u32, info: &JsValue) -> Result<bool, JsValue> {
+        let info = crate::options::usb_device_info("RdpController.usb_add", info)
+            .map_err(|why| type_error(&why))?;
+        Ok(self.queue_device(InputEvent::UsbAdd {
+            device,
+            info: Box::new(crate::devices::UsbAdd(info)),
+        }))
+    }
+
+    /// Stop sharing USB device `device`.
+    pub fn usb_remove(&self, device: u32) -> bool {
+        self.queue_device(InputEvent::UsbRemove { device })
+    }
+
+    /// Answer `onUsb`'s `{ kind: 'request' }` number `request`: `completion`
+    /// is `{ status, data?, written?, packets? }`. A transfer's bytes are the
+    /// person's, copied and never logged.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` for a `completion` of the wrong shape.
+    pub fn usb_complete(
+        &self,
+        device: u32,
+        request: u32,
+        completion: &JsValue,
+    ) -> Result<bool, JsValue> {
+        let completion = crate::options::usb_completion("RdpController.usb_complete", completion)
+            .map_err(|why| type_error(&why))?;
+        Ok(self.queue_device(InputEvent::UsbComplete {
+            device,
+            request,
+            completion: Box::new(completion),
+        }))
     }
 
     /// Answer the server's request `streamId` for a range of an offered

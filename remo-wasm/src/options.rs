@@ -27,6 +27,8 @@ use crate::login::{LoginRequest, MonitorRequest};
 use crate::session::Callbacks;
 use js_sys::{Array, Reflect, Uint8Array, Uint8ClampedArray, WebAssembly};
 use remo_core::display::monitors::DesktopPart;
+use remo_core::protocol::rdpecam::MediaType;
+use remo_core::protocol::rdpeusb::{UsbCompletion, UsbDeviceInfo};
 use remo_core::{ClipboardControls, ClipboardDirection, ClipboardFile, ClipboardFileOffer};
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -293,6 +295,30 @@ impl<'a> Fields<'a> {
         let n = self.integer(key, u32::from(u16::MAX))?;
         u16::try_from(n)
             .map_err(|_| format!("{}: `{}` must fit in 16 bits", self.who, self.name(key)))
+    }
+
+    /// An optional function: `None` when the key is absent, `null` or
+    /// `undefined`; any other value that is not a function is an error.
+    fn function_opt(&self, key: &str) -> Result<Option<js_sys::Function>, String> {
+        match self.optional(key)? {
+            Some(v) => v
+                .dyn_into::<js_sys::Function>()
+                .map(Some)
+                .map_err(|_| format!("{}: `{}` must be a function", self.who, self.name(key))),
+            None => Ok(None),
+        }
+    }
+
+    /// An optional string: `None` when the key is absent, `null` or
+    /// `undefined`; any other value that is not a string is an error.
+    fn string_opt(&self, key: &str) -> Result<Option<String>, String> {
+        match self.optional(key)? {
+            Some(v) => v
+                .as_string()
+                .map(Some)
+                .ok_or_else(|| format!("{}: `{}` must be a string", self.who, self.name(key))),
+            None => Ok(None),
+        }
     }
 
     fn function(&self, key: &str) -> Result<js_sys::Function, String> {
@@ -595,6 +621,12 @@ const CONNECT_KEYS: &[&str] = &[
     "onResize",
     "onStatus",
     "onClipboard",
+    "camera",
+    "microphone",
+    "usb",
+    "onCamera",
+    "onMicrophone",
+    "onUsb",
     "signal",
 ];
 
@@ -676,6 +708,12 @@ impl ConnectOptions {
                 )?,
                 // Optional: core's 2 MiB for a page that names none.
                 clipboard_text_limit: f.text_limit("clipboardTextLimit")?,
+                // Optional, false for a page from before the devices: each
+                // is true where the page can serve the device in this
+                // browser (docs/design/2026-12-03-camera-microphone-and-usb.md).
+                camera: f.bool_opt("camera")?,
+                microphone: f.bool_opt("microphone")?,
+                usb: f.bool_opt("usb")?,
                 // Read last, so a key refused after it cannot drop the
                 // password before the request that wipes it holds it.
                 password: f.string("password")?,
@@ -691,10 +729,206 @@ impl ConnectOptions {
                 on_resize: f.function("onResize")?,
                 on_status: f.function("onStatus")?,
                 on_clipboard: f.function("onClipboard")?,
+                on_camera: f.function_opt("onCamera")?,
+                on_microphone: f.function_opt("onMicrophone")?,
+                on_usb: f.function_opt("onUsb")?,
             },
             cancel: f.signal()?,
         })
+        .and_then(Self::with_device_callbacks)
     }
+
+    /// A device asked for needs its callback: the server's requests for the
+    /// camera's samples or a USB device's transfers would otherwise go
+    /// nowhere, and the server wait on them.
+    fn with_device_callbacks(self) -> Result<Self, String> {
+        let pairs = [
+            (
+                self.login.camera,
+                self.callbacks.on_camera.is_some(),
+                "camera",
+                "onCamera",
+            ),
+            (
+                self.login.microphone,
+                self.callbacks.on_microphone.is_some(),
+                "microphone",
+                "onMicrophone",
+            ),
+            (
+                self.login.usb,
+                self.callbacks.on_usb.is_some(),
+                "usb",
+                "onUsb",
+            ),
+        ];
+        for (asked, has, key, callback) in pairs {
+            if asked && !has {
+                return Err(format!(
+                    "connect: `{callback}` must be a function when `{key}` is true"
+                ));
+            }
+        }
+        Ok(self)
+    }
+}
+
+/// The most media types a camera offers: MS-RDPECAM's list has no bound of
+/// its own, and a page offers a handful.
+pub const MAX_CAMERA_MEDIA_TYPES: usize = 64;
+
+/// The media types `add_camera` takes: an array of 1 to
+/// [`MAX_CAMERA_MEDIA_TYPES`] objects `{ format, width, height, fpsNumerator,
+/// fpsDenominator }`, `format` one of the contract's names, sizes 1 to 8192
+/// and the frame rate's parts 1 to 1000; square pixels, and the server asked
+/// to decode a compressed format.
+///
+/// # Errors
+///
+/// A message naming the first entry and key at fault.
+pub fn camera_media_types(who: &'static str, value: &JsValue) -> Result<Vec<MediaType>, String> {
+    let list = value
+        .dyn_ref::<Array>()
+        .ok_or_else(|| format!("{who}: `mediaTypes` must be an array"))?;
+    let count = usize::try_from(list.length()).unwrap_or(usize::MAX);
+    if count == 0 || count > MAX_CAMERA_MEDIA_TYPES {
+        return Err(format!(
+            "{who}: `mediaTypes` must hold 1 to {MAX_CAMERA_MEDIA_TYPES} media types, not {count}"
+        ));
+    }
+    let mut out = Vec::with_capacity(count);
+    for (i, entry) in list.iter().enumerate() {
+        let f = Fields::of(&entry, who, format!("mediaTypes[{i}]."));
+        let name = f.string("format")?;
+        let format = crate::devices::format_of(&name).ok_or_else(|| {
+            format!("{who}: `mediaTypes[{i}].format` names no format this page sends, {name:?}")
+        })?;
+        out.push(MediaType {
+            format,
+            width: f
+                .integer("width", 8192)
+                .and_then(|w| at_least_one(who, &f, "width", w))?,
+            height: f
+                .integer("height", 8192)
+                .and_then(|h| at_least_one(who, &f, "height", h))?,
+            frame_rate_numerator: f
+                .integer("fpsNumerator", 1000)
+                .and_then(|n| at_least_one(who, &f, "fpsNumerator", n))?,
+            frame_rate_denominator: f
+                .integer("fpsDenominator", 1000)
+                .and_then(|n| at_least_one(who, &f, "fpsDenominator", n))?,
+            pixel_aspect_ratio_numerator: 1,
+            pixel_aspect_ratio_denominator: 1,
+            flags: crate::devices::media_flags(format),
+        });
+    }
+    Ok(out)
+}
+
+/// `value` when it is not 0, else the error naming `key`.
+fn at_least_one(who: &str, f: &Fields<'_>, key: &str, value: u32) -> Result<u32, String> {
+    if value == 0 {
+        return Err(format!("{who}: `{}` must be at least 1", f.name(key)));
+    }
+    Ok(value)
+}
+
+/// The most configurations a USB device's descriptor may say (USB 2.0
+/// 9.6.1's bNumConfigurations is a byte; a page reads what the device has).
+const MAX_USB_CONFIGURATIONS: usize = 32;
+
+/// The longest string of a USB device's the page hands on: a string
+/// descriptor holds at most 126 UTF-16 units (USB 2.0 9.6.7).
+const MAX_USB_STRING: usize = 255;
+
+/// What `usb_add` takes: `{ deviceDescriptor, configurations, product?,
+/// manufacturer?, serial?, highSpeed }`, the descriptors `Uint8Array`s.
+/// Core reads the descriptors.
+///
+/// # Errors
+///
+/// A message naming the key at fault.
+pub fn usb_device_info(who: &'static str, value: &JsValue) -> Result<UsbDeviceInfo, String> {
+    if !value.is_object() {
+        return Err(format!("{who}: `info` must be an object"));
+    }
+    let f = Fields::of(value, who, "info.".into());
+    let device_descriptor = js_bytes(who, "info.deviceDescriptor", &f.field("deviceDescriptor")?)?;
+    let list = f.array("configurations")?;
+    let count = usize::try_from(list.length()).unwrap_or(usize::MAX);
+    if count > MAX_USB_CONFIGURATIONS {
+        return Err(format!(
+            "{who}: `info.configurations` must hold at most {MAX_USB_CONFIGURATIONS}, not {count}"
+        ));
+    }
+    let mut configurations = Vec::with_capacity(count);
+    for (i, entry) in list.iter().enumerate() {
+        configurations.push(js_bytes(who, &format!("info.configurations[{i}]"), &entry)?);
+    }
+    let text = |key: &str| -> Result<Option<String>, String> {
+        Ok(f.string_opt(key)?
+            .map(|s| s.chars().take(MAX_USB_STRING).collect()))
+    };
+    Ok(UsbDeviceInfo {
+        device_descriptor,
+        configurations,
+        product: text("product")?,
+        manufacturer: text("manufacturer")?,
+        serial: text("serial")?,
+        high_speed: f.bool("highSpeed")?,
+    })
+}
+
+/// The most isochronous packets one completion lists (a URB's
+/// NumberOfPackets is a 32-bit count, but a transfer of more than a second
+/// of packets is none a server asks for).
+const MAX_USB_PACKETS: usize = 8192;
+
+/// What `usb_complete` takes: `{ status, data?, written?, packets? }`.
+///
+/// # Errors
+///
+/// A message naming the key at fault.
+pub fn usb_completion(who: &'static str, value: &JsValue) -> Result<UsbCompletion, String> {
+    if !value.is_object() {
+        return Err(format!("{who}: `completion` must be an object"));
+    }
+    let f = Fields::of(value, who, "completion.".into());
+    let name = f.string("status")?;
+    let status = crate::devices::status_of(&name)
+        .ok_or_else(|| format!("{who}: `completion.status` is no status, {name:?}"))?;
+    let data = match f.optional("data")? {
+        Some(v) => js_bytes(who, "completion.data", &v)?,
+        None => Vec::new(),
+    };
+    let written = match f.optional("written")? {
+        Some(_) => f.integer("written", u32::MAX)?,
+        None => 0,
+    };
+    let mut packets = Vec::new();
+    if f.optional("packets")?.is_some() {
+        let list = f.array("packets")?;
+        let count = usize::try_from(list.length()).unwrap_or(usize::MAX);
+        if count > MAX_USB_PACKETS {
+            return Err(format!(
+                "{who}: `completion.packets` must hold at most {MAX_USB_PACKETS}, not {count}"
+            ));
+        }
+        for (i, entry) in list.iter().enumerate() {
+            let p = Fields::of(&entry, who, format!("completion.packets[{i}]."));
+            let name = p.string("status")?;
+            let status = crate::devices::status_of(&name).ok_or_else(|| {
+                format!("{who}: `completion.packets[{i}].status` is no status, {name:?}")
+            })?;
+            packets.push((status, p.integer("length", u32::MAX)?));
+        }
+    }
+    Ok(UsbCompletion {
+        status,
+        data,
+        written,
+        packets,
+    })
 }
 
 /// What the `Desk` class's errors start with, as `connect`'s start with

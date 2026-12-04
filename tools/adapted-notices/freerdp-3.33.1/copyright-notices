@@ -20,3 +20,9 @@ libfreerdp/codec/clear.c
     Copyright 2014 Marc-Andre Moreau <marcandre.moreau@gmail.com>
     Copyright 2016 Armin Novak <armin.novak@thincast.com>
     Copyright 2016 Thincast Technologies GmbH
+
+channels/urbdrc/client/urbdrc_main.c, channels/urbdrc/client/data_transfer.c,
+channels/urbdrc/client/libusb/libusb_udevice.c, channels/urbdrc/common/urbdrc_types.h
+(FreeRDP 3.34.1, followed by remo-core's USB redirection client)
+    Copyright 2012 Atrust corp.
+    Copyright 2012 Alfred Liu <alfred.liu@atruscorp.com>

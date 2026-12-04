@@ -25,6 +25,9 @@ is the web client's, but for the WebSocket between the two.
 | [MS-RDPEDISP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpedisp/) | Resolution, scale and monitor layout during a session |
 | [MS-RDPECLIP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeclip/) | The clipboard: text, images and files |
 | [MS-RDPEA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpea/) | Sound from the remote computer |
+| [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/) | A camera of this computer's, in the session |
+| [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/) | A microphone of this computer's, in the session |
+| [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/) | Other USB devices of this computer's, in the session (Windows servers) |
 | [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | Device redirection's initialization alone, with no device announced: a Windows server sets sound up only for a client that answers it |
 | [MS-RDPEGDI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/) | The planar bitmap codec |
 | [MS-RDPNSC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/) | The NSCodec bitmap codec |
@@ -43,6 +46,7 @@ is the web client's, but for the WebSocket between the two.
 | [RFC 7671](https://datatracker.ietf.org/doc/html/rfc7671) | DANE-EE: a pinned key counts, whatever the name and dates |
 | [RFC 5280](https://datatracker.ietf.org/doc/html/rfc5280) | X.509 certificates |
 | [RFC 6716](https://datatracker.ietf.org/doc/html/rfc6716) | Opus audio |
+| [USB 2.0](https://www.usb.org/document-library/usb-20-specification), chapter 9 | A USB device's descriptors and standard requests |
 
 ## Graphics
 
@@ -85,7 +89,7 @@ offered.
 |---|---|
 | [PCM](https://en.wikipedia.org/wiki/Pulse-code_modulation) | Always offered when Play remote audio is on, over [`rdpsnd` and `AUDIO_PLAYBACK_DVC`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpea/40527932-258d-4664-bf5a-e569222e23ed) |
 | [Opus](https://datatracker.ietf.org/doc/html/rfc6716) | Also offered when the browser's [`AudioDecoder`](https://www.w3.org/TR/webcodecs/#audiodecoder-interface) can decode it |
-| Microphone | Not supported |
+| Microphone | PCM, 16 bits, one or two channels, 8000 to 48000 Hz, over [`AUDIO_INPUT`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/): see Devices from this computer |
 
 The server picks the format from those offered. A Windows server sets
 sound up only for a client that answers
@@ -93,6 +97,22 @@ sound up only for a client that answers
 initialization, which the web client does, announcing no device, and only
 once something plays there: until then the speaker on the session bar
 waits.
+
+## Devices from this computer
+
+A camera, a microphone and other USB devices of the computer in front of you
+can be used in the session, each the way RDP carries it: a browser cannot
+forward a webcam as a USB device, since
+[WebUSB](https://wicg.github.io/webusb/) refuses the video, audio, keyboard
+and mouse, storage, smart card and wireless classes. Nothing is shared until
+you share it from the session bar's Share devices button, and the button is
+there only when the remote computer takes one of the three.
+
+| Device | How | Format | Servers |
+|---|---|---|---|
+| Camera | [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/), the camera read with [`getUserMedia`](https://www.w3.org/TR/mediacapture-streams/) | [H.264](https://www.itu.int/rec/T-REC-H.264) constrained baseline, encoded by the browser's [`VideoEncoder`](https://www.w3.org/TR/webcodecs/#videoencoder-interface), a sample each time the server asks | gnome-remote-desktop 51, Windows 10 and 11 |
+| Microphone | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/), asked for with `INFO_AUDIOCAPTURE` in the Client Info PDU | PCM, 16 bits, as the server chooses from those offered; silence until you share it | gnome-remote-desktop 51, Windows |
+| Other USB devices | [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/), the device opened with WebUSB | The device's own transfers: control, bulk, interrupt and isochronous | Windows; Chromium's browsers alone, and only a device WebUSB opens (on Windows one with the WinUSB driver) |
 
 ## Clipboard
 

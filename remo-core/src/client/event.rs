@@ -9,6 +9,9 @@
 use crate::bitmap::{Bitmap, Painted};
 use crate::core::lines::{log_per_message, PerMessage};
 use crate::protocol::cliprdr::ClipboardEvent;
+use crate::protocol::rdpeai::MicEvent;
+use crate::protocol::rdpecam::CameraEvent;
+use crate::protocol::rdpeusb::UsbEvent;
 use crate::protocol::rdpsnd::AudioFormat;
 use crate::protocol::redirection::ServerRedirection;
 
@@ -411,6 +414,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Audio { .. } | RdpEvent::AudioAgreed(_) => "audio",
 ///         RdpEvent::Pointer(_) => "pointer",
 ///         RdpEvent::Clipboard(_) => "clipboard",
+///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
 ///         _ => "unknown",
 ///     }
 /// }
@@ -438,6 +442,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Audio { .. } | RdpEvent::AudioAgreed(_) => "audio",
 ///         RdpEvent::Pointer(_) => "pointer",
 ///         RdpEvent::Clipboard(_) => "clipboard",
+///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
 ///     }
 /// }
 /// ```
@@ -581,6 +586,22 @@ pub enum RdpEvent {
     /// names, or why a copy that was fetched did not arrive. Only a session
     /// whose login named the `cliprdr` static channel sends it.
     Clipboard(ClipboardEvent),
+    /// What the camera channels say (MS-RDPECAM): the server takes cameras
+    /// or no longer does, a camera it started or stopped, a sample it asks
+    /// for (`docs/design/2026-12-03-camera-microphone-and-usb.md`). Only a
+    /// session whose login set [`LoginOptions::camera`](crate::client::LoginOptions::camera)
+    /// sends it.
+    Camera(CameraEvent),
+    /// What the audio input channel says (MS-RDPEAI): formats agreed, the
+    /// server recording in a format, or not any more. Only a session whose
+    /// login set [`LoginOptions::microphone`](crate::client::LoginOptions::microphone)
+    /// sends it.
+    Microphone(MicEvent),
+    /// What the USB channels say (MS-RDPEUSB): the server takes devices or
+    /// no longer does, a device added or taken back, an operation to run on
+    /// a device or one cancelled. Only a session whose login set
+    /// [`LoginOptions::usb`](crate::client::LoginOptions::usb) sends it.
+    Usb(UsbEvent),
 }
 
 impl RdpEvent {
@@ -613,6 +634,12 @@ impl RdpEvent {
             | RdpEvent::Redirect(_)
             | RdpEvent::Clipboard(_)
             | RdpEvent::AudioAgreed(_)
+            // A device's channel is set up, or used, by a server that need
+            // not be serving a desktop: the person's camera, microphone or
+            // USB device is theirs, not the session's output.
+            | RdpEvent::Camera(_)
+            | RdpEvent::Microphone(_)
+            | RdpEvent::Usb(_)
             // A count of what `Bitmap` events already carried.
             | RdpEvent::Painted(_)
             // A question of core's, about a picture already handed on.

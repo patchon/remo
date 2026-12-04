@@ -754,6 +754,187 @@ const SCENES = {
     await wait(Number(params.get('seconds') || 20) * 1000);
   },
 
+  // A camera from the client, shown large, so that the frame number its picture carries can be
+  // read off the remote screen (tools/suite/devices.py, camera_frame; live.py's camera check). The
+  // scene opens the camera it is given, again each second until one is there, since a client's
+  // camera is in the session only once the person shares it; draws it whole, at its own shape, as
+  // large as the window takes inside a margin; and says it (`camera`) with where it lies, in the
+  // screen's pixels. A camera that ends, the person's switch turned off, is said (`camera-ended`),
+  // and the scene waits for the next. getUserMedia is a secure context's alone, and the stage is
+  // served over plain http: the lab starts the guest's browser taking the stage's address as one,
+  // and granting it the camera without a prompt; `ready` says whether it does.
+  async camera(root) {
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.background = '#fff';
+    const video = el('video', { muted: true, autoplay: true, playsInline: true });
+    video.style.cssText = 'position: fixed; left: 0; top: 0; display: none; border-radius: 0; background: #000; object-fit: fill;';
+    const words = el('div', { textContent: 'Waiting for a camera' });
+    words.style.cssText = 'position: fixed; left: 24px; top: 8px; font: 15px system-ui, sans-serif; color: #555;';
+    root.append(video, words);
+    const [width, height] = await windowPixels();
+    const secure = window.isSecureContext && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    say('ready', { width, height, ratio: devicePixelRatio, focus: document.hasFocus(), secure });
+    const until = performance.now() + Number(params.get('seconds') || 300) * 1000;
+    let tries = 0;
+    while (performance.now() < until) {
+      let stream;
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: true });
+      } catch (e) {
+        // Said now and then, not each second: why there is no camera yet.
+        if (tries++ % 10 === 0) say('no-camera', { error: e.name, message: String(e.message || '').slice(0, 200) });
+        await wait(1000);
+        continue;
+      }
+      const [track] = stream.getVideoTracks();
+      video.srcObject = stream;
+      await video.play().catch(() => {});
+      // Its size is known once its first frame has come.
+      const sized = performance.now() + 10000;
+      while (!(video.videoWidth && video.videoHeight) && performance.now() < sized) await wait(50);
+      const ratio = devicePixelRatio, margin = Math.round(32 * ratio);
+      const vw = video.videoWidth || 640, vh = video.videoHeight || 480;
+      const scale = Math.min((width - 2 * margin) / vw, (height - 2 * margin) / vh);
+      const w = Math.floor(vw * scale), h = Math.floor(vh * scale);
+      const x = Math.floor((width - w) / 2), y = Math.floor((height - h) / 2);
+      Object.assign(video.style, { display: 'block', left: `${x / ratio}px`, top: `${y / ratio}px`,
+                                   width: `${w / ratio}px`, height: `${h / ratio}px` });
+      words.textContent = `Camera: ${track.label || 'no name'}, ${vw} x ${vh}`;
+      await new Promise(requestAnimationFrame);
+      await new Promise(requestAnimationFrame);
+      const r = video.getBoundingClientRect();
+      const settings = track.getSettings();
+      say('camera', { label: track.label, width: vw, height: vh, frameRate: settings.frameRate,
+                      rect: [Math.round(r.left * ratio), Math.round(r.top * ratio),
+                             Math.round(r.width * ratio), Math.round(r.height * ratio)] });
+      await new Promise((resolve) => {
+        track.addEventListener('ended', resolve, { once: true });
+        setTimeout(resolve, Math.max(0, until - performance.now()));
+      });
+      say('camera-ended', { label: track.label, ended: track.readyState === 'ended' });
+      stream.getTracks().forEach((t) => t.stop());
+      video.srcObject = null;
+      video.style.display = 'none';
+      words.textContent = 'Waiting for a camera';
+    }
+  },
+
+  // What the client's microphone carries, by the guest's own ear: the scene opens the microphone
+  // it is given (the remote desktop's, which the client's feeds), with the browser's own echo
+  // cancellation, noise suppression and gain control off, and measures it every 100 ms with an
+  // AnalyserNode: the loudest bin from 80 Hz to 4 kHz, and the level. What it heard is drawn as
+  // two strips of cells in the clock strip's layout, which the harness reads off the remote screen
+  // (live.py's microphone check): the peak's frequency in Hz, 0 for silence (under -60 dBFS), and
+  // the level in dB below full scale (999 for silence). Each change of the peak is said too
+  // (`heard`), the guest's own word beside the screen's. Where the strips lie, the bin's width and
+  // the rate are said in `listening`. The audio context starts at the first press on the page,
+  // since a browser starts none before one; getUserMedia needs a secure context, as for the camera.
+  async microphone(root) {
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.background = '#fff';
+    const ratio = devicePixelRatio, cell = Math.round(24 * ratio), bits = 16;
+    const strip = (name, top) => {
+      const canvas = el('canvas', { width: (bits + 5) * cell, height: cell });
+      canvas.style.cssText = `position: fixed; left: ${48}px; top: ${top}px; width: ${canvas.width / ratio}px; height: ${cell / ratio}px; image-rendering: pixelated;`;
+      canvas.dataset.name = name;
+      root.append(canvas);
+      return canvas;
+    };
+    const draw = (canvas, value) => {
+      const g = canvas.getContext('2d');
+      const cells = [1, 0];
+      for (let bit = bits - 1; bit >= 0; bit--) cells.push((value >>> bit) & 1);
+      cells.push(cells.slice(2).reduce((a, b) => a + b, 0) % 2, 0, 1);
+      cells.forEach((white, i) => { g.fillStyle = white ? '#fff' : '#000'; g.fillRect(i * cell, 0, cell, cell); });
+    };
+    const peakStrip = strip('peak', 120), levelStrip = strip('level', 200);
+    const words = el('div', { textContent: 'Waiting for a microphone' });
+    words.style.cssText = 'position: fixed; left: 48px; top: 40px; font: 32px system-ui, sans-serif; color: #111;';
+    root.append(words);
+    draw(peakStrip, 0);
+    draw(levelStrip, 999);
+    const [width, height] = await windowPixels();
+    const secure = window.isSecureContext && !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+    say('ready', { width, height, ratio, focus: document.hasFocus(), secure });
+    const until = performance.now() + Number(params.get('seconds') || 300) * 1000;
+    // The remote desktop's microphone, never a monitor of an output (a GNOME guest with nothing
+    // else has only "Monitor of Dummy Output", and it is the default until gnome-remote-desktop's
+    // source is there): by its name where it says remote ("Remoteaudio Source" on GNOME, "Remote
+    // Audio" on Windows), else the first other. Names are given once a first open is allowed.
+    const processing = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
+    const choose = async () => {
+      const inputs = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput');
+      const usable = inputs.filter((d) => !/^monitor of/i.test(d.label));
+      return { chosen: usable.find((d) => /remote/i.test(d.label)) || usable[0], labels: inputs.map((d) => d.label) };
+    };
+    let stream = null, tries = 0;
+    while (!stream && performance.now() < until) {
+      try {
+        const first = await navigator.mediaDevices.getUserMedia({ audio: processing });
+        const { chosen, labels } = await choose();
+        first.getTracks().forEach((t) => t.stop());
+        if (!chosen) throw Object.assign(new Error(`no microphone but monitors: ${labels.join(', ')}`), { name: 'OnlyMonitors' });
+        stream = await navigator.mediaDevices.getUserMedia({ audio: { ...processing, deviceId: { exact: chosen.deviceId } } });
+      } catch (e) {
+        if (tries++ % 10 === 0) say('no-microphone', { error: e.name, message: String(e.message || '').slice(0, 200) });
+        await wait(1000);
+      }
+    }
+    if (!stream) return;
+    const [track] = stream.getAudioTracks();
+    const ctx = new AudioContext();
+    const source = ctx.createMediaStreamSource(stream);
+    const analyser = ctx.createAnalyser();
+    analyser.fftSize = 8192;
+    analyser.smoothingTimeConstant = 0;
+    // Through a silent gain to the output, so that every browser runs the analyser.
+    const mute = ctx.createGain();
+    mute.gain.value = 0;
+    source.connect(analyser).connect(mute).connect(ctx.destination);
+    words.textContent = `Microphone: ${track.label || 'no name'}; press to listen`;
+    if (ctx.state !== 'running') {
+      await new Promise((resolve) => {
+        const go = () => { ctx.resume().then(resolve, resolve); };
+        addEventListener('pointerdown', go, { once: true });
+        ctx.addEventListener('statechange', () => { if (ctx.state === 'running') resolve(); });
+      });
+    }
+    const binHz = ctx.sampleRate / analyser.fftSize;
+    const lo = Math.floor(80 / binHz), hi = Math.ceil(4000 / binHz);
+    const time = new Float32Array(analyser.fftSize), spectrum = new Float32Array(analyser.frequencyBinCount);
+    const place = (canvas) => {
+      const r = canvas.getBoundingClientRect();
+      return { name: canvas.dataset.name, x: Math.round(r.left * ratio), y: Math.round(r.top * ratio), cell, bits };
+    };
+    say('listening', { label: track.label, rate: ctx.sampleRate, fftSize: analyser.fftSize, binHz,
+                       settings: track.getSettings(), strips: [place(peakStrip), place(levelStrip)] });
+    let last = -1;
+    const timer = setInterval(() => {
+      analyser.getFloatTimeDomainData(time);
+      let sum = 0;
+      for (const v of time) sum += v * v;
+      const db = 10 * Math.log10(sum / time.length || 1e-20);
+      let peak = 0;
+      if (db >= -60) {
+        analyser.getFloatFrequencyData(spectrum);
+        let best = lo;
+        for (let i = lo; i <= hi; i++) if (spectrum[i] > spectrum[best]) best = i;
+        peak = Math.round(best * binHz);
+      }
+      const level = db >= -60 ? Math.min(998, Math.round(-db)) : 999;
+      draw(peakStrip, peak);
+      draw(levelStrip, level);
+      words.textContent = peak ? `${peak} Hz at ${-level} dBFS` : 'Silence';
+      if (peak !== last) {
+        last = peak;
+        say('heard', { peak, level });
+      }
+    }, 100);
+    await wait(Math.max(0, until - performance.now()));
+    clearInterval(timer);
+    stream.getTracks().forEach((t) => t.stop());
+  },
+
   // A sound whose frequencies say what it is: at the first press on the page (a browser plays
   // nothing before one), three seconds of 440 Hz on the left and 880 Hz on the right. What a
   // client then plays is held to it: each side its own tone and not the other's, for as long.

@@ -273,7 +273,7 @@ test('who you are connected as shows on the bar unless switched off, and is stor
   eq(['barWho' in JSON.parse(serialisePrefs(store.defaultPrefs())), JSON.parse(serialisePrefs({ ...store.defaultPrefs(), barWho: false })).barWho], [false, false]);
   // The bar's order, stored only when it is not the default, read through
   // normaliseBarOrder (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
-  const moved = ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
+  const moved = ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
   eq([store.defaultPrefs().barOrder, parsePrefs(JSON.stringify({ v: PREFS_VERSION, barOrder: moved })).barOrder, parsePrefs(JSON.stringify({ v: PREFS_VERSION, barOrder: 'pin' })).barOrder],
      [null, moved, null]);
   eq(['barOrder' in JSON.parse(serialisePrefs(store.defaultPrefs())), JSON.parse(serialisePrefs({ ...store.defaultPrefs(), barOrder: moved })).barOrder,
@@ -1932,6 +1932,36 @@ test('connectFact: a setting read when you connect, in a session, its value and 
 
 test('Statistics is in the sections the design names, in their order', () => {
   eq(statisticsGroups(liveState()).map((g) => g.title), BASE);
+});
+
+test("Devices: a section while anything is shared, of states, formats, counts and sizes alone", () => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 2.
+  eq(statisticsGroups(liveState()).map((g) => g.title).includes('Devices'), false, 'nothing shared: no section');
+  eq(statisticsGroups(liveState({ devices: {} })).map((g) => g.title).includes('Devices'), false, 'an empty one: none either');
+  const t = { format: 'h264', width: 1280, height: 720, fpsNumerator: 30, fpsDenominator: 1 };
+  const groups = statisticsGroups(liveState({ devices: {
+    camera: { state: 'In use by the remote desktop at 1280 × 720', mediaType: t, samples: 300, keyframes: 5, bytes: 1048576, encodeMs: 3.04 },
+    microphone: { state: 'The remote desktop is listening', format: { tag: 1, channels: 2, sampleRate: 48000, bitsPerSample: 16, blockAlign: 4 },
+      packets: 100, silence: 40, bytes: 384000, level: 0.25 },
+    usb: { devices: 1, requests: 12, bytesIn: 64, bytesOut: 2048 },
+  } }));
+  eq(groups.map((g) => g.title), [...BASE, 'Devices'], 'after the others');
+  eq(rowsOf(groups, 'Devices'), [
+    'Camera=In use by the remote desktop at 1280 × 720', 'Camera format=H.264 1280 × 720 at 30 fps', 'Camera samples=300, 5 keyframes, 1.0 MiB',
+    'Camera encoding=3.0 ms a sample',
+    'Microphone=The remote desktop is listening', 'Microphone format=PCM 16-bit, 48 kHz, 2 channels', 'Microphone packets=100, 40 of silence, 375.0 KiB',
+    'Microphone level=-12 dB',
+    'USB devices=1', 'USB requests=12', 'USB in / out=64 B / 2.0 KiB',
+  ]);
+  // One device alone, before anything is counted: dashes, never NaN.
+  eq(rowsOf(statisticsGroups(liveState({ devices: { microphone: { state: 'The remote desktop is not listening', level: 0 } } })), 'Devices'),
+     ['Microphone=The remote desktop is not listening', 'Microphone format=—', 'Microphone packets=—, — of silence, —', 'Microphone level=Silence']);
+  eq(rowsOf(statisticsGroups(liveState({ devices: { camera: { state: 'Shared, not in use by the remote desktop' } } })), 'Devices'),
+     ['Camera=Shared, not in use by the remote desktop', 'Camera format=—', 'Camera samples=—, — keyframes, —', 'Camera encoding=—']);
+  // What a device carries is never a field the rows read: a sample's bytes
+  // handed in by mistake say nothing.
+  const leaked = statisticsGroups(liveState({ devices: { camera: { state: 'x', bytes: new Uint8Array([83, 69, 67]), data: 'SECRET' } } }));
+  eq(JSON.stringify(rowsOf(leaked, 'Devices')).includes('SECRET'), false);
 });
 
 test('Network reads both totals, their rates once measured, the queue and the redirects', () => {

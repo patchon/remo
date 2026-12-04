@@ -210,6 +210,14 @@ instead of the real one, and the real computer would refuse it.
   when your browser can decode it, and as plain
   [PCM](https://en.wikipedia.org/wiki/Pulse-code_modulation) otherwise.*
 
+- **Your camera and microphone in the session.** *Share this computer's
+  camera or microphone from the session bar, and the remote computer's
+  applications get them as a camera and a microphone of their own, for a
+  call held over there. A Windows server also takes other USB devices,
+  such as a development board, that your browser can open with WebUSB.
+  Nothing is shared until you share it
+  ([Devices from this computer](docs/protocols.md#devices-from-this-computer)).*
+
 ## Compatibility
 
 ### Servers
@@ -328,9 +336,11 @@ clipboard format, and the TLS it negotiates are listed in
 
 ### Not supported
 
-Drive, printer, smart card and USB redirection, the microphone and camera,
-RemoteApp, RD Gateway and Kerberos sign-in. Files cross through the
-clipboard instead of a redirected drive.
+Drive, printer and smart card redirection, USB devices of the classes a
+browser cannot open (webcams, microphones, keyboards, mice and disks, which
+go as a camera and a microphone, or not at all), RemoteApp, RD Gateway and
+Kerberos sign-in. Files cross through the clipboard instead of a redirected
+drive.
 
 A Windows server that asks the client for a Remote Desktop licence, as a
 Remote Desktop Session Host with licensing set up does, is refused: remo

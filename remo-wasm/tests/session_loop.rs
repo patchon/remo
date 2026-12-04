@@ -1915,6 +1915,9 @@ fn connect_initials(login: SessionLogin, legs: usize) -> Vec<Vec<u8>> {
 
 fn request(width: u16, height: u16, scale: u32) -> LoginRequest {
     LoginRequest {
+        camera: false,
+        microphone: false,
+        usb: false,
         domain: DOMAIN.into(),
         user: USER.into(),
         password: PASSWORD.into(),

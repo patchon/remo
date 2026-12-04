@@ -17,6 +17,7 @@ use crate::deliver::{
     deliver_audio, deliver_bitmap, deliver_clipboard, deliver_h264, deliver_picture_read,
     deliver_picture_step, deliver_pointer, deliver_resize, notify_status,
 };
+use crate::devices::DeviceReport;
 use crate::events::EndStatus;
 use crate::events::{
     audio_status, outgoing, redirect_route, resize_parts, ClipboardReport, Outgoing, TaskEnd,
@@ -120,6 +121,15 @@ pub struct Callbacks {
     /// [`ClipboardReport`]). Required even with the clipboard off, as its
     /// other two keys are.
     pub on_clipboard: js_sys::Function,
+    /// `onCamera(event)`: what the camera channels say, as one object
+    /// (`crate::devices`); required when `connect`'s `camera` is true.
+    pub on_camera: Option<js_sys::Function>,
+    /// `onMicrophone(event)`: what the audio input channel says; required
+    /// when `connect`'s `microphone` is true.
+    pub on_microphone: Option<js_sys::Function>,
+    /// `onUsb(event)`: what the USB channels say, a request to run on a
+    /// device among them; required when `connect`'s `usb` is true.
+    pub on_usb: Option<js_sys::Function>,
 }
 
 /// Everything [`run`] needs that is not the RDP protocol: where a session's
@@ -255,6 +265,14 @@ pub trait SessionHost {
     /// session's reports are its own, the first of them whether it got the
     /// channel.
     fn clipboard(&self, report: ClipboardReport);
+
+    /// What the devices' channels say, or a device core refused, for the
+    /// page's `onCamera`, `onMicrophone` and `onUsb`
+    /// (docs/design/2026-12-03-camera-microphone-and-usb.md). A host with no
+    /// devices hears nothing.
+    fn device(&self, report: DeviceReport) {
+        let _ = report;
+    }
 
     /// The routing token the login about to run carries, `None` for none:
     /// [`run`] says it before every login, so the last said is the session's
@@ -446,6 +464,15 @@ impl SessionHost for BrowserHost {
 
     fn clipboard(&self, report: ClipboardReport) {
         deliver_clipboard(&self.cb.on_clipboard, &report);
+    }
+
+    fn device(&self, report: DeviceReport) {
+        let callbacks = crate::devices::DeviceCallbacks {
+            camera: self.cb.on_camera.as_ref(),
+            microphone: self.cb.on_microphone.as_ref(),
+            usb: self.cb.on_usb.as_ref(),
+        };
+        crate::devices::deliver_device(&callbacks, &report);
     }
 
     fn login_token(&self, token: Option<&[u8]>) {
@@ -775,6 +802,7 @@ pub async fn run<H: SessionHost + 'static>(
                             Outgoing::Clipboard(report) => {
                                 host.clipboard(report);
                             }
+                            Outgoing::Device(report) => host.device(report),
                             Outgoing::Resize {
                                 width,
                                 height,
@@ -1393,6 +1421,46 @@ async fn send_inputs<H: SessionHost>(
                 stream_id,
                 bytes: None,
             } => session.file_range_failed(stream_id).await,
+            // A device core refuses (the server has not opened its channel, an
+            // id shared twice, descriptors it cannot read) is the page's to
+            // say, not a send that failed: the session goes on
+            // (docs/design/2026-12-03-camera-microphone-and-usb.md).
+            InputEvent::AddCamera {
+                camera,
+                name,
+                media_types,
+            } => match session.add_camera(camera, &name, &media_types).await {
+                Err(remo_core::RdpError::Protocol(reason)) => {
+                    host.device(DeviceReport::CameraRefused { camera, reason });
+                    Ok(())
+                }
+                other => other,
+            },
+            InputEvent::RemoveCamera { camera } => session.remove_camera(camera).await,
+            InputEvent::CameraSample {
+                camera,
+                stream,
+                bytes: Some(bytes),
+            } => session.camera_sample(camera, stream, &bytes.0).await,
+            InputEvent::CameraSample {
+                camera,
+                stream,
+                bytes: None,
+            } => session.camera_sample_failed(camera, stream).await,
+            InputEvent::MicrophoneData { bytes } => session.microphone_data(&bytes.0).await,
+            InputEvent::UsbAdd { device, info } => match session.usb_add(device, &info.0).await {
+                Err(remo_core::RdpError::Protocol(reason)) => {
+                    host.device(DeviceReport::UsbRefused { device, reason });
+                    Ok(())
+                }
+                other => other,
+            },
+            InputEvent::UsbRemove { device } => session.usb_remove(device).await,
+            InputEvent::UsbComplete {
+                device,
+                request,
+                completion,
+            } => session.usb_complete(device, request, &completion).await,
             // A warning and not the input error line: nothing failed to
             // send, and the session goes on. The redirected login's options
             // keep it only for a session that asked for the clipboard.

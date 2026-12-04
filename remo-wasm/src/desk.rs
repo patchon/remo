@@ -1083,6 +1083,9 @@ mod tests {
     fn the_login_asks_for_cores_layout_of_this_desk() {
         let desk = Desk::new(&with_the_bar()).expect("the two-display setup");
         let login = LoginRequest {
+            camera: false,
+            microphone: false,
+            usb: false,
             domain: String::new(),
             user: "alice".into(),
             password: "hunter2".into(),
