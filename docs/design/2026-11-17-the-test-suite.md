@@ -1267,3 +1267,37 @@ three pixels (SC-31), and passes since remo mended them the same day:
 What it does not hold: GNOME, whose screen no script can take without
 changing it; a picture in motion (section 24); and H.264, which a paused
 video is not coded as.
+
+## 30. A failed live check keeps what the remote screen showed
+
+Found 2026-12-04, on the lab's Fedora guest just rebuilt: its first
+`microphone` run ended with `the guest's scene did not open a microphone
+within 30 s`, and each of the eleven after it passed. The report had the
+one clue, the scene's `ready` saying it began without the focus, and
+nothing of what was on the screen.
+
+- **A live check that ends with an error keeps the page's canvas as it
+  then was**: `failure.png` beside the run's report (`Live.close` in
+  `tools/suite/live.py`), under `recordings/` as everything of a run is,
+  since it is the remote screen. The run says where it is, and that the
+  scene began without the focus where it did. It is for the person
+  reading the failure and decides nothing (section 10).
+- **What it showed**: GNOME Shell's welcome dialog, `Welcome to Fedora
+  Linux`, offering the tour, over the stage. The shell shows it at an
+  account's first desktop where the tour is installed and records that it
+  has (`org.gnome.shell welcome-dialog-last-shown-version`); it holds the
+  keyboard until answered, so the stage behind it never has the focus and
+  a press lands on the dialog. Firefox gives a page without the focus no
+  list of devices (`enumerateDevices()` stays pending), which is where the
+  scene waited: its first `getUserMedia()` had opened the microphone, and
+  the page under test showed the remote desktop listening. With the
+  shell's record taken away the run failed the same way again, and with
+  it put back it passed.
+- **The remedy is the lab's**, as every way a guest's desktop is prepared
+  is (section 16): the lab's runner records the dialog as shown
+  before the account's desktop starts, as a person who has answered it
+  once. On the guest rebuilt once more, the first check of all was the
+  `microphone` check, and it heard both tones. Any check run first on a
+  rebuilt GNOME guest would have met the dialog; the microphone's was the
+  one that happened to be first.
+

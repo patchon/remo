@@ -1001,7 +1001,12 @@ core skips.
   the file was there from its first boot, the property `false` in each of
   12 sessions, and the tones whole in the 11 that recorded; in the first,
   a fresh desktop's first start, the guest's browser opened no microphone
-  within the check's 30 s.
+  within the check's 30 s. That was the lab's own, found the same evening
+  (the test suite's design, 30): GNOME Shell's welcome dialog lay over the
+  stage at the account's first desktop, and Firefox gives a page without
+  the focus no list of devices. The lab's runner records the dialog as
+  shown before a desktop starts, and on the guest rebuilt once more the
+  first check of all, this one, heard both tones.
 
   Not measured: a recording on testhost itself, whose gnome-remote-desktop
   51.0 and PipeWire 1.6.12 have the same code; an application other than
