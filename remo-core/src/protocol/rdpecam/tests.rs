@@ -827,7 +827,7 @@ fn a_camera_past_its_channels_closes_the_oldest() {
             .closes
             .is_empty());
     }
-    let out = hub.opened(DEV + 9, &device_channel_name(CAMERA));
+    let out = hub.opened(DEV + 100, &device_channel_name(CAMERA));
     assert_eq!(out.closes, [DEV]);
 }
 
@@ -837,8 +837,6 @@ fn a_camera_past_its_channels_closes_the_oldest() {
 fn samples_owed_on_two_channels_are_answered_in_the_order_asked() {
     let mut hub = streaming();
     hub.opened(DEV + 1, &device_channel_name(CAMERA));
-    hub.process(DEV + 1, &ACTIVATE_4_4_1);
-    hub.process(DEV + 1, &msg(&start_streams(&spec_media_types()[2]), 2));
     hub.process(
         DEV + 1,
         &msg(&ServerMessage::SampleRequest { stream: 0 }, 2),
@@ -847,6 +845,229 @@ fn samples_owed_on_two_channels_are_answered_in_the_order_asked() {
     assert_eq!(hub.sample(CAMERA, 0, b"a").sends[0].0, DEV + 1);
     assert_eq!(hub.sample(CAMERA, 0, b"b").sends[0].0, DEV);
     assert!(hub.sample(CAMERA, 0, b"c").sends.is_empty());
+}
+
+/// Windows 11's own sequence, in its order (measured 2026-12-04 on build
+/// 26300, Edge opening the camera): two channels that look at the device, a
+/// third that starts the stream, and a fourth, never activated, on which
+/// every Sample Request comes. The device's state is the camera's whatever
+/// channel a request comes on (3.1.1 gives the states to the device, and
+/// FreeRDP's client keeps them so), so the fourth channel's requests are
+/// owed samples, each answered on that channel. Answered as a deactivated
+/// device's, as the hub once did, Windows waited five seconds for a first
+/// picture and started over, for as long as an application asked.
+#[test]
+fn windows_starts_a_stream_on_one_channel_and_asks_for_its_samples_on_another() {
+    let mut hub = agreed(2);
+    hub.add_camera(CAMERA, "Front", &spec_media_types())
+        .unwrap();
+    let name = device_channel_name(CAMERA);
+    let (looks, properties, starts, samples) = (14, 15, 16, 17);
+    let media_type = spec_media_types()[2];
+    let lists = [
+        ServerMessage::StreamListRequest,
+        ServerMessage::MediaTypeListRequest { stream: 0 },
+        ServerMessage::CurrentMediaTypeRequest { stream: 0 },
+    ];
+    let no_error = |out: &CameraOutput, channel: u32| {
+        assert!(
+            !matches!(
+                one(out, channel, 2),
+                ClientMessage::ErrorResponse { .. } | ClientMessage::SampleErrorResponse { .. }
+            ),
+            "{out:?}"
+        );
+    };
+
+    hub.opened(looks, &name);
+    let out = hub.process(looks, &ACTIVATE_4_4_1);
+    assert_eq!(out.events, [CameraEvent::Activated { camera: CAMERA }]);
+    for request in &lists {
+        no_error(&hub.process(looks, &msg(request, 2)), looks);
+    }
+    hub.opened(properties, &name);
+    let out = hub.process(properties, &ACTIVATE_4_4_1);
+    assert_eq!(one(&out, properties, 2), ClientMessage::SuccessResponse);
+    assert!(out.events.is_empty(), "activated already");
+    let out = hub.process(properties, &msg(&ServerMessage::PropertyListRequest, 2));
+    no_error(&out, properties);
+
+    hub.opened(starts, &name);
+    hub.process(starts, &ACTIVATE_4_4_1);
+    for request in &lists {
+        no_error(&hub.process(starts, &msg(request, 2)), starts);
+    }
+    let out = hub.process(starts, &msg(&start_streams(&media_type), 2));
+    assert_eq!(one(&out, starts, 2), ClientMessage::SuccessResponse);
+    assert_eq!(
+        out.events,
+        [CameraEvent::Started {
+            camera: CAMERA,
+            stream: 0,
+            media_type
+        }]
+    );
+
+    // The channel of the samples: no Activate ever comes on it.
+    hub.opened(samples, &name);
+    for picture in [&b"first"[..], b"second"] {
+        let out = hub.process(samples, &SAMPLE_REQUEST_4_5_2);
+        assert!(out.sends.is_empty(), "the sample is its answer: {out:?}");
+        assert_eq!(
+            out.events,
+            [CameraEvent::SampleWanted {
+                camera: CAMERA,
+                stream: 0
+            }]
+        );
+        let out = hub.sample(CAMERA, 0, picture);
+        assert_eq!(
+            one(&out, samples, 2),
+            ClientMessage::SampleResponse {
+                stream: 0,
+                sample: Cow::Borrowed(picture)
+            }
+        );
+    }
+
+    // Its end, as measured: the channel that started the stream is
+    // deactivated, the stream's two closed, then the two that looked.
+    hub.process(samples, &SAMPLE_REQUEST_4_5_2);
+    let out = hub.process(starts, &DEACTIVATE_4_4_9);
+    assert_eq!(one(&out, starts, 2), ClientMessage::SuccessResponse);
+    assert_eq!(
+        out.events,
+        [CameraEvent::Stopped { camera: CAMERA }],
+        "two channels still hold the camera activated"
+    );
+    assert!(
+        hub.sample(CAMERA, 0, b"late").sends.is_empty(),
+        "what was owed went with the stream"
+    );
+    assert!(hub.closed(samples).events.is_empty());
+    assert!(hub.closed(starts).events.is_empty());
+    assert!(hub.process(looks, &DEACTIVATE_4_4_9).events.is_empty());
+    let out = hub.process(properties, &DEACTIVATE_4_4_9);
+    assert_eq!(out.events, [CameraEvent::Deactivated { camera: CAMERA }]);
+    assert!(hub.closed(looks).events.is_empty());
+    assert!(hub.closed(properties).events.is_empty());
+}
+
+/// Another look at the camera while it streams, as Windows makes at each
+/// application that lists the cameras (two channels opened, activated,
+/// asked, deactivated and closed), leaves the stream alone: it is ended by
+/// the channel that started it, by a Stop Streams Request, or by the last
+/// activation going.
+#[test]
+fn a_look_at_a_streaming_camera_leaves_its_stream_alone() {
+    let mut hub = streaming();
+    let name = device_channel_name(CAMERA);
+    for look in [DEV + 1, DEV + 2] {
+        hub.opened(look, &name);
+        assert!(hub.process(look, &ACTIVATE_4_4_1).events.is_empty());
+        let out = hub.process(look, &STREAM_LIST_REQUEST_4_4_3);
+        assert!(matches!(
+            one(&out, look, 2),
+            ClientMessage::StreamListResponse { .. }
+        ));
+    }
+    for look in [DEV + 1, DEV + 2] {
+        let out = hub.process(look, &DEACTIVATE_4_4_9);
+        assert_eq!(one(&out, look, 2), ClientMessage::SuccessResponse);
+        assert!(out.events.is_empty(), "{out:?}");
+        assert!(hub.closed(look).events.is_empty());
+    }
+    assert_eq!(sample_request(&mut hub).events.len(), 1, "still streaming");
+    assert_eq!(hub.sample(CAMERA, 0, b"picture").sends[0].0, DEV);
+}
+
+/// What ends a stream another channel started: a Stop Streams Request on
+/// any channel, the starting channel's close, and the camera's last
+/// activation going, whichever channel held it.
+#[test]
+fn a_stream_ends_at_a_stop_its_channels_close_or_the_last_deactivation() {
+    let name = device_channel_name(CAMERA);
+    let stopped = [CameraEvent::Stopped { camera: CAMERA }];
+
+    // A stop from a channel that did not start it.
+    let mut hub = streaming();
+    hub.opened(DEV + 1, &name);
+    let out = hub.process(DEV + 1, &STOP_STREAMS_4_5_4);
+    assert_eq!(one(&out, DEV + 1, 2), ClientMessage::SuccessResponse);
+    assert_eq!(out.events, stopped);
+
+    // The starting channel closed while another holds the camera activated:
+    // stopped, and still activated.
+    let mut hub = streaming();
+    hub.opened(DEV + 1, &name);
+    hub.process(DEV + 1, &ACTIVATE_4_4_1);
+    assert_eq!(hub.closed(DEV).events, stopped);
+    let out = hub.process(DEV + 1, &STREAM_LIST_REQUEST_4_4_3);
+    assert!(matches!(
+        one(&out, DEV + 1, 2),
+        ClientMessage::StreamListResponse { .. }
+    ));
+
+    // A stream started on a channel that holds no activation of its own
+    // ends when the one that does lets go.
+    let mut hub = activated(2);
+    hub.opened(DEV + 1, &name);
+    let out = hub.process(DEV + 1, &msg(&start_streams(&spec_media_types()[2]), 2));
+    assert_eq!(one(&out, DEV + 1, 2), ClientMessage::SuccessResponse);
+    let out = hub.process(DEV, &DEACTIVATE_4_4_9);
+    assert_eq!(
+        out.events,
+        [
+            CameraEvent::Stopped { camera: CAMERA },
+            CameraEvent::Deactivated { camera: CAMERA }
+        ]
+    );
+}
+
+/// A Deactivate on a channel that holds no activation, while another keeps
+/// the camera activated, takes nothing from the other's count.
+#[test]
+fn a_deactivate_takes_only_its_own_channels_activation() {
+    let mut hub = activated(2);
+    hub.opened(DEV + 1, &device_channel_name(CAMERA));
+    let out = hub.process(DEV + 1, &DEACTIVATE_4_4_9);
+    assert_eq!(one(&out, DEV + 1, 2), ClientMessage::SuccessResponse);
+    assert!(out.events.is_empty());
+    let out = hub.process(DEV, &STREAM_LIST_REQUEST_4_4_3);
+    assert!(matches!(
+        one(&out, DEV, 2),
+        ClientMessage::StreamListResponse { .. }
+    ));
+}
+
+/// The stream's media type is the camera's current one on every channel
+/// (2.2.3.10), and the room for Sample Requests is the camera's, not each
+/// channel's.
+#[test]
+fn the_current_media_type_and_the_room_for_requests_are_the_cameras() {
+    let mut hub = streaming();
+    let name = device_channel_name(CAMERA);
+    hub.opened(DEV + 1, &name);
+    let out = hub.process(
+        DEV + 1,
+        &msg(&ServerMessage::CurrentMediaTypeRequest { stream: 0 }, 2),
+    );
+    assert_eq!(
+        one(&out, DEV + 1, 2),
+        ClientMessage::CurrentMediaTypeResponse {
+            media_type: spec_media_types()[2]
+        }
+    );
+    for k in 0..MAX_OWED_SAMPLES {
+        let on = if k % 2 == 0 { DEV } else { DEV + 1 };
+        let out = hub.process(on, &SAMPLE_REQUEST_4_5_2);
+        assert!(out.sends.is_empty(), "{out:?}");
+    }
+    let out = hub.process(DEV + 1, &SAMPLE_REQUEST_4_5_2);
+    assert_eq!(
+        one(&out, DEV + 1, 2),
+        sample_error(0, ErrorCode::OutOfMemory)
+    );
 }
 
 // ── gnome-remote-desktop ─────────────────────────────────────────────
@@ -1142,7 +1363,7 @@ fn held(hub: &CameraHub) -> Vec<u32> {
         .chain(
             hub.cameras
                 .iter()
-                .flat_map(|c| c.devices.iter().map(|d| d.channel)),
+                .flat_map(|c| c.device.channels.iter().map(|d| d.id)),
         )
         .collect()
 }
@@ -1164,7 +1385,7 @@ proptest! {
             let devices_before: Vec<u32> = hub
                 .cameras
                 .iter()
-                .flat_map(|c| c.devices.iter().map(|d| d.channel))
+                .flat_map(|c| c.device.channels.iter().map(|d| d.id))
                 .collect();
             let (out, message_on) = match op.clone() {
                 Op::Opened(channel, n) => {
@@ -1233,13 +1454,17 @@ proptest! {
             for camera in &hub.cameras {
                 prop_assert!(!camera.media_types.is_empty());
                 prop_assert!(camera.media_types.len() <= MAX_MEDIA_TYPES);
-                prop_assert!(camera.devices.len() <= MAX_CHANNELS_PER_CAMERA);
-                for device in &camera.devices {
-                    prop_assert!(device.owed <= MAX_OWED_SAMPLES);
-                    prop_assert!(device.owed == 0 || device.running.is_some());
+                let device = &camera.device;
+                prop_assert!(device.channels.len() <= MAX_CHANNELS_PER_CAMERA);
+                // What is owed is owed on a channel still open, to a stream
+                // that runs, within the camera's room for requests.
+                prop_assert!(device.owed.len() <= MAX_OWED_SAMPLES as usize);
+                prop_assert!(device.owed.is_empty() || device.streaming.is_some());
+                for on in &device.owed {
+                    prop_assert!(device.channels.iter().any(|c| c.id == *on));
                 }
-                let owed: u32 = camera.devices.iter().map(|d| d.owed).sum();
-                prop_assert!(camera.owed_order.len() >= owed as usize);
+                // A stream runs only while the camera is activated.
+                prop_assert!(device.streaming.is_none() || device.activated());
             }
             prop_assert!(hub.cameras.is_empty() || hub.ready());
         }

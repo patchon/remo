@@ -65,7 +65,9 @@ the remote session. They chose, from the three ways below, all three, the camera
   the page the media type to encode (`CameraEvent::Started`); each Sample Request
   (`CameraEvent::SampleWanted`) is answered with one access unit the page encodes for it (Sample
   Response, 2.2.3.13), so the H.264 stream has no gap whatever the server's pace; Stop Streams
-  stops the encoder, and the camera with it once no stream runs.
+  stops the encoder, and the camera with it once no stream runs. A server may open the camera's
+  channel several times over and send these on whichever it likes, as Windows does (section 9):
+  the device's state is the camera's, and a sample answers its request on the channel that asked.
 - The encoder: constrained baseline (`avc1.42E0xx`, the level from the size and rate), Annex B,
   `latencyMode: 'realtime'`, a keyframe at the first sample after Start Streams and every 2 s. A
   sample the encoder cannot make is a Sample Error Response.
@@ -175,7 +177,8 @@ Each check run in the lab from this branch, and its fault run, which has to fail
 | `microphone` | gnome-remote-desktop 51.0 | pass: 439 and 879 Hz while shared, silence before and after, the tone 102 ms after Share microphone | `--alter-tone` fails |
 | `microphone` | Windows 11 | pass: 441 and 877 Hz, the tone 22 ms after Share microphone | |
 | `usb` | Windows 10 (Plug and Play redirection allowed by policy) | pass: the device under WinUSB, every echo, the counter and the vendor requests as the device computes them | `--alter-usb` fails |
-| `camera` | Windows 11 | fails: see below | |
+| `camera` | Windows 11 | pass, since the evening of 2026-12-04 (below), 4 runs of 4: 180 frame numbers in 6 s, 30 a second, the longest standing 57 to 67 ms; from the page's encoder to the screen 21 to 32 ms at the median; `--remembered` passes | `--alter-camera` fails, and `--forgotten` |
+| `camera` | Windows 10 | pass, the same evening: 157 frame numbers in 6 s, 26 a second, the longest standing 150 ms; from the page's encoder to the screen 53 ms at the median, 70 at 95 in 100 | |
 
 What the runs found, each fixed and held by a test:
 
@@ -187,6 +190,24 @@ What the runs found, each fixed and held by a test:
   second for a replacement and closed the first, and the page took a deactivation for the camera
   lost. The hub holds each channel, what the frontend hears is the camera's own state, and a
   deactivated camera stays shared.
+- **A Windows server uses a camera's channels as one device**, which is why no camera on Windows 11
+  streamed until the evening of 2026-12-04. Read whole, the trace of a failing run has four
+  channels by the camera's one name. Two come as the camera is announced and again whenever
+  something looks at it: on one Activate, Stream List, Media Type List and Current Media Type, on
+  the other Activate and Property List, each then deactivated and closed. When Edge opens the
+  camera a third comes, on which the same four requests are followed by the Start Streams Request,
+  and a fourth, on which no Activate ever comes, for the Sample Requests. The hub kept the device's
+  state (MS-RDPECAM 3.1.1) a channel, so each Sample Request was a deactivated device's and was
+  answered with a Sample Error Response; Windows waited five seconds for a first sample, deactivated
+  the third channel and began again, for as long as the application asked, and Edge said
+  `NotReadableError`. The state is the camera's now, whichever channel a request comes on, as
+  FreeRDP's client keeps it: a channel holds only the activations made on it, a sample answers its
+  request on the channel that asked, and the stream ends at a Stop Streams Request, when the
+  channel that started it is deactivated or closed (Windows sends no Stop Streams), or when no
+  channel holds the camera activated any more, so that another look at a streaming camera, two
+  channels opened, asked and closed, leaves its stream alone. The first night's reading, that no
+  Start Streams Request came, was of runs before the hub held every channel; with them held the
+  request came, and the fourth channel's refusals went unread until that evening.
 - The Remote Desktop USB Hub reads no Microsoft OS descriptor: a vendor device came up with no
   driver until core named `USB\MS_COMP_WINUSB` among its compatible ids.
 - WebUSB cannot abort one transfer: a read Windows cancelled by its own timeout took the device's
@@ -195,12 +216,6 @@ What the runs found, each fixed and held by a test:
 
 Open:
 
-- **A camera on Windows 11 never streams.** The server asks for the stream list, media types,
-  current media type and properties, all answered, and its frame server sets the output to NV12
-  and waits five seconds for a stream that no Start Streams Request asks the client for, then
-  starts over; Edge says `NotReadableError`. Windows' H.264 decoder is there. Neither the stream's
-  shareable flag nor the channels held changed it. Next: a FreeRDP client with a real camera
-  against the same guest, to see what Windows asks of a client it streams from.
 - **gnome-remote-desktop's microphone gives no sound for a whole recording, at some recording
   starts, and it is its own doing** (SC-39 of `docs/audit/2026-11-16-server-compatibility.md`):
   7 of 15 runs were silent on the morning of 2026-12-04 and 1 of 8 that afternoon; in each the
