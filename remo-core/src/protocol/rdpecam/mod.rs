@@ -42,6 +42,24 @@
 //! When it stops the streams it first waits up to 2 s (`SAMPLE_TIMEOUT_MS`)
 //! for the samples owed, then drops them and sends Stop Streams.
 //!
+//! A Windows 11 server (build 26300, measured 2026-12-04 with Edge opening
+//! the camera) opens the device channel several times over, each a channel
+//! of its own by the one name. Two come as the camera is announced and
+//! again whenever something looks at it: on one Activate, Stream List,
+//! Media Type List and Current Media Type, on the other Activate and
+//! Property List, each then deactivated and closed. A third comes when an
+//! application opens the camera, on which the same four requests are
+//! followed by Start Streams, and a fourth, on which no Activate ever
+//! comes, for the Sample Requests. It ends a stream by deactivating the
+//! third, with no Stop Streams. So the device's state (3.1.1: Deactivated,
+//! Activated, Streaming) is the camera's, whichever of its channels a
+//! request comes on, which is how FreeRDP's client keeps it: a channel
+//! holds only the activations made on it, which go when it does, and a
+//! sample answers its request on the channel that asked. The hub first
+//! kept the state a channel, and a Windows session never got a picture:
+//! its Sample Requests were a deactivated device's, and it waited five
+//! seconds for a first sample and began again.
+//!
 //! What a camera carries is the person's (CLAUDE.md, Devices from this
 //! computer): a sample's bytes are never logged, and [`CameraOutput`]'s
 //! `Debug` prints lengths. Nor is a camera's display name logged or kept.
@@ -112,12 +130,12 @@ const STREAM: u8 = 0;
 
 /// The one stream's description (2.2.3.6.1): colour, capture, selected to
 /// produce video, and not shared between applications. The specification's
-/// example (4.4.4) has it shareable, and so did this client at first; a
-/// Windows 11 server then opened the camera's channel twice over, again and
-/// again, and never started a stream (measured 2026-12-04). FreeRDP 3.34.1's
-/// client, which Windows servers run against, says it is not shareable
-/// (`channels/rdpecam/client/camera_device_main.c`), and gnome-remote-desktop
-/// reads the field only into a log line.
+/// example (4.4.4) has it shareable; FreeRDP 3.34.1's client, which Windows
+/// servers run against, says it is not
+/// (`channels/rdpecam/client/camera_device_main.c`), and this client says as
+/// that one does. gnome-remote-desktop reads the field only into a log line,
+/// and a Windows 11 server asked the same of the camera with either value
+/// (measured 2026-12-04).
 const STREAM_DESCRIPTION: StreamDescription = StreamDescription {
     frame_source_types: FRAME_SOURCE_COLOR,
     category: CATEGORY_CAPTURE,
@@ -295,81 +313,141 @@ struct Camera {
     /// Its device channel's name, [`device_channel_name`].
     channel_name: String,
     media_types: Vec<MediaType>,
-    /// Its device channels the server has open, oldest first. A Windows
-    /// server opens a camera's channel more than once at the same time
-    /// (measured on Windows 11, 2026-12-04: a second opened, activated,
-    /// deactivated and closed while the first stayed, which then streamed),
-    /// as FreeRDP's client takes, each channel a device of its own; one
-    /// closed for another, as the hub once did, made the server start over.
-    devices: Vec<Device>,
-    /// The channels of the Sample Requests owed, oldest first: a sample the
-    /// frontend makes answers the oldest, on the channel that asked.
-    owed_order: std::collections::VecDeque<u32>,
+    /// What the camera is to the server.
+    device: Device,
 }
 
 /// The most channels the server holds open for one camera at once; past
-/// it the oldest is closed. Windows opens two.
-pub const MAX_CHANNELS_PER_CAMERA: usize = 4;
+/// it the oldest is closed. A Windows 11 server holds four while a stream
+/// runs, and two more for as long as something else looks at the camera
+/// (the module's own account).
+pub const MAX_CHANNELS_PER_CAMERA: usize = 16;
 
-impl Camera {
-    /// Whether any of the camera's channels is activated, and whether any
-    /// streams: the camera's own state, which is what the frontend hears.
-    fn state(&self) -> (bool, bool) {
-        (
-            self.devices.iter().any(|d| d.activations > 0),
-            self.devices.iter().any(|d| d.running.is_some()),
-        )
-    }
-}
-
-/// What one channel's events say of the camera, given its state `before`
-/// and `after` them: activated when the first channel is, deactivated and
-/// stopped when no channel is any more, every start and sample asked for as
-/// it came. The frontend opens the camera at a start and lets it go at a
-/// stop, so a channel of several ending must not stop a camera another
-/// streams on.
-fn camera_events(
-    events: Vec<CameraEvent>,
-    before: (bool, bool),
-    after: (bool, bool),
-) -> impl Iterator<Item = CameraEvent> {
-    events.into_iter().filter(move |event| match event {
-        CameraEvent::Activated { .. } => !before.0,
-        CameraEvent::Deactivated { .. } => !after.0,
-        CameraEvent::Stopped { .. } => !after.1,
-        _ => true,
-    })
-}
-
-/// A camera's device channel, open, and the device's state on it (3.1.1).
-#[derive(Debug)]
+/// The device a camera is to the server, and its state (3.1.1), which is
+/// one whichever of its channels a request comes on: a Windows server
+/// activates the device on one channel, starts its stream on another and
+/// asks for the samples on a third (the module's own account).
+#[derive(Debug, Default)]
 struct Device {
-    channel: u32,
-    /// Activate Device Requests not yet matched by a Deactivate: the device
-    /// is Deactivated at 0, and "does not enter the Deactivated state until
-    /// it receives the same number of Deactivate Device Request messages"
-    /// (3.1.1).
-    activations: u32,
-    /// The media type the stream produces, while the device is Streaming
-    /// (3.1.1).
-    running: Option<MediaType>,
-    /// The media type last started on this channel, which a Current Media
-    /// Type Request names ("the stream format currently selected", 2.2.3.10);
-    /// the camera's first before any.
+    /// Its device channels the server has open, oldest first.
+    channels: Vec<Channel>,
+    /// While the device is Streaming (3.1.1), the channel its Start Streams
+    /// Request came on, whose deactivation or close ends the stream.
+    streaming: Option<u32>,
+    /// The media type last started, which is what a stream that runs
+    /// produces and what a Current Media Type Request names ("the stream
+    /// format currently selected", 2.2.3.10); the camera's first before
+    /// any.
     selected: Option<MediaType>,
-    /// Sample Requests not yet answered: each is owed one Sample Response or
-    /// Sample Error Response (2.2.3.13).
-    owed: u32,
+    /// The channel of each Sample Request not yet answered, oldest first:
+    /// each is owed one Sample Response or Sample Error Response
+    /// (2.2.3.13), on the channel that asked. Every one is a channel still
+    /// open.
+    owed: std::collections::VecDeque<u32>,
+}
+
+/// One of a camera's device channels, open.
+#[derive(Debug)]
+struct Channel {
+    /// The dynamic channel's id.
+    id: u32,
+    /// Activate Device Requests on this channel not yet matched by a
+    /// Deactivate on it. The device "does not enter the Deactivated state
+    /// until it receives the same number of Deactivate Device Request
+    /// messages" (3.1.1), and those a channel made go with the channel,
+    /// through which alone they could be taken back.
+    activations: u32,
 }
 
 impl Device {
-    fn new(channel: u32) -> Self {
-        Device {
-            channel,
-            activations: 0,
-            running: None,
-            selected: None,
-            owed: 0,
+    /// Whether the device is out of the Deactivated state (3.1.1): some
+    /// channel holds an activation.
+    fn activated(&self) -> bool {
+        self.channels.iter().any(|c| c.activations > 0)
+    }
+
+    /// An Activate Device Request on `channel` (3.2.5.5), said to the
+    /// frontend when it is the device's first.
+    fn activate(&mut self, id: CameraId, channel: u32, events: &mut Vec<CameraEvent>) {
+        let was = self.activated();
+        if let Some(on) = self.channels.iter_mut().find(|c| c.id == channel) {
+            on.activations = on.activations.saturating_add(1);
+        }
+        if !was && self.activated() {
+            log::debug!("[rdpecam] camera {id} activated");
+            events.push(CameraEvent::Activated { camera: id });
+        }
+    }
+
+    /// A Deactivate Device Request on `channel` (3.2.5.21): one of that
+    /// channel's activations goes, and a channel that holds none takes
+    /// none of another's. Streaming ends at a Deactivate as at a Stop
+    /// (3.1.1): when the channel that started the stream holds no
+    /// activation any more, which is how a Windows server ends one, and
+    /// when no channel does, at which the device is Deactivated, said.
+    fn deactivate(&mut self, id: CameraId, channel: u32, events: &mut Vec<CameraEvent>) {
+        let Some(on) = self.channels.iter_mut().find(|c| c.id == channel) else {
+            return;
+        };
+        if on.activations == 0 {
+            log::debug!(
+                "[rdpecam] camera {id}: a Deactivate Device Request on ch={channel}, which holds \
+                 no activation: nothing changes"
+            );
+            return;
+        }
+        on.activations -= 1;
+        let left_here = on.activations;
+        let activated = self.activated();
+        let started_here = self.streaming == Some(channel);
+        if !activated || (left_here == 0 && started_here) {
+            self.stop(id, events);
+        }
+        if !activated {
+            log::debug!("[rdpecam] camera {id} deactivated");
+            events.push(CameraEvent::Deactivated { camera: id });
+        }
+    }
+
+    /// The streams stop (3.2.5.15), said if one ran. The samples still
+    /// owed are forgotten: Sample Requests belong to the Streaming state
+    /// (3.1.1), and gnome-remote-desktop sends Stop Streams only once it
+    /// has given them up.
+    fn stop(&mut self, id: CameraId, events: &mut Vec<CameraEvent>) {
+        if self.streaming.take().is_none() {
+            return;
+        }
+        if !self.owed.is_empty() {
+            log::debug!(
+                "[rdpecam] camera {id}: streams stopped with {} samples owed, forgotten",
+                self.owed.len()
+            );
+        }
+        self.owed.clear();
+        log::debug!("[rdpecam] camera {id}: streams stopped");
+        events.push(CameraEvent::Stopped { camera: id });
+    }
+
+    /// `channel` goes, as at its close: the activations it held go with
+    /// it, and the samples owed on it are forgotten, there being no channel
+    /// left to answer them on. The stream stops if this channel started it
+    /// or held the device's last activation, and the device is Deactivated,
+    /// said, if no other channel holds one.
+    fn forget(&mut self, id: CameraId, channel: u32, events: &mut Vec<CameraEvent>) {
+        let Some(index) = self.channels.iter().position(|c| c.id == channel) else {
+            return;
+        };
+        let was = self.activated();
+        self.channels.remove(index);
+        self.owed.retain(|&on| on != channel);
+        let activated = self.activated();
+        let started_here = self.streaming == Some(channel);
+        if !activated || started_here {
+            self.stop(id, events);
+        }
+        if was && !activated {
+            log::debug!("[rdpecam] camera {id} deactivated: no channel holds it activated");
+            events.push(CameraEvent::Deactivated { camera: id });
         }
     }
 }
@@ -427,22 +505,26 @@ impl CameraHub {
                 ClientMessage::SelectVersionRequest.to_bytes(VERSION),
             ));
         } else if let Some(at) = self.cameras.iter().position(|c| c.channel_name == name) {
-            let id = self.cameras[at].id;
-            if self.cameras[at].devices.len() >= MAX_CHANNELS_PER_CAMERA {
-                let old = self.cameras[at].devices[0].channel;
+            let camera = &mut self.cameras[at];
+            let id = camera.id;
+            if camera.device.channels.len() >= MAX_CHANNELS_PER_CAMERA {
+                let old = camera.device.channels[0].id;
                 log::warn!(
                     "[rdpecam] the server opened camera {id}'s channel on ch={channel} with \
                      {MAX_CHANNELS_PER_CAMERA} open already: closing the oldest, ch={old}"
                 );
                 out.closes.push(old);
-                self.forget_device(at, old, &mut out);
+                camera.device.forget(id, old, &mut out.events);
             }
             log::debug!(
                 "[rdpecam] the server opened camera {id}'s channel on ch={channel}, {} open \
                  before it",
-                self.cameras[at].devices.len()
+                camera.device.channels.len()
             );
-            self.cameras[at].devices.push(Device::new(channel));
+            camera.device.channels.push(Channel {
+                id: channel,
+                activations: 0,
+            });
         } else {
             log::debug!("[rdpecam] {name} on ch={channel} is no camera channel, ignored");
         }
@@ -573,8 +655,7 @@ impl CameraHub {
             id: camera,
             channel_name,
             media_types: media_types.to_vec(),
-            devices: Vec::new(),
-            owed_order: std::collections::VecDeque::new(),
+            device: Device::default(),
         });
         Ok(out)
     }
@@ -677,15 +758,8 @@ impl CameraHub {
             return None;
         };
         if stream == STREAM {
-            while let Some(channel) = found.owed_order.pop_front() {
-                if let Some(device) = found
-                    .devices
-                    .iter_mut()
-                    .find(|d| d.channel == channel && d.owed > 0)
-                {
-                    device.owed -= 1;
-                    return Some((channel, version));
-                }
+            if let Some(channel) = found.device.owed.pop_front() {
+                return Some((channel, version));
             }
         }
         log::debug!("[rdpecam] camera {camera} stream {stream}: no sample is owed, dropped");
@@ -696,7 +770,7 @@ impl CameraHub {
     fn device_at(&self, channel: u32) -> Option<usize> {
         self.cameras
             .iter()
-            .position(|c| c.devices.iter().any(|d| d.channel == channel))
+            .position(|c| c.device.channels.iter().any(|on| on.id == channel))
     }
 
     /// Let go of what the hub holds on `channel`, as at its close; `why`
@@ -714,7 +788,8 @@ impl CameraHub {
                 "[rdpecam] camera {}'s channel ch={channel} {why}",
                 self.cameras[at].id
             );
-            self.forget_device(at, channel, out);
+            let camera = &mut self.cameras[at];
+            camera.device.forget(camera.id, channel, &mut out.events);
         }
     }
 
@@ -729,34 +804,11 @@ impl CameraHub {
         };
         for camera in self.cameras.drain(..) {
             out.closes
-                .extend(camera.devices.iter().map(|device| device.channel));
+                .extend(camera.device.channels.iter().map(|on| on.id));
         }
         if enumerator.version.is_some() {
             out.events.push(CameraEvent::Gone);
         }
-    }
-
-    /// One of a camera's device channels goes: its streams stop and the
-    /// device is Deactivated, each said if it was not so already and no
-    /// other channel of the camera keeps it so; the samples owed on it are
-    /// forgotten, there being no channel left to answer them on.
-    fn forget_device(&mut self, at: usize, channel: u32, out: &mut CameraOutput) {
-        let Some(camera) = self.cameras.get_mut(at) else {
-            return;
-        };
-        let Some(index) = camera.devices.iter().position(|d| d.channel == channel) else {
-            return;
-        };
-        let before = camera.state();
-        let mut device = camera.devices.remove(index);
-        camera.owed_order.retain(|&c| c != channel);
-        let mut events = Vec::new();
-        stop(camera.id, &mut device, &mut events);
-        if device.activations > 0 {
-            events.push(CameraEvent::Deactivated { camera: camera.id });
-        }
-        let after = camera.state();
-        out.events.extend(camera_events(events, before, after));
     }
 
     fn on_enumerator_message(&mut self, data: &[u8], out: &mut CameraOutput) {
@@ -820,10 +872,6 @@ impl CameraHub {
             return;
         };
         let id = camera.id;
-        let before = camera.state();
-        let Some(device) = camera.devices.iter_mut().find(|d| d.channel == channel) else {
-            return;
-        };
         let mut events = Vec::new();
         let answer = match ServerMessage::read(data) {
             // "All subsequent protocol messages MUST use the negotiated
@@ -867,7 +915,14 @@ impl CameraHub {
                     code: ErrorCode::InvalidMessage,
                 })
             }
-            Ok((_, request)) => answer(id, &camera.media_types, device, request, &mut events),
+            Ok((_, request)) => answer(
+                id,
+                &camera.media_types,
+                &mut camera.device,
+                channel,
+                request,
+                &mut events,
+            ),
             // A Sample Request is answered with a Sample Error Response when
             // it fails (3.2.5.13, 3.2.5.23), so one that names its stream is
             // answered so even malformed, keeping the server's count of
@@ -921,15 +976,7 @@ impl CameraHub {
                 "[rdpecam] camera {id} ch={channel}: {asked}, its answer the frontend's"
             );
         }
-        let wanted = events
-            .iter()
-            .filter(|e| matches!(e, CameraEvent::SampleWanted { .. }))
-            .count();
-        camera
-            .owed_order
-            .extend(std::iter::repeat_n(channel, wanted));
-        let after = camera.state();
-        out.events.extend(camera_events(events, before, after));
+        out.events.extend(events);
     }
 }
 
@@ -945,13 +992,16 @@ fn refusal(request: &ServerMessage, code: ErrorCode) -> ClientMessage<'static> {
     }
 }
 
-/// The answer to one request on camera `id`'s device channel (3.2.5.5 to
-/// 3.2.5.21), and what the frontend hears of it: `None` for a Sample
-/// Request taken, whose answer is the frontend's sample.
+/// The answer to one request that came on `channel`, one of camera `id`'s
+/// device channels (3.2.5.5 to 3.2.5.21), and what the frontend hears of
+/// it: `None` for a Sample Request taken, whose answer is the frontend's
+/// sample. The state it is answered from is the device's, whichever channel
+/// it came on.
 fn answer<'a>(
     id: CameraId,
     media_types: &'a [MediaType],
     device: &mut Device,
+    channel: u32,
     request: ServerMessage,
     events: &mut Vec<CameraEvent>,
 ) -> Option<ClientMessage<'a>> {
@@ -963,17 +1013,13 @@ fn answer<'a>(
             code: ErrorCode::InvalidMessage,
         },
         ServerMessage::ActivateDeviceRequest => {
-            device.activations = device.activations.saturating_add(1);
-            if device.activations == 1 {
-                log::debug!("[rdpecam] camera {id} activated");
-                events.push(CameraEvent::Activated { camera: id });
-            }
+            device.activate(id, channel, events);
             ClientMessage::SuccessResponse
         }
         // A Deactivated device fails "any requests sent to the device,
         // except for the Activate Device Request ... with a NotInitialized
         // (3) error code" (3.1.1).
-        request if device.activations == 0 => {
+        request if !device.activated() => {
             log::debug!(
                 "[rdpecam] camera {id}: a {} while it is deactivated, refused",
                 message_name(request.id())
@@ -981,13 +1027,7 @@ fn answer<'a>(
             refusal(&request, ErrorCode::NotInitialized)
         }
         ServerMessage::DeactivateDeviceRequest => {
-            // Streaming ends at a Deactivate as at a Stop (3.1.1).
-            stop(id, device, events);
-            device.activations = device.activations.saturating_sub(1);
-            if device.activations == 0 {
-                log::debug!("[rdpecam] camera {id} deactivated");
-                events.push(CameraEvent::Deactivated { camera: id });
-            }
+            device.deactivate(id, channel, events);
             ClientMessage::SuccessResponse
         }
         ServerMessage::StreamListRequest => ClientMessage::StreamListResponse {
@@ -1014,14 +1054,14 @@ fn answer<'a>(
             }
         }
         ServerMessage::StartStreamsRequest { infos } => {
-            start(id, media_types, device, &infos, events)
+            start(id, media_types, device, channel, &infos, events)
         }
         ServerMessage::StopStreamsRequest => {
-            stop(id, device, events);
+            device.stop(id, events);
             ClientMessage::SuccessResponse
         }
         ServerMessage::SampleRequest { stream } => {
-            return sample_request(id, device, stream, events);
+            return sample_request(id, device, channel, stream, events);
         }
         // The camera's controls are not offered (the design's section 8).
         ServerMessage::PropertyListRequest => ClientMessage::PropertyListResponse {
@@ -1048,11 +1088,14 @@ fn answer<'a>(
 /// A Start Streams Request (3.2.5.12): every stream is checked before any
 /// starts, so a refused request starts nothing. The one stream there is, in
 /// a media type of the camera's own list ("the server MUST include a stream
-/// format from this list", 3.1.1), compared field for field.
+/// format from this list", 3.1.1), compared field for field. The stream is
+/// the device's, and `channel`, which asked for it, is the one whose
+/// deactivation or close ends it.
 fn start(
     id: CameraId,
     media_types: &[MediaType],
     device: &mut Device,
+    channel: u32,
     infos: &[StartStreamInfo],
     events: &mut Vec<CameraEvent>,
 ) -> ClientMessage<'static> {
@@ -1087,7 +1130,7 @@ fn start(
             code: ErrorCode::InvalidMessage,
         };
     };
-    device.running = Some(media_type);
+    device.streaming = Some(channel);
     device.selected = Some(media_type);
     log::debug!(
         "[rdpecam] camera {id}: stream {STREAM} started in {:?} at {} x {}, {}/{} frames a \
@@ -1106,39 +1149,24 @@ fn start(
     ClientMessage::SuccessResponse
 }
 
-/// The streams stop (3.2.5.15), said if one ran. The samples still owed are
-/// forgotten: Sample Requests belong to the Streaming state (3.1.1), and
-/// gnome-remote-desktop sends Stop Streams only once it has given them up.
-fn stop(id: CameraId, device: &mut Device, events: &mut Vec<CameraEvent>) {
-    if device.running.take().is_none() {
-        return;
-    }
-    if device.owed > 0 {
-        log::debug!(
-            "[rdpecam] camera {id}: streams stopped with {} samples owed, forgotten",
-            device.owed
-        );
-    }
-    device.owed = 0;
-    log::debug!("[rdpecam] camera {id}: streams stopped");
-    events.push(CameraEvent::Stopped { camera: id });
-}
-
-/// A Sample Request (3.2.5.13): owed, and the frontend asked for a sample,
-/// or refused with a Sample Error Response.
+/// A Sample Request (3.2.5.13) on `channel`: owed there, and the frontend
+/// asked for a sample, or refused with a Sample Error Response. Any channel
+/// of the device may ask while its stream runs: a Windows server asks on one
+/// it never activated and did not start the stream on.
 fn sample_request(
     id: CameraId,
     device: &mut Device,
+    channel: u32,
     stream: u8,
     events: &mut Vec<CameraEvent>,
 ) -> Option<ClientMessage<'static>> {
     let code = if stream != STREAM {
         ErrorCode::InvalidStreamNumber
-    } else if device.running.is_none() {
+    } else if device.streaming.is_none() {
         // An Activated device takes "any request ... except for the Sample
         // Request" (3.1.1): the request is "invalid in the current state".
         ErrorCode::InvalidRequest
-    } else if device.owed >= MAX_OWED_SAMPLES {
+    } else if device.owed.len() >= MAX_OWED_SAMPLES as usize {
         // The room the client keeps for requests is spent.
         log::warn!(
             "[rdpecam] camera {id}: {MAX_OWED_SAMPLES} samples owed already, a Sample Request \
@@ -1146,10 +1174,10 @@ fn sample_request(
         );
         ErrorCode::OutOfMemory
     } else {
-        device.owed += 1;
+        device.owed.push_back(channel);
         log::trace!(
-            "[rdpecam] camera {id} stream {stream}: a sample requested, {} owed",
-            device.owed
+            "[rdpecam] camera {id} stream {stream}: a sample requested on ch={channel}, {} owed",
+            device.owed.len()
         );
         events.push(CameraEvent::SampleWanted { camera: id, stream });
         return None;

@@ -1126,6 +1126,17 @@ class Live:
     def close(self):
         """Everything put back and the run's files written: the guest too."""
         report, out = self.report, self.out
+        if report.get('error') and self.page:
+            # What the remote screen showed as the check gave up, for a person reading the
+            # failure: a window over the scene, a dialog nobody answered. Never a verdict.
+            try:
+                save_canvas(self.page, os.path.join(out, 'failure.png'))
+                unfocused = (report.get('guest') or {}).get('focus') is False
+                note('the remote screen as the check gave up is failure.png'
+                     + ("; the scene began without the focus, as it does under a window or a dialog of the guest's"
+                        if unfocused else ''))
+            except Exception as e:  # noqa: BLE001  # a picture of a failure never hides the failure
+                note(f'no picture of the failure: {type(e).__name__}: {e}')
         if self.cdp:
             self.cdp.close()
         if self.proxy:
