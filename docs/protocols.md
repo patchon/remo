@@ -105,14 +105,22 @@ can be used in the session, each the way RDP carries it: a browser cannot
 forward a webcam as a USB device, since
 [WebUSB](https://wicg.github.io/webusb/) refuses the video, audio, keyboard
 and mouse, storage, smart card and wireless classes. Nothing is shared until
-you share it from the session bar's Share devices button, and the button is
-there only when the remote computer takes one of the three.
+you share it in the session's Settings, under Devices, where the camera, the
+microphone and USB devices each have a group of their own that says whether
+the remote computer takes it.
 
 | Device | How | Format | Servers |
 |---|---|---|---|
 | Camera | [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/), the camera read with [`getUserMedia`](https://www.w3.org/TR/mediacapture-streams/) | [H.264](https://www.itu.int/rec/T-REC-H.264) constrained baseline, encoded by the browser's [`VideoEncoder`](https://www.w3.org/TR/webcodecs/#videoencoder-interface), a sample each time the server asks | gnome-remote-desktop 51, Windows 10 and 11 |
 | Microphone | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/), asked for with `INFO_AUDIOCAPTURE` in the Client Info PDU | PCM, 16 bits, as the server chooses from those offered; silence until you share it | gnome-remote-desktop 51, Windows |
 | Other USB devices | [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/), the device opened with WebUSB | The device's own transfers: control, bulk, interrupt and isochronous | Windows; Chromium's browsers alone, and only a device WebUSB opens (on Windows one with the WinUSB driver) |
+
+A smart card reader is not among them. RDP carries one as
+[MS-RDPESC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpesc/),
+the smart card calls themselves over the device redirection channel, which
+Windows and gnome-remote-desktop 51 take; but a web page has no smart card
+API to answer them with (the [Web Smart Card API](https://wicg.github.io/web-smart-card/)
+is a draft for Isolated Web Apps on ChromeOS), and WebUSB refuses a reader.
 
 ## Clipboard
 

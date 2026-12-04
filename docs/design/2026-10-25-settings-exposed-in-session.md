@@ -55,6 +55,11 @@ is running.
 | Largest text | `clipboardLimit` | **mid-session** (`set_clipboard_text_limit`) | session window's Clipboard | exposed |
 | Sync automatically | `clipboardAuto` | fixed at login (settled once at Connect, `clipboardConnect`) | — | correct: card only |
 
+Not settings, and so no row: Share camera, Share microphone and the USB devices shared
+(`docs/design/2026-12-03-camera-microphone-and-usb.md`, 10). Nothing of them is stored; they are a
+session's own, turned on and off in the session window's Devices, which the card's window does not
+list, and each group's chip there says `This session`.
+
 ### This-browser settings (`remo.prefs`)
 
 | Setting | Stored as | Kind | In-session home | Status |

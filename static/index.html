@@ -1416,11 +1416,6 @@
     #session #fullBtn .on { display: none; }
     #session #fullBtn[data-live="true"] .off { display: none; }
     #session #fullBtn[data-live="true"] .on { display: inline; }
-    /* Share devices, live while anything is shared: its lens filled and the
-       light beside it lit (docs/design/2026-12-03-camera-microphone-and-usb.md, 2). */
-    #session #devicesBtn .on { display: none; }
-    #session #devicesBtn[data-live="true"] .off { display: none; }
-    #session #devicesBtn[data-live="true"] .on { display: inline; }
     #session #disconnectBtn { color: var(--danger); }
     /* The groups of the picture: the pin and the connection; what the
        session does; the window and the way out. */
@@ -1590,18 +1585,14 @@
     #clipboardMenu, #clipSettings { gap: var(--s-2); }
     #clipSettings { display: flex; flex-direction: column; }
     #clipSettings[hidden] { display: none; }
-    /* Share devices' popover (docs/design/2026-12-03-camera-microphone-and-usb.md, 2):
-       a group a channel, each under its heading, spaced as the clipboard's
-       box spaces its own. */
-    #devicesMenu, .devGroup { gap: var(--s-2); }
-    .devGroup { display: flex; flex-direction: column; }
-    #devicesMenu .devGroup .ghead { margin-top: var(--s-4); }
-    /* What the remote desktop gets of the camera, as it gets it: not
-       mirrored, letterboxed in black as a picture is. */
-    #devCameraPreview { display: block; width: 100%; max-height: 180px; object-fit: contain; background: #000; border-radius: var(--r-l); }
-    /* The microphone's level, the volume popover's small bars at its
-       heading's end. */
-    #devMicLevel { display: block; margin-left: auto; width: 52px; height: 14px; }
+    /* Settings' Devices (docs/design/2026-12-03-camera-microphone-and-usb.md, 10):
+       a group a device, each under its own heading, laid out as any group
+       of a pane is. What the remote desktop gets of the camera, as it gets
+       it: not mirrored, at the picture's own shape, under its box. */
+    #devCameraPreview { display: block; align-self: flex-start; height: 180px; width: auto; max-width: 100%; object-fit: contain; background: #000; border-radius: var(--r-l); }
+    /* The microphone's level, the volume popover's small bars, in its row
+       before the switch. */
+    #devMicLevel { display: block; flex: 0 0 auto; width: 52px; height: 14px; }
     /* A USB device's Remove or Share: smaller than its row, as Saved's
        Rename and Delete are; a control's height on a touch screen. */
     #devUsbList .ghost { flex-shrink: 0; display: inline-flex; align-items: center; height: 30px; padding: 0 var(--s-3); }
@@ -2798,6 +2789,7 @@
             <button type="button" class="nav" id="navDisplay" data-pane="display" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="3" width="14" height="10" rx="1.5"/><path d="M9 13v2.5M6 15.5h6"/></svg><span>Display</span></button>
             <button type="button" class="nav" id="navSound" data-pane="sound" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 7h3l4-3.5v11l-4-3.5h-3z"/><path d="M12.5 6.5a3.5 3.5 0 0 1 0 5M14.5 4.5a6.3 6.3 0 0 1 0 9"/></svg><span>Sound</span></button>
             <button type="button" class="nav" id="navClipboard" data-pane="clipboard" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="3.5" width="10" height="12" rx="1.5"/><path d="M7 2.5h4v2H7zM6.5 8h5M6.5 11h3.5"/></svg><span>Clipboard</span></button>
+            <button type="button" class="nav" id="navDevices" data-when="session" data-pane="devices" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7.5" r="5"/><circle cx="9" cy="7.5" r="1.75"/><path d="M9 12.5v2.5M6 15.5h6"/></svg><span>Devices</span></button>
             <button type="button" class="nav" id="navKeyboard" data-pane="keyboard" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4.5" width="14" height="9" rx="1.5"/><path d="M5 7.5h1M8.5 7.5h1M12 7.5h1M6.5 10.5h5"/></svg><span>Keyboard</span></button>
             <button type="button" class="nav" id="navConnection" data-pane="connection" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 7.5a5.75 5.75 0 1 0 .4 3.25"/><path d="M15 3.5v4h-4"/></svg><span>Connection</span></button>
             <button type="button" class="nav" id="navAppearance" data-pane="appearance" aria-current="false"><svg class="navIcon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="9" r="6.5"/><circle cx="6.5" cy="7.5" r=".8"/><circle cx="10.5" cy="6" r=".8"/><circle cx="12.5" cy="9.5" r=".8"/></svg><span>Appearance</span></button>
@@ -3085,6 +3077,66 @@
                    own settings, moved here while this shows (homeClipboard;
                    docs/design/2026-11-12-one-window.md). -->
               <div class="pgroup" id="clipSession" data-when="session"></div>
+            </section>
+
+            <!-- Devices (docs/design/2026-12-03-camera-microphone-and-usb.md,
+                 10; the maintainer's ask of 2026-12-04: under Settings, the
+                 bar kept minimal): this computer's camera, microphone and
+                 USB devices, for the remote desktop to use, each as RDP
+                 carries it and each a group of its own, the session's alone.
+                 Nothing is shared until the person turns it on here, and
+                 each stops at its switch, Disconnect and the session's end.
+                 Every group shows for the whole session and says why where
+                 it cannot be used (deviceGroup). In a session only: nothing
+                 of it is stored or read when you connect. -->
+            <section id="paneDevices" class="pane" aria-labelledby="winTitle" hidden>
+              <!-- The camera (the design, 3): the switch that shares the one
+                   chosen, its state, this computer's cameras, and while the
+                   remote desktop takes pictures what it gets, not mirrored,
+                   which only the person sees. -->
+              <div class="pgroup devGroup" id="devCamera">
+              <h4 class="ghead">Camera <span class="scope">This session</span></h4>
+              <div class="boxed">
+                <label class="prow" for="devCameraShare">
+                  <span class="rowtext"><span class="title">Share camera</span>
+                    <span class="subtitle" id="devCameraLine"></span></span>
+                  <span class="toggle"><input type="checkbox" id="devCameraShare" role="switch" /><span class="switch" aria-hidden="true"></span></span>
+                </label>
+                <div class="choices" id="devCameraChoices" role="radiogroup" aria-label="Camera"></div>
+              </div>
+              <select id="devCameraSelect" class="sel" hidden></select>
+              <video id="devCameraPreview" muted playsinline autoplay aria-label="Your camera, as the remote desktop gets it" hidden></video>
+              </div>
+              <!-- The microphone (the design, 4): a switch of its own, which
+                   can be turned on before the remote desktop listens;
+                   silence goes to the remote desktop while it listens and
+                   this is off; its level in its row while it is in use,
+                   which only the person sees. -->
+              <div class="pgroup devGroup" id="devMic">
+              <h4 class="ghead">Microphone <span class="scope">This session</span></h4>
+              <div class="boxed">
+                <label class="prow" for="devMicShare">
+                  <span class="rowtext"><span class="title">Share microphone</span>
+                    <span class="subtitle" id="devMicLine"></span></span>
+                  <canvas id="devMicLevel" aria-hidden="true" hidden></canvas>
+                  <span class="toggle"><input type="checkbox" id="devMicShare" role="switch" /><span class="switch" aria-hidden="true"></span></span>
+                </label>
+                <div class="choices" id="devMicChoices" role="radiogroup" aria-label="Microphone"></div>
+              </div>
+              <select id="devMicSelect" class="sel" hidden></select>
+              </div>
+              <!-- USB devices (the design, 5): each picked once in the
+                   browser's own chooser; the devices shared, each with
+                   Remove, and those this browser was allowed before, each
+                   with Share; or, where none can be shared, why. -->
+              <div class="pgroup devGroup" id="devUsb">
+              <h4 class="ghead">USB devices <span class="scope">This session</span></h4>
+              <div class="boxed" id="devUsbWhyBox" hidden><div class="prow is-off"><span class="rowtext"><span class="title" id="devUsbWhy"></span></span></div></div>
+              <div class="boxed" id="devUsbList"></div>
+              <button type="button" id="devUsbAdd" class="ghost">Add a device</button>
+              <p class="menuNote" id="devUsbSaid" role="status" hidden></p>
+              <p class="menuNote" id="devUsbNote"></p>
+              </div>
             </section>
 
             <section id="paneKeyboard" class="pane" aria-labelledby="winTitle" hidden>
@@ -3770,62 +3822,6 @@
         </div><!-- end clipSettings -->
     </div>
     </div>
-    <!-- Share devices (docs/design/2026-12-03-camera-microphone-and-usb.md, 2):
-         this computer's camera, microphone and USB devices, for the remote
-         desktop to use, each as RDP carries it. Shown once the remote
-         desktop has opened any of their channels, marked live while
-         anything is shared; its popover holds a group for each channel it
-         opened. Nothing is shared until the person turns it on here, and
-         each stops at its switch, Disconnect and the session's end. -->
-    <div class="menuWrap" id="devicesWrap">
-    <button type="button" id="devicesBtn" class="iconbtn" aria-expanded="false" aria-label="Share devices" data-why="Lets the remote desktop use this computer's camera, microphone or USB devices" hidden>
-      <svg class="barIcon" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="8.5" r="5.5"></circle><path d="M10 14v2.5M6.5 17.5h7"></path><g class="off"><circle cx="10" cy="8.5" r="2"></circle></g><g class="on"><circle cx="10" cy="8.5" r="2.2" fill="currentColor"></circle><circle cx="16.2" cy="3.2" r="1.3" fill="currentColor" stroke="none"></circle></g></svg>
-    </button>
-    <div class="menu wide" id="devicesMenu" role="dialog" aria-labelledby="devicesHead">
-      <h2 class="ghead" id="devicesHead">Share devices <span class="plain">For the remote desktop to use</span></h2>
-      <!-- The camera (the design, 3): this computer's cameras, the switch
-           that shares the one chosen, its state, and while shared what the
-           remote desktop gets, not mirrored, which only the person sees. -->
-      <div class="devGroup" id="devCamera" hidden>
-        <h4 class="ghead">Camera</h4>
-        <div class="boxed">
-          <label class="prow" for="devCameraShare">
-            <span class="rowtext"><span class="title">Share camera</span>
-              <span class="subtitle" id="devCameraLine"></span></span>
-            <span class="toggle"><input type="checkbox" id="devCameraShare" role="switch" /><span class="switch" aria-hidden="true"></span></span>
-          </label>
-          <div class="choices" id="devCameraChoices" role="radiogroup" aria-label="Camera"></div>
-        </div>
-        <select id="devCameraSelect" class="sel" hidden></select>
-        <video id="devCameraPreview" muted playsinline autoplay aria-label="Your camera, as the remote desktop gets it" hidden></video>
-      </div>
-      <!-- The microphone (the design, 4): silence goes to the remote
-           desktop while it listens and this is off; a level meter while
-           shared, which only the person sees. -->
-      <div class="devGroup" id="devMic" hidden>
-        <h4 class="ghead volHead">Microphone <canvas id="devMicLevel" aria-hidden="true" hidden></canvas></h4>
-        <div class="boxed">
-          <label class="prow" for="devMicShare">
-            <span class="rowtext"><span class="title">Share microphone</span>
-              <span class="subtitle" id="devMicLine"></span></span>
-            <span class="toggle"><input type="checkbox" id="devMicShare" role="switch" /><span class="switch" aria-hidden="true"></span></span>
-          </label>
-          <div class="choices" id="devMicChoices" role="radiogroup" aria-label="Microphone"></div>
-        </div>
-        <select id="devMicSelect" class="sel" hidden></select>
-      </div>
-      <!-- USB devices (the design, 5): each picked once in the browser's own
-           chooser; the devices shared, each with Remove, and those this
-           browser was allowed before, each with Share. -->
-      <div class="devGroup" id="devUsb" hidden>
-        <h4 class="ghead">USB devices</h4>
-        <div class="boxed" id="devUsbList"></div>
-        <button type="button" id="devUsbAdd" class="ghost">Add a device</button>
-        <p class="menuNote" id="devUsbSaid" role="status" hidden></p>
-        <p class="menuNote" id="devUsbNote"></p>
-      </div>
-    </div>
-    </div>
     <!-- Settings opens the session window at Display, the name at
          Details (docs/design/2026-10-26-island.md, In a session): one
          window of the session's settings in place of the Keyboard, Display
@@ -4030,7 +4026,7 @@
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
-             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
+             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, SESSION_ONLY_TOPICS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
@@ -4050,8 +4046,8 @@
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
              presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
     import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
-    import { cameraEncodes, deviceSupport, NO_DEVICES, DEVICES_WHY, devicesButton, devicesWhy, sharedAgainLine, MIC_LISTENING_NEWS,
-             deviceChoices, deviceFailure, cameraLine, microphoneLine, micLevelBars, MIC_LEVEL_BARS, usbDeviceName, USB_NOTE, usbFailure,
+    import { cameraEncodes, deviceSupport, NO_DEVICES, deviceGroup, sharedAgainLine, MIC_LISTENING_NEWS,
+             deviceChoices, deviceFailure, cameraLine, microphoneLine, micLevelBars, MIC_LEVEL_BARS, usbDeviceName, usbNote, usbFailure,
              usbLine, usbInFlight, deviceLogLine, cameraName, deviceCounts, micNewsDue } from './input.mjs';
     import { cameraSharer, micSharer, usbDescriptors, usbRunner } from './devices.mjs';
 
@@ -4321,7 +4317,7 @@
     /// The controls a standing bar names in its tooltip, in its order.
     /// Every control of the bar, the page's list of them (BAR_NAMES) and
     /// both grips: the pin and Keys, which came later, had been left out.
-    const barTipEls = ['barGrip', 'connBtn', 'pinBtn', 'keysBtn', 'audioMarker', 'clipboardMarker', 'devicesBtn', 'settingsBtn', 'fullBtn',
+    const barTipEls = ['barGrip', 'connBtn', 'pinBtn', 'keysBtn', 'audioMarker', 'clipboardMarker', 'settingsBtn', 'fullBtn',
       'kbdBtn', 'disconnectBtn', 'barGrip2'].map((id) => document.getElementById(id));
     const bar = tuckingBar({
       // Wrapped, not passed: the browser's own throw Illegal invocation
@@ -5945,7 +5941,7 @@
     /// The bar's controls that show, by name, in their order: those the
     /// page shows and hides; the grips and dividers are the style's.
     const BAR_NAMES = [['connBtn', 'connection'], ['pinBtn', 'pin'], ['keysBtn', 'keys'], ['audioMarker', 'sound'],
-      ['clipboardMarker', 'clipboard'], ['devicesBtn', 'devices'], ['settingsBtn', 'settings'], ['fullBtn', 'full screen'], ['kbdBtn', 'keyboard'],
+      ['clipboardMarker', 'clipboard'], ['settingsBtn', 'settings'], ['fullBtn', 'full screen'], ['kbdBtn', 'keyboard'],
       ['disconnectBtn', 'disconnect']];
     function barShows() {
       const shown = (id) => {
@@ -6086,10 +6082,10 @@
     // browser keeps it (barOrder). The dividers stay where they are, so a
     // control can be put in any group; the grips stay at the ends.
     const BAR_ITEM_IDS = { conn: 'connBtn', sep1: 'barSep1', pin: 'pinBtn', audio: 'audioMarker', keys: 'keysBtn', clipboard: 'clipboardMarker',
-      devices: 'devicesBtn', settings: 'settingsBtn', sep2: 'barSep2', full: 'fullBtn', kbd: 'kbdBtn', disconnect: 'disconnectBtn' };
+      settings: 'settingsBtn', sep2: 'barSep2', full: 'fullBtn', kbd: 'kbdBtn', disconnect: 'disconnectBtn' };
     /// What moves among the bar's children for a control: the wrap that
     /// holds it with its popover, where it has one.
-    const BAR_UNIT_IDS = { keys: 'keysWrap', clipboard: 'clipboardWrap', devices: 'devicesWrap', disconnect: 'disconnectWrap' };
+    const BAR_UNIT_IDS = { keys: 'keysWrap', clipboard: 'clipboardWrap', disconnect: 'disconnectWrap' };
     const barItemEl = (name) => document.getElementById(BAR_ITEM_IDS[name]);
     const barUnitEl = (name) => document.getElementById(BAR_UNIT_IDS[name] || BAR_ITEM_IDS[name]);
     const barOrderNow = () => prefs.barOrder || BAR_ORDER;
@@ -7508,11 +7504,12 @@
     const winSubEl = document.getElementById('winSub');
     const winBodyEl = document.getElementById('winBody');
     const TOPICS = { saved: 'Saved', details: 'Details', statistics: 'Statistics', monitor: 'Monitor', logs: 'Logs',
-      display: 'Display', sound: 'Sound', clipboard: 'Clipboard', keyboard: 'Keyboard', connection: 'Connection',
+      display: 'Display', sound: 'Sound', clipboard: 'Clipboard', devices: 'Devices', keyboard: 'Keyboard', connection: 'Connection',
       appearance: 'Appearance', about: 'About' };
-    /// The topics card mode lists, before connecting; bar mode lists This
+    /// The topics card mode lists, before connecting, which has no topic a
+    /// session alone has (SESSION_ONLY_TOPICS: Devices); bar mode lists This
     /// session's and the settings' (SESSION_VIEWS, store.mjs's one list).
-    const CARD_TOPICS = ['saved', ...SESSION_VIEWS.settings.filter((k) => k !== 'about'), 'logs', 'about'];
+    const CARD_TOPICS = ['saved', ...SESSION_VIEWS.settings.filter((k) => k !== 'about' && !SESSION_ONLY_TOPICS.includes(k)), 'logs', 'about'];
     const BAR_TOPICS = [...SESSION_VIEWS.session, ...SESSION_VIEWS.settings];
     const capital = (key) => key.charAt(0).toUpperCase() + key.slice(1);
     /// Each topic's pane and button, held: Pop out moves This session's panes
@@ -7639,6 +7636,8 @@
       if (key === 'sound' && soundVisShown()) startSoundVis();
       // Shown here, the remote's files are brought as at the box's opening.
       if (bar && key === 'clipboard') { homeClipboard('window'); bringFilesIfOpen(); }
+      // This computer's devices listed again each time theirs is shown.
+      if (bar && key === 'devices') devicesShown();
       if (key === 'details' && !popped) {
         unreadNotice = false;
         showConnState();
@@ -7849,7 +7848,7 @@
     // design, 6): cancelling the mousedown cancels the focusing steps
     // (HTML, the activation of a mousedown), so muting or opening a popover
     // does not stop the typing. Tab still reaches each, as a button.
-    for (const id of ['pinBtn', 'keysBtn', 'audioMarker', 'clipboardMarker', 'devicesBtn', 'settingsBtn', 'fullBtn']) {
+    for (const id of ['pinBtn', 'keysBtn', 'audioMarker', 'clipboardMarker', 'settingsBtn', 'fullBtn']) {
       document.getElementById(id).addEventListener('mousedown', (e) => e.preventDefault());
     }
     // The session's Details, copied as the card's Copy copies them.
@@ -7990,33 +7989,31 @@
     // A camera, a microphone and USB devices the remote desktop can use,
     // each as RDP carries it. Connect asks for each channel only where this
     // browser can serve it (deviceSupport), and accepting a channel shares
-    // nothing: the person shares each here, the camera and the microphone
-    // by a switch, a USB device by the browser's own chooser, and each stops
-    // at its switch, Disconnect and the session's end. devices.mjs's
-    // engines read the devices; the wasm's events say what the remote
-    // desktop wants of them. What a device carries is the person's, as the
-    // clipboard is: no picture, sound or transfer is logged, stored or shown
-    // but the camera's own preview and the microphone's level here, and
-    // Logs says states, formats and counts through deviceLogLine alone
-    // (deviceGuard in input.test.mjs holds these functions to it).
-    const devicesBtnEl = document.getElementById('devicesBtn');
-    const devicesMenuEl = document.getElementById('devicesMenu');
-    const devCameraEl = document.getElementById('devCamera');
+    // nothing: the person shares each in the session window's Settings,
+    // under Devices (the design, 10), a group a device, the camera and the
+    // microphone each by a switch of its own, a USB device by the browser's
+    // own chooser, and each stops at its switch, Disconnect and the
+    // session's end. devices.mjs's engines read the devices; the wasm's
+    // events say what the remote desktop wants of them. What a device
+    // carries is the person's, as the clipboard is: no picture, sound or
+    // transfer is logged, stored or shown but the camera's own preview and
+    // the microphone's level here, and Logs says states, formats and counts
+    // through deviceLogLine alone (deviceGuard in input.test.mjs holds
+    // these functions to it).
     const devCameraShareEl = document.getElementById('devCameraShare');
     const devCameraLineEl = document.getElementById('devCameraLine');
     const devCameraSelectEl = document.getElementById('devCameraSelect');
     const devCameraPreviewEl = document.getElementById('devCameraPreview');
-    const devMicEl = document.getElementById('devMic');
     const devMicShareEl = document.getElementById('devMicShare');
     const devMicLineEl = document.getElementById('devMicLine');
     const devMicSelectEl = document.getElementById('devMicSelect');
     const devMicLevelEl = document.getElementById('devMicLevel');
-    const devUsbEl = document.getElementById('devUsb');
+    const devUsbWhyBoxEl = document.getElementById('devUsbWhyBox');
+    const devUsbWhyEl = document.getElementById('devUsbWhy');
     const devUsbListEl = document.getElementById('devUsbList');
     const devUsbSaidEl = document.getElementById('devUsbSaid');
     const devUsbAddEl = document.getElementById('devUsbAdd');
-    document.getElementById('devUsbNote').textContent = USB_NOTE;
-    setBarWhy(devicesBtnEl, DEVICES_WHY);
+    const devUsbNoteEl = document.getElementById('devUsbNote');
     const drawCameraChoices = choiceList(devCameraSelectEl, document.getElementById('devCameraChoices'), 'devCameraChoice');
     const drawMicChoices = choiceList(devMicSelectEl, document.getElementById('devMicChoices'), 'devMicChoice');
 
@@ -8029,12 +8026,11 @@
     /// `ready` came, false again at its `gone`, a redirect and the end.
     const DEVICES_NONE_READY = { camera: false, microphone: false, usb: false };
     let devReady = { ...DEVICES_NONE_READY };
-    /// Which channels the remote desktop has opened at all this session: a
-    /// group, and the button, stay once they have come, so a switch never
-    /// goes from under the person's finger (gnome-remote-desktop opens and
-    /// closes the microphone's channel with each recording) and a device the
-    /// session lost is said where it was shared.
-    let devSeen = { ...DEVICES_NONE_READY };
+    /// What the session's Connect asked for, and whether it is a session of
+    /// Use all screens, which asks for none: with `devReady`, what each
+    /// group can do (deviceGroups).
+    let devAsked = { ...NO_DEVICES };
+    let devAllScreens = false;
     /// One count for every share begun, so an open the browser answers
     /// after its switch went off, or after the session ended, shares nothing.
     let devToken = 0;
@@ -8075,40 +8071,57 @@
     function devicesAsked(allScreens) {
       return allScreens ? { ...NO_DEVICES } : deviceSupport(window, cameraH264);
     }
+    /// What a session's Connect asked for (devicesAsked's answer, as it
+    /// went to connect()), kept for the session, whose groups say what was
+    /// not asked for and why.
+    function devicesSession(asked, allScreens) {
+      devAsked = asked;
+      devAllScreens = allScreens;
+      drawDevices();
+    }
+    /// What each group can do in this session, and why where it can do
+    /// nothing (deviceGroup; the design, 10): no session while a reconnect
+    /// waits, Use all screens, a device this browser cannot serve, a channel
+    /// the remote desktop has not opened.
+    function deviceGroups() {
+      const session = { live: Boolean(controller), allScreens: devAllScreens, asked: devAsked, ready: devReady };
+      return { camera: deviceGroup('camera', session), microphone: deviceGroup('microphone', session), usb: deviceGroup('usb', session) };
+    }
 
-    /// What is shared now, for the button and its explanation.
+    /// What is shared now, for the groups, a reconnect and Statistics.
     function devicesShared() {
       let usb = 0;
       for (const u of usbShared.values()) if (u.state === 'shared' || u.state === 'adding') usb += 1;
       return { camera: camera.state === 'shared' || camera.state === 'streaming', microphone: mic.state === 'shared', usb };
     }
 
-    /// The button, its explanation and the popover's groups, as the session
-    /// has them; the bar placed again when the button comes or goes.
+    /// The three groups of Settings' Devices as the session has them: each
+    /// there for the whole session, its switch or its Add a device for use
+    /// where the group can do something (deviceGroups), and its line its
+    /// state, or, with nothing to say of a device, why the group can do
+    /// nothing, or what its switch does.
     function drawDevices() {
       const shared = devicesShared();
-      const b = devicesButton(devSeen, shared);
-      devicesBtnEl.dataset.live = String(b.live);
-      setBarWhy(devicesBtnEl, devicesWhy(shared));
-      devCameraEl.hidden = !devSeen.camera;
-      devMicEl.hidden = !devSeen.microphone;
-      devUsbEl.hidden = !devSeen.usb;
+      const can = deviceGroups();
       devCameraShareEl.checked = camera.state === 'opening' || shared.camera;
-      devCameraShareEl.disabled = !devReady.camera && !shared.camera;
-      devMicShareEl.disabled = !devReady.microphone && mic.state !== 'shared';
-      devUsbAddEl.disabled = !devReady.usb;
-      devCameraLineEl.textContent = cameraLine(camera);
+      devCameraShareEl.disabled = !can.camera.usable && !shared.camera;
+      devCameraLineEl.textContent = camera.state === 'off' && !can.camera.usable ? can.camera.why : cameraLine(camera);
       devCameraLineEl.classList.toggle('warn', camera.state === 'failed' || camera.state === 'lost');
       devCameraPreviewEl.hidden = camera.state !== 'streaming' || !devCameraPreviewEl.srcObject;
       devMicShareEl.checked = mic.state === 'opening' || shared.microphone;
-      devMicLineEl.textContent = microphoneLine(mic);
+      devMicShareEl.disabled = !can.microphone.usable && mic.state !== 'shared';
+      devMicLineEl.textContent = mic.state === 'off' && !mic.listening && !can.microphone.usable ? can.microphone.why : microphoneLine(mic);
       devMicLineEl.classList.toggle('warn', mic.state === 'failed');
       devMicLevelEl.hidden = !(shared.microphone && mic.held);
+      // USB: why none can be added, in a box of its own over the devices
+      // there are; Add a device only where one can be; and the note.
+      devUsbWhyBoxEl.hidden = can.usb.usable;
+      devUsbWhyEl.textContent = can.usb.why;
+      devUsbAddEl.hidden = !can.usb.usable;
+      const note = usbNote(can.usb);
+      devUsbNoteEl.textContent = note;
+      devUsbNoteEl.hidden = !note;
       drawUsb();
-      if (devicesBtnEl.hidden === b.hidden) return;
-      devicesBtnEl.hidden = b.hidden;
-      if (b.hidden && devicesMenuEl.classList.contains('open')) closeMenus();
-      if (!sessionEl.hidden) placeBar();
     }
 
     /// The cameras and microphones of this computer, as choices: named by
@@ -8179,7 +8192,7 @@
         drawDevices();
         return;
       }
-      if (!controller || !devReady.camera || camera.state === 'opening') { drawDevices(); return; }
+      if (!deviceGroups().camera.usable || camera.state === 'opening') { drawDevices(); return; }
       const token = ++devToken;
       // The camera chosen, or for a reconnect the one the lost session shared.
       const chosen = typeof wanted === 'string' ? wanted : devCameraSelectEl.value;
@@ -8287,7 +8300,6 @@
       const ours = event && event.camera === camera.id && camera.id !== 0;
       if (kind === 'ready') {
         devReady = { ...devReady, camera: true };
-        devSeen = { ...devSeen, camera: true };
         listDevices();
         shareAgain('camera');
       } else if (kind === 'gone') {
@@ -8351,7 +8363,10 @@
     /// browser asks the first time) and its sound sent in place of silence;
     /// off: the microphone let go, its light off, and silence sent while
     /// the remote desktop listens, so an application recording there gets
-    /// a quiet microphone rather than one that fails.
+    /// a quiet microphone rather than one that fails. On in any session
+    /// that asked for the microphone, before the remote desktop has opened
+    /// its channel too (the design, 10): gnome-remote-desktop opens it only
+    /// while an application records, and a person shares before a call.
     async function micShare(on, wanted) {
       if (!on) {
         const was = mic.state === 'shared' || mic.state === 'opening';
@@ -8362,7 +8377,7 @@
         drawDevices();
         return;
       }
-      if (!controller || !devReady.microphone || mic.state === 'opening') { drawDevices(); return; }
+      if (!deviceGroups().microphone.usable || mic.state === 'opening') { drawDevices(); return; }
       mic = { ...mic, deviceId: typeof wanted === 'string' ? wanted : devMicSelectEl.value };
       await micOpen(true);
     }
@@ -8391,7 +8406,7 @@
         drawDevices();
         return;
       }
-      if (mic.opening !== token || !controller || !devReady.microphone) {
+      if (mic.opening !== token || !deviceGroups().microphone.usable) {
         try { engine.close(); } catch (_) { /* closed already */ }
         if (mic.opening === token) mic = { ...mic, ...MIC_OFF, deviceId };
         drawDevices();
@@ -8454,14 +8469,13 @@
     /// recording opened, its format changed, or closed. gnome-remote-desktop
     /// opens the channel only while an application records, `ready` and at
     /// once `open`, and closes it when recording stops, where a Windows
-    /// server may keep it open for the session: so the group stays once it
-    /// has come, the person's switch as they left it.
+    /// server may keep it open for the session: so the person's switch
+    /// stays as they left it, and works before the first `ready`.
     function onMicrophone(event) {
       const kind = event && event.kind;
       pageLog('info', deviceLogLine('microphone', event));
       if (kind === 'ready') {
         devReady = { ...devReady, microphone: true };
-        devSeen = { ...devSeen, microphone: true };
         listDevices();
         shareAgain('microphone');
       } else if (kind === 'open' || kind === 'format') {
@@ -8488,14 +8502,15 @@
       drawDevices();
     }
 
-    /// The microphone's level while it is shared and the popover open: the
-    /// volume popover's small bars, lit by micLevelBars, on animation frames.
+    /// The microphone's level while it is in use and Settings shows Devices:
+    /// the volume popover's small bars, lit by micLevelBars, on animation
+    /// frames.
     let micMeterRunning = false;
     function micMeter() {
       if (micMeterRunning) return;
       micMeterRunning = true;
       const frame = () => {
-        if (mic.state !== 'shared' || !mic.held || !micEngine || !devicesMenuEl.classList.contains('open')) { micMeterRunning = false; return; }
+        if (mic.state !== 'shared' || !mic.held || !micEngine || !topicShown('devices')) { micMeterRunning = false; return; }
         let peak = 0;
         try { peak = Number(micEngine.level()) || 0; } catch (_) { peak = 0; }
         paintMicLevel(micLevelBars(peak));
@@ -8616,7 +8631,7 @@
       entry.runner = null;
       try { Promise.resolve(entry.device.close()).catch(() => {}); } catch (_) { /* closed already */ }
     }
-    /// The popover's USB rows: the devices shared or given back this session,
+    /// The USB group's rows: the devices shared or given back this session,
     /// then those this browser was allowed before and not shared, each with
     /// Remove or Share.
     function drawUsb() {
@@ -8697,7 +8712,6 @@
       const entry = event ? usbShared.get(event.device) : undefined;
       if (kind === 'ready') {
         devReady = { ...devReady, usb: true };
-        devSeen = { ...devSeen, usb: true };
         usbAllowed();
         shareAgain('usb');
       } else if (kind === 'gone') {
@@ -8740,7 +8754,6 @@
       usbShared.clear();
       usbTally = { requests: 0, bytesIn: 0, bytesOut: 0 };
       devReady = { ...DEVICES_NONE_READY };
-      devSeen = { ...DEVICES_NONE_READY };
       devUsbSaidEl.hidden = true;
       drawDevices();
     }
@@ -8768,10 +8781,13 @@
       if (line) sayOnBar(line);
     }
     /// Go-live: a channel that came ready before connect() settled shares
-    /// again now that there is a controller.
+    /// again now that there is a controller, and the microphone whether or
+    /// not its channel has come, which it does not wait for (the design,
+    /// 10); and the groups say what they can do in the session there now is.
     function devicesLive() {
-      for (const kind of ['camera', 'microphone', 'usb']) if (devReady[kind]) shareAgain(kind);
+      for (const kind of ['camera', 'microphone', 'usb']) if (devReady[kind] || kind === 'microphone') shareAgain(kind);
       if (mic.listening) micStart();
+      drawDevices();
     }
 
     /// Statistics' Devices, while anything is shared: states, formats and
@@ -8795,11 +8811,20 @@
       return out;
     }
 
-    registerMenu(devicesBtnEl, devicesMenuEl, () => {
+    /// Settings' Devices shown (showTopic): this computer's cameras and
+    /// microphones, and the USB devices this browser was allowed before,
+    /// listed again, and the microphone's level drawn while it shows.
+    function devicesShown() {
       listDevices();
       if (devReady.usb) usbAllowed();
       micMeter();
-    });
+    }
+    // A camera or a microphone plugged in or taken out while the topic
+    // shows is listed at once (Media Capture and Streams 9.2, the
+    // devicechange event).
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === 'function') {
+      navigator.mediaDevices.addEventListener('devicechange', () => { if (topicShown('devices')) listDevices(); });
+    }
     drawDevices();
 
     // ── Focus rings for the keyboard ──────────────────────────────────────────
@@ -14113,6 +14138,7 @@
       // a reconnect shares again what the lost one shared (devicesEnded).
       if (!reconnecting) devicesEnded(false);
       const devices = devicesAsked(Boolean(windows));
+      devicesSession(devices, Boolean(windows));
       await attempts.attempt(connect, {
         url: wsUrl, domain, user, password: pass,
         width, height, audio, audioOpus: audio && audioOpusSupported, scale: want.scale,

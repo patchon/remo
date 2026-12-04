@@ -116,8 +116,15 @@ export function defaultPrefs(mac) {
 /// first of each where its button opens it until another was shown.
 export const SESSION_VIEWS = Object.freeze({
   session: Object.freeze(['details', 'statistics', 'monitor', 'logs']),
-  settings: Object.freeze(['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about']),
+  settings: Object.freeze(['display', 'sound', 'clipboard', 'devices', 'keyboard', 'connection', 'appearance', 'about']),
 });
+
+/// The settings topics a session alone has: Devices, this computer's camera,
+/// microphone and USB devices shared with the remote desktop, of which
+/// nothing is stored and nothing is read when you connect, so the card's
+/// window, before connecting, does not list it
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md, 10).
+export const SESSION_ONLY_TOPICS = Object.freeze(['devices']);
 
 /// The words a setting read when you connect shows in a session in place
 /// of its control: its value, and when it is set

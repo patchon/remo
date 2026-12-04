@@ -103,7 +103,7 @@ the check has to fail.
 `camera` gives the harness's Chrome a fake camera that plays a computed
 picture (tools/suite/devices.py: each frame its number as a row of cells, and
 colour patches), signs in, turns the page's Share camera on, as a person would
-from the bar's Share devices, and has the guest's browser show the stage's
+in Settings under Devices, and has the guest's browser show the stage's
 `camera` scene, which opens the camera the session gives it and draws it
 large. The page's canvas is read where the scene draws it, at every animation
 frame, for some seconds. So **the camera the guest gets is this computer's,
@@ -2864,8 +2864,9 @@ def shot_check(args, out):
     return report
 
 
-# The page's Share devices button shows once the remote desktop has opened a device's channel, a
-# moment after the session is up: it and a switch in its popover are waited for this long.
+# A switch of the page's Devices (Settings) can be turned once the remote desktop has opened its
+# device's channel, a moment after the session is up (the microphone's from go-live): it is
+# waited for this long.
 DEVICES_WITHIN_S = 30
 # From Share camera on to the guest's scene showing the camera: the page opens its camera, the
 # server makes a device of it, and the guest's browser finds it at its next try, a second apart.
@@ -2891,24 +2892,24 @@ FAKE_DEVICES = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-s
 
 
 def share_device(page, name, on):
-    """The Share devices popover's switch `name` turned `on` or off, as a person would, once the
-    button and the switch are there: the switch's state a moment later, and what the popover says."""
+    """The switch `name` of Settings' Devices turned `on` or off, as a person would, once it can
+    be: the switch's state a moment later, and what the pane says."""
     deadline = time.monotonic() + DEVICES_WITHIN_S
     while True:
         answer = page.evaluate(devices.devices_js(name, on)) or {}
         if answer.get('found') and not answer.get('disabled'):
             break
         if time.monotonic() > deadline:
-            raise RuntimeError('{}: {} within {} s; the popover says {!r}'.format(
+            raise RuntimeError('{}: {} within {} s; Devices says {!r}'.format(
                 name, answer.get('why') or 'the switch stayed disabled', DEVICES_WITHIN_S, answer.get('said')))
         time.sleep(0.5)
     # What the page makes of the press: a device it could not open turns its switch back off.
     time.sleep(1.5)
     answer = page.evaluate(devices.devices_js(name, on, press=False)) or {}
     page.evaluate(devices.DEVICES_CLOSE_JS)
-    note(f'{name} {"on" if on else "off"}: the popover says {answer.get("said")!r}')
+    note(f'{name} {"on" if on else "off"}: Devices says {answer.get("said")!r}')
     if answer.get('on') != on:
-        raise RuntimeError(f'{name} is {"off" if on else "on"} again after it was pressed; the popover says '
+        raise RuntimeError(f'{name} is {"off" if on else "on"} again after it was pressed; Devices says '
                            f'{answer.get("said")!r}')
     return {'on': answer.get('on'), 'said': answer.get('said')}
 

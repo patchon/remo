@@ -1973,10 +1973,13 @@ export function normaliseBarEdge(value) {
 /// in the order the page's markup has them
 /// (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The bar's
 /// order): the connection, the pin, the speaker, Keys, the clipboard,
-/// Share devices (docs/design/2026-12-03-camera-microphone-and-usb.md, 2),
 /// Settings, Full screen, the phone's keyboard and Disconnect. The grips
-/// stay at the ends.
-export const BAR_ORDER = ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
+/// stay at the ends. (For a day the list had Share devices after the
+/// clipboard, which went into Settings:
+/// docs/design/2026-12-03-camera-microphone-and-usb.md, 10; an order stored
+/// that day reads without it, normaliseBarOrder dropping a name it does
+/// not know.)
+export const BAR_ORDER = ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
 /// How far a press on a bar control moves before it carries the control,
 /// for a mouse or a pen and for a finger, in CSS pixels.
 export const BAR_CARRY_SLOP_PX = 6;
@@ -8886,8 +8889,9 @@ export function wsUrlFor(location) {
 
 // ── Devices from this computer (docs/design/2026-12-03-camera-microphone-and-usb.md) ──
 // The page's side of a camera, a microphone and USB devices shared with the
-// remote desktop: what this browser can serve, the Share devices button's
-// state and the words for each device. The engines that read the devices
+// remote desktop: what this browser can serve, what each group of Settings'
+// Devices can do in a session and the words for each device. The engines
+// that read the devices
 // are devices.mjs's; nothing here touches one, and nothing here carries what
 // a device carries (CLAUDE.md, Devices from this computer): the words name
 // states, formats, counts and sizes.
@@ -8934,22 +8938,35 @@ export function deviceSupport(win, h264) {
 /// ends the fullscreen of every window of the opener chain.
 export const NO_DEVICES = Object.freeze({ camera: false, microphone: false, usb: false });
 
-/// The Share devices button's name, and its explanation while nothing is
-/// shared (the design, 2).
-export const DEVICES_NAME = 'Share devices';
-export const DEVICES_WHY = "Lets the remote desktop use this computer's camera, microphone or USB devices";
+/// Why a device cannot be shared in this session, by what stops it (the
+/// design, 10): each group of Settings' Devices shows for the whole session
+/// and says so in its own line.
+export const DEVICES_OFFLINE = 'Not connected to the remote desktop';
+export const DEVICES_ALL_SCREENS = 'Devices cannot be shared in Use all screens';
+const DEVICE_NO_BROWSER = Object.freeze({
+  camera: 'This browser cannot share a camera', microphone: 'This browser cannot share a microphone', usb: 'This browser cannot share USB devices',
+});
+const DEVICE_NOT_TAKEN = Object.freeze({ camera: 'The remote desktop takes no camera', usb: 'The remote desktop takes no USB devices' });
 
-/// The Share devices button (the design, 2): shown once the remote desktop
-/// has opened any of the three channels this session (`ready`, each
-/// true once its `ready` came), and live while anything is shared
-/// (`shared`: `camera` and `microphone` true or false, `usb` how many).
-export function devicesButton(ready, shared) {
-  const r = ready && typeof ready === 'object' ? ready : {};
-  const s = shared && typeof shared === 'object' ? shared : {};
-  return {
-    hidden: !(r.camera === true || r.microphone === true || r.usb === true),
-    live: s.camera === true || s.microphone === true || (Number.isInteger(s.usb) && s.usb > 0),
-  };
+/// Whether `kind` ('camera', 'microphone' or 'usb') can be shared in this
+/// session, and where it cannot, by what (`reason`) and in which words
+/// (`why`), the first of: Use all screens, which asks for no device
+/// ('all-screens'); no session to share with, as while a reconnect waits
+/// (`live` false, 'offline'); a device Connect asked for none of, this
+/// browser being unable to serve it (`asked`, 'browser'); and a channel the
+/// remote desktop has not opened (`ready`, 'server'). The microphone waits
+/// for no channel: gnome-remote-desktop opens its only while an application
+/// records, so it is shared ahead of that, for a person to turn on before
+/// a call. The camera and a USB device are announced on their channel, and
+/// wait for it.
+export function deviceGroup(kind, session) {
+  const s = session && typeof session === 'object' ? session : {};
+  const no = (reason, why) => ({ usable: false, reason, why });
+  if (s.allScreens === true) return no('all-screens', DEVICES_ALL_SCREENS);
+  if (s.live !== true) return no('offline', DEVICES_OFFLINE);
+  if (!(s.asked && s.asked[kind] === true)) return no('browser', DEVICE_NO_BROWSER[kind] || '');
+  if (kind !== 'microphone' && !(s.ready && s.ready[kind] === true)) return no('server', DEVICE_NOT_TAKEN[kind] || '');
+  return { usable: true, reason: '', why: '' };
 }
 
 /// What is shared, in words: the camera, the microphone and the USB
@@ -8962,13 +8979,6 @@ function sharedList(shared) {
   if (Number.isInteger(s.usb) && s.usb > 0) parts.push(s.usb === 1 ? 'a USB device' : `${s.usb} USB devices`);
   if (parts.length < 2) return parts.join('');
   return parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
-}
-
-/// The button's explanation, its tooltip's second line: what it does while
-/// nothing is shared, and what is shared while anything is.
-export function devicesWhy(shared) {
-  const what = sharedList(shared);
-  return what ? `Sharing ${what} with the remote desktop` : DEVICES_WHY;
 }
 
 /// The bar's word once a reconnect has brought the session back and shared
@@ -9040,17 +9050,18 @@ export function cameraLine(camera) {
   return 'The remote desktop sees it while this is on';
 }
 
-/// The microphone's line under Share microphone (the design, 4): while
-/// the browser is asked for it, or why it could not be shared (`state`
-/// 'opening' and 'failed' with `why`); otherwise whether the remote desktop
-/// listens (`listening`, an Open come and not closed) and, while it does,
-/// whether it hears the microphone (`state` 'shared') or silence.
+/// The microphone's line under Share microphone (the design, 4 and 10), in
+/// the camera's words: while the browser is asked for it, or why it could
+/// not be shared (`state` 'opening' and 'failed' with `why`); shared, whether
+/// the remote desktop uses it (`listening`, an Open come and not closed);
+/// and not shared, what the switch does, or, while the remote desktop
+/// listens, that it hears silence.
 export function microphoneLine(mic) {
   const m = mic && typeof mic === 'object' ? mic : {};
   if (m.state === 'opening') return 'Asking the browser for the microphone';
   if (m.state === 'failed') return typeof m.why === 'string' && m.why ? m.why : 'The microphone could not be shared';
-  if (m.listening !== true) return 'The remote desktop is not listening';
-  if (m.state === 'shared') return 'The remote desktop is listening';
+  if (m.state === 'shared') return m.listening === true ? 'In use by the remote desktop' : 'Shared, not in use by the remote desktop';
+  if (m.listening !== true) return 'The remote desktop hears it while this is on';
   return 'The remote desktop is listening, but your microphone is not shared, so it hears silence';
 }
 
@@ -9064,7 +9075,7 @@ export function micLevelBars(peak, bars = MIC_LEVEL_BARS) {
   return Math.max(0, Math.min(bars, Math.ceil(((db + 60) / 60) * bars)));
 }
 
-/// A USB device's name as the popover says it (WebUSB's USBDevice): its
+/// A USB device's name as its row says it (WebUSB's USBDevice): its
 /// product name, or its vendor and product ids, four hex digits each.
 export function usbDeviceName(device) {
   const d = device && typeof device === 'object' ? device : {};
@@ -9078,6 +9089,20 @@ export function usbDeviceName(device) {
 /// share as USB, and what Windows needs for the rest.
 export const USB_NOTE = "Cameras, microphones, keyboards, mice and storage can't be shared as USB devices from a browser. "
   + 'On Windows this computer needs the WinUSB driver for the device.';
+/// The note where the remote desktop takes no USB device (the design, 10):
+/// who does. MS-RDPEUSB's server is Windows', behind its policy for Plug and
+/// Play device redirection (measured in the lab, the design, 9);
+/// gnome-remote-desktop and xrdp have none.
+export const USB_NOT_TAKEN_NOTE = 'Windows takes them where its settings allow USB redirection';
+/// The note under the USB group, by what the group can do (`group`,
+/// deviceGroup's answer): what a browser cannot share where a device can be
+/// added, who takes USB devices where this remote desktop does not, and
+/// nothing where the group's own line says it all.
+export function usbNote(group) {
+  const g = group && typeof group === 'object' ? group : {};
+  if (g.usable === true) return USB_NOTE;
+  return g.reason === 'server' ? USB_NOT_TAKEN_NOTE : '';
+}
 
 /// Why a USB device could not be shared, or '' where the person closed the
 /// browser's chooser without picking one (WebUSB, requestDevice: a
@@ -9091,7 +9116,7 @@ export function usbFailure(error) {
   return 'The device could not be opened';
 }
 
-/// A USB device's line in the popover: `state` 'adding' while the remote
+/// A USB device's line in its row: `state` 'adding' while the remote
 /// desktop is told of it, 'shared' once it is the remote desktop's,
 /// 'retracted' when the remote desktop gave it back, 'gone' when it was
 /// unplugged or the remote desktop stopped taking devices, 'refused' and

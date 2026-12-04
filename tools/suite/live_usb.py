@@ -18,8 +18,8 @@ so that a looped, stale or altered one is told from a right one. The check:
 - **grants it to the harness's Chrome** as the browser's chooser would, by the grant Chrome itself
   writes into its profile for the page's origin (`webusb_grant`): the page lists it among the
   devices this browser was allowed before (`navigator.usb.getDevices()`), and no chooser opens;
-- **signs in**, as live.py's checks do, opens Share devices on the session bar (`#devicesBtn`,
-  its popover `#devicesMenu`) and presses Share on the device's row;
+- **signs in**, as live.py's checks do, opens the session window's Settings at Devices
+  (`#settingsBtn`, `#navDevices`, the pane `#paneDevices`) and presses Share on the device's row;
 - **asks the guest** (`--guest-usb`, a command that runs tools/suite/usb_guest.ps1 in the guest's
   own session and prints its lines): the device has to be present there, its status OK, its
   driver WinUSB, and a program has to get through WinUSB what the device computes: each bulk
@@ -33,9 +33,9 @@ which is said and not counted.
 
 Windows offers RemoteFX USB redirection only where the policy "Do not allow supported Plug and
 Play device redirection" is Disabled (HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows NT\\Terminal
-Services, fDisablePNPRedir = 0), and reads it when Remote Desktop Services start: a guest that
-never opens the channel gets no Share devices button, which the check says. gnome-remote-desktop
-and xrdp have no USB redirection at all.
+Services, fDisablePNPRedir = 0), and reads it when Remote Desktop Services start: for a guest
+that never opens the channel the page's Devices offers no Add a device, which the check says.
+gnome-remote-desktop and xrdp have no USB redirection at all.
 
 What the guest says, its lines held to what the device computes:
 
@@ -84,16 +84,18 @@ sys.path.insert(0, HERE)
 import usb_gadget  # tools/usb_gadget.py: the device, its rules and what it computes
 
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
-# How long the page is given to show Share devices once signed in: the server opens URBDRC a
-# moment after the desktop, and a server that does not offer it never shows the button.
+# How long the page is given to offer Add a device once signed in: the server opens URBDRC a
+# moment after the desktop, and for a server that does not the page never offers it.
 DEVICES_WITHIN_S = 30
 # How long the guest's program waits for the device to appear after Share: Windows binds a
 # driver to a new device first, WinUSB from its own store at the device's first connection.
 GUEST_WAIT_S = 45
-# The page's controls the check presses, as the session bar holds them.
-DEVICES_BUTTON, DEVICES_MENU = 'devicesBtn', 'devicesMenu'
+# The page's controls the check presses: the session bar's Settings, its window's Devices topic
+# and that topic's pane, and Add a device, which the page offers only once the remote desktop
+# takes USB devices (static/index.html; a popover of the bar's own until 2026-12-04).
+SETTINGS_BUTTON, DEVICES_NAV, DEVICES_MENU, USB_ADD = 'settingsBtn', 'navDevices', 'paneDevices', 'devUsbAdd'
 
-# Press Share on the device's row of Share devices: the row is the nearest element holding the
+# Press Share on the device's row of Devices: the row is the nearest element holding the
 # device's name and one Share button alone. A string: the outcome, for the report.
 SHARE_JS = """
 (() => {
@@ -286,11 +288,15 @@ def usb_check(args, out):
             raise RuntimeError('the device itself answers this computer wrong: ' + '; '.join(local))
         page = open_desktop(live, session)
         if not live.wait_until(lambda: page.evaluate(
-                f"(() => {{ const b = document.getElementById('{DEVICES_BUTTON}'); return !!b && !b.hidden; }})()"),
+                f"(() => {{ const b = document.getElementById('{USB_ADD}'); return !!b && !b.hidden; }})()"),
                 DEVICES_WITHIN_S):
-            raise RuntimeError('the page shows no Share devices: the remote desktop did not open URBDRC (on Windows '
+            raise RuntimeError('the page offers no USB device to share: the remote desktop did not open URBDRC (on Windows '
                                '"Do not allow supported Plug and Play device redirection" has to be Disabled)')
-        page.evaluate(f"document.getElementById('{DEVICES_BUTTON}').click()", user_gesture=True)
+        # Settings, then Devices, as a person would: the window opened where it is closed, which
+        # is hidden by its visibility and keeps its boxes (CSSOM View, checkVisibility).
+        page.evaluate(f"(() => {{ const nav = document.getElementById('{DEVICES_NAV}'); "
+                      f"if (!nav.checkVisibility({{ visibilityProperty: true }})) document.getElementById('{SETTINGS_BUTTON}').click(); "
+                      "nav.click(); })()", user_gesture=True)
         shared = 'no-menu'
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -301,7 +307,7 @@ def usb_check(args, out):
             time.sleep(0.5)
         report['share'] = shared
         if shared != 'pressed':
-            raise RuntimeError(f'Share devices offers no Share for {usb_gadget.PRODUCT}: {shared}')
+            raise RuntimeError(f'Devices offers no Share for {usb_gadget.PRODUCT}: {shared}')
         live.note('shared; asking the guest')
         reading = subprocess.run(args.guest_usb, shell=True, capture_output=True, text=True, timeout=GUEST_WAIT_S * 4)
         lines = [line for line in reading.stdout.splitlines() if '|' in line]

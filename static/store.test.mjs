@@ -141,7 +141,13 @@ test('the session window\'s last topics are this browser\'s, and sessionTopicFor
   const written = (p) => JSON.parse(serialisePrefs({ ...defaultPrefs(), ...p }));
   eq(['topicSettings' in written({ topicSettings: 'display' }), written({ topicSettings: 'clipboard' }).topicSettings, written({ topicSession: 'statistics' }).topicSession],
      [false, 'clipboard', 'statistics']);
-  eq(store.SESSION_VIEWS, { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about'] });
+  eq(store.SESSION_VIEWS, { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'devices', 'keyboard', 'connection', 'appearance', 'about'] });
+  // Devices is a session's alone: nothing of it is stored or read when you
+  // connect, so the card's window does not list it
+  // (docs/design/2026-12-03-camera-microphone-and-usb.md, 10).
+  eq(store.SESSION_ONLY_TOPICS, ['devices']);
+  eq([read({ topicSettings: 'devices' }).topicSettings, written({ topicSettings: 'devices' }).topicSettings, store.sessionTopicFor('settings', 'devices', true)],
+     ['devices', 'devices', 'devices'], "remembered as a session's last settings topic, on a touch screen too");
   eq([store.sessionTopicFor('settings', 'sound', false), store.sessionTopicFor('session', 'monitor', false)], ['sound', 'monitor']);
   eq(store.sessionTopicFor('settings', 'keyboard', true), 'display', 'no Keyboard topic on a touch screen');
   eq([store.sessionTopicFor('settings', 'logs', false), store.sessionTopicFor('session', undefined, false)], ['display', 'details'], 'another view\'s, or none: the first');
@@ -273,7 +279,7 @@ test('who you are connected as shows on the bar unless switched off, and is stor
   eq(['barWho' in JSON.parse(serialisePrefs(store.defaultPrefs())), JSON.parse(serialisePrefs({ ...store.defaultPrefs(), barWho: false })).barWho], [false, false]);
   // The bar's order, stored only when it is not the default, read through
   // normaliseBarOrder (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md).
-  const moved = ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
+  const moved = ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
   eq([store.defaultPrefs().barOrder, parsePrefs(JSON.stringify({ v: PREFS_VERSION, barOrder: moved })).barOrder, parsePrefs(JSON.stringify({ v: PREFS_VERSION, barOrder: 'pin' })).barOrder],
      [null, moved, null]);
   eq(['barOrder' in JSON.parse(serialisePrefs(store.defaultPrefs())), JSON.parse(serialisePrefs({ ...store.defaultPrefs(), barOrder: moved })).barOrder,

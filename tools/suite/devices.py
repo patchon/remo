@@ -563,22 +563,31 @@ def camera_tap_js(freeze):
             .replace('CENTRE_FRACTIONS', json.dumps(centres)).replace('FREEZE', 'true' if freeze else 'false'))
 
 
-# The page's Share devices popover (static/index.html: the bar's #devicesBtn opens #devicesMenu),
-# and in it the switch whose name says `wanted` turned on or off, as a person would: the button
-# pressed to open the popover where it is closed, then the switch pressed where it is not already
-# as wanted; or, without `press`, the switch's state read and nothing pressed. What it finds, and
-# what the popover says, is the answer; nothing of the page's internals is read but those two
-# elements and the switches in the popover.
+# The page's Devices, a topic of the session window's Settings (static/index.html: the bar's
+# #settingsBtn opens the window, #navDevices shows #paneDevices; until 2026-12-04 a popover of the
+# bar's own), and in it the switch whose name says `wanted` turned on or off, as a person would:
+# Settings pressed to open the window where it is closed and Devices chosen where another topic
+# shows, then the switch pressed where it is not already as wanted; or, without `press`, the
+# switch's state read and nothing pressed. What it finds, and what the pane says, is the answer;
+# nothing of the page's internals is read but those elements and the switches in the pane. Shown
+# is seen: the window closed keeps its boxes and is hidden by its visibility (CSSOM View,
+# checkVisibility), which a test of its boxes alone took for open, so that the switch was pressed
+# in a window nobody could see (found 2026-12-04).
 DEVICES_JS = """
 ((wanted, on, press) => {
-  const button = document.getElementById('devicesBtn');
-  const menu = document.getElementById('devicesMenu');
-  const shown = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
+  const settings = document.getElementById('settingsBtn');
+  const nav = document.getElementById('navDevices');
+  const menu = document.getElementById('paneDevices');
+  const shown = (el) => !!el && !el.hidden && el.getClientRects().length > 0 && el.checkVisibility({ visibilityProperty: true });
   const said = () => (menu ? menu.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 600);
-  if (!button || !menu) return { found: false, why: 'the page has no Share devices button' };
-  if (!shown(button)) return { found: false, why: 'the Share devices button is not shown' };
-  if (press && !shown(menu)) button.click();
-  if (press && !shown(menu)) return { found: false, why: 'the Share devices popover did not open', said: said() };
+  if (!settings || !nav || !menu) return { found: false, why: "the page's Settings has no Devices" };
+  if (!shown(settings)) return { found: false, why: 'the Settings button is not shown' };
+  if (press && !shown(menu)) {
+    if (!shown(nav)) settings.click();
+    if (!shown(nav)) return { found: false, why: 'Settings did not open' };
+    nav.click();
+  }
+  if (press && !shown(menu)) return { found: false, why: 'Settings did not show Devices', said: said() };
   const text = (el) => (el ? el.textContent : '').replace(/\\s+/g, ' ').trim();
   const own = (el) => {
     const parts = [el.getAttribute('aria-label') || ''];
@@ -597,7 +606,7 @@ DEVICES_JS = """
     rows.sort((a, b) => text(a[1]).length - text(b[1]).length);
     control = rows.length ? rows[0][0] : null;
   }
-  if (!control) return { found: false, why: `no switch in the popover is named ${wanted}`, said: said() };
+  if (!control) return { found: false, why: `no switch in Devices is named ${wanted}`, said: said() };
   const state = () => (control.matches('input') ? control.checked
     : (control.getAttribute('aria-checked') || control.getAttribute('aria-pressed')) === 'true');
   if (control.disabled || control.getAttribute('aria-disabled') === 'true') {
@@ -622,12 +631,12 @@ def devices_js(wanted, on, press=True):
                                                    f'{"true" if press else "false"}')
 
 
-# The Share devices popover closed again, where it is open.
+# The session window closed again, where it is open: by Settings, which closes what it opened.
 DEVICES_CLOSE_JS = """
 (() => {
-  const button = document.getElementById('devicesBtn');
-  const menu = document.getElementById('devicesMenu');
-  if (button && menu && !menu.hidden && menu.getClientRects().length > 0) button.click();
+  const settings = document.getElementById('settingsBtn');
+  const menu = document.getElementById('paneDevices');
+  if (settings && menu && !menu.hidden && menu.checkVisibility({ visibilityProperty: true })) settings.click();
   return true;
 })()
 """

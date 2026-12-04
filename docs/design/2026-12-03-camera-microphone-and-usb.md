@@ -40,18 +40,19 @@ the remote session. They chose, from the three ways below, all three, the camera
   browser's own indicator shows a camera or microphone in use as it does for any page.
 - **What a device carries is the person's, as the clipboard is**: camera pictures, microphone sound
   and the bytes of a USB transfer are never logged at any level, stored or shown, but the camera's
-  own preview and the microphone's level meter in the popover, which the person sees of
+  own preview and the microphone's level meter where the person shares them, which they see of
   themselves. Lines and Statistics say states, formats, counts, sizes and rates. Core's types that
   carry such bytes print their lengths in `Debug`.
-- The bar gets one button, Share devices (`#devicesBtn`), shown once the remote desktop has opened
-  any of the three channels, marked live (the accent picture, `data-live`) while anything is
-  shared, its popover (`#devicesMenu`) holding a group for each channel the server opened.
+- Each is shared from the session window's Settings, under Devices, a group a device (section 10,
+  the maintainer's ask of 2026-12-04). Until then the bar had one button, Share devices, shown
+  once the remote desktop had opened any of the three channels, its popover holding a group for
+  each channel the server opened.
 
 ## 3. The camera (MS-RDPECAM)
 
 - The server opens `RDCamera_Device_Enumerator`; the client sends a Select Version Request
   (2.2.2.1, version 2) and reads the Select Version Response. Core then says the enumerator is
-  ready (`CameraEvent::Ready`), and the page shows the Camera group.
+  ready (`CameraEvent::Ready`), and the page's Share camera can be turned on.
 - Share camera on: the page opens the camera, works out the media types it offers (H.264 at the
   standard sizes the camera's capabilities reach, at its frame rate, `DecodingRequired`), and asks
   core to add it with an id the page chose. Core sends a Device Added Notification (2.2.2.3) naming
@@ -76,12 +77,12 @@ the remote session. They chose, from the three ways below, all three, the camera
   client does) and the page sends a packet at a time (`microphone_data`, an Incoming Data PDU and a
   Data PDU each).
 - Before the person shares, the page sends silence of the open format, so an application recording
-  in the session gets a microphone that is quiet rather than one that fails; the popover says the
-  remote desktop is listening and the bar says so once as news.
+  in the session gets a microphone that is quiet rather than one that fails; the Microphone group
+  says the remote desktop is listening and the bar says so once as news.
 - gnome-remote-desktop 51.0 (read in its `grd-rdp-dvc-audio-input.c`) opens the channel only
   while an application in the session records from its PipeWire source and closes it when the
-  recording stops, so `Ready` and `Open` come together for each recording, and the Microphone
-  group shows while something records and stays for the session once shown. It offers A-law and
+  recording stops, so `Ready` and `Open` come together for each recording, which is why Share
+  microphone can be turned on before either (section 10). It offers A-law and
   PCM, two channels at 44100 Hz, and asks for 441 frames (10 ms) a packet: about 1.4 Mbit/s of
   PCM upstream, which A-law would halve (not built). It ends its audio input for the rest of the
   connection at any misstep: no Open Reply within 10 s, a client Sound Formats or Data PDU not
@@ -215,3 +216,73 @@ Open:
   Session Host role; Windows 10 and 11 open `URBDRC` only with the policy "Do not allow supported
   Plug and Play device redirection" disabled and Remote Desktop Services restarted.
 
+## 10. Shared from Settings, not from the bar (2026-12-04)
+
+The maintainer, having used it on testhost the morning after: "I prefer to have it under settings
+rather in the floating bar though, we try to keep that minimal", and of the camera and the
+microphone, "Is it separate settings ... if so we should design it that way". They are: two
+channels, two switches, neither following the other. So:
+
+- **The bar has no Share devices button.** The session window's Settings has a topic, **Devices**,
+  after Clipboard (`#navDevices`, `#paneDevices`), in a session alone: nothing of it is stored and
+  nothing of it is read when you connect, so before connecting there is nothing to set and the
+  card's window does not list it (`SESSION_ONLY_TOPICS` in `store.mjs`).
+- **A group a device, each a setting of its own**: Camera, Microphone and USB devices, in that
+  order, each under its own heading with its own switch or list, its own state and its own words.
+  Sharing the camera shares no microphone, a webcam's own included, and the other way round.
+- **Each group's chip says `This session`**, the window's third scope beside a connection's and
+  Every connection (the Island's Settings): what is shared here is shared until its switch, a
+  Disconnect or the session's end, and the next session starts with nothing shared, as section 2
+  has it.
+- **Every group shows for the whole session, and says why where it cannot be used** (`deviceGroup`
+  in `input.mjs`), where the popover showed a group only once its channel had come: `Not connected
+  to the remote desktop` while a reconnect waits; `Devices cannot be shared in Use all screens`;
+  `This browser cannot share a camera` (`a microphone`, `USB devices`) where Connect asked for
+  none; `The remote desktop takes no camera` (`no USB devices`) while the server has not opened
+  the channel, which for USB on gnome-remote-desktop and xrdp is the whole session, the note under
+  it saying that Windows takes them where its settings allow USB redirection. The answer to "why
+  can I not share this here" is on the page.
+- **The microphone can be shared before the remote desktop listens.** gnome-remote-desktop opens
+  the channel only while an application records, so with the group always there its switch works
+  from go-live in every session that asked for the microphone: the browser asks at the switch,
+  the microphone is let go at once, and it is opened again when the remote desktop's Open comes,
+  as it already was between two recordings. A person turns it on before a call, not during it,
+  and a reconnect shares it again at go-live for the same reason. The camera and a USB device
+  still wait for their channel, which core announces a device on.
+- **The camera's and the microphone's lines say the same things in the same words**
+  (`cameraLine`, `microphoneLine`): what the switch does while it is off (`The remote desktop sees
+  it while this is on`, `hears it`), `Shared, not in use by the remote desktop`, `In use by the
+  remote desktop` (the camera's with its size), and the microphone's one line more, that the
+  remote desktop is listening and hears silence.
+- The microphone's level is drawn in its row, before the switch, and the camera's preview under
+  its box at the picture's own shape, both while the topic shows. The cameras, the microphones and
+  the USB devices this browser was allowed before are listed again each time the topic is shown,
+  and when the browser says its devices changed (`devicechange`, Media Capture and Streams 9.2).
+- **Nothing on the bar says that something is shared**: the browser's own indicator and the
+  camera's light do, as for any page, and Statistics' Devices. A mark on the bar only while
+  something is shared, as the clipboard button's For files, is the way back if that is missed;
+  not built, the bar being kept minimal at the maintainer's word.
+- A bar order stored while the button existed reads without it (`normaliseBarOrder` drops a name
+  it does not know).
+- The live checks open Settings at Devices where they opened the popover (`tools/suite/devices.py`,
+  `live_usb.py`), and are otherwise as section 7 has them.
+
+### Smart cards, and why not every USB device (asked the same day)
+
+- **A smart card reader has a channel of its own in RDP: MS-RDPESC**, the Smart Card Virtual
+  Channel Extension, which carries the PC/SC calls (list the readers, connect to a card, transmit)
+  over the device redirection channel (`rdpdr`, MS-RDPEFS), not the reader's USB traffic. Windows
+  takes it, and so does gnome-remote-desktop 51.0 (read on testhost: its daemon carries
+  `[RDP.SMARTCARD]` handlers for EstablishContext, ListReaders, Connect and the rest, and it ships
+  a PC/SC daemon of its own, `grd-pcscd`).
+- **A page cannot serve it.** The client's side is a PC/SC API, and a web page has none: the Web
+  Smart Card API is a draft that Chrome offers to Isolated Web Apps on ChromeOS alone, and WebUSB
+  refuses a reader's interface (class 0x0B, section 1). So neither the reader as a smart card nor
+  the reader as USB can leave a browser tab. Not built; it needs a browser API that does not
+  exist for a page, or a helper program on this computer, which is out of this product's scope.
+- **RDP does forward USB devices, and remo does where both ends let it** (section 5). The two
+  ends are the limit, not the protocol: the server has to take them, which Windows does and
+  gnome-remote-desktop and xrdp do not, and a page reaches a USB device only through WebUSB, which
+  hands over no camera, microphone, keyboard, mouse, disk or smart card. A webcam as raw USB would
+  also be the worst way to carry it: its isochronous transfers hold a network to USB's timing,
+  uncompressed or MJPEG, which is why RDP has the camera channel and Windows' own client uses it.
