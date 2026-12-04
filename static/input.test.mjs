@@ -15893,11 +15893,15 @@ class FakeElement extends FakeTarget {
   get clientWidth() { return this.rect.width; }
   get clientHeight() { return this.rect.height; }
   focus() { this.ownerDocument.activeElement = this; }
-  // The focus let go, with its event, as a text area's blur() does.
+  // The focus let go, with its event, as a text area's blur() does while its
+  // page has the focus. In a page that lacks it, a tab or an app behind
+  // another, Chrome moves the focus and says nothing: the active element is
+  // the body and no blur event comes, then or when the page is in front
+  // again (measured in Chrome 160 with two tabs, 2026-12-04).
   blur() {
     if (this.ownerDocument.activeElement !== this) return;
     this.ownerDocument.activeElement = this.ownerDocument.body;
-    this.dispatch('blur');
+    if (this.ownerDocument.focused !== false) this.dispatch('blur');
   }
   setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; }
   getContext() {
@@ -16889,6 +16893,10 @@ async function runPage(text, how = {}) {
   // A touch screen (docs/design/2026-10-20-phone-step-1.md), where the run
   // says `touch`; otherwise the window has no matchMedia and is none.
   if (how.touch) tab.matchMedia = (q) => ({ matches: q === input.TOUCH_QUERY });
+  // The visual viewport (CSSOM View, "The VisualViewport interface"), where
+  // the run gives one from the page's load: its numbers on a target that
+  // takes listeners, as a phone's, which its keyboard resizes.
+  if (how.visualViewport) tab.visualViewport = Object.assign(new FakeTarget(), how.visualViewport);
   // Item 5's tab, fullscreen below the notch, so its window is its viewport.
   Object.assign(tab, {
     screenX: 0, screenY: 39, innerWidth: 1800, innerHeight: 1130, outerWidth: 1800, outerHeight: 1130, devicePixelRatio: 2,
@@ -29824,6 +29832,78 @@ pageRun("on a touch screen the keyboard button opens the phone's keyboard, whose
   eq([doc.activeElement === soft, kbd.getAttribute('aria-expanded'), row.hidden], [false, 'false', true], 'Hide closes it');
 });
 
+pageRun("on a touch screen the phone's keyboard closed while the page is not in front is drawn closed, with no blur event to say so", async (text) => {
+  // The maintainer's screenshot of 2026-12-04, a Pixel back from another
+  // app: the row of extra keys in mid-screen, where the keyboard's top had
+  // been, no keyboard under it, and the bar's button still saying open. The
+  // phone takes the keyboard down with the app, so the visual viewport grows
+  // back while the page lacks the focus, and there Chrome moves the focus at
+  // blur() without a blur event (the fake's blur(), measured): the page drew
+  // the keyboard's closing from that event alone.
+  const run = await barLive(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+  const { el, doc } = run;
+  Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
+  const view = run.tab.visualViewport;
+  const kbd = el('kbdBtn'), soft = el('softKeys'), row = el('softRow');
+  row.offsetHeight = 43;
+  const shown = () => [doc.activeElement === soft, kbd.getAttribute('aria-expanded'), kbd.getAttribute('aria-label'), row.hidden];
+  kbd.dispatch('click');
+  soft.dispatch('focus');
+  view.height = 555;
+  view.dispatch('resize');
+  eq([shown(), row.style.top], [[true, 'true', 'Hide the keyboard', false], '512px'], 'open, the row over the keyboard');
+  // To another app: the text area hears a blur and stays the active
+  // element, so the keyboard is still open as far as the page can tell.
+  doc.focused = false;
+  soft.dispatch('blur');
+  run.tab.dispatch('blur');
+  eq(shown(), [true, 'true', 'Hide the keyboard', false], 'the page behind, its keyboard not yet gone');
+  // The keyboard goes with the app: the visual viewport is the window's again.
+  view.height = 857;
+  view.dispatch('resize');
+  eq(shown(), [false, 'false', 'Show the keyboard', true], 'closed, the button and the row saying so');
+  // Back in front, the button opens it again, the row over the keyboard.
+  doc.focused = true;
+  run.tab.dispatch('focus');
+  eq(shown(), [false, 'false', 'Show the keyboard', true], 'nothing left over');
+  kbd.dispatch('click');
+  soft.dispatch('focus');
+  view.height = 555;
+  view.dispatch('resize');
+  eq([shown(), row.style.top], [[true, 'true', 'Hide the keyboard', false], '512px'], 'open again');
+  // Closed by the phone while the page is in front, its back gesture: the
+  // blur event comes, and the page says the same.
+  view.height = 857;
+  view.dispatch('resize');
+  eq(shown(), [false, 'false', 'Show the keyboard', true], 'closed by the phone, in front');
+});
+
+pageRun("on a touch screen a page shown again draws the phone's keyboard as it finds it", async (text) => {
+  // Whatever moved the focus while the page was behind, and whether or not
+  // an event said so: shown again, or its window focused again, the button
+  // and the row are drawn from where the focus is, never from what they said
+  // when the page left.
+  const run = await barLive(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+  const { el, doc } = run;
+  Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
+  const kbd = el('kbdBtn'), soft = el('softKeys'), row = el('softRow');
+  const shown = () => [doc.activeElement === soft, kbd.getAttribute('aria-expanded'), row.hidden];
+  for (const back of [() => { doc.hidden = false; doc.dispatch('visibilitychange'); }, () => run.tab.dispatch('focus')]) {
+    kbd.dispatch('click');
+    soft.dispatch('focus');
+    eq(shown(), [true, 'true', false], 'open');
+    doc.focused = false;
+    doc.hidden = true;
+    doc.dispatch('visibilitychange');
+    // The focus gone from the text area with nothing said.
+    doc.activeElement = doc.body;
+    eq(shown(), [false, 'true', false], 'behind, and stale');
+    doc.focused = true;
+    back();
+    eq(shown(), [false, 'false', true], 'drawn as it is');
+  }
+});
+
 pageRun('off a touch screen a finger is still a mouse', async (text) => {
   const run = await barLive(text);
   const canvas = run.el('rdp-canvas');
@@ -36316,6 +36396,136 @@ pageRun("clipboard, run: automatic mode reads nothing in a login that got no cha
   run.o.onClipboard({ kind: 'channel', open: true });
   await localCopy(run, 'copied after the redirect');
   eq([run.clip, wireOf(run)], [[['readText in the tab']], [['share_clipboard_text', 'copied after the redirect']]]);
+});
+
+/// The session lost to a cut connection, a reconnect's attempt made after
+/// `ms`, and its login done with the clipboard's channel (`open`) and the
+/// clipboard started there.
+async function lostAndBack(run, ms = 1000, open = true) {
+  const first = run.connects.length;
+  run.pending = null;
+  run.o.onStatus('closed', LOST_1006);
+  await flush();
+  return async () => {
+    await waitOut(run, ms);
+    eq(run.connects.length, first + 1, 'the reconnect');
+    run.controller = fakeController();
+    loginsChannel(run, open);
+    run.pending.resolve(run.controller);
+    await flush();
+    run.o = run.pending.options;
+  };
+}
+
+pageRun('clipboard, run: automatic mode offers a copy made while the session was coming back, once it is back', async (text) => {
+  // The maintainer's report of 2026-12-04, from a phone: text copied in
+  // another app and pasted on the remote desktop gave the old text. Android
+  // cuts a hidden page's connection, so the page shown again reconnects, and
+  // Chrome says the clipboard changed once, as the page gets the focus:
+  // while there is no session to offer it to. The proxy's journal had both
+  // of their returns as reconnects. The copy is automatic mode's to carry,
+  // so it is read and offered once the session is back.
+  const run = await clipboardLive(await runPage(text, { clipboardChange: true, clipboardRead: 'granted', connections: [AUTO_ENTRY], lastUsed: 1 }));
+  wireOf(run);
+  let back = await lostAndBack(run);
+  await localCopy(run, 'copied while away');
+  eq(run.clip, [], 'not read while there is no session to offer it to');
+  await back();
+  eq([run.clip, wireOf(run), run.el('sessionStatus').textContent],
+     [[['readText in the tab']], [['share_clipboard_text', 'copied while away']], 'Reconnected'], 'read and offered, once back');
+  // Once: the next login of the session reads nothing by itself.
+  back = await lostAndBack(run);
+  await back();
+  eq([run.clip.length, wireOf(run)], [1, []], 'no read with no copy heard');
+  // Two copies while away: one read, of what the clipboard holds once back.
+  back = await lostAndBack(run);
+  await localCopy(run, 'one');
+  run.local = 'two';
+  await back();
+  eq([run.clip.length, wireOf(run)], [2, [['share_clipboard_text', 'two']]], 'one read, of what the clipboard holds then');
+});
+
+pageRun('clipboard, run: a copy heard while a session was coming back is offered only to that session, in automatic mode, with the page in front', async (text) => {
+  const auto = { clipboardChange: true, clipboardRead: 'granted', connections: [AUTO_ENTRY], lastUsed: 1 };
+  // A reconnect that gives up: the card, and the next Connect is a new
+  // session, which offers nothing as it starts (the first Format List is
+  // always empty: an offer would overwrite the remote clipboard).
+  const gaveUp = await clipboardLive(await runPage(text, auto));
+  gaveUp.pending = null;
+  gaveUp.o.onStatus('closed', LOST_1006);
+  await flush();
+  await localCopy(gaveUp, 'copied while away');
+  await waitOut(gaveUp, 1000);
+  await failAttempt(gaveUp, 'RDP event error: login refused');
+  eq(gaveUp.el('status').textContent.startsWith('Connection failed: RDP event error: login refused'), true, 'given up, the card back');
+  await clipboardLive(gaveUp);
+  eq([gaveUp.clip, wireOf(gaveUp)], [[], []], 'a new session offers nothing as it starts');
+  // A copy heard while the first login of a Connect is under way is no
+  // different: nothing is offered at a session's start.
+  const first = await runPage(text, auto);
+  await connectCard(first);
+  await localCopy(first, 'copied as it connected');
+  first.controller = fakeController();
+  loginsChannel(first);
+  first.pending.resolve(first.controller);
+  await flush();
+  eq([first.clip, wireOf(first)], [[], []], 'nothing at the start');
+  // A key-driven session reads nothing, then or after.
+  const keys = await clipboardLive(await runPage(text, { ...auto, connections: [savedEntry({ clipboard: true })] }));
+  let back = await lostAndBack(keys);
+  await localCopy(keys, 'copied while away');
+  await back();
+  eq([keys.clip, wireOf(keys)], [[], []], 'key-driven');
+  // A login that got no channel has nothing to offer it on, and the copy is
+  // not kept for a later one.
+  const none = await clipboardLive(await runPage(text, auto));
+  back = await lostAndBack(none, 1000, false);
+  await localCopy(none, 'copied while away');
+  await back();
+  eq([none.clip, wireOf(none)], [[], []], 'no channel, no read');
+  back = await lostAndBack(none);
+  await back();
+  eq([none.clip, wireOf(none)], [[], []], 'and none later');
+  // The page behind another when the session is back: read when its window
+  // has the focus again, which a read needs.
+  const behind = await clipboardLive(await runPage(text, auto));
+  back = await lostAndBack(behind);
+  await localCopy(behind, 'copied while away');
+  behind.doc.focused = false;
+  await back();
+  eq([behind.clip, wireOf(behind)], [[], []], 'not read from behind');
+  behind.doc.focused = true;
+  behind.tab.dispatch('focus');
+  await flush();
+  eq([behind.clip, wireOf(behind)], [[['readText in the tab']], [['share_clipboard_text', 'copied while away']]], 'read at the focus');
+  // Sharing turned another way meanwhile: the copy is not kept for when it
+  // is turned back.
+  const turned = await clipboardLive(await runPage(text, auto));
+  back = await lostAndBack(turned);
+  await localCopy(turned, 'copied while away');
+  turned.doc.focused = false;
+  await back();
+  turned.doc.focused = true;
+  choose(turned.el, 'barClipboardDirection', 'to-local');
+  choose(turned.el, 'barClipboardDirection', 'both');
+  turned.tab.dispatch('focus');
+  await flush();
+  eq([turned.clip, wireOf(turned).filter(([call]) => call === 'share_clipboard_text')], [[], []], 'dropped with the direction');
+});
+
+pageRun("clipboard, run: automatic mode offers a copy made during a redirect to the login the redirect ends in", async (text) => {
+  const run = await clipboardLive(await runPage(text, { clipboardChange: true, clipboardRead: 'granted', connections: [AUTO_ENTRY], lastUsed: 1 }));
+  wireOf(run);
+  run.o.onStatus('redirecting', 'testhost');
+  await localCopy(run, 'copied during the redirect');
+  eq([run.clip, wireOf(run)], [[], []], 'the login under way has not said whether it has the channel');
+  run.o.onStatus('connected', '');
+  run.o.onClipboard({ kind: 'channel', open: true });
+  await flush();
+  eq(run.clip, [], 'nor before its clipboard has started');
+  run.o.onClipboard({ kind: 'started' });
+  await flush();
+  eq([run.clip, wireOf(run)], [[['readText in the tab']], [['share_clipboard_text', 'copied during the redirect']]], 'read and offered at its start');
 });
 
 pageRun('clipboard, run: automatic mode holds a text it read to the bound before the wasm sees it, and offers no empty one', async (text) => {

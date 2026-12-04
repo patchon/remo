@@ -994,7 +994,14 @@ core skips.
   comments say that it is this workaround, what was measured and when it
   can go: once gnome-remote-desktop no longer sets the property on this
   stream, or the PipeWire a server runs keeps both copies of a node in
-  step.
+  step. On testhost the source's property read `true` before the file was
+  there and `false` at the maintainer's next connection, their own reading
+  that evening. The lab's guest was then rebuilt from its template
+  (gnome-remote-desktop 51.0, PipeWire 1.6.12 as testhost has, Firefox 161):
+  the file was there from its first boot, the property `false` in each of
+  12 sessions, and the tones whole in the 11 that recorded; in the first,
+  a fresh desktop's first start, the guest's browser opened no microphone
+  within the check's 30 s.
 
   Not measured: a recording on testhost itself, whose gnome-remote-desktop
   51.0 and PipeWire 1.6.12 have the same code; an application other than

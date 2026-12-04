@@ -814,6 +814,26 @@ were found and mended: the scene's reports went with `keepalive`, whose
 report was dropped; and the first run pasted every 15 ms, at which
 Windows pastes the copy before (SC-23).
 
+**A copy made while the session is coming back** (`--away`, 2026-12-04;
+`docs/design/2026-10-19-reconnect.md`, A copy made on the way back). The
+session syncs the clipboard automatically (the connection's Sync
+automatically, the permission granted to the harness's Chrome). A text is
+copied in this browser and pasted in the guest by Ctrl+V's keys alone,
+made as key events with no default action, so that no paste event comes
+here and what the field gets is what the remote clipboard holds: a key
+press made through the DevTools protocol runs the browser's Paste command,
+whose paste event has the page offer this browser's clipboard then and
+there, which is how a keyboard mends a stale remote clipboard and a phone
+does not. Then the check's proxy is killed, another text is copied here
+one second into the cut, the proxy comes back after three, and once the
+page says Reconnected the guest's paste, by keys alone again, has to be
+that second text. Both texts are ASCII, SC-24 being no part of what it
+asks. **Shown to see a fault**: `--away-no-copy` copies nothing during
+the cut, and the guest pastes the text from before. What it found on the
+lab's gnome-remote-desktop 51.0: the page as it was failed, nothing
+offered once back and the old text pasted; with the copy kept for the
+session's return, 3 runs of 3 pass.
+
 ## 21. A lost connection, and the same session back
 
 `tools/suite/live.py reconnect` (2026-11-18): the page signs in, the

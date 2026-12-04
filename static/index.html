@@ -6464,7 +6464,31 @@
       softSend([{ key: code }]);
     });
     softKeysEl.addEventListener('focus', () => { softReset(); softWasShown = false; showSoftKeys(); });
-    softKeysEl.addEventListener('blur', () => { softLatched = []; softComposing = false; showSoftKeys(); });
+    softKeysEl.addEventListener('blur', softClosed);
+    /// The keyboard closed: what the row held and what was being composed
+    /// forgotten, the button and the row drawn as the focus is.
+    function softClosed() { softLatched = []; softComposing = false; showSoftKeys(); }
+    /// The text area's focus let go, and the closing drawn here, never left
+    /// to the blur event alone: Chrome sends none to a page that lacks the
+    /// focus, a tab or an app behind another, where blur() moves the focus
+    /// and says nothing (measured in Chrome 160, 2026-12-04). The phone
+    /// takes its keyboard down with the app, the visual viewport grows back
+    /// while the page is behind, and the row of keys and the open button
+    /// stood there with no keyboard under them (the maintainer's
+    /// screenshot of that day).
+    function softClose() {
+      softKeysEl.blur();
+      softClosed();
+    }
+    /// The page shown again, or its window focused again: the keyboard drawn
+    /// as the focus is now, whatever moved it meanwhile and whether or not
+    /// an event said so.
+    function softSeenAgain() {
+      if (!onTouchScreen) return;
+      if (softOpen()) showSoftKeys(); else softClosed();
+    }
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) softSeenAgain(); });
+    window.addEventListener('focus', softSeenAgain);
     function showSoftLatched() {
       for (const b of softRowEl.querySelectorAll('[data-latch]')) {
         b.setAttribute('aria-pressed', String(softLatched.includes(b.dataset.latch)));
@@ -6492,13 +6516,13 @@
     // under a key and a tap on Hide finds it open.
     kbdBtn.addEventListener('pointerdown', (e) => e.preventDefault());
     kbdBtn.addEventListener('click', () => {
-      if (softOpen()) softKeysEl.blur(); else softKeysEl.focus({ preventScroll: true });
+      if (softOpen()) softClose(); else softKeysEl.focus({ preventScroll: true });
     });
     softRowEl.addEventListener('pointerdown', (e) => e.preventDefault());
     softRowEl.addEventListener('click', (e) => {
       const b = e.target.closest('button');
       if (!b) return;
-      if (b.id === 'softHide') { softKeysEl.blur(); return; }
+      if (b.id === 'softHide') { softClose(); return; }
       const latch = b.dataset.latch;
       if (latch) {
         softLatched = softLatched.includes(latch) ? softLatched.filter((c) => c !== latch) : [...softLatched, latch];
@@ -6507,14 +6531,15 @@
       }
       if (b.dataset.key) { clipboardGesture(0); softSend([{ key: b.dataset.key }]); }
     });
-    // The keyboard closed by the phone (its back gesture, its own hide key)
-    // leaves the text area focused: noticed by the visual viewport growing
-    // back, and the focus let go so the button and the row say so.
+    // The keyboard closed by the phone (its back gesture, its own hide key,
+    // or with the app, the page then behind it) leaves the text area
+    // focused: noticed by the visual viewport growing back, and the focus
+    // let go and the button and the row drawn so (softClose).
     if (window.visualViewport) {
       const onView = () => {
         if (!softOpen()) return;
         const shown = softKeyboardShown(window.visualViewport.height, window.innerHeight);
-        if (softWasShown && !shown) { softKeysEl.blur(); return; }
+        if (softWasShown && !shown) { softClose(); return; }
         softWasShown = softWasShown || shown;
         placeSoftRow();
       };
@@ -6607,6 +6632,8 @@
       // No session, so no redirect under way: one given up by Disconnect
       // hears no end of it, and the next session's dot would stay amber.
       connRedirecting = false;
+      // Nor a copy owed to it (autoMissed).
+      autoMissed = null;
       // Pop out's window goes with the session, its panes back first.
       putBackSession();
       endBarDrag(false);
@@ -6644,7 +6671,7 @@
       if (onTouchScreen) {
         document.documentElement.style.touchAction = '';
         viewportEl.setAttribute('content', viewportContent);
-        if (softOpen()) softKeysEl.blur();
+        if (softOpen()) softClose();
         kbdBtn.hidden = true;
         // The session's zoom goes with it: the next session's box can be
         // laid out the same, which alone would leave its first picture
@@ -12983,6 +13010,9 @@
       }
       sessionClipboard = { ...sessionClipboard, ...next, direction };
       showSessionClipboard();
+      // A copy heard while the session was coming back is not kept through
+      // a change of what is shared, for when it is turned back (autoMissed).
+      autoMissed = null;
       // A text held for a gesture, or a copy chord's write waiting, is not
       // written once text no longer comes here.
       clipboardActions(clip, clip.writes.direction(clipboardToLocal(direction)));
@@ -14386,6 +14416,9 @@
         asked: clipboardShared, channel: undefined, started: false, direction: askedDirection, controls: clipboardControls,
         limit: clipboardLimit, auto: clipboardDecision.run === 'auto', resume: resumeDirection,
       };
+      // A copy heard while a session was coming back is that session's: a
+      // Connect from the card starts another, which is offered nothing.
+      if (!reconnecting) autoMissed = null;
       clipboardEnded();
       clip = newClipboardSession();
 
@@ -14602,6 +14635,9 @@
           showCanvasBox();
           canvas.focus();
           clipboardNote();
+          // A copy made on this computer while the session was coming back,
+          // where its clipboard started before connect() settled.
+          autoCatchUp();
           // As the field writes it, so the password is kept per host.
           offerCredential(connectionAddress({ user, host, port: target.port }), pass);
         },
@@ -16261,10 +16297,14 @@
         sessionClipboard = { ...sessionClipboard, channel, started: false };
         showSessionClipboard();
         if (channel && sessionClipboard.autoEndUnsaid) sayClipboardAutoEnded();
+        // No channel, nothing to offer a copy heard meanwhile on (autoMissed).
+        if (!channel) autoMissed = null;
       }
       if (clipboardStarted(event)) {
         sessionClipboard = { ...sessionClipboard, started: true };
         showSessionClipboard();
+        // A copy made while the session was coming back is read now.
+        autoCatchUp();
         return;
       }
       if (fileEvent(event)) return;
@@ -16499,6 +16539,45 @@
         && clipboardPermission === 'granted';
     }
 
+    /// A copy made on this computer that automatic mode heard of and could
+    /// not read, the session being on its way back: the view it was heard
+    /// in (0 the tab, 1 the companion), or null. Chrome says clipboardchange
+    /// once, as the page gets the focus again after another application
+    /// copied, and on a phone that is the moment the page reconnects, since
+    /// Android cuts a hidden page's connection: the copy made in another
+    /// app was never offered, and a paste on the remote desktop gave the
+    /// text copied before it (the maintainer's report of 2026-12-04, both
+    /// of whose returns the proxy's journal had as reconnects). It is read
+    /// once the session can take it (autoCatchUp). Never the text itself:
+    /// what the clipboard holds then is read, by the read automatic mode
+    /// makes for any copy.
+    let autoMissed = null;
+
+    /// Whether automatic mode would read now but for the session itself:
+    /// its connection lost and a reconnect bringing it back, waiting or
+    /// logging in, or a login under way, a redirect's, that has not said
+    /// whether it has the channel. Not a login that has none, where there
+    /// is nothing to offer a copy on, nor a first Connect still logging in:
+    /// a session offers nothing of this computer's as it starts (the first
+    /// Format List is always empty).
+    function autoAwaitsSession() {
+      if (!sessionClipboard.auto || !pasteShared() || clipboardPermission !== 'granted') return false;
+      return reconnecting !== null || (Boolean(controller) && sessionClipboard.channel === undefined);
+    }
+
+    /// The copy automatic mode could not read while the session was coming
+    /// back, read now if it can be: the session live, its login's channel
+    /// there and its clipboard started, and the window the copy was heard
+    /// in focused, which a read needs. Tried at each of those: the
+    /// clipboard's start, go-live, and a window's focus.
+    function autoCatchUp() {
+      if (autoMissed === null || !autoReading() || sessionClipboard.started !== true) return;
+      const win = clipboardWindow(autoMissed);
+      if (!win || !win.document.hasFocus()) return;
+      autoClipboardRead(autoMissed);
+    }
+    window.addEventListener('focus', autoCatchUp);
+
     /// Automatic mode, from this computer to the remote: Chrome fires
     /// clipboardchange at the focused document only (Clipboard API and
     /// events ED, 5.2.1), once when the page is focused again after
@@ -16510,9 +16589,14 @@
     /// it on it would read the user's clipboard for nothing, each offer
     /// refused as no-channel.
     function autoClipboardRead(view) {
-      if (!autoReading()) return;
+      if (!autoReading()) {
+        if (autoAwaitsSession()) autoMissed = view;
+        return;
+      }
       const win = clipboardWindow(view);
       if (!win || !win.document.hasFocus()) return;
+      // What is read now is the newest copy: none is owed any more.
+      autoMissed = null;
       // autoReading's, read again where the guards look for it: a read
       // without the grant is a permission prompt.
       if (clipboardPermission !== 'granted') return;
@@ -17585,7 +17669,11 @@
         place();
         allScreensSend({ type: 'resized', view: 1, now: performance.now() });
       });
-      w.addEventListener('focus', () => { if (current()) allScreensSend({ type: 'companionFocus' }); });
+      w.addEventListener('focus', () => {
+        if (!current()) return;
+        allScreensSend({ type: 'companionFocus' });
+        autoCatchUp();
+      });
       // In the windows phase the window mode reads a blur: its companion
       // opens with the focus (check 2), so a focus is a click the key-window
       // rule swallowed only after one.
