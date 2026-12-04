@@ -8290,15 +8290,23 @@
         devSeen = { ...devSeen, camera: true };
         listDevices();
         shareAgain('camera');
-      } else if (kind === 'gone' || (kind === 'deactivated' && ours)) {
-        // Core sends no Error Response for what the page does right, and
-        // gnome-remote-desktop never deactivates a camera of itself: either
-        // is the session losing it. The group says so, Share camera off to
-        // be turned on again.
-        if (kind === 'gone') devReady = { ...devReady, camera: false };
+      } else if (kind === 'gone') {
+        // The remote desktop no longer takes cameras: the group says so,
+        // Share camera off to be turned on again.
+        devReady = { ...devReady, camera: false };
         const lost = camera.state === 'shared' || camera.state === 'streaming' || camera.state === 'opening';
         cameraClose();
         if (lost) camera = { ...camera, state: 'lost' };
+      } else if (kind === 'deactivated' && ours && camSharer) {
+        // No channel of the remote desktop's uses the camera now, which is
+        // no loss: the camera stays shared and announced, for a server that
+        // activates it again (a Windows server opens and closes its
+        // channels as it goes, measured on Windows 11). Let go, its light
+        // off, as at a stop.
+        try { camSharer.close(); } catch (_) { /* closed already */ }
+        cameraReady = null;
+        devCameraPreviewEl.srcObject = null;
+        camera = { ...camera, state: 'shared', width: 0, height: 0, mediaType: null };
       } else if (kind === 'refused' && ours) {
         cameraClose();
         camera = { ...camera, state: 'failed', why: deviceFailure('camera', 'refused') };

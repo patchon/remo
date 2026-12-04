@@ -111,13 +111,18 @@ pub const MAX_SAMPLE_BYTES: usize = 16 * 1024 * 1024;
 const STREAM: u8 = 0;
 
 /// The one stream's description (2.2.3.6.1): colour, capture, selected to
-/// produce video, and shareable between applications, as the first of the
-/// specification's example (4.4.4).
+/// produce video, and not shared between applications. The specification's
+/// example (4.4.4) has it shareable, and so did this client at first; a
+/// Windows 11 server then opened the camera's channel twice over, again and
+/// again, and never started a stream (measured 2026-12-04). FreeRDP 3.34.1's
+/// client, which Windows servers run against, says it is not shareable
+/// (`channels/rdpecam/client/camera_device_main.c`), and gnome-remote-desktop
+/// reads the field only into a log line.
 const STREAM_DESCRIPTION: StreamDescription = StreamDescription {
     frame_source_types: FRAME_SOURCE_COLOR,
     category: CATEGORY_CAPTURE,
     selected: 1,
-    can_be_shared: 1,
+    can_be_shared: 0,
 };
 
 /// A camera the frontend shares, by an id the frontend chose.
@@ -290,8 +295,50 @@ struct Camera {
     /// Its device channel's name, [`device_channel_name`].
     channel_name: String,
     media_types: Vec<MediaType>,
-    /// Its device channel, while the server has it open.
-    device: Option<Device>,
+    /// Its device channels the server has open, oldest first. A Windows
+    /// server opens a camera's channel more than once at the same time
+    /// (measured on Windows 11, 2026-12-04: a second opened, activated,
+    /// deactivated and closed while the first stayed, which then streamed),
+    /// as FreeRDP's client takes, each channel a device of its own; one
+    /// closed for another, as the hub once did, made the server start over.
+    devices: Vec<Device>,
+    /// The channels of the Sample Requests owed, oldest first: a sample the
+    /// frontend makes answers the oldest, on the channel that asked.
+    owed_order: std::collections::VecDeque<u32>,
+}
+
+/// The most channels the server holds open for one camera at once; past
+/// it the oldest is closed. Windows opens two.
+pub const MAX_CHANNELS_PER_CAMERA: usize = 4;
+
+impl Camera {
+    /// Whether any of the camera's channels is activated, and whether any
+    /// streams: the camera's own state, which is what the frontend hears.
+    fn state(&self) -> (bool, bool) {
+        (
+            self.devices.iter().any(|d| d.activations > 0),
+            self.devices.iter().any(|d| d.running.is_some()),
+        )
+    }
+}
+
+/// What one channel's events say of the camera, given its state `before`
+/// and `after` them: activated when the first channel is, deactivated and
+/// stopped when no channel is any more, every start and sample asked for as
+/// it came. The frontend opens the camera at a start and lets it go at a
+/// stop, so a channel of several ending must not stop a camera another
+/// streams on.
+fn camera_events(
+    events: Vec<CameraEvent>,
+    before: (bool, bool),
+    after: (bool, bool),
+) -> impl Iterator<Item = CameraEvent> {
+    events.into_iter().filter(move |event| match event {
+        CameraEvent::Activated { .. } => !before.0,
+        CameraEvent::Deactivated { .. } => !after.0,
+        CameraEvent::Stopped { .. } => !after.1,
+        _ => true,
+    })
 }
 
 /// A camera's device channel, open, and the device's state on it (3.1.1).
@@ -381,16 +428,21 @@ impl CameraHub {
             ));
         } else if let Some(at) = self.cameras.iter().position(|c| c.channel_name == name) {
             let id = self.cameras[at].id;
-            if let Some(old) = self.cameras[at].device.as_ref().map(|d| d.channel) {
+            if self.cameras[at].devices.len() >= MAX_CHANNELS_PER_CAMERA {
+                let old = self.cameras[at].devices[0].channel;
                 log::warn!(
-                    "[rdpecam] the server opened camera {id}'s channel on ch={channel} while \
-                     ch={old} has it open: closing ch={old}"
+                    "[rdpecam] the server opened camera {id}'s channel on ch={channel} with \
+                     {MAX_CHANNELS_PER_CAMERA} open already: closing the oldest, ch={old}"
                 );
                 out.closes.push(old);
-                self.forget_device(at, &mut out);
+                self.forget_device(at, old, &mut out);
             }
-            log::debug!("[rdpecam] the server opened camera {id}'s channel on ch={channel}");
-            self.cameras[at].device = Some(Device::new(channel));
+            log::debug!(
+                "[rdpecam] the server opened camera {id}'s channel on ch={channel}, {} open \
+                 before it",
+                self.cameras[at].devices.len()
+            );
+            self.cameras[at].devices.push(Device::new(channel));
         } else {
             log::debug!("[rdpecam] {name} on ch={channel} is no camera channel, ignored");
         }
@@ -412,7 +464,7 @@ impl CameraHub {
         {
             self.on_enumerator_message(data, &mut out);
         } else if let Some(at) = self.device_at(channel) {
-            self.on_device_message(at, data, &mut out);
+            self.on_device_message(at, channel, data, &mut out);
         } else {
             log_per_message!(
                 self.lines,
@@ -521,7 +573,8 @@ impl CameraHub {
             id: camera,
             channel_name,
             media_types: media_types.to_vec(),
-            device: None,
+            devices: Vec::new(),
+            owed_order: std::collections::VecDeque::new(),
         });
         Ok(out)
     }
@@ -623,24 +676,27 @@ impl CameraHub {
             log::debug!("[rdpecam] camera {camera} is not shared: its sample is dropped");
             return None;
         };
-        let owed = match &mut found.device {
-            Some(device) if stream == STREAM && device.owed > 0 => device,
-            _ => {
-                log::debug!(
-                    "[rdpecam] camera {camera} stream {stream}: no sample is owed, dropped"
-                );
-                return None;
+        if stream == STREAM {
+            while let Some(channel) = found.owed_order.pop_front() {
+                if let Some(device) = found
+                    .devices
+                    .iter_mut()
+                    .find(|d| d.channel == channel && d.owed > 0)
+                {
+                    device.owed -= 1;
+                    return Some((channel, version));
+                }
             }
-        };
-        owed.owed -= 1;
-        Some((owed.channel, version))
+        }
+        log::debug!("[rdpecam] camera {camera} stream {stream}: no sample is owed, dropped");
+        None
     }
 
-    /// The camera whose device channel is `channel`.
+    /// The camera one of whose device channels is `channel`.
     fn device_at(&self, channel: u32) -> Option<usize> {
         self.cameras
             .iter()
-            .position(|c| c.device.as_ref().is_some_and(|d| d.channel == channel))
+            .position(|c| c.devices.iter().any(|d| d.channel == channel))
     }
 
     /// Let go of what the hub holds on `channel`, as at its close; `why`
@@ -658,7 +714,7 @@ impl CameraHub {
                 "[rdpecam] camera {}'s channel ch={channel} {why}",
                 self.cameras[at].id
             );
-            self.forget_device(at, out);
+            self.forget_device(at, channel, out);
         }
     }
 
@@ -672,30 +728,35 @@ impl CameraHub {
             return;
         };
         for camera in self.cameras.drain(..) {
-            if let Some(device) = camera.device {
-                out.closes.push(device.channel);
-            }
+            out.closes
+                .extend(camera.devices.iter().map(|device| device.channel));
         }
         if enumerator.version.is_some() {
             out.events.push(CameraEvent::Gone);
         }
     }
 
-    /// A camera's device channel goes: its streams stop and the device is
-    /// Deactivated, each said if it was not so already; the samples owed are
+    /// One of a camera's device channels goes: its streams stop and the
+    /// device is Deactivated, each said if it was not so already and no
+    /// other channel of the camera keeps it so; the samples owed on it are
     /// forgotten, there being no channel left to answer them on.
-    fn forget_device(&mut self, at: usize, out: &mut CameraOutput) {
+    fn forget_device(&mut self, at: usize, channel: u32, out: &mut CameraOutput) {
         let Some(camera) = self.cameras.get_mut(at) else {
             return;
         };
-        let Some(mut device) = camera.device.take() else {
+        let Some(index) = camera.devices.iter().position(|d| d.channel == channel) else {
             return;
         };
-        stop(camera.id, &mut device, &mut out.events);
+        let before = camera.state();
+        let mut device = camera.devices.remove(index);
+        camera.owed_order.retain(|&c| c != channel);
+        let mut events = Vec::new();
+        stop(camera.id, &mut device, &mut events);
         if device.activations > 0 {
-            out.events
-                .push(CameraEvent::Deactivated { camera: camera.id });
+            events.push(CameraEvent::Deactivated { camera: camera.id });
         }
+        let after = camera.state();
+        out.events.extend(camera_events(events, before, after));
     }
 
     fn on_enumerator_message(&mut self, data: &[u8], out: &mut CameraOutput) {
@@ -748,8 +809,9 @@ impl CameraHub {
         }
     }
 
-    /// A message on camera `at`'s device channel, answered (3.2.5).
-    fn on_device_message(&mut self, at: usize, data: &[u8], out: &mut CameraOutput) {
+    /// A message on one of camera `at`'s device channels, `channel`,
+    /// answered (3.2.5).
+    fn on_device_message(&mut self, at: usize, channel: u32, data: &[u8], out: &mut CameraOutput) {
         // A camera exists only while a version is agreed.
         let Some(version) = self.version() else {
             return;
@@ -758,10 +820,11 @@ impl CameraHub {
             return;
         };
         let id = camera.id;
-        let Some(device) = camera.device.as_mut() else {
+        let before = camera.state();
+        let Some(device) = camera.devices.iter_mut().find(|d| d.channel == channel) else {
             return;
         };
-        let channel = device.channel;
+        let mut events = Vec::new();
         let answer = match ServerMessage::read(data) {
             // "All subsequent protocol messages MUST use the negotiated
             // protocol version" (1.3.1), and InvalidMessage covers "the
@@ -804,7 +867,7 @@ impl CameraHub {
                     code: ErrorCode::InvalidMessage,
                 })
             }
-            Ok((_, request)) => answer(id, &camera.media_types, device, request, &mut out.events),
+            Ok((_, request)) => answer(id, &camera.media_types, device, request, &mut events),
             // A Sample Request is answered with a Sample Error Response when
             // it fails (3.2.5.13, 3.2.5.23), so one that names its stream is
             // answered so even malformed, keeping the server's count of
@@ -837,9 +900,36 @@ impl CameraHub {
                 })
             }
         };
+        let asked = data
+            .get(1)
+            .map_or("an empty message", |&id| message_name(id));
         if let Some(answer) = answer {
-            out.sends.push((channel, answer.to_bytes(version)));
+            let bytes = answer.to_bytes(version);
+            log_per_message!(
+                self.lines,
+                Debug,
+                "answered",
+                "[rdpecam] camera {id} ch={channel}: {asked} answered with {}",
+                bytes.get(1).map_or("nothing", |&id| message_name(id))
+            );
+            out.sends.push((channel, bytes));
+        } else {
+            log_per_message!(
+                self.lines,
+                Debug,
+                "answered",
+                "[rdpecam] camera {id} ch={channel}: {asked}, its answer the frontend's"
+            );
         }
+        let wanted = events
+            .iter()
+            .filter(|e| matches!(e, CameraEvent::SampleWanted { .. }))
+            .count();
+        camera
+            .owed_order
+            .extend(std::iter::repeat_n(channel, wanted));
+        let after = camera.state();
+        out.events.extend(camera_events(events, before, after));
     }
 }
 

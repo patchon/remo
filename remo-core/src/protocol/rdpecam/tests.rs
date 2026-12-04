@@ -381,8 +381,8 @@ fn the_device_initialization_is_answered_from_the_media_types() {
     );
     assert_eq!(
         out.sends[0].1,
-        [0x02, 0x0a, 0x01, 0x00, 0x01, 0x01, 0x01],
-        "one colour capture stream, selected and shareable"
+        [0x02, 0x0a, 0x01, 0x00, 0x01, 0x01, 0x00],
+        "one colour capture stream, selected and not shareable, as FreeRDP's client says"
     );
     let out = hub.process(DEV, &MEDIA_TYPE_LIST_REQUEST_4_4_5);
     assert_eq!(out.sends, [(DEV, MEDIA_TYPE_LIST_RESPONSE_4_4_6.to_vec())]);
@@ -773,23 +773,80 @@ fn a_camera_channels_close_deactivates_it_and_keeps_it_announced() {
 }
 
 #[test]
-fn a_camera_channel_opened_again_replaces_the_one_before() {
+fn a_camera_holds_every_channel_the_server_opens_for_it() {
+    // Windows 11's own order (measured 2026-12-04): a second channel opened
+    // while the first streams, activated, deactivated and closed, the first
+    // streaming on all the while. The camera stays activated and streaming
+    // for the frontend, and the second channel's end says nothing.
     let mut hub = streaming();
     let out = hub.opened(DEV + 1, &device_channel_name(CAMERA));
-    assert_eq!(out.closes, [DEV]);
+    assert!(out.closes.is_empty(), "both held");
+    assert!(out.events.is_empty());
+    let out = hub.process(DEV + 1, &ACTIVATE_4_4_1);
+    assert_eq!(
+        out.sends.len(),
+        1,
+        "the second channel is answered on its own"
+    );
+    assert!(out.events.is_empty(), "the camera was activated already");
+    let out = hub.process(DEV + 1, &msg(&ServerMessage::DeactivateDeviceRequest, 2));
+    assert_eq!(out.sends.len(), 1);
+    assert!(
+        out.events.is_empty(),
+        "the first channel keeps it activated"
+    );
+    assert!(hub.closed(DEV + 1).events.is_empty());
+    // The first channel still streams: its sample request is answered on it.
+    let out = hub.process(DEV, &msg(&ServerMessage::SampleRequest { stream: 0 }, 2));
     assert_eq!(
         out.events,
+        [CameraEvent::SampleWanted {
+            camera: CAMERA,
+            stream: 0
+        }]
+    );
+    let out = hub.sample(CAMERA, 0, b"frame");
+    assert_eq!(out.sends.len(), 1);
+    assert_eq!(out.sends[0].0, DEV);
+    // Its close is the camera's stop and deactivation.
+    assert_eq!(
+        hub.closed(DEV).events,
         [
             CameraEvent::Stopped { camera: CAMERA },
             CameraEvent::Deactivated { camera: CAMERA }
         ]
     );
-    assert!(hub.process(DEV, &ACTIVATE_4_4_1).sends.is_empty(), "let go");
-    assert_eq!(hub.process(DEV + 1, &ACTIVATE_4_4_1).sends.len(), 1);
-    // Opened again in place: the state starts over, nothing is closed.
-    let out = hub.opened(DEV + 1, &device_channel_name(CAMERA));
-    assert!(out.closes.is_empty());
-    assert_eq!(out.events, [CameraEvent::Deactivated { camera: CAMERA }]);
+}
+
+#[test]
+fn a_camera_past_its_channels_closes_the_oldest() {
+    let mut hub = streaming();
+    for k in 1..MAX_CHANNELS_PER_CAMERA as u32 {
+        assert!(hub
+            .opened(DEV + k, &device_channel_name(CAMERA))
+            .closes
+            .is_empty());
+    }
+    let out = hub.opened(DEV + 9, &device_channel_name(CAMERA));
+    assert_eq!(out.closes, [DEV]);
+}
+
+/// Samples owed on two channels are answered oldest first, each on the
+/// channel that asked.
+#[test]
+fn samples_owed_on_two_channels_are_answered_in_the_order_asked() {
+    let mut hub = streaming();
+    hub.opened(DEV + 1, &device_channel_name(CAMERA));
+    hub.process(DEV + 1, &ACTIVATE_4_4_1);
+    hub.process(DEV + 1, &msg(&start_streams(&spec_media_types()[2]), 2));
+    hub.process(
+        DEV + 1,
+        &msg(&ServerMessage::SampleRequest { stream: 0 }, 2),
+    );
+    hub.process(DEV, &msg(&ServerMessage::SampleRequest { stream: 0 }, 2));
+    assert_eq!(hub.sample(CAMERA, 0, b"a").sends[0].0, DEV + 1);
+    assert_eq!(hub.sample(CAMERA, 0, b"b").sends[0].0, DEV);
+    assert!(hub.sample(CAMERA, 0, b"c").sends.is_empty());
 }
 
 // ── gnome-remote-desktop ─────────────────────────────────────────────
@@ -923,10 +980,14 @@ fn the_specifications_sequences_are_answered_in_section_4s_bytes() {
     };
     // 1.3.4.
     assert_eq!(answer(&ACTIVATE_4_4_1), SUCCESS_4_4_2);
+    let mut first = STREAM_LIST_RESPONSE_4_4_4[..7].to_vec();
+    // The example's first stream says it is shareable; this camera says it
+    // is not, as FreeRDP's client does (STREAM_DESCRIPTION's reasons).
+    first[6] = 0;
     assert_eq!(
         answer(&STREAM_LIST_REQUEST_4_4_3),
-        STREAM_LIST_RESPONSE_4_4_4[..7],
-        "4.4.4's first stream, the one this camera has"
+        first,
+        "4.4.4's first stream, the one this camera has, not shareable"
     );
     assert_eq!(
         answer(&MEDIA_TYPE_LIST_REQUEST_4_4_5),
@@ -1081,7 +1142,7 @@ fn held(hub: &CameraHub) -> Vec<u32> {
         .chain(
             hub.cameras
                 .iter()
-                .filter_map(|c| c.device.as_ref().map(|d| d.channel)),
+                .flat_map(|c| c.devices.iter().map(|d| d.channel)),
         )
         .collect()
 }
@@ -1103,7 +1164,7 @@ proptest! {
             let devices_before: Vec<u32> = hub
                 .cameras
                 .iter()
-                .filter_map(|c| c.device.as_ref().map(|d| d.channel))
+                .flat_map(|c| c.devices.iter().map(|d| d.channel))
                 .collect();
             let (out, message_on) = match op.clone() {
                 Op::Opened(channel, n) => {
@@ -1172,10 +1233,13 @@ proptest! {
             for camera in &hub.cameras {
                 prop_assert!(!camera.media_types.is_empty());
                 prop_assert!(camera.media_types.len() <= MAX_MEDIA_TYPES);
-                if let Some(device) = &camera.device {
+                prop_assert!(camera.devices.len() <= MAX_CHANNELS_PER_CAMERA);
+                for device in &camera.devices {
                     prop_assert!(device.owed <= MAX_OWED_SAMPLES);
                     prop_assert!(device.owed == 0 || device.running.is_some());
                 }
+                let owed: u32 = camera.devices.iter().map(|d| d.owed).sum();
+                prop_assert!(camera.owed_order.len() >= owed as usize);
             }
             prop_assert!(hub.cameras.is_empty() || hub.ready());
         }

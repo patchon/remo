@@ -32796,8 +32796,8 @@ pageRun("devices, run: a camera the browser refuses, or the remote desktop canno
   await flush();
   eq([run.dev.cameras.at(-1).closed, run.controller.devices.filter(([k]) => k === 'add_camera').length, el('devCameraLine').textContent],
      [true, 1, 'The remote desktop sees it while this is on'], 'nothing added, its light off');
-  // The session loses it (an Error Response, gnome-remote-desktop's removal):
-  // said in the group, Share camera to turn on again.
+  // A deactivation is no loss (a Windows server opens and closes its
+  // channels as it goes): the camera stays shared, its light off.
   run.dev.cameraOpen = null;
   el('devCameraShare').checked = true;
   el('devCameraShare').dispatch('change');
@@ -32805,6 +32805,13 @@ pageRun("devices, run: a camera the browser refuses, or the remote desktop canno
   run.o.onCamera({ kind: 'started', camera: 2, stream: 0, mediaType: FAKE_MEDIA_TYPES[1] });
   await flush();
   run.o.onCamera({ kind: 'deactivated', camera: 2 });
+  eq([el('devCameraLine').textContent, el('devCameraShare').checked, run.dev.cameras.at(-1).closed, el('devCameraPreview').hidden],
+     ['Shared, not in use by the remote desktop', true, true, true], 'deactivated: still shared, its light off');
+  // The session loses it (the remote desktop takes no camera any more):
+  // said in the group, Share camera to turn on again.
+  run.o.onCamera({ kind: 'gone' });
+  run.o.onCamera({ kind: 'ready' });
+  await flush();
   eq([el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled, run.dev.cameras.at(-1).closed, el('devCameraPreview').hidden],
      ['The remote desktop lost the camera', false, false, true, true], 'lost: said, offered again');
   el('devCameraShare').checked = true;
