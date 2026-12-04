@@ -112,7 +112,17 @@ go back but where the picture loops; **its colours are its own**, within a
 codec's loss; and **Share camera off takes it away** from the guest. How long a
 frame took from the page's encoder to the remote screen is said too.
 `--alter-camera` has the page answer every sample with the camera's first
-picture, and the check has to fail by it.
+picture, and the check has to fail by it. While the guest takes the camera's
+pictures **the session bar's mark for the devices is there, a camera, and
+lit**, and with Share camera off again it is gone. With `--remembered` the
+connection is saved, before the page signs in, as one that shares its camera,
+as an earlier session would have left it, with what the camera gave then, in
+a browser that lets the page use cameras with no question, and no switch is
+pressed: **the page shares the camera itself at the sign-in**, whichever login
+of the server's sign-in the desktop is, **and does not turn it on until the
+remote desktop takes pictures** (Logs has no `opened at` of the camera before
+the stream's `started`). `--forgotten` saves it with the switch off, and the
+check has to fail, the guest getting no camera.
 
 `microphone` gives Chrome a fake microphone that plays 440 Hz for two seconds
 and 880 Hz for two, signs in, and has the guest's browser show the stage's
@@ -972,10 +982,15 @@ class Live:
                 time.sleep(0.05)
 
     def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False,
-             clipboard_limit=None, up_kbit=0, chrome_args=()):
+             clipboard_limit=None, up_kbit=0, chrome_args=(), saved=None, grant=()):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
-        card's control holds it, or None for the page's own. With `delay_ms` or `stalls`, the page reaches the server through
+        card's control holds it, or None for the page's own. `saved` is what the connection has
+        stored beyond its target before the page signs in, as an earlier session left it (its
+        Share camera, say): the page's own store writes it, and the page reads it at a load of its
+        own. `grant` names permissions the browser gives the page with no question, as a person's
+        Allow would have (the DevTools protocol's names: videoCapture, audioCapture). With
+        `delay_ms` or `stalls`, the page reaches the server through
         the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`). With
         `up_kbit`, what the page sends is held to that rate by a relay between the browser and the
         proxy, as a slow uplink holds it. `chrome_args` are the check's own flags for the harness's
@@ -1018,6 +1033,8 @@ class Live:
                 'permissions': ['clipboardReadWrite', 'clipboardSanitizedWrite'],
                 'origin': f'http://localhost:{page_port}'})
             page.call('Emulation.setFocusEmulationEnabled', {'enabled': True})
+        if grant:
+            self.cdp.call('Browser.grantPermissions', {'permissions': list(grant), 'origin': f'http://localhost:{page_port}'})
         if before_load:
             page.call('Page.addScriptToEvaluateOnNewDocument', {'source': before_load})
         deadline = time.monotonic() + 10
@@ -1029,6 +1046,10 @@ class Live:
                 if time.monotonic() > deadline:
                     raise
                 time.sleep(0.2)
+        if saved is not None:
+            entry = {'id': 1, 'name': 'saved', 'host': host, 'port': port, 'user': os.environ['RDP_USER'], **saved}
+            page.evaluate(SAVE_ENTRY_JS % json.dumps(entry), await_promise=True)
+            page.navigate(f'http://localhost:{page_port}/?log=debug')
         ns = argparse.Namespace(user=os.environ['RDP_USER'], host=host, port=port, domain='', display=None,
                                 width=width, height=height, expect_refusal=False, clipboard=clipboard,
                                 clipboard_controls=None, clipboard_auto=False, audio=audio,
@@ -2891,6 +2912,48 @@ MIC_QUIET_S, MIC_SHARED_S, MIC_SETTLE_S = 4, 10, 2
 FAKE_DEVICES = ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream']
 
 
+# A connection saved as the page's own store writes it (static/store.mjs: serialiseConnections
+# keeps the keys it knows, and never a password), as this browser's last used, so that the page's
+# next load has it as an earlier session left it.
+SAVE_ENTRY_JS = r"""
+(async (entry) => {
+  const base = document.baseURI;
+  const store = await import(new URL('store.mjs', base).href);
+  const { macPlatform } = await import(new URL('input.mjs', base).href);
+  const mac = macPlatform(navigator.platform);
+  localStorage.setItem(store.CONNECTIONS_KEY, store.serialiseConnections({ items: [entry] }));
+  const prefs = store.parsePrefs(localStorage.getItem(store.PREFS_KEY), mac);
+  localStorage.setItem(store.PREFS_KEY, store.serialisePrefs({ ...prefs, lastUsed: entry.id }, mac));
+  return true;
+})(%s)
+"""
+
+
+def shared_by_itself(page, name, device):
+    """A device its connection is set to share, shared by the page itself at the sign-in, with
+    no switch pressed: waited for on the session bar's mark, which is there only while something
+    is shared, and then read off Settings' Devices as `share_device` reads it."""
+    deadline = time.monotonic() + DEVICES_WITHIN_S
+    mark = None
+    while time.monotonic() < deadline:
+        mark = page.evaluate(devices.MARK_JS)
+        if isinstance(mark, dict) and mark.get('shown') and mark.get('icon') == device:
+            break
+        time.sleep(0.5)
+    else:
+        raise RuntimeError(f"the page did not share the {device} by itself within {DEVICES_WITHIN_S} s of the sign-in; "
+                           f"its session bar's mark says {mark!r}")
+    # Read, never pressed: a press would be the person's, and this is the page's own doing. The
+    # switch's state first, with Settings closed; then Devices opened for its words, where a
+    # switch that is on already is left as it is.
+    if not (page.evaluate(devices.devices_js(name, True, press=False)) or {}).get('on'):
+        raise RuntimeError(f'{name} is off in Devices while the bar\'s mark says {mark.get("name")!r}')
+    opened = page.evaluate(devices.devices_js(name, True)) or {}
+    page.evaluate(devices.DEVICES_CLOSE_JS)
+    note(f'{name} on by itself: Devices says {opened.get("said")!r}; the bar\'s mark {mark.get("name")!r}')
+    return {'on': True, 'said': opened.get('said'), 'by_itself': True, 'mark': mark}
+
+
 def share_device(page, name, on):
     """The switch `name` of Settings' Devices turned `on` or off, as a person would, once it can
     be: the switch's state a moment later, and what the pane says."""
@@ -2927,14 +2990,21 @@ def camera_check(args, out):
     import replay  # beside this file: the percentiles
     os.makedirs(out, mode=0o700, exist_ok=True)
     report = {'check': 'camera', 'server': args.server, 'passed': False, 'faults': [], 'alter': args.alter_camera,
-              'floor_per_s': CAMERA_RATE_FLOOR, 'colour_bound': CAMERA_COLOUR_BOUND}
+              'floor_per_s': CAMERA_RATE_FLOOR, 'colour_bound': CAMERA_COLOUR_BOUND,
+              'remembered': bool(args.remembered or args.forgotten), 'forgotten': bool(args.forgotten)}
     live = Live(args, out, report)
     try:
         # The fake camera's file in the run's scratch, which goes with the run: 8 s of 640 x 480.
         y4m = os.path.join(live.scratch, 'camera.y4m')
         devices.write_y4m(y4m)
+        # --remembered: the connection as an earlier session left it, set to share its camera,
+        # with what that camera gave kept, in a browser that lets the page use cameras with no
+        # question; --forgotten the same with the switch off, which has to fail.
+        saved = ({'shareCamera': not args.forgotten, 'cameraTypes': devices.REMEMBERED_TYPES}
+                 if report['remembered'] else None)
         ready = live.open('camera', seconds=600, before_load=devices.camera_tap_js(args.alter_camera),
-                          chrome_args=FAKE_DEVICES + [f'--use-file-for-fake-video-capture={y4m}'])
+                          chrome_args=FAKE_DEVICES + [f'--use-file-for-fake-video-capture={y4m}'], saved=saved,
+                          grant=['videoCapture'] if report['remembered'] else ())
         page, stage = live.page, live.stage
         if not ready.get('secure'):
             raise RuntimeError("the guest's browser does not take the stage as a secure context, where getUserMedia "
@@ -2949,7 +3019,11 @@ def camera_check(args, out):
             return [e for e in stage.take() if e.get('what') == what]
 
         began = time.monotonic()
-        report['shared'] = share_device(page, 'Share camera', True)
+        # Nothing is pressed for a connection set to share its camera: the page shares it itself.
+        if not report['remembered']:
+            report['shared'] = share_device(page, 'Share camera', True)
+        elif not args.forgotten:
+            report['shared'] = shared_by_itself(page, 'Share camera', 'camera')
         if not stage.wait_for(lambda said: any(e.get('what') == 'camera' for e in said), CAMERA_WITHIN_S):
             why = said_of('no-camera')
             raise RuntimeError(f"the guest's scene got no camera within {CAMERA_WITHIN_S} s of Share camera on"
@@ -2995,12 +3069,25 @@ def camera_check(args, out):
         note('the page showed {distinct} frame numbers in {s} s, {per_second} a second, the longest standing {longest_ms} '
              'ms; colours {colours}; from encoder to screen {delay}'.format(
                  s=round((end - start) / 1000, 1), colours=report['colours'], delay=report.get('delay_ms'), **facts))
+        # The session bar's mark, while the guest takes the camera's pictures: there, a camera,
+        # and lit.
+        report['mark'] = {'in_use': page.evaluate(devices.MARK_JS)}
+        report['faults'] += devices.mark_faults(report['mark']['in_use'], 'camera', True)
+        # A connection that shares its camera: how the page offered it at the sign-in, turned on
+        # or not before the remote desktop took pictures.
+        if report['remembered'] and not args.forgotten:
+            report['sign_in'] = page.evaluate(devices.SIGN_IN_JS, await_promise=True)
+            report['faults'] += devices.sign_in_faults(report['sign_in'])
+            note(f"at the sign-in: {report['sign_in']}")
         # Share camera off takes the camera from the guest.
         ended = len(said_of('camera-ended'))
         report['unshared'] = share_device(page, 'Share camera', False)
         if not stage.wait_for(lambda said: len([e for e in said if e.get('what') == 'camera-ended']) > ended,
                               CAMERA_OFF_WITHIN_S):
             report['faults'].append(f"the guest's camera did not end within {CAMERA_OFF_WITHIN_S} s of Share camera off")
+        # And with nothing shared the bar has no mark.
+        report['mark']['off'] = page.evaluate(devices.MARK_JS)
+        report['faults'] += devices.mark_faults(report['mark']['off'], None, False)
         report['passed'] = not report['faults']
     except Exception as e:  # noqa: BLE001  # said in the report; the guest is still put back
         report['error'] = f'{type(e).__name__}: {e}'
@@ -3125,6 +3212,12 @@ def main():
     cam.add_argument('--alter-camera', action='store_true',
                      help="have the page answer every sample with the camera's first picture: the check's own check, "
                           'which has to fail')
+    cam.add_argument('--remembered', action='store_true',
+                     help='the connection saved as one that shares its camera, as an earlier session left it, and '
+                          'no switch pressed: the page has to share the camera itself at the sign-in')
+    cam.add_argument('--forgotten', action='store_true',
+                     help="the same with the connection's Share camera off: the check's own check of --remembered, "
+                          'which has to fail, the guest getting no camera')
     mic = sub.add_parser('microphone', help="a fake microphone's tones shared through the page, held to what the "
                                             "guest's browser hears")
     mic.add_argument('--alter-tone', action='store_true',

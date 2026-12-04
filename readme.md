@@ -211,12 +211,16 @@ instead of the real one, and the real computer would refuse it.
   [PCM](https://en.wikipedia.org/wiki/Pulse-code_modulation) otherwise.*
 
 - **Your camera and microphone in the session.** *Share this computer's
-  camera or microphone in the session's Settings, under Devices, each with
-  a switch of its own, and the remote computer's applications get them as
-  a camera and a microphone of their own, for a call held over there. A
-  Windows server also takes other USB devices, such as a development board,
-  that your browser can open with WebUSB. Nothing is shared until you share
-  it ([Devices from this computer](docs/protocols.md#devices-from-this-computer)).*
+  camera or microphone in Settings, under Devices, each with a switch of
+  its own, and the remote computer's applications get them as a camera and
+  a microphone of their own, for a call held over there. Each connection
+  remembers its two switches, so the next session starts as you left it,
+  and they are turned on only while an application over there uses them,
+  and for a moment as you turn a switch on.
+  A Windows server also takes other USB devices, such as a development
+  board, that your browser can open with WebUSB. Nothing is shared until
+  you share it, and the session bar shows a mark while anything is
+  ([Devices from this computer](docs/protocols.md#devices-from-this-computer)).*
 
 ## Compatibility
 

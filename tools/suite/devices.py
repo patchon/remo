@@ -642,6 +642,110 @@ DEVICES_CLOSE_JS = """
 """
 
 
+# The session bar's mark for the devices (static/input.mjs's devicesMarker), there only while
+# something is shared: whether it shows, its name, its picture and its light.
+MARK_JS = """
+(() => {
+  const mark = document.getElementById('devicesMarker');
+  if (!mark) return null;
+  return { shown: !mark.hidden && mark.getClientRects().length > 0, name: mark.getAttribute('aria-label') || '',
+           icon: mark.dataset.icon || '', lit: mark.dataset.lit === 'true' };
+})()
+"""
+
+
+def mark_faults(mark, device, in_use):
+    """What the session bar's mark has wrong, as MARK_JS read it, while `device` ('camera' or
+    'microphone') is shared, in use by the remote desktop or not, or with `device` None while
+    nothing is shared: the mark is on the bar only while something is shared, shows what, and is
+    lit while the remote desktop uses it.
+
+    >>> mark_faults({'shown': True, 'name': 'Camera in use', 'icon': 'camera', 'lit': True}, 'camera', True)
+    []
+    >>> mark_faults({'shown': True, 'name': 'Camera shared', 'icon': 'camera', 'lit': False}, 'camera', False)
+    []
+    >>> mark_faults({'shown': False, 'name': 'Devices', 'icon': 'camera', 'lit': False}, None, False)
+    []
+    >>> mark_faults({'shown': False, 'name': 'Devices', 'icon': '', 'lit': False}, 'camera', True)
+    ['the session bar shows no mark while the camera is shared']
+    >>> mark_faults({'shown': True, 'name': 'Camera shared', 'icon': 'camera', 'lit': False}, 'camera', True)
+    ["the session bar's mark says 'Camera shared', its light off, while the camera is in use"]
+    >>> mark_faults({'shown': True, 'name': 'Microphone in use', 'icon': 'microphone', 'lit': True}, 'camera', True)
+    ["the session bar's mark shows a microphone, as 'Microphone in use', while the camera is in use"]
+    >>> mark_faults({'shown': True, 'name': 'Camera in use', 'icon': 'camera', 'lit': True}, None, False)
+    ["the session bar's mark still shows, as 'Camera in use', with nothing shared"]
+    >>> mark_faults(None, 'camera', True)
+    ['the page has no mark for the devices on its session bar']
+    """
+    if not isinstance(mark, dict):
+        return ['the page has no mark for the devices on its session bar']
+    name = mark.get('name')
+    if device is None:
+        return [f"the session bar's mark still shows, as {name!r}, with nothing shared"] if mark.get('shown') else []
+    if not mark.get('shown'):
+        return [f'the session bar shows no mark while the {device} is shared']
+    state = 'in use' if in_use else 'shared'
+    if mark.get('icon') != device:
+        return [f"the session bar's mark shows a {mark.get('icon') or 'nothing'}, as {name!r}, while the {device} is {state}"]
+    if bool(mark.get('lit')) != bool(in_use) or not str(name).lower().startswith(f'{device} {state}'):
+        return ["the session bar's mark says {!r}, its light {}, while the {} is {}".format(
+            name, 'on' if mark.get('lit') else 'off', device, state)]
+    return []
+
+
+# What a camera its connection shares was offered as at the sign-in, for a connection that has
+# what the fake camera gives (`REMEMBERED_TYPES`, static/input.mjs's cameraTypesKept of it): whether
+# the browser lets the page use cameras with no question (Permissions' query), and Logs' lines of
+# the camera before the remote desktop first started its stream, the engine's `opened at` (the
+# camera turned on) and the page's `shared`.
+REMEMBERED_TYPES = [[CAMERA_W, CAMERA_H, CAMERA_FPS], [CAMERA_W // 2, CAMERA_H // 2, CAMERA_FPS]]
+SIGN_IN_JS = """
+(async () => {
+  let allowed = 'unknown';
+  try { allowed = (await navigator.permissions.query({ name: 'camera' })).state; } catch (_) { /* unknown */ }
+  const lines = [...document.querySelectorAll('#detailsLines li')].map((li) => li.textContent.replace(/\\s+/g, ' '));
+  const started = lines.findIndex((line) => /camera \\d+ stream \\d+ started/.test(line));
+  const before = started < 0 ? lines : lines.slice(0, started);
+  return { allowed, started: started >= 0, opened: before.filter((line) => /camera: opened at/.test(line)).length,
+           shared: before.filter((line) => /camera \\d+ shared:/.test(line)).length };
+})()
+"""
+
+
+def sign_in_faults(how):
+    """What a sign-in that shared the camera by itself has wrong, as SIGN_IN_JS read it: in a
+    browser that already lets the page use cameras, a camera whose connection keeps what it gives
+    is offered without being turned on, and opened only when the remote desktop takes pictures.
+    A browser that would ask is asked, the camera opened for it, which is no fault.
+
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 0, 'shared': 1})
+    []
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 0, 'shared': 2})
+    []
+    >>> sign_in_faults({'allowed': 'prompt', 'started': True, 'opened': 1, 'shared': 1})
+    []
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 2, 'shared': 2})
+    ['the page turned the camera on 2 times before the remote desktop used it, in a browser that already lets it use cameras']
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 0, 'shared': 0})
+    ["Logs has no line of the camera shared before the remote desktop's stream started"]
+    >>> sign_in_faults({'allowed': 'granted', 'started': False, 'opened': 0, 'shared': 1})
+    ["Logs has no line of the remote desktop's stream started"]
+    >>> sign_in_faults(None)
+    ['the page said nothing of how the camera was shared at the sign-in']
+    """
+    if not isinstance(how, dict):
+        return ['the page said nothing of how the camera was shared at the sign-in']
+    if not how.get('started'):
+        return ["Logs has no line of the remote desktop's stream started"]
+    if not how.get('shared'):
+        return ["Logs has no line of the camera shared before the remote desktop's stream started"]
+    opened = how.get('opened') or 0
+    if how.get('allowed') == 'granted' and opened:
+        return ['the page turned the camera on {} time{} before the remote desktop used it, in a browser that already '
+                'lets it use cameras'.format(opened, '' if opened == 1 else 's')]
+    return []
+
+
 # Each colour patch's mean colour where the remote screen shows it, read off the page's canvas
 # (window.remoPixels): (red, green, blue) by name, or null for a box with no pixel.
 PATCHES_JS = """

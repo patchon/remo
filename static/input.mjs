@@ -1972,14 +1972,13 @@ export function normaliseBarEdge(value) {
 /// dividers, which stay where they are as a control is carried past them,
 /// in the order the page's markup has them
 /// (docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The bar's
-/// order): the connection, the pin, the speaker, Keys, the clipboard,
-/// Settings, Full screen, the phone's keyboard and Disconnect. The grips
-/// stay at the ends. (For a day the list had Share devices after the
-/// clipboard, which went into Settings:
-/// docs/design/2026-12-03-camera-microphone-and-usb.md, 10; an order stored
-/// that day reads without it, normaliseBarOrder dropping a name it does
-/// not know.)
-export const BAR_ORDER = ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
+/// order): the connection, the pin, the speaker, Keys, the clipboard, the
+/// devices' mark, Settings, Full screen, the phone's keyboard and
+/// Disconnect. The grips stay at the ends. (`devices` was for a day a
+/// button that shared them, which went into Settings, and is since the
+/// mark there only while something is shared, in that button's place:
+/// docs/design/2026-12-03-camera-microphone-and-usb.md, 10 and 11.)
+export const BAR_ORDER = ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'];
 /// How far a press on a bar control moves before it carries the control,
 /// for a mouse or a pen and for a finger, in CSS pixels.
 export const BAR_CARRY_SLOP_PX = 6;
@@ -8958,15 +8957,31 @@ const DEVICE_NOT_TAKEN = Object.freeze({ camera: 'The remote desktop takes no ca
 /// for no channel: gnome-remote-desktop opens its only while an application
 /// records, so it is shared ahead of that, for a person to turn on before
 /// a call. The camera and a USB device are announced on their channel, and
-/// wait for it.
+/// wait for it. Before connecting (`card` true; the design, 11) the switch
+/// is what the connection stores, with no session and no channel to wait
+/// for: it can be set wherever this browser can share the device (`asked`,
+/// what a Connect would ask for) and the connection is not one of Use all
+/// screens (`allScreens`, its Desktop size on the card).
 export function deviceGroup(kind, session) {
   const s = session && typeof session === 'object' ? session : {};
   const no = (reason, why) => ({ usable: false, reason, why });
+  const card = s.card === true;
   if (s.allScreens === true) return no('all-screens', DEVICES_ALL_SCREENS);
-  if (s.live !== true) return no('offline', DEVICES_OFFLINE);
+  if (!card && s.live !== true) return no('offline', DEVICES_OFFLINE);
   if (!(s.asked && s.asked[kind] === true)) return no('browser', DEVICE_NO_BROWSER[kind] || '');
-  if (kind !== 'microphone' && !(s.ready && s.ready[kind] === true)) return no('server', DEVICE_NOT_TAKEN[kind] || '');
+  if (!card && kind !== 'microphone' && !(s.ready && s.ready[kind] === true)) return no('server', DEVICE_NOT_TAKEN[kind] || '');
   return { usable: true, reason: '', why: '' };
+}
+
+/// What Share camera and Share microphone do as a connection's stored
+/// switch, their line before connecting (the design, 11): the camera or
+/// the microphone is shared from each session's sign-in on, where in a
+/// session the line says its state (cameraLine, microphoneLine).
+const SHARE_START = Object.freeze({
+  camera: 'Each session starts with the camera shared', microphone: 'Each session starts with the microphone shared',
+});
+export function shareStartLine(kind) {
+  return Object.prototype.hasOwnProperty.call(SHARE_START, kind) ? SHARE_START[kind] : '';
 }
 
 /// What is shared, in words: the camera, the microphone and the USB
@@ -8986,6 +9001,106 @@ function sharedList(shared) {
 export function sharedAgainLine(shared) {
   const what = sharedList(shared);
   return what ? `Sharing ${what} again` : '';
+}
+
+/// The bar's word once a session's first sign-in has shared what its
+/// connection shares, by itself (the design, 11), or '' for nothing.
+export function sharedStartLine(shared) {
+  const what = sharedList(shared);
+  return what ? `Sharing ${what}` : '';
+}
+
+/// The bar's notice where the page could not share by itself what the
+/// connection is set to share (the design, 11): the camera or the
+/// microphone (`kind`), and `why` in deviceFailure's words.
+export function notSharedLine(kind, why) {
+  const noun = kind === 'microphone' ? 'microphone' : 'camera';
+  const w = typeof why === 'string' ? why.trim() : '';
+  return `Not sharing the ${noun}` + (w ? ': ' + w.charAt(0).toLowerCase() + w.slice(1) : '');
+}
+
+/// Whether getUserMedia's rejection says the camera or microphone named is
+/// not there (Media Capture and Streams 9.2.1, getUserMedia: an
+/// OverconstrainedError for an exact deviceId no device has, a
+/// NotFoundError for no device of the kind): at a sign-in the browser's own
+/// choice is then asked for in its place, since the one a connection
+/// remembers may be at another desk (the design, 11).
+export function deviceGone(error) {
+  const name = error && typeof error === 'object' && typeof error.name === 'string' ? error.name : '';
+  return name === 'OverconstrainedError' || name === 'NotFoundError';
+}
+
+/// A camera's media types, as devices.mjs reads them off it (each `{ format:
+/// 'h264', width, height, fpsNumerator, fpsDenominator }`), as a connection
+/// keeps them (the design, 11; store.mjs's normaliseCameraTypes): each
+/// `[width, height, frames a second]`. Only a list wholly of what the page
+/// offers, H.264 at whole frames a second, is kept: of anything else none,
+/// so the camera is read again rather than offered as something it is not.
+export function cameraTypesKept(mediaTypes) {
+  const list = Array.isArray(mediaTypes) ? mediaTypes : [];
+  const kept = list.filter((t) => t && typeof t === 'object' && t.format === 'h264' && t.fpsDenominator === 1
+    && Number.isInteger(t.width) && Number.isInteger(t.height) && Number.isInteger(t.fpsNumerator))
+    .map((t) => [t.width, t.height, t.fpsNumerator]);
+  return kept.length === list.length ? kept : [];
+}
+/// The media types to offer of a camera from what a connection keeps of it
+/// (cameraTypesKept's lists), in the contract's shape for `add_camera`.
+export function cameraTypesOffered(kept) {
+  const list = Array.isArray(kept) ? kept : [];
+  const whole = list.every((t) => Array.isArray(t) && t.length === 3 && t.every(Number.isInteger));
+  return whole ? list.map(([width, height, fps]) => ({ format: 'h264', width, height, fpsNumerator: fps, fpsDenominator: 1 })) : [];
+}
+/// Whether two of those lists say the same, so that only a change is stored.
+export function sameCameraTypes(a, b) {
+  const x = Array.isArray(a) ? a : [], y = Array.isArray(b) ? b : [];
+  return x.length === y.length && x.every((t, i) => Array.isArray(t) && Array.isArray(y[i]) && t.length === y[i].length && t.every((n, k) => n === y[i][k]));
+}
+
+/// The bar's mark for the devices (the design, 11; the maintainer's yes of
+/// 2026-12-04): on the bar only while something is shared (`shared`:
+/// `camera`, `microphone`, and `usb` the count of USB devices), or while
+/// the window it opened is open (`open`), so it never leaves from under the
+/// pointer. `icon` is the picture, of what the remote desktop uses now
+/// (`used`: `camera` while it takes pictures, `microphone` while it
+/// listens to one that is shared) before what is only shared, and the
+/// camera before the microphone before a USB device, as a browser's own
+/// indicator orders them; '' with nothing shared, the picture left as it
+/// was. `lit` is its light, on while the remote desktop uses a camera or a
+/// microphone; a USB device is the remote desktop's for as long as it is
+/// shared, and lights nothing. `live` is the bar's accent, on while
+/// anything is shared. `name` is its accessible name and `why` its
+/// explanation: the state, then what a click does.
+export function devicesMarker(shared, used, open = false) {
+  const s = shared && typeof shared === 'object' ? shared : {};
+  const u = used && typeof used === 'object' ? used : {};
+  const usb = Number.isInteger(s.usb) && s.usb > 0 ? s.usb : 0;
+  const inUse = { camera: s.camera === true && u.camera === true, microphone: s.microphone === true && u.microphone === true };
+  const idle = { camera: s.camera === true && !inUse.camera, microphone: s.microphone === true && !inUse.microphone, usb };
+  const click = ' Click to change what is shared.';
+  if (!(s.camera === true || s.microphone === true || usb > 0)) {
+    return { hidden: open !== true, icon: '', lit: false, live: false, name: 'Devices', why: 'Nothing is shared with the remote desktop.' + click };
+  }
+  const lit = inUse.camera || inUse.microphone;
+  let icon = 'usb';
+  if (inUse.camera) icon = 'camera';
+  else if (inUse.microphone) icon = 'microphone';
+  else if (idle.camera) icon = 'camera';
+  else if (idle.microphone) icon = 'microphone';
+  // The name: what is in use, then what is only shared, without articles.
+  const and = (parts) => (parts.length < 2 ? parts.join('') : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1]);
+  const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+  const words = (which, usbWord) => [which.camera ? 'camera' : '', which.microphone ? 'microphone' : '', usbWord].filter(Boolean);
+  const usedWords = and(words(inUse, ''));
+  const idleWords = and(words(idle, usb === 0 ? '' : (usb === 1 ? 'USB device' : `${usb} USB devices`)));
+  const name = usedWords ? capital(usedWords) + ' in use' + (idleWords ? `, ${idleWords} shared` : '') : capital(idleWords) + ' shared';
+  // The explanation: a sentence for what is in use and one for the rest.
+  const usedList = sharedList(inUse);
+  const idleList = sharedList(idle);
+  const several = Number(idle.camera) + Number(idle.microphone) + usb > 1;
+  const state = usedList
+    ? `The remote desktop is using ${usedList}.` + (idleList ? ` ${capital(idleList)} ${several ? 'are' : 'is'} shared too.` : '')
+    : `${capital(idleList)} ${several ? 'are' : 'is'} shared with the remote desktop.`;
+  return { hidden: false, icon, lit, live: true, name, why: state + click };
 }
 
 /// The bar's news when the remote desktop starts listening while the

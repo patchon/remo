@@ -105,9 +105,16 @@ can be used in the session, each the way RDP carries it: a browser cannot
 forward a webcam as a USB device, since
 [WebUSB](https://wicg.github.io/webusb/) refuses the video, audio, keyboard
 and mouse, storage, smart card and wireless classes. Nothing is shared until
-you share it in the session's Settings, under Devices, where the camera, the
-microphone and USB devices each have a group of their own that says whether
-the remote computer takes it.
+you share it in Settings, under Devices, where the camera, the microphone and
+USB devices each have a group of their own that says whether the remote
+computer takes it. A connection remembers whether it shares the camera and
+the microphone, and which, so its next session starts as you left it; a
+connection you have not used before starts with neither, and USB devices are
+picked each session. The camera and the microphone are turned on only while
+an application on the remote computer uses them, and for a moment as you
+turn a switch on, when the browser asks you; where the browser asks every
+time, it asks as you connect. The session bar shows a mark while anything is
+shared, lit while it is in use.
 
 | Device | How | Format | Servers |
 |---|---|---|---|

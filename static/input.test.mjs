@@ -11942,6 +11942,96 @@ test('sharedAgainLine says what a reconnect shared again', () => {
   eq(input.sharedAgainLine({}), '', 'nothing to say');
 });
 
+test('deviceGroup before connecting: the switch a connection stores can be set wherever this browser can share and the connection is not Use all screens', () => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11: no session,
+  // so no channel to wait for and nothing to be connected to.
+  const all = { camera: true, microphone: true, usb: true };
+  const none = { camera: false, microphone: false, usb: false };
+  const card = (over = {}) => ({ card: true, allScreens: false, asked: all, ...over });
+  for (const kind of ['camera', 'microphone']) eq(input.deviceGroup(kind, card()), { usable: true, reason: '', why: '' }, kind);
+  eq(input.deviceGroup('camera', card({ asked: none })), { usable: false, reason: 'browser', why: 'This browser cannot share a camera' });
+  eq(input.deviceGroup('microphone', card({ asked: none })), { usable: false, reason: 'browser', why: 'This browser cannot share a microphone' });
+  eq(input.deviceGroup('camera', card({ allScreens: true })), { usable: false, reason: 'all-screens', why: 'Devices cannot be shared in Use all screens' },
+     'Use all screens chosen on the card');
+  eq([input.shareStartLine('camera'), input.shareStartLine('microphone'), input.shareStartLine('printer')],
+     ['Each session starts with the camera shared', 'Each session starts with the microphone shared', ''], 'what the stored switch does');
+});
+
+test('sharedStartLine and notSharedLine say what a sign-in shared by itself, and what it could not', () => {
+  eq(input.sharedStartLine({ camera: true }), 'Sharing the camera');
+  eq(input.sharedStartLine({ camera: true, microphone: true }), 'Sharing the camera and the microphone');
+  eq(input.sharedStartLine({}), '', 'nothing to say');
+  // A notice: what the connection is set to share and the page could not.
+  eq(input.notSharedLine('camera', 'No camera found'), 'Not sharing the camera: no camera found');
+  eq(input.notSharedLine('microphone', 'Access to the microphone was refused'), 'Not sharing the microphone: access to the microphone was refused');
+  eq(input.notSharedLine('camera', ''), 'Not sharing the camera');
+  // A device named that is not there (Media Capture and Streams 9.2.1,
+  // getUserMedia: OverconstrainedError for an exact deviceId no device has,
+  // NotFoundError for none of the kind): the browser's own choice is asked
+  // for instead, at a sign-in.
+  const err = (name) => Object.assign(new Error('x'), { name });
+  eq([input.deviceGone(err('OverconstrainedError')), input.deviceGone(err('NotFoundError')), input.deviceGone(err('NotAllowedError')),
+      input.deviceGone(err('NotReadableError')), input.deviceGone(undefined), input.deviceGone('refused')], [true, true, false, false, false, false]);
+});
+
+test('cameraTypesKept and cameraTypesOffered: what a camera gave, as a connection keeps it and as the remote desktop is offered it again', () => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11: at a sign-in a
+  // camera the browser already lets the page use is offered as it was last
+  // read, without being turned on.
+  const read = [{ format: 'h264', width: 1280, height: 720, fpsNumerator: 30, fpsDenominator: 1 }, { format: 'h264', width: 640, height: 360, fpsNumerator: 30, fpsDenominator: 1 }];
+  eq(input.cameraTypesKept(read), [[1280, 720, 30], [640, 360, 30]]);
+  eq(input.cameraTypesOffered([[1280, 720, 30], [640, 360, 30]]), read, 'and back, as devices.mjs makes them');
+  // Only what the page offers, H.264 at whole frames a second: anything
+  // else, and nothing is kept, so the camera is read again.
+  eq([input.cameraTypesKept([{ ...read[0], format: 'mjpg' }]), input.cameraTypesKept([{ ...read[0], fpsDenominator: 1001 }]), input.cameraTypesKept([read[0], null]),
+      input.cameraTypesKept(undefined), input.cameraTypesKept([])], [[], [], [], [], []]);
+  eq([input.cameraTypesOffered(undefined), input.cameraTypesOffered([[1280, 720]])], [[], []]);
+  // Whether two readings are the same, for storing only a change.
+  eq([input.sameCameraTypes([[1280, 720, 30]], [[1280, 720, 30]]), input.sameCameraTypes([[1280, 720, 30]], [[1280, 720, 25]]), input.sameCameraTypes([], [[1, 1, 1]]),
+      input.sameCameraTypes(undefined, [])], [true, false, false, true]);
+});
+
+test("devicesMarker: the bar's mark is there only while something is shared, shows what, and is lit while the remote desktop uses a camera or a microphone", () => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11 (the
+  // maintainer's yes of 2026-12-04 to a mark on the bar only while
+  // something is shared).
+  const click = ' Click to change what is shared.';
+  eq(input.devicesMarker({ camera: false, microphone: false, usb: 0 }, {}),
+     { hidden: true, icon: '', lit: false, live: false, name: 'Devices', why: 'Nothing is shared with the remote desktop.' + click }, 'nothing shared: not on the bar');
+  eq(input.devicesMarker({}, {}, true).hidden, false, 'kept while the window it opened is open, so it never leaves from under the pointer');
+  eq(input.devicesMarker(undefined, undefined).hidden, true, 'nothing given');
+  eq(input.devicesMarker({ camera: true }, {}),
+     { hidden: false, icon: 'camera', lit: false, live: true, name: 'Camera shared', why: 'The camera is shared with the remote desktop.' + click });
+  eq(input.devicesMarker({ camera: true }, { camera: true }),
+     { hidden: false, icon: 'camera', lit: true, live: true, name: 'Camera in use', why: 'The remote desktop is using the camera.' + click });
+  eq(input.devicesMarker({ microphone: true }, { microphone: true }),
+     { hidden: false, icon: 'microphone', lit: true, live: true, name: 'Microphone in use', why: 'The remote desktop is using the microphone.' + click });
+  // What is in use is what the picture shows, the camera before the
+  // microphone, as a browser's own indicator has them.
+  eq(input.devicesMarker({ camera: true, microphone: true }, { microphone: true }),
+     { hidden: false, icon: 'microphone', lit: true, live: true, name: 'Microphone in use, camera shared',
+       why: 'The remote desktop is using the microphone. The camera is shared too.' + click });
+  eq(input.devicesMarker({ camera: true, microphone: true }, { camera: true, microphone: true }),
+     { hidden: false, icon: 'camera', lit: true, live: true, name: 'Camera and microphone in use',
+       why: 'The remote desktop is using the camera and the microphone.' + click });
+  eq(input.devicesMarker({ camera: true, microphone: true }, {}),
+     { hidden: false, icon: 'camera', lit: false, live: true, name: 'Camera and microphone shared',
+       why: 'The camera and the microphone are shared with the remote desktop.' + click });
+  // A USB device is the remote desktop's while it is shared: no light.
+  eq(input.devicesMarker({ usb: 1 }, {}),
+     { hidden: false, icon: 'usb', lit: false, live: true, name: 'USB device shared', why: 'A USB device is shared with the remote desktop.' + click });
+  eq(input.devicesMarker({ microphone: true, usb: 2 }, {}),
+     { hidden: false, icon: 'microphone', lit: false, live: true, name: 'Microphone and 2 USB devices shared',
+       why: 'The microphone and 2 USB devices are shared with the remote desktop.' + click });
+  eq(input.devicesMarker({ camera: true, microphone: true, usb: 1 }, { camera: true }),
+     { hidden: false, icon: 'camera', lit: true, live: true, name: 'Camera in use, microphone and USB device shared',
+       why: 'The remote desktop is using the camera. The microphone and a USB device are shared too.' + click });
+  // In use only what is shared: a remote desktop that listens while the
+  // microphone is not shared hears silence, and lights nothing.
+  eq(input.devicesMarker({ camera: true }, { microphone: true }).lit, false);
+  eq(input.devicesMarker({}, { camera: true, microphone: true }).hidden, true);
+});
+
 test('deviceChoices lists the cameras or microphones by label, or by a word while the browser names none', () => {
   const devices = [
     { kind: 'videoinput', deviceId: 'a', label: 'Integrated Camera (04f2:b6dd)' }, { kind: 'audioinput', deviceId: 'm', label: 'Built-in' },
@@ -16955,6 +17045,11 @@ async function runPage(text, how = {}) {
         query: (d) => {
           if (d.name === 'window-management') return Promise.resolve(permission);
           if (d.name === 'clipboard-read' && run.clipboardRead) return Promise.resolve(run.clipboardRead);
+          // The camera's and the microphone's, where a run says them
+          // (`run.mediaAllowed`); unknown names otherwise, as below.
+          // `run.mediaQuery(name)` answers in the run's own time.
+          if ((d.name === 'camera' || d.name === 'microphone') && run.mediaQuery) return run.mediaQuery(d.name);
+          if ((d.name === 'camera' || d.name === 'microphone') && run.mediaAllowed) return Promise.resolve({ state: run.mediaAllowed[d.name] || 'prompt' });
           // A name the browser does not know, rejected, or with
           // `how.queryThrows` thrown at the call.
           if (how.queryThrows) throw new TypeError(d.name);
@@ -18875,31 +18970,25 @@ pageRun("Typing's ? opens a bubble on the four modes in the card's window and th
 test('normaliseBarOrder keeps a stored order of the bar whole: every name once, a missing one after its default neighbour, the default as nothing', () => {
   // docs/design/2026-11-14-bar-order-and-a-window-that-floats.md, The bar's order.
   const D = input.BAR_ORDER;
-  eq(D, ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], "the markup's order");
+  eq(D, ['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], "the markup's order");
   for (const bad of [undefined, null, 'pin', 7, {}, [], ['nothing', 3, null], D, D.slice()]) eq(input.normaliseBarOrder(bad), null, JSON.stringify(bad) + ': the default');
-  const moved = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'];
+  const moved = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd'];
   eq(input.normaliseBarOrder(moved), moved, 'a whole order is kept');
-  eq(input.normaliseBarOrder(['settings', 'settings', 'bogus', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'sep2', 'full', 'kbd', 'disconnect']),
-     ['settings', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'sep2', 'full', 'kbd', 'disconnect'], 'each once, the unknown dropped');
+  eq(input.normaliseBarOrder(['settings', 'settings', 'bogus', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'devices', 'sep2', 'full', 'kbd', 'disconnect']),
+     ['settings', 'pin', 'conn', 'sep1', 'audio', 'keys', 'clipboard', 'devices', 'sep2', 'full', 'kbd', 'disconnect'], 'each once, the unknown dropped');
   // An older build's list, from before a control existed: the new one goes
   // after the one before it in the default order.
   eq(input.normaliseBarOrder(['disconnect', 'conn', 'sep1', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full']),
-     ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'],
-     'the speaker after the pin, the keyboard after Full screen');
+     ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd'],
+     "the speaker after the pin, the devices' mark after the clipboard, the keyboard after Full screen");
   eq(input.normaliseBarOrder(['pin']), null, 'one name, the rest around it: the default');
-  // An order stored on the day the bar had a Share devices button
-  // (docs/design/2026-12-03-camera-microphone-and-usb.md, 10): read without it.
-  eq(input.normaliseBarOrder(['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd']),
-     ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'], 'the button gone from a stored order');
-  eq(input.normaliseBarOrder(['conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect']), null,
-     'and that day\'s default is the default');
 });
 
 test('barOrderMoved puts a carried control before or after another, among all the names', () => {
   const D = input.BAR_ORDER;
-  eq(input.barOrderMoved(D, 'pin', 'keys', true), ['conn', 'sep1', 'audio', 'keys', 'pin', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'after Keys');
-  eq(input.barOrderMoved(D, 'disconnect', 'conn', false), ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'], 'before the connection');
-  eq(input.barOrderMoved(D, 'pin', 'sep2', true).indexOf('pin'), 7, 'past a divider, into the next group');
+  eq(input.barOrderMoved(D, 'pin', 'keys', true), ['conn', 'sep1', 'audio', 'keys', 'pin', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'after Keys');
+  eq(input.barOrderMoved(D, 'disconnect', 'conn', false), ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd'], 'before the connection');
+  eq(input.barOrderMoved(D, 'pin', 'sep2', true).indexOf('pin'), 8, 'past a divider, into the next group');
   // A hidden control between the two keeps its place: the phone's keyboard
   // stays after Full screen when Disconnect is put before Full screen.
   eq(input.barOrderMoved(D, 'disconnect', 'full', false).slice(-3), ['disconnect', 'full', 'kbd']);
@@ -22025,9 +22114,11 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
     // Keyboard's first group, named for its keys under a topic named
     // Keyboard (the maintainer's ask of 2026-10-29).
     ['Files from the remote desktop', 'card'],
-    // Devices' groups are the session's alone, the window's third scope
-    // (docs/design/2026-12-03-camera-microphone-and-usb.md, 10).
-    ['Camera', 'This session'], ['Microphone', 'This session'], ['USB devices', 'This session'],
+    // Devices: the camera's and the microphone's switches are the
+    // connection's, as the person left them; USB devices are the session's
+    // alone, the window's third scope
+    // (docs/design/2026-12-03-camera-microphone-and-usb.md, 10 and 11).
+    ['Camera', 'card'], ['Microphone', 'card'], ['USB devices', 'This session'],
     ['Modifier keys', 'Every connection'], ['Mac keyboard', 'Every connection'], ['Typing', 'card'], ['Sign-in', 'card'],
     // Ask before disconnecting, every connection's, beside Reconnect (the
     // maintainer's ask of 2026-10-29), in both windows.
@@ -22871,7 +22962,7 @@ pageRun("every control of the bar is named by the tooltip card on a mouse's hove
   const names = text.match(/const BAR_NAMES = (\[[\s\S]*?\]\]);/);
   eq(Boolean(names), true, 'the page lists its bar controls');
   const ids = [...names[1].matchAll(/\['(\w+)', '[^']*'\]/g)].map((m) => m[1]).concat(['barGrip', 'barGrip2']);
-  eq(ids.length, 11, 'nine controls and two grips');
+  eq(ids.length, 12, 'ten controls and two grips');
   const run = await barLive(text);
   const { el } = run;
   // Disconnect is named by its words, which a browser's textContent
@@ -26201,8 +26292,8 @@ pageRun("a bar control carried along the bar is put where it is let go: the DOM'
   pin.dispatch('pointermove', at(30));
   const up = pin.dispatch('pointerup', at(30));
   eq([session.classList.contains('carrying'), pin.classList.contains('carried'), lying.map(moved).join('')], [false, false, ''], 'let go: nothing drawn out of its place');
-  eq(storedPrefs(run).barOrder, ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'the order kept, every name in it');
-  eq(units(), ['connBtn', 'barSep1', 'audioMarker', 'pinBtn', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'],
+  eq(storedPrefs(run).barOrder, ['conn', 'sep1', 'audio', 'pin', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd', 'disconnect'], 'the order kept, every name in it');
+  eq(units(), ['connBtn', 'barSep1', 'audioMarker', 'pinBtn', 'keysWrap', 'clipboardWrap', 'devicesMarker', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'],
      "the DOM's order is the order shown: a control with its popover moves as its wrap");
   eq(el('barOrderReset').disabled, false, 'Reset can be pressed');
   // The click the release makes is dropped; the next one presses.
@@ -26229,16 +26320,16 @@ pageRun("a bar control carried along the bar is put where it is let go: the DOM'
   // Reset puts the markup's order back and stores none.
   el('barOrderReset').dispatch('click');
   eq(['barOrder' in storedPrefs(run), units(), el('barOrderReset').disabled],
-     [false, ['connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'], true], 'Reset: the default, nothing stored');
+     [false, ['connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'devicesMarker', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn', 'disconnectWrap'], true], 'Reset: the default, nothing stored');
 });
 
 pageRun("a stored order of the bar is drawn at the page's load, a standing bar carries along its own axis, and the style moves a control by its translate alone", async (text) => {
-  const order = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'settings', 'sep2', 'full', 'kbd'];
+  const order = ['disconnect', 'conn', 'sep1', 'pin', 'audio', 'keys', 'clipboard', 'devices', 'settings', 'sep2', 'full', 'kbd'];
   const run = await barLive(text, { prefs: { barOrder: order, barEdge: 'left' } });
   const { el } = run;
   const session = el('session');
   eq(session.children.map((c) => c.id).filter((id) => /Btn$|Marker$|Wrap$|^barSep/.test(id)),
-     ['disconnectWrap', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn'],
+     ['disconnectWrap', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker', 'keysWrap', 'clipboardWrap', 'devicesMarker', 'settingsBtn', 'barSep2', 'fullBtn', 'kbdBtn'],
      'as stored');
   eq([el('barOrderReset').disabled, session.dataset.stand], [false, 'true']);
   const starts = layBar(el, ['disconnectBtn', 'connBtn', 'barSep1', 'pinBtn', 'audioMarker'], true);
@@ -26630,8 +26721,8 @@ pageRun('the page is one window: one copy of each control and of the window\'s p
   // Each mode's topics, by data-when, and the rows read when you connect.
   const side = text.slice(text.indexOf('<nav id="winSide"'), text.indexOf('</nav>', text.indexOf('<nav id="winSide"')));
   eq([...side.matchAll(/id="(nav\w+)"[^>]*data-when="(\w+)"/g)].map((m) => [m[1], m[2]]),
-     [['navSaved', 'card'], ['navDevices', 'session'], ['navDetails', 'session'], ['navStatistics', 'session'], ['navMonitor', 'session']],
-     "Saved before connecting, Devices and Session info in one");
+     [['navSaved', 'card'], ['navDetails', 'session'], ['navStatistics', 'session'], ['navMonitor', 'session']],
+     "Saved before connecting, Session info in one; Devices in both, for the two switches a connection stores");
   eq([/<div class="boxed" data-read="connect">\s*<div class="prow" id="decoderRow">/.test(text), /for="allScreensTab" data-read="connect"/.test(text)], [true, true],
      'Decoder, its box, and Full screen on both screens read when you connect');
   eq(/<div class="boxed" data-read="connect">\s*<label class="entry" for="domain">/.test(text), true, 'Domain too');
@@ -32725,25 +32816,42 @@ pageRun('devices, run: Connect asks for each device this browser can serve, with
   eq([noH264.o.camera, noH264.o.microphone, noH264.o.usb], [false, true, true], 'an encoder that makes no H.264: no camera');
 });
 
-pageRun("devices: Settings has a Devices topic in a session alone, after Clipboard, a group a device each This session's, and the bar no button", async (text) => {
-  // docs/design/2026-12-03-camera-microphone-and-usb.md, 10 (the
-  // maintainer's ask of 2026-12-04: under Settings, the bar kept minimal;
-  // the camera and the microphone each a setting of its own).
+pageRun("devices: Settings has a Devices topic after Clipboard, the camera's and the microphone's switches the connection's and USB a session's, and the bar no button that shares", async (text) => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 10 and 11 (the
+  // maintainer's asks of 2026-12-04: under Settings, the bar kept minimal;
+  // the camera and the microphone each a setting of its own, remembered
+  // for each connection).
   const side = text.slice(text.indexOf('<nav id="winSide"'), text.indexOf('</nav>', text.indexOf('<nav id="winSide"')));
   eq(['navClipboard', 'navDevices', 'navKeyboard'].map((id) => side.indexOf(`id="${id}"`)).every((x, i, all) => x >= 0 && (i === 0 || x > all[i - 1])), true,
      'its place in the sidebar');
-  eq(/<button type="button" class="nav" id="navDevices" data-when="session" data-pane="devices"/.test(side), true, "a session's alone");
+  eq(/<button type="button" class="nav" id="navDevices" data-pane="devices"/.test(side), true, 'before connecting and in a session');
   const pane = text.slice(text.indexOf('<section id="paneDevices"'), text.indexOf('</section>', text.indexOf('<section id="paneDevices"')));
-  const heads = [...pane.matchAll(/<div class="pgroup devGroup" id="(\w+)">\s*<h4 class="ghead">([^<]*) <span class="scope">([^<]*)<\/span><\/h4>/g)].map((m) => [m[1], m[2], m[3]]);
-  eq(heads, [['devCamera', 'Camera', 'This session'], ['devMic', 'Microphone', 'This session'], ['devUsb', 'USB devices', 'This session']],
-     'a group a device, in order, each saying whose it is');
+  const heads = [...pane.matchAll(/<div class="pgroup devGroup" id="(\w+)"( data-when="session")?>\s*<h4 class="ghead">([^<]*?)(?: <button type="button" class="help"[^>]*><span aria-hidden="true">\?<\/span><\/button>)? <span class="scope"(?: data-conn="(card)")?>([^<]*)<\/span><\/h4>/g)]
+    .map((m) => [m[1], m[3], m[4] || m[5], m[2] !== undefined]);
+  eq(heads, [['devCamera', 'Camera', 'card', false], ['devMic', 'Microphone', 'card', false], ['devUsb', 'USB devices', 'This session', true]],
+     "a group a device, in order: the connection's two, and USB a session's alone");
   eq(['devCameraShare', 'devMicShare'].map((id) => (pane.match(new RegExp(`id="${id}"`, 'g')) || []).length), [1, 1], 'a switch each, neither following the other');
+  // What a session alone has is out of the window before connecting.
+  eq(['devCameraChoices', 'devCameraPreview', 'devMicChoices', 'devMicLevel'].filter((id) => !new RegExp(`id="${id}"[^>]*data-when="session"`).test(pane)), [],
+     "which camera and microphone, the picture and the level: a session's");
+  // On the bar nothing shares: only the mark, off the bar until something is.
   const header = text.slice(text.indexOf('<header id="session"'), text.indexOf('</header>'));
-  eq([/devices/i.test(header.replace(/<!--[^]*?-->/g, '')), /id="devices(Btn|Menu|Wrap)"/.test(text)], [false, false], 'nothing of it on the bar');
-  // Before connecting the window does not list it.
-  const card = await runPage(text, { devices: true });
+  eq([/id="devices(Btn|Menu|Wrap)"/.test(text),
+      /<button type="button" id="devicesMarker" class="marker" aria-describedby="devicesMarkerWhy" aria-expanded="false" aria-label="Devices" hidden>/.test(header),
+      /<span id="devicesMarkerWhy" hidden>/.test(header), /<input|role="switch"/.test(header.slice(header.indexOf('id="devicesMarker"'), header.indexOf('id="settingsBtn"')))],
+     [false, true, true, false], 'no button that shares; the mark, hidden until something is shared');
+  // Before connecting: the topic, with the two switches as the chosen
+  // connection has them and what each does.
+  const card = await runPage(text, { devices: true, connections: [savedEntry({})], lastUsed: 1 });
   card.el('optionsBtn').dispatch('click');
-  eq([card.el('navDevices').hidden, card.el('paneDevices').hidden, card.el('navClipboard').hidden], [true, true, false], 'not in the card\'s window');
+  card.el('navDevices').dispatch('click');
+  eq([card.el('navDevices').hidden, card.el('paneDevices').hidden, card.el('winTitle').textContent, card.el('navDevices').getAttribute('aria-current')],
+     [false, false, 'Devices', 'true'], "in the card's window");
+  eq([card.el('devCameraShare').checked, card.el('devCameraShare').disabled, card.el('devCameraLine').textContent,
+      card.el('devMicShare').checked, card.el('devMicShare').disabled, card.el('devMicLine').textContent],
+     [false, false, 'Each session starts with the camera shared', false, false, 'Each session starts with the microphone shared']);
+  // Its ? says the rest, a paragraph each.
+  eq([card.el('devicesHelp').children.map((c) => c.textContent), /id="devicesHelpBtn" aria-expanded="false" aria-controls="devicesHelp"/.test(pane)], [card.store.devicesHelp(), true]);
   // In a session: its pane under its title, every group there from the
   // start, each saying what it can do before its channel has come.
   const run = await barLive(text, { devices: true });
@@ -32764,6 +32872,7 @@ pageRun("devices: Settings has a Devices topic in a session alone, after Clipboa
   await flush();
   eq([el('devCameraShare').disabled, el('devCameraLine').textContent, el('devUsbWhyBox').hidden, el('devUsbAdd').hidden, el('devUsbAdd').disabled, el('devUsbNote').textContent],
      [false, 'The remote desktop sees it while this is on', true, false, false, input.USB_NOTE], 'each ready once its channel has come');
+  eq(run.controller.devices, [], 'and nothing shared by a connection that shares nothing');
   // The browser's devices changed while the topic shows: listed again.
   run.mediaDevices = [{ kind: 'videoinput', deviceId: 'a', label: 'Front' }, { kind: 'videoinput', deviceId: 'b', label: 'Back' }, { kind: 'audioinput', deviceId: 'm', label: 'Mic' }];
   for (const heard of run.mediaListeners.devicechange || []) heard({ type: 'devicechange' });
@@ -32893,23 +33002,24 @@ pageRun("devices, run: a camera the browser refuses, or the remote desktop canno
   eq([el('devCameraLine').textContent, el('devCameraShare').checked, run.dev.cameras.at(-1).closed, el('devCameraPreview').hidden],
      ['Shared, not in use by the remote desktop', true, true, true], 'deactivated: still shared, its light off');
   // The session loses it (the remote desktop takes no camera any more):
-  // said in the group, Share camera to turn on again.
+  // said in the group, the switch still on, the connection's, and for use,
+  // to turn it off; once the remote desktop takes cameras again the page
+  // shares it again by itself (the design, 11).
   run.o.onCamera({ kind: 'gone' });
+  eq([el('devCamera').hidden, el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled, run.dev.cameras.at(-1).closed, el('devCameraPreview').hidden],
+     [false, 'The remote desktop lost the camera', true, false, true, true], 'lost: said, the switch as the connection has it');
   run.o.onCamera({ kind: 'ready' });
   await flush();
-  eq([el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled, run.dev.cameras.at(-1).closed, el('devCameraPreview').hidden],
-     ['The remote desktop lost the camera', false, false, true, true], 'lost: said, offered again');
-  el('devCameraShare').checked = true;
-  el('devCameraShare').dispatch('change');
+  eq([run.controller.devices.at(-1).slice(0, 2), el('devCameraLine').textContent, el('devCameraShare').checked, el('sessionStatus').textContent],
+     [['add_camera', 3], 'Shared, not in use by the remote desktop', true, 'Sharing the camera'], 'shared again by itself, under a new id');
+  // Turned off, it stays off when the remote desktop takes cameras again.
+  choose(el, 'devCameraShare', false);
   await flush();
-  eq(run.controller.devices.at(-1).slice(0, 2), ['add_camera', 3], 'shared again under a new id');
-  // The remote desktop no longer takes cameras: the group says so, its
-  // switch off until it does again.
   run.o.onCamera({ kind: 'gone' });
-  eq([el('devCamera').hidden, el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled],
-     [false, 'The remote desktop lost the camera', false, true]);
+  eq([el('devCameraLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled], ['The remote desktop takes no camera', false, true]);
   run.o.onCamera({ kind: 'ready' });
-  eq(el('devCameraShare').disabled, false, 'ready again: offered again');
+  await flush();
+  eq([el('devCameraShare').checked, el('devCameraShare').disabled, run.controller.devices.filter(([k]) => k === 'add_camera').length], [false, false, 3], 'off is off');
 });
 
 pageRun('devices, run: the microphone sends silence while the remote desktop listens, its sound once shared, and the bar says so at most once a minute', async (text) => {
@@ -33079,7 +33189,7 @@ pageRun('devices, run: a USB device picked in the chooser is given to the remote
   eq(usbRows(el).map(([name, , button]) => [name, button]), [['Pico', 'Share'], ['Board', 'Share']]);
 });
 
-pageRun('devices, run: Disconnect stops the camera and the microphone; a reconnect shares them again, the microphone at go-live', async (text) => {
+pageRun("devices, run: a share is the connection's from the switch on; a reconnect shares it again, the microphone at go-live, and so does the connection's next session", async (text) => {
   const run = await barLive(text, { devices: true });
   const { el } = run;
   const shareAll = async (o) => {
@@ -33089,18 +33199,19 @@ pageRun('devices, run: Disconnect stops the camera and the microphone; a reconne
     await flush();
   };
   await shareAll(run.o);
-  el('devCameraShare').checked = true;
-  el('devCameraShare').dispatch('change');
-  el('devMicShare').checked = true;
-  el('devMicShare').dispatch('change');
+  eq([storedEntries(run)[0].shareCamera, storedEntries(run)[0].shareMicrophone], [false, false], 'a connection shares nothing until the person turns it on');
+  choose(el, 'devCameraShare', true);
+  choose(el, 'devMicShare', true);
   const pico = fakeUsbDevice('Pico');
   run.usbPick = pico;
   el('devUsbAdd').dispatch('click');
   await flush();
   run.o.onUsb({ kind: 'added', device: 1 });
   eq([el('devCameraShare').checked, el('devMicShare').checked, usbRows(el)], [true, true, [['Pico', 'Shared with the remote desktop', 'Remove']]]);
+  eq([storedEntries(run)[0].shareCamera, storedEntries(run)[0].shareMicrophone], [true, true], "each switch the connection's from here on");
   // Lost: everything stopped, and each group says there is no session to
-  // share with while the reconnect waits.
+  // share with while the reconnect waits; the two switches as the
+  // connection has them, for use, to turn off.
   const first = run.connects.length;
   run.pending = null;
   run.o.onStatus('closed', LOST_1006);
@@ -33108,8 +33219,10 @@ pageRun('devices, run: Disconnect stops the camera and the microphone; a reconne
   eq([run.dev.cameras[0].closed, run.dev.mics.every((m) => m.closed), pico.closes], [true, true, 1], 'the camera, the microphone and the device let go');
   eq([el('devCameraShare').checked, el('devCameraShare').disabled, el('devCameraLine').textContent, el('devMicShare').checked, el('devMicShare').disabled,
       el('devMicLine').textContent, el('devUsbWhy').textContent, el('devUsbAdd').hidden],
-     [false, true, 'Not connected to the remote desktop', false, true, 'Not connected to the remote desktop', 'Not connected to the remote desktop', true]);
-  // Back: the new login's channels ready, what was shared shared again.
+     [true, false, 'Not connected to the remote desktop', true, false, 'Not connected to the remote desktop', 'Not connected to the remote desktop', true]);
+  eq(el('devicesMarker').hidden, true, 'nothing is shared meanwhile, and the bar has no mark');
+  // Back: the new sign-in's channels ready, what the connection shares
+  // shared again, and the USB device the lost session had.
   await waitOut(run, 1000);
   eq(run.connects.length, first + 1, 'connected again');
   eq([run.connects[first].camera, run.connects[first].microphone, run.connects[first].usb], [true, true, true]);
@@ -33119,38 +33232,413 @@ pageRun('devices, run: Disconnect stops the camera and the microphone; a reconne
   run.o = run.pending.options;
   // The microphone at go-live, ahead of its channel, which
   // gnome-remote-desktop opens only at the next recording.
-  eq([run.dev.mics.at(-1).calls, el('devMicShare').checked, el('devMicLine').textContent],
-     [[['open', undefined], ['close']], true, 'Shared, not in use by the remote desktop'], 'the microphone again, at go-live');
+  eq([run.dev.mics.at(-1).calls, el('devMicShare').checked, el('devMicLine').textContent, el('sessionStatus').textContent],
+     [[['open', undefined], ['close']], true, 'Shared, not in use by the remote desktop', 'Sharing the microphone again'], 'the microphone again, at go-live');
   await shareAll(run.o);
-  eq(run.controller.devices.map(([k, id]) => [k, id]), [['add_camera', 2], ['usb_add', 2]], 'the camera and the device again, each a new id');
-  eq([el('devCameraShare').checked, el('devMicShare').checked], [true, true]);
-  eq(el('sessionStatus').textContent, 'Sharing a USB device again', 'said on the bar, the last of them');
-  eq(input.sharedAgainLine({ camera: true }), 'Sharing the camera again');
-  // Disconnect: stopped, and nothing shared again by the next Connect.
+  eq(run.controller.devices.map(([k, id]) => [k, id]).sort(), [['add_camera', 2], ['usb_add', 2]], 'the camera and the device again, each a new id');
+  eq([el('devCameraShare').checked, el('devMicShare').checked, run.dev.mics.filter((m) => m.calls.some(([k]) => k === 'open')).length], [true, true, 2],
+     'and the microphone once a sign-in, whatever its channel says after');
+  eq(el('sessionStatus').textContent, 'Sharing the camera again', 'said on the bar, the last of them');
+  eq(input.sharedAgainLine({ usb: 1 }), 'Sharing a USB device again');
+  // Disconnect: stopped. The card's two switches are the connection's, on
+  // as they were left, to be turned off without a session.
   el('disconnectBtn').dispatch('click');
   await flush();
-  eq([run.dev.cameras.at(-1).closed, run.dev.mics.at(-1).closed, el('devCameraShare').checked, el('devMicShare').checked, el('session').hidden],
-     [true, true, false, false, true]);
+  eq([run.dev.cameras.at(-1).closed, run.dev.mics.at(-1).closed, el('session').hidden, el('devicesMarker').hidden], [true, true, true, true]);
+  eq([el('devCameraShare').checked, el('devMicShare').checked, el('devCameraLine').textContent, el('devMicLine').textContent],
+     [true, true, 'Each session starts with the camera shared', 'Each session starts with the microphone shared'], "the card's: what the connection shares");
+  // The connection's next session starts with both, by itself; a USB
+  // device is the person's to share each session.
+  const cameras = run.dev.cameras.length;
   await oneWindowLive(text, '1280 × 800', run);
   await shareAll(run.o);
-  eq(run.controller.devices, [], 'a new session shares nothing until the person does');
+  eq([run.controller.devices.map(([k]) => k), run.dev.cameras.length - cameras, el('devMicLine').textContent, el('sessionStatus').textContent],
+     [['add_camera'], 1, 'Shared, not in use by the remote desktop', 'Sharing the camera'], 'the camera and the microphone, and no USB device');
+  eq(usbRows(el), [['Pico', 'Not shared', 'Share']], 'the device this browser was allowed before, offered without the chooser');
 });
 
-pageRun('devices, run: a redirect stops what is shared and the redirected login shares nothing until the person does', async (text) => {
-  const run = await barLive(text, { devices: true });
+pageRun("devices, run: a connection set to share its camera and microphone shares them by itself at sign-in, the ones it remembers, once each", async (text) => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11.
+  const sharing = { shareCamera: true, shareMicrophone: true, cameraDevice: 'cam-b', microphoneDevice: 'mic-b' };
+  const run = await barLive(text, { devices: true, connections: [savedEntry(sharing)], lastUsed: 1 });
+  const { el } = run;
+  // The microphone from go-live, ahead of its channel: the one the
+  // connection remembers, let go at once, nobody listening yet. The camera
+  // waits for its channel.
+  eq([run.dev.mics.length, run.dev.mics[0].calls, run.dev.cameras.length], [1, [['open', 'mic-b'], ['close']], 0]);
+  eq([el('devMicShare').checked, el('devMicLine').textContent, el('devCameraShare').checked, el('devCameraShare').disabled, el('devCameraLine').textContent],
+     [true, 'Shared, not in use by the remote desktop', true, false, 'The remote desktop takes no camera'], 'a switch that is on can be turned off, whatever its group can do');
+  eq(el('sessionStatus').textContent, 'Sharing the microphone', 'said on the bar as it is shared');
+  eq(logsText(el).includes('microphone shared'), true, 'Logs says so');
+  run.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([run.dev.cameras[0].calls, run.controller.devices, el('devCameraLine').textContent, el('sessionStatus').textContent],
+     [[['open', 'cam-b'], ['close']], [['add_camera', 1, 'Integrated Camera', FAKE_MEDIA_TYPES]], 'Shared, not in use by the remote desktop', 'Sharing the camera'],
+     'the camera once its channel is ready, its light off again at once');
+  // Once a sign-in: a channel said ready again shares nothing twice.
+  run.o.onCamera({ kind: 'ready' });
+  run.o.onMicrophone({ kind: 'ready' });
+  await flush();
+  eq([run.dev.cameras.length, run.dev.mics.length], [1, 1]);
+  // Nothing of it changed what the connection shares; what the camera
+  // gave as it was read is kept, for a sign-in that need not turn it on.
+  const kept = storedEntries(run)[0];
+  eq([kept.shareCamera, kept.shareMicrophone, kept.cameraDevice, kept.microphoneDevice, kept.cameraTypes],
+     [true, true, 'cam-b', 'mic-b', [[1280, 720, 30], [640, 480, 30]]]);
+  // Another camera chosen: the connection's from here on, shared in the
+  // first one's place.
+  showInfo(el, 'Devices');
+  run.mediaDevices = [{ kind: 'videoinput', deviceId: 'cam-a', label: 'Front' }, { kind: 'videoinput', deviceId: 'cam-c', label: 'Desk' },
+    { kind: 'audioinput', deviceId: 'mic-b', label: 'Headset' }, { kind: 'audioinput', deviceId: 'mic-c', label: 'Built-in' }];
+  for (const heard of run.mediaListeners.devicechange || []) heard({ type: 'devicechange' });
+  await flush();
+  choose(el, 'devCameraSelect', 'cam-c');
+  choose(el, 'devMicSelect', 'mic-c');
+  await flush();
+  eq([storedEntries(run)[0].cameraDevice, storedEntries(run)[0].microphoneDevice, run.dev.cameras.at(-1).calls[0], run.dev.mics.at(-1).calls[0]],
+     ['cam-c', 'mic-c', ['open', 'cam-c'], ['open', 'mic-c']]);
+  // Turned off by hand: the connection's too, and the next session of it
+  // starts with neither.
+  choose(el, 'devCameraShare', false);
+  choose(el, 'devMicShare', false);
+  await flush();
+  eq([storedEntries(run)[0].shareCamera, storedEntries(run)[0].shareMicrophone, run.controller.devices.at(-1)], [false, false, ['remove_camera', 2]]);
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  const before = [run.dev.cameras.length, run.dev.mics.length];
+  await oneWindowLive(text, '1280 × 800', run);
+  run.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([[run.dev.cameras.length, run.dev.mics.length], run.controller.devices], [before, []], 'nothing shared by a connection whose switches are off');
+});
+
+pageRun("devices, run: at a sign-in a camera and a microphone the browser already lets the page use are shared without being turned on, the camera as it was last read", async (text) => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11: no camera
+  // light and no microphone as you connect. They are opened when the
+  // remote desktop takes pictures and listens.
+  const sharing = { shareCamera: true, shareMicrophone: true, cameraDevice: 'cam-b', microphoneDevice: 'mic-b', cameraTypes: [[1280, 720, 30], [640, 360, 30]] };
+  const listed = [{ kind: 'videoinput', deviceId: 'cam-a', label: 'Front' }, { kind: 'videoinput', deviceId: 'cam-b', label: 'Desk Camera (046d:085e)' },
+    { kind: 'audioinput', deviceId: 'mic-b', label: 'Headset' }];
+  const page = await runPage(text, { devices: true, connections: [savedEntry(sharing)], lastUsed: 1 });
+  page.mediaAllowed = { camera: 'granted', microphone: 'granted' };
+  page.mediaDevices = listed;
+  const run = await oneWindowLive(text, '1280 × 800', page);
   const { el } = run;
   run.o.onCamera({ kind: 'ready' });
   await flush();
-  el('devCameraShare').checked = true;
-  el('devCameraShare').dispatch('change');
+  const offered = [{ format: 'h264', width: 1280, height: 720, fpsNumerator: 30, fpsDenominator: 1 }, { format: 'h264', width: 640, height: 360, fpsNumerator: 30, fpsDenominator: 1 }];
+  eq([run.dev.mics.length, run.dev.cameras.map((c) => c.calls), run.controller.devices],
+     [0, [[]], [['add_camera', 1, 'Desk Camera', offered]]], 'neither opened; the camera offered by its name, as it was last read');
+  eq([el('devCameraLine').textContent, el('devMicLine').textContent, el('devicesMarker').hidden, el('devicesMarker').getAttribute('aria-label'), el('sessionStatus').textContent],
+     ['Shared, not in use by the remote desktop', 'Shared, not in use by the remote desktop', false, 'Camera and microphone shared', 'Sharing the camera']);
+  // The remote desktop takes pictures: opened then, the camera the
+  // connection remembers, and what it gives now kept for the next sign-in.
+  run.o.onCamera({ kind: 'started', camera: 1, stream: 0, mediaType: offered[0] });
   await flush();
-  run.o.onStatus('redirecting', '');
+  eq([run.dev.cameras[0].calls, storedEntries(run)[0].cameraTypes], [[['open', 'cam-b'], ['start', 0, 1280, 720]], [[1280, 720, 30], [640, 480, 30]]]);
+  // It listens: the microphone opened then.
+  run.o.onMicrophone({ kind: 'ready' });
+  run.o.onMicrophone({ kind: 'open', format: { tag: 1, channels: 1, sampleRate: 44100, bitsPerSample: 16, blockAlign: 2 }, framesPerPacket: 441 });
   await flush();
-  eq([run.dev.cameras[0].closed, el('devCameraShare').checked, el('devCameraShare').disabled], [true, false, true]);
-  run.o.onStatus('connected');
+  eq([run.dev.mics.at(-1).calls, el('devMicLine').textContent], [[['open', 'mic-b'], ['stop'], ['start', 44100, 441], ['share', true]], 'In use by the remote desktop']);
+  // A browser that would ask is asked as you connect, the devices opened
+  // for it; and a camera never read is read once, what it gives then kept.
+  const asks = await runPage(text, { devices: true, connections: [savedEntry(sharing)], lastUsed: 1 });
+  asks.mediaAllowed = { camera: 'prompt', microphone: 'prompt' };
+  asks.mediaDevices = listed;
+  const asked = await oneWindowLive(text, '1280 × 800', asks);
+  asked.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([asked.dev.mics[0].calls, asked.dev.cameras[0].calls], [[['open', 'mic-b'], ['close']], [['open', 'cam-b'], ['close']]], 'asked: opened, and let go at once');
+  const unread = await runPage(text, { devices: true, connections: [savedEntry({ ...sharing, cameraTypes: [] })], lastUsed: 1 });
+  unread.mediaAllowed = { camera: 'granted', microphone: 'granted' };
+  unread.mediaDevices = listed;
+  const first = await oneWindowLive(text, '1280 × 800', unread);
+  first.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([first.dev.mics.length, first.dev.cameras[0].calls, storedEntries(first)[0].cameraTypes], [0, [['open', 'cam-b'], ['close']], [[1280, 720, 30], [640, 480, 30]]],
+     'read once, and kept');
+  // The camera it remembers is not among this computer's: read, the
+  // browser's own choice in its place, and what that one gives not kept as
+  // the remembered camera's.
+  const away = await runPage(text, { devices: true, connections: [savedEntry(sharing)], lastUsed: 1 });
+  away.mediaAllowed = { camera: 'granted', microphone: 'granted' };
+  away.mediaDevices = [{ kind: 'videoinput', deviceId: 'cam-a', label: 'Front' }];
+  away.dev.cameraOpen = (id) => (id ? Promise.reject(Object.assign(new Error('x'), { name: 'OverconstrainedError' }))
+    : Promise.resolve({ mediaStream: { id: 'own', getVideoTracks: () => [{ label: 'Front', getSettings: () => ({ deviceId: 'cam-a' }) }] }, mediaTypes: FAKE_MEDIA_TYPES }));
+  away.dev.micOpen = () => Promise.reject(Object.assign(new Error('x'), { name: 'NotFoundError' }));
+  const there = await oneWindowLive(text, '1280 × 800', away);
+  there.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([there.dev.cameras[0].calls, there.controller.devices.map(([k, id, name]) => [k, id, name]), storedEntries(there)[0].cameraTypes, storedEntries(there)[0].cameraDevice],
+     [[['open', 'cam-b'], ['open', undefined], ['close']], [['add_camera', 1, 'Front']], [[1280, 720, 30], [640, 360, 30]], 'cam-b']);
+  eq([there.el('devMicLine').textContent, there.el('devMicShare').checked], ['No microphone found', true], 'no microphone at all: said, the switch kept');
+  // The camera standing in is read each time it is shared, and what it
+  // gives is never kept as the remembered one's: a redirect's sign-in.
+  there.o.onStatus('redirecting', '');
+  await flush();
+  there.o.onStatus('connected');
+  there.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([there.dev.cameras.at(-1).calls[0], there.controller.devices.filter(([k]) => k === 'add_camera').length, storedEntries(there)[0].cameraTypes],
+     [['open', 'cam-a'], 2, [[1280, 720, 30], [640, 360, 30]]], 'the stand-in, opened to be read, the connection untouched');
+  // The remote desktop starts listening while the browser is still asked
+  // whether the page may use the microphone: opened then, never left
+  // shared and unopened with the remote desktop hearing silence.
+  const racing = await runPage(text, { devices: true, connections: [savedEntry({ shareMicrophone: true, microphoneDevice: 'mic-b' })], lastUsed: 1 });
+  racing.mediaDevices = listed;
+  let say;
+  racing.mediaQuery = () => new Promise((resolve) => { say = resolve; });
+  const race = await oneWindowLive(text, '1280 × 800', racing);
+  eq([race.dev.mics.length, race.el('devMicLine').textContent], [0, 'Asking the browser for the microphone'], 'asked, nothing opened yet');
+  race.o.onMicrophone({ kind: 'ready' });
+  race.o.onMicrophone({ kind: 'open', format: { tag: 1, channels: 1, sampleRate: 44100, bitsPerSample: 16, blockAlign: 2 }, framesPerPacket: 441 });
+  say({ state: 'granted' });
+  await flush();
+  eq([race.dev.mics.at(-1).calls, race.el('devMicLine').textContent], [[['open', 'mic-b'], ['stop'], ['start', 44100, 441], ['share', true]], 'In use by the remote desktop']);
+  // A camera offered without being opened that is gone when the remote
+  // desktop takes pictures: the browser's own choice, as at a sign-in. One
+  // shared by hand is the one asked for, and fails.
+  const late = await runPage(text, { devices: true, connections: [savedEntry(sharing)], lastUsed: 1 });
+  late.mediaAllowed = { camera: 'granted', microphone: 'granted' };
+  late.mediaDevices = listed;
+  const unplugged = await oneWindowLive(text, '1280 × 800', late);
+  unplugged.o.onCamera({ kind: 'ready' });
+  await flush();
+  unplugged.dev.cameraOpen = (id) => (id ? Promise.reject(Object.assign(new Error('x'), { name: 'OverconstrainedError' }))
+    : Promise.resolve({ mediaStream: { id: 'own', getVideoTracks: () => [] }, mediaTypes: FAKE_MEDIA_TYPES }));
+  unplugged.o.onCamera({ kind: 'started', camera: 1, stream: 0, mediaType: offered[0] });
+  await flush();
+  eq([unplugged.dev.cameras[0].calls, unplugged.el('devCameraLine').textContent, storedEntries(unplugged)[0].cameraTypes],
+     [[['open', 'cam-b'], ['open', undefined], ['start', 0, 1280, 720]], 'In use by the remote desktop at 1280 × 720', [[1280, 720, 30], [640, 360, 30]]]);
+  showInfo(unplugged.el, 'Devices');
+  choose(unplugged.el, 'devCameraShare', false);
+  await flush();
+  unplugged.dev.cameraOpen = null;
+  choose(unplugged.el, 'devCameraShare', true);
+  await flush();
+  unplugged.dev.cameraOpen = () => Promise.reject(Object.assign(new Error('x'), { name: 'OverconstrainedError' }));
+  unplugged.o.onCamera({ kind: 'started', camera: 2, stream: 0, mediaType: offered[0] });
+  await flush();
+  eq([unplugged.dev.cameras.at(-1).calls.filter(([k]) => k === 'open').length, unplugged.el('devCameraLine').textContent, unplugged.controller.devices.at(-1)],
+     [2, 'No camera found', ['remove_camera', 2]], 'by hand: opened once to share and once for the stream, no other in its place');
+});
+
+pageRun("devices, run: a remembered camera or microphone that is not there gives way to the browser's own choice, and one the page could not share by itself keeps its switch and is a notice", async (text) => {
+  const gone = (name) => Promise.reject(Object.assign(new Error('Could not start Secret Camera'), { name }));
+  const sharing = { shareCamera: true, shareMicrophone: true, cameraDevice: 'cam-at-the-office', microphoneDevice: 'headset-at-the-office' };
+  // At another desk: the devices the connection remembers are not there.
+  const page = await runPage(text, { devices: true, connections: [savedEntry(sharing)], lastUsed: 1 });
+  page.dev.micOpen = (id) => (id ? gone('OverconstrainedError') : Promise.resolve());
+  page.dev.cameraOpen = (id) => (id ? gone('OverconstrainedError') : Promise.resolve({ mediaStream: { id: 'own', getVideoTracks: () => [{ label: 'Built-in', getSettings: () => ({ deviceId: 'cam-own' }) }] }, mediaTypes: FAKE_MEDIA_TYPES }));
+  const run = await oneWindowLive(text, '1280 × 800', page);
+  const { el } = run;
   run.o.onCamera({ kind: 'ready' });
   await flush();
-  eq([el('devCameraShare').checked, el('devCameraShare').disabled, run.controller.devices.filter(([k]) => k === 'add_camera').length], [false, false, 1]);
+  eq([run.dev.mics[0].calls, run.dev.cameras[0].calls, run.controller.devices.map(([k, id, name]) => [k, id, name])],
+     [[['open', 'headset-at-the-office'], ['open', undefined], ['close']], [['open', 'cam-at-the-office'], ['open', undefined], ['close']], [['add_camera', 1, 'Built-in']]],
+     "the browser's own choice in their place");
+  eq([el('devCameraLine').textContent, el('devMicLine').textContent, storedEntries(run)[0].cameraDevice, storedEntries(run)[0].microphoneDevice],
+     ['Shared, not in use by the remote desktop', 'Shared, not in use by the remote desktop', 'cam-at-the-office', 'headset-at-the-office'],
+     "shared, and the connection's own kept for the desk they are at");
+  // By hand the camera chosen is the one asked for, and one that is gone fails.
+  showInfo(el, 'Devices');
+  choose(el, 'devCameraShare', false);
+  await flush();
+  run.mediaDevices = [{ kind: 'videoinput', deviceId: 'cam-x', label: 'Unplugged' }];
+  for (const heard of run.mediaListeners.devicechange || []) heard({ type: 'devicechange' });
+  await flush();
+  choose(el, 'devCameraShare', true);
+  await flush();
+  eq([run.dev.cameras.at(-1).calls, el('devCameraLine').textContent, el('devCameraShare').checked, storedEntries(run)[0].shareCamera],
+     [[['open', 'cam-x'], ['close']], 'No camera found', false, false], 'by hand: no other camera in its place, the switch back off and the connection with it');
+  // Refused by the browser at a sign-in: nothing shared, the switch as the
+  // connection has it, why in its line, and a notice on the bar.
+  const refused = await runPage(text, { devices: true, connections: [savedEntry(sharing)], lastUsed: 1 });
+  refused.dev.micOpen = () => gone('NotAllowedError');
+  refused.dev.cameraOpen = () => gone('NotReadableError');
+  const no = await oneWindowLive(text, '1280 × 800', refused);
+  eq([no.el('devMicShare').checked, no.el('devMicLine').textContent, no.el('devMicLine').classList.contains('warn'), no.el('sessionStatus').textContent],
+     [true, 'Access to the microphone was refused', true, 'Not sharing the microphone: access to the microphone was refused']);
+  no.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([no.el('devCameraShare').checked, no.el('devCameraLine').textContent, no.el('sessionStatus').textContent, no.controller.devices, no.el('devicesMarker').hidden],
+     [true, 'Another program may be using the camera', 'Not sharing the camera: another program may be using the camera', [], true]);
+  eq([storedEntries(no)[0].shareCamera, storedEntries(no)[0].shareMicrophone], [true, true], 'a standing choice, which a camera in use elsewhere does not change');
+  // The session's next sign-in, a redirect's, tries again and fails the
+  // same way: said once a session, not once a login.
+  no.el('sessionStatus').textContent = '';
+  no.o.onStatus('redirecting', '');
+  await flush();
+  no.o.onStatus('connected');
+  no.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq([no.dev.mics.length, no.dev.cameras.length, no.el('sessionStatus').textContent, no.el('devMicLine').textContent, no.el('devCameraLine').textContent],
+     [2, 2, '', 'Access to the microphone was refused', 'Another program may be using the camera'], 'tried again, its line the same, no second notice');
+  // Another reason is news again.
+  no.dev.cameraOpen = () => gone('NotAllowedError');
+  no.o.onCamera({ kind: 'gone' });
+  no.o.onCamera({ kind: 'ready' });
+  await flush();
+  eq(no.el('sessionStatus').textContent, 'Not sharing the camera: access to the camera was refused');
+  eq(logsText(no.el).includes('Secret Camera'), false, "an error's message, which may name the device, is never logged");
+  // A notice: the dot rings, so Settings opens at Details, where it is said.
+  no.el('settingsBtn').dispatch('click');
+  eq(sessionTopic(no.el), ['Details']);
+});
+
+pageRun("devices: before connecting the two switches are the chosen connection's, stored as they change; a connection typed anew starts with neither; Use all screens shares none", async (text) => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11: a connection
+  // that shares its camera can be told not to without a session, which
+  // would share it.
+  const run = await runPage(text, { devices: true, connections: [savedEntry({ id: 1, usedAt: 9, shareCamera: true }), savedEntry({ id: 2, name: 'other', host: 'other', usedAt: 3 })], lastUsed: 1 });
+  const { el } = run;
+  const card = () => [el('devCameraShare').checked, el('devMicShare').checked];
+  el('optionsBtn').dispatch('click');
+  el('navDevices').dispatch('click');
+  eq(card(), [true, false], 'as the chosen connection has them');
+  choose(el, 'devCameraShare', false);
+  choose(el, 'devMicShare', true);
+  eq([card(), storedEntries(run).map((e) => [e.shareCamera, e.shareMicrophone])], [[false, true], [[false, true], [false, false]]], 'stored at once, in that connection alone');
+  eq(run.dev.cameras.length + run.dev.mics.length, 0, 'and no device touched: there is no session');
+  // Use all screens on the card: said, and neither can be turned on; one
+  // that is on can still be turned off.
+  choose(el, 'display', run.store.ALL_SCREENS);
+  eq([el('devCameraShare').disabled, el('devCameraLine').textContent, el('devMicShare').disabled, el('devMicShare').checked, el('devMicLine').textContent],
+     [true, 'Devices cannot be shared in Use all screens', false, true, 'Devices cannot be shared in Use all screens']);
+  choose(el, 'devCameraShare', true);
+  eq([card(), storedEntries(run)[0].shareCamera], [[false, true], false], 'a change that comes all the same changes nothing');
+  choose(el, 'display', '1280 × 800');
+  eq([el('devCameraShare').disabled, el('devCameraLine').textContent], [false, 'Each session starts with the camera shared']);
+  // Another connection chosen: its own.
+  el('winDone').dispatch('click');
+  pickSaved(el, 2);
+  el('optionsBtn').dispatch('click');
+  el('navDevices').dispatch('click');
+  eq(card(), [false, false], "the other connection's");
+  // A target no connection holds: neither, whatever the one used last shares.
+  el('winDone').dispatch('click');
+  pickSaved(el, 1);
+  el('target').value = 'someone@new.example';
+  el('target').dispatch('input');
+  el('optionsBtn').dispatch('click');
+  el('navDevices').dispatch('click');
+  eq(card(), [false, false], 'a connection used for the first time is given neither');
+  // A browser that can share neither: said, and no switch to turn.
+  const none = await runPage(text, { connections: [savedEntry({})], lastUsed: 1 });
+  none.el('optionsBtn').dispatch('click');
+  none.el('navDevices').dispatch('click');
+  eq([none.el('devCameraShare').disabled, none.el('devCameraLine').textContent, none.el('devMicShare').disabled, none.el('devMicLine').textContent],
+     [true, 'This browser cannot share a camera', true, 'This browser cannot share a microphone']);
+});
+
+pageRun("devices, run: the bar's mark is there only while something is shared, shows what, is lit while the remote desktop uses it, and opens Settings at Devices", async (text) => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11 (the
+  // maintainer's yes of 2026-12-04).
+  const run = await barLive(text, { devices: true });
+  const { el } = run;
+  const mark = () => { const m = el('devicesMarker'); return [m.hidden, m.dataset.icon, m.dataset.lit, m.dataset.live, m.getAttribute('aria-label')]; };
+  eq(mark(), [true, undefined, 'false', 'false', 'Devices'], 'nothing shared: not on the bar');
+  run.o.onCamera({ kind: 'ready' });
+  run.o.onUsb({ kind: 'ready' });
+  await flush();
+  eq(mark()[0], true, 'a channel ready shares nothing, and shows nothing');
+  showInfo(el, 'Devices');
+  choose(el, 'devCameraShare', true);
+  await flush();
+  closePopovers(run);
+  eq(mark(), [false, 'camera', 'false', 'true', 'Camera shared'], 'shared: the camera, in the accent, no light');
+  const why = 'The camera is shared with the remote desktop. Click to change what is shared.';
+  eq([el('devicesMarker').dataset.why, el('devicesMarkerWhy').textContent], [why, why], 'its explanation, for the tooltip and for assistive technology');
+  // The remote desktop takes pictures: lit.
+  run.o.onCamera({ kind: 'started', camera: 1, stream: 0, mediaType: FAKE_MEDIA_TYPES[0] });
+  await flush();
+  eq(mark(), [false, 'camera', 'true', 'true', 'Camera in use']);
+  run.o.onCamera({ kind: 'stopped', camera: 1 });
+  eq(mark(), [false, 'camera', 'false', 'true', 'Camera shared'], 'stopped: its light off');
+  // The microphone shared too, then listened to: what is in use is shown.
+  showInfo(el, 'Devices');
+  choose(el, 'devMicShare', true);
+  await flush();
+  closePopovers(run);
+  eq(mark(), [false, 'camera', 'false', 'true', 'Camera and microphone shared']);
+  run.o.onMicrophone({ kind: 'ready' });
+  run.o.onMicrophone({ kind: 'open', format: { tag: 1, channels: 1, sampleRate: 44100, bitsPerSample: 16, blockAlign: 2 }, framesPerPacket: 441 });
+  await flush();
+  eq(mark(), [false, 'microphone', 'true', 'true', 'Microphone in use, camera shared']);
+  run.o.onMicrophone({ kind: 'closed' });
+  eq(mark(), [false, 'camera', 'false', 'true', 'Camera and microphone shared']);
+  // A click opens the session window at Devices: its second opener, said
+  // open on the mark, which closes it at its own press.
+  el('devicesMarker').dispatch('click');
+  eq([el('sessionWin').classList.contains('open'), sessionTopic(el), el('devicesMarker').getAttribute('aria-expanded'), el('settingsBtn').getAttribute('aria-expanded')],
+     [true, ['Devices'], 'true', 'false']);
+  // Turned off there: the mark stays while the window it opened shows, so
+  // it never leaves from under the pointer, and goes when the window does.
+  choose(el, 'devCameraShare', false);
+  choose(el, 'devMicShare', false);
+  await flush();
+  eq([mark()[0], mark()[3], mark()[4]], [false, 'false', 'Devices'], 'kept, in the muted colour');
+  el('devicesMarker').dispatch('click');
+  eq([el('sessionWin').classList.contains('open'), mark()[0]], [false, true], 'closed at its own press, and gone');
+  // A USB device alone: its own picture, no light.
+  showInfo(el, 'Devices');
+  run.usbPick = fakeUsbDevice('Pico');
+  el('devUsbAdd').dispatch('click');
+  await flush();
+  run.o.onUsb({ kind: 'added', device: 1 });
+  closePopovers(run);
+  eq(mark(), [false, 'usb', 'false', 'true', 'USB device shared']);
+  // Settings opens the window where it was left, the mark not its opener.
+  el('settingsBtn').dispatch('click');
+  eq([sessionTopic(el), el('devicesMarker').getAttribute('aria-expanded'), el('settingsBtn').getAttribute('aria-expanded')], [['Devices'], 'false', 'true']);
+  closePopovers(run);
+  // The session over: gone with it.
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  eq(mark()[0], true);
+  // Its pictures and its light are the style's, by its state alone.
+  for (const [icon, part] of [['camera', 'cam'], ['microphone', 'mic'], ['usb', 'usb']]) {
+    eq(/display:\s*block/.test(cssRule(text, `#devicesMarker[data-icon="${icon}"] .${part}`)), true, icon);
+  }
+  eq(/display:\s*none/.test(cssRule(text, '#devicesMarker .cam, #devicesMarker .mic, #devicesMarker .usb')), true, 'none until its state names one');
+  eq([/fill:\s*currentColor/.test(cssRule(text, '#devicesMarker[data-lit="true"] .core')), /background:\s*var\(--danger\)/.test(cssRule(text, '#devicesMarker[data-lit="true"]::after'))],
+     [true, true], 'in use: the lens or the capsule filled, and the light');
+  const svg = text.slice(text.indexOf('id="devicesMarker"'), text.indexOf('</button>', text.indexOf('id="devicesMarker"')));
+  eq(['cam', 'mic', 'usb'].map((part) => new RegExp(`<g class="${part}">`).test(svg)), [true, true, true], 'a picture each');
+});
+
+pageRun('devices, run: a redirect stops what is shared, and the redirected sign-in is given what the connection shares, a USB device only by the person', async (text) => {
+  // The design, 2 and 11: gnome-remote-desktop's sign-in is several
+  // logins, each ended by a redirect, and the desktop is the last.
+  const run = await barLive(text, { devices: true });
+  const { el } = run;
+  run.o.onCamera({ kind: 'ready' });
+  run.o.onUsb({ kind: 'ready' });
+  await flush();
+  choose(el, 'devCameraShare', true);
+  choose(el, 'devMicShare', true);
+  run.usbPick = fakeUsbDevice('Pico');
+  el('devUsbAdd').dispatch('click');
+  await flush();
+  run.o.onUsb({ kind: 'added', device: 1 });
+  run.o.onStatus('redirecting', '');
+  await flush();
+  eq([run.dev.cameras[0].closed, el('devCameraShare').checked, el('devCameraShare').disabled, el('devCameraLine').textContent, el('devicesMarker').hidden],
+     [true, true, false, 'The remote desktop takes no camera', true], "stopped; the switch the connection's still");
+  // Signed in again: the microphone at once, ahead of its channel, as at
+  // go-live; the camera once its channel is ready.
+  const mics = run.dev.mics.length;
+  run.o.onStatus('connected');
+  await flush();
+  eq([run.dev.mics.length - mics, el('devMicLine').textContent, el('sessionStatus').textContent, el('devicesMarker').getAttribute('aria-label')],
+     [1, 'Shared, not in use by the remote desktop', 'Sharing the microphone again', 'Microphone shared']);
+  run.o.onCamera({ kind: 'ready' });
+  run.o.onUsb({ kind: 'ready' });
+  await flush();
+  eq([el('devCameraShare').checked, run.controller.devices.filter(([k]) => k === 'add_camera').length, run.controller.devices.filter(([k]) => k === 'usb_add').length,
+      el('sessionStatus').textContent, el('devicesMarker').hidden],
+     [true, 2, 1, 'Sharing the camera again', false], 'the camera again, said so; the USB device not');
 });
 
 pageRun('devices, run: Use all screens asks for no device, whose companion window would need prompts of its own', async (text) => {
@@ -36114,6 +36602,9 @@ const SESSION_CONTROLS = {
   clipboardDirection: 'barClipboardDirection', clipboardControls: 'barClipboardControls', clipboardLimit: 'barClipboardLimit',
   filesClearAfter: 'barFilesClearAfterSwitch', filesBundle: 'barFilesBundleSwitch', filesArchive: 'barFilesArchive',
   typing: 'typing', soundWhole: 'soundWhole',
+  // What a connection shares of this computer's devices
+  // (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
+  shareCamera: 'devCameraShare', shareMicrophone: 'devMicShare', cameraDevice: 'devCameraSelect', microphoneDevice: 'devMicSelect',
 };
 
 /// What keeps `html`'s session bar from the inventory of `doc`, the design's
