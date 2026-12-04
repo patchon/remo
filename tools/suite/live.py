@@ -319,6 +319,7 @@ import browser_repro as br  # tools/browser_repro.py, found through the path abo
 import devices  # beside this file: the camera's and the microphone's files, readers and rules
 import harness_log
 import record  # beside this file: the stage's server
+import live_usb  # beside this file: the usb check
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 # How long the guest is given to say an event it was sent.
@@ -3258,6 +3259,7 @@ def main():
                      help="with --stall-ms, turn Keep sound whole off for the session from the session window: "
                           "the check's own check, which has to fail")
     snd.set_defaults(scale=1)
+    live_usb.add_parser(sub)
     ap.add_argument('--verbose', action='store_true')
     args = ap.parse_args()
     harness_log.setup(verbose=args.verbose)
@@ -3307,6 +3309,9 @@ def main():
         report = microphone_check(args, where)
         summary = 'heard {}; the tone {} ms after Share microphone on; {} faults'.format(
             report.get('heard'), report.get('tone_after_ms'), len(report['faults']))
+    elif args.what == 'usb':
+        report = live_usb.usb_check(args, where)
+        summary = live_usb.summary(report)
     elif args.what == 'shot':
         report = shot_check(args, where)
         v = report.get('verdict') or {}

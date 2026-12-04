@@ -833,6 +833,8 @@ test_tools:
 	$(STEP) python3 -m doctest tools/suite/record.py
 	$(STEP) python3 -m doctest tools/suite/live.py
 	$(STEP) python3 -m doctest tools/suite/devices.py
+	$(STEP) python3 -m doctest tools/suite/live_usb.py
+	$(STEP) python3 -m doctest tools/usb_gadget.py
 	$(STEP) python3 tools/makefile_test.py
 	$(STEP) python3 tools/container_test.py
 
