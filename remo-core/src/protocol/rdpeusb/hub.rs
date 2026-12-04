@@ -30,9 +30,11 @@ const MAX_PENDING: usize = 512;
 /// The most one transfer from the device may ask for, so a server cannot
 /// have the frontend set aside gigabytes for one read.
 const MAX_TRANSFER_BYTES: u32 = 16 * 1024 * 1024;
-/// The first interface id the hub gives a device: 0 to 3 are the default
-/// interfaces of 2.2.3 to 2.2.5.
-const FIRST_DEVICE_INTERFACE: u32 = 4;
+/// The first interface id the hub gives a device. 0 to 3 are the default
+/// interfaces of 2.2.3 to 2.2.5; FreeRDP's client gives its first device
+/// 5 (`BASE_USBDEVICE_NUM`), the value Windows servers have met, so this
+/// one does too.
+const FIRST_DEVICE_INTERFACE: u32 = 5;
 /// A USB string descriptor's most characters (USB 2.0 9.6.7: bLength is a
 /// byte), the most device text a QUERY_DEVICE_TEXT_RSP carries.
 const MAX_TEXT_UNITS: usize = 126;
@@ -709,7 +711,7 @@ impl UsbHub {
         })
     }
 
-    /// An interface id no shared device has, from 4 up, wrapping.
+    /// An interface id no shared device has, from 5 up, wrapping.
     fn free_interface(&mut self) -> u32 {
         loop {
             let id = self.next_interface;

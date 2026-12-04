@@ -328,7 +328,10 @@ fn a_device_asks_for_a_channel_and_its_add_device_follows_that_channel_s_setup()
     let ClientMessage::AddDevice { device, .. } = read_client(&outs[2].sends[0].1) else {
         panic!("no ADD_DEVICE");
     };
-    assert!(device.usb_device >= 4, "not a default interface");
+    assert_eq!(
+        device.usb_device, 5,
+        "FreeRDP's first, past the default interfaces"
+    );
     assert_eq!(
         device.hardware_ids,
         ["USB\\VID_1209&PID_0001&REV_0100", "USB\\VID_1209&PID_0001"]
@@ -1682,8 +1685,8 @@ proptest! {
                 Call::Closed(c) => hub.closed(c),
                 Call::Process(c, bytes) => hub.process(c, &bytes),
                 Call::Request(c, kind, function, bytes) => {
-                    // Interfaces from 4: the first device's, then the others'.
-                    let interface = 4 + u32::from(kind % 3);
+                    // Interfaces from 5: the first device's, then the others'.
+                    let interface = 5 + u32::from(kind % 3);
                     let mut urb_bytes = Vec::new();
                     urb_bytes.extend(u16::try_from(8 + bytes.len()).unwrap().to_le_bytes());
                     urb_bytes.extend(function.to_le_bytes());
