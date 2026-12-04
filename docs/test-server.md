@@ -1067,3 +1067,79 @@ RUST_LOG=info cargo test -p remo-live --test live_clipboard -- --ignored --nocap
   Like the edit, which reloads nothing for `--global` (systemctl(1), `edit`),
   it takes effect for the sessions started after it: log the sessions out and
   back in. All of it changes the server and is the maintainer's to run.
+
+## USB devices: a test device made on this computer
+
+The `usb` check (`tools/suite/live_usb.py`, run as `live.py usb`) needs a USB
+device that does something known, and no hardware: `tools/usb_gadget.py` makes
+one with the kernel's dummy controller (`dummy_hcd`, a USB host and a USB
+device joined inside the machine), a configfs gadget and one FunctionFS
+function it answers for itself. Its docstring says what the device is and what
+it answers: vendor class 0xFF, VID 0x1209 PID 0x0001 (pid.codes' test PID),
+a bulk echo of each byte XOR 0x5A, an interrupt counter, three vendor requests,
+and Microsoft OS descriptors naming WinUSB. Python's standard library alone;
+the kernel needs `dummy_hcd`, `libcomposite` and `usb_f_fs` (Fedora's has them
+as modules, and FunctionFS in configfs).
+
+```sh
+sudo python3 tools/usb_gadget.py up       # build it, its node given to you (a udev rule in /run)
+sudo python3 tools/usb_gadget.py serve    # connect it and answer, until Ctrl-C or SIGTERM
+python3 tools/usb_gadget.py probe         # as yourself: every answer held to its rules
+sudo python3 tools/usb_gadget.py down     # take it all away, modules `up` loaded included
+```
+
+- **`serve --alter echo|counter|control`** answers that part wrong; `probe`
+  then fails by it, each part by its own fault. The `usb` check starts `serve`
+  itself (`--gadget`, `sudo -n` by default) and passes `--alter-usb` on as
+  `--alter`, so `up` is the one step done by hand.
+- **The device node is the user's** who ran `up`, through a rule in
+  `/run/udev/rules.d/70-remo-usb-gadget.rules` naming this device on the dummy
+  controller alone; the kernel makes the node anew at every connection and the
+  rule follows it there. `lsusb` shows `1209:0001 Generic pid.codes Test PID`
+  at high speed; the controller gives the endpoints their own addresses (bulk
+  OUT 0x02, bulk IN 0x81, interrupt IN 0x85), which a program reads from the
+  descriptors and never assumes.
+- **Chrome's WebUSB without the chooser**: a new profile whose
+  `Default/Preferences` holds the grant Chrome writes itself once a device is
+  chosen (`profile.content_settings.exceptions.usb_chooser_data`, the origin
+  exactly, `"chosen-objects"` with name, vendor-id, product-id and
+  serial-number; `live_usb.webusb_grant`). `navigator.usb.getDevices()` then
+  lists the device, and opening it, a vendor request, the echo and the counter
+  all ran in headless Chrome 160 (2026-12-04). A pattern of any port
+  (`http://localhost:*`) was not honoured.
+
+### On a Windows guest
+
+- **RemoteFX USB redirection is off until the policy "Do not allow supported
+  Plug and Play device redirection" is Disabled** (Computer Configuration,
+  Administrative Templates, Windows Components, Remote Desktop Services, Remote
+  Desktop Session Host, Device and Resource Redirection; the value
+  `fDisablePNPRedir` = 0 under `HKLM\SOFTWARE\Policies\Microsoft\Windows
+  NT\Terminal Services`), and Remote Desktop Services read it when they start:
+  restart `TermService`, which drops every RDP connection there, or the guest.
+  Measured 2026-12-04 with FreeRDP 3.33.1's own client: Windows 11 and Windows 10
+  open no `URBDRC` channel without it, and both with it (and `PNPDR`); Windows
+  Server 2025 and 2019 without the Remote Desktop Session Host role open none
+  even with it.
+- **The redirected device has the client's IDs and no others.** It hangs off
+  the Remote Desktop USB Hub (`TS_USB_HUB_Enumerator`), its instance ID names
+  the session (`USB\VID_1209&PID_0001&REV_0100\3&...&0&TSUSB-SESSION2-...`) and
+  a new one is made at each redirection, and its hardware and compatible IDs
+  are exactly the ADD_DEVICE message's (MS-RDPEUSB 2.2.4.2): the hub reads no
+  Microsoft OS descriptor, so no `USB\MS_COMP_WINUSB` appears unless the client
+  sends it, and with FreeRDP's IDs (`USB\Class_FF&...`) the device stays without
+  a driver (problem code 28). A Windows client's PnP has that compatible ID for
+  such a device, which is why a client should send it.
+- **WinUSB by hand**, for measuring the rest where the client does not send it:
+  `tools/suite/usb_guest.ps1 -InstallWinUsb` installs winusb.inf's "WinUsb
+  Device" on the device as Device Manager's "Let me pick from a list" does, and
+  says so; the check counts that as a fault unless told `--winusb-by-hand`.
+- **The guest's program** (`tools/suite/usb_guest.ps1`) opens the device
+  through WinUSB, by the device's own interface GUID or else through the
+  interface every USB device has (`GUID_DEVINTERFACE_USB_DEVICE`, which the hub
+  registers), and runs the echo, the counter and the vendor requests, saying
+  lengths and SHA-256 alone. It ran as SYSTEM and as the session's own user
+  alike on Windows 10, through FreeRDP's client, every answer right, and found
+  `serve --alter echo` (2026-12-04).
+- The guest agent's command line holds 32767 characters, less than the program
+  base64-encoded twice: it goes into the guest gzipped, and runs from a file.
