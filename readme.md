@@ -211,11 +211,15 @@ instead of the real one, and the real computer would refuse it.
   [PCM](https://en.wikipedia.org/wiki/Pulse-code_modulation) otherwise.*
 
 - **Your camera and microphone in the session.** *Share this computer's
-  camera or microphone from the session bar, and the remote computer's
-  applications get them as a camera and a microphone of their own, for a
-  call held over there. A Windows server also takes other USB devices,
-  such as a development board, that your browser can open with WebUSB.
-  Nothing is shared until you share it
+  camera or microphone in Settings, under Devices, each with a switch of
+  its own, and the remote computer's applications get them as a camera and
+  a microphone of their own, for a call held over there. Each connection
+  remembers its two switches, so the next session starts as you left it,
+  and they are turned on only while an application over there uses them,
+  and for a moment as you turn a switch on.
+  A Windows server also takes other USB devices, such as a development
+  board, that your browser can open with WebUSB. Nothing is shared until
+  you share it, and the session bar shows a mark while anything is
   ([Devices from this computer](docs/protocols.md#devices-from-this-computer)).*
 
 ## Compatibility
@@ -282,6 +286,27 @@ and what was found, is [the compatibility round](docs/audit/2026-11-16-server-co
   transitions. Your own animations setting is not changed, and at the
   computer's own screen they are back
   ([the round's SC-38](docs/audit/2026-11-16-server-compatibility.md)).
+- **On gnome-remote-desktop, a microphone you share can stay silent for a
+  whole recording,** whatever the client: its microphone source asks
+  [PipeWire](https://pipewire.org/) to suspend it when idle, and when the
+  application that records pauses and resumes within milliseconds of
+  starting, as Firefox does, the source is left running with nothing in it.
+  Disconnecting and connecting again gives the next recording a new source.
+  To be rid of it, save this on the computer that runs gnome-remote-desktop
+  as a file in `/etc/pipewire/client.conf.d/`, `50-grd-microphone.conf` for
+  example; the next connection has it, with nothing restarted:
+
+  ```
+  stream.rules = [
+    {
+      matches = [ { node.name = "grd_remote_audio_source" } ]
+      actions = { update-props = { node.suspend-on-idle = false } }
+    }
+  ]
+  ```
+
+  It turns that one setting off for that one source, and nothing else
+  ([the round's SC-39](docs/audit/2026-11-16-server-compatibility.md)).
 
 ### gnome-remote-desktop without a hardware H.264 encoder
 

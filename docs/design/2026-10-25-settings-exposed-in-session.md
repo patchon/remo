@@ -55,6 +55,15 @@ is running.
 | Largest text | `clipboardLimit` | **mid-session** (`set_clipboard_text_limit`) | session window's Clipboard | exposed |
 | Sync automatically | `clipboardAuto` | fixed at login (settled once at Connect, `clipboardConnect`) | — | correct: card only |
 
+| Share camera | `shareCamera` | **mid-session** (`add_camera`, `remove_camera`; the camera is offered at each sign-in while it is on) | session window's Devices, and the card's window's before connecting (2026-12-04, `docs/design/2026-12-03-camera-microphone-and-usb.md`, 11) | exposed |
+| Share microphone | `shareMicrophone` | **mid-session** (its sound in place of silence; shared from go-live while it is on) | session window's Devices, and the card's window's before connecting | exposed |
+| Which camera and microphone | `cameraDevice`, `microphoneDevice` | **mid-session** (the one shared changes with the choice) | session window's Devices, under each switch; a session's alone, since a browser names its devices only once it may use them | exposed |
+
+Not a setting, and so no row: the USB devices shared
+(`docs/design/2026-12-03-camera-microphone-and-usb.md`, 10 and 11). Nothing of them is stored; they
+are a session's own, picked in the browser's chooser in the session window's Devices, whose USB
+group's chip says `This session` and which the card's window does not show.
+
 ### This-browser settings (`remo.prefs`)
 
 | Setting | Stored as | Kind | In-session home | Status |

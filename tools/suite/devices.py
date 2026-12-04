@@ -563,22 +563,31 @@ def camera_tap_js(freeze):
             .replace('CENTRE_FRACTIONS', json.dumps(centres)).replace('FREEZE', 'true' if freeze else 'false'))
 
 
-# The page's Share devices popover (static/index.html: the bar's #devicesBtn opens #devicesMenu),
-# and in it the switch whose name says `wanted` turned on or off, as a person would: the button
-# pressed to open the popover where it is closed, then the switch pressed where it is not already
-# as wanted; or, without `press`, the switch's state read and nothing pressed. What it finds, and
-# what the popover says, is the answer; nothing of the page's internals is read but those two
-# elements and the switches in the popover.
+# The page's Devices, a topic of the session window's Settings (static/index.html: the bar's
+# #settingsBtn opens the window, #navDevices shows #paneDevices; until 2026-12-04 a popover of the
+# bar's own), and in it the switch whose name says `wanted` turned on or off, as a person would:
+# Settings pressed to open the window where it is closed and Devices chosen where another topic
+# shows, then the switch pressed where it is not already as wanted; or, without `press`, the
+# switch's state read and nothing pressed. What it finds, and what the pane says, is the answer;
+# nothing of the page's internals is read but those elements and the switches in the pane. Shown
+# is seen: the window closed keeps its boxes and is hidden by its visibility (CSSOM View,
+# checkVisibility), which a test of its boxes alone took for open, so that the switch was pressed
+# in a window nobody could see (found 2026-12-04).
 DEVICES_JS = """
 ((wanted, on, press) => {
-  const button = document.getElementById('devicesBtn');
-  const menu = document.getElementById('devicesMenu');
-  const shown = (el) => !!el && !el.hidden && el.getClientRects().length > 0;
+  const settings = document.getElementById('settingsBtn');
+  const nav = document.getElementById('navDevices');
+  const menu = document.getElementById('paneDevices');
+  const shown = (el) => !!el && !el.hidden && el.getClientRects().length > 0 && el.checkVisibility({ visibilityProperty: true });
   const said = () => (menu ? menu.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 600);
-  if (!button || !menu) return { found: false, why: 'the page has no Share devices button' };
-  if (!shown(button)) return { found: false, why: 'the Share devices button is not shown' };
-  if (press && !shown(menu)) button.click();
-  if (press && !shown(menu)) return { found: false, why: 'the Share devices popover did not open', said: said() };
+  if (!settings || !nav || !menu) return { found: false, why: "the page's Settings has no Devices" };
+  if (!shown(settings)) return { found: false, why: 'the Settings button is not shown' };
+  if (press && !shown(menu)) {
+    if (!shown(nav)) settings.click();
+    if (!shown(nav)) return { found: false, why: 'Settings did not open' };
+    nav.click();
+  }
+  if (press && !shown(menu)) return { found: false, why: 'Settings did not show Devices', said: said() };
   const text = (el) => (el ? el.textContent : '').replace(/\\s+/g, ' ').trim();
   const own = (el) => {
     const parts = [el.getAttribute('aria-label') || ''];
@@ -597,7 +606,7 @@ DEVICES_JS = """
     rows.sort((a, b) => text(a[1]).length - text(b[1]).length);
     control = rows.length ? rows[0][0] : null;
   }
-  if (!control) return { found: false, why: `no switch in the popover is named ${wanted}`, said: said() };
+  if (!control) return { found: false, why: `no switch in Devices is named ${wanted}`, said: said() };
   const state = () => (control.matches('input') ? control.checked
     : (control.getAttribute('aria-checked') || control.getAttribute('aria-pressed')) === 'true');
   if (control.disabled || control.getAttribute('aria-disabled') === 'true') {
@@ -622,15 +631,119 @@ def devices_js(wanted, on, press=True):
                                                    f'{"true" if press else "false"}')
 
 
-# The Share devices popover closed again, where it is open.
+# The session window closed again, where it is open: by Settings, which closes what it opened.
 DEVICES_CLOSE_JS = """
 (() => {
-  const button = document.getElementById('devicesBtn');
-  const menu = document.getElementById('devicesMenu');
-  if (button && menu && !menu.hidden && menu.getClientRects().length > 0) button.click();
+  const settings = document.getElementById('settingsBtn');
+  const menu = document.getElementById('paneDevices');
+  if (settings && menu && !menu.hidden && menu.checkVisibility({ visibilityProperty: true })) settings.click();
   return true;
 })()
 """
+
+
+# The session bar's mark for the devices (static/input.mjs's devicesMarker), there only while
+# something is shared: whether it shows, its name, its picture and its light.
+MARK_JS = """
+(() => {
+  const mark = document.getElementById('devicesMarker');
+  if (!mark) return null;
+  return { shown: !mark.hidden && mark.getClientRects().length > 0, name: mark.getAttribute('aria-label') || '',
+           icon: mark.dataset.icon || '', lit: mark.dataset.lit === 'true' };
+})()
+"""
+
+
+def mark_faults(mark, device, in_use):
+    """What the session bar's mark has wrong, as MARK_JS read it, while `device` ('camera' or
+    'microphone') is shared, in use by the remote desktop or not, or with `device` None while
+    nothing is shared: the mark is on the bar only while something is shared, shows what, and is
+    lit while the remote desktop uses it.
+
+    >>> mark_faults({'shown': True, 'name': 'Camera in use', 'icon': 'camera', 'lit': True}, 'camera', True)
+    []
+    >>> mark_faults({'shown': True, 'name': 'Camera shared', 'icon': 'camera', 'lit': False}, 'camera', False)
+    []
+    >>> mark_faults({'shown': False, 'name': 'Devices', 'icon': 'camera', 'lit': False}, None, False)
+    []
+    >>> mark_faults({'shown': False, 'name': 'Devices', 'icon': '', 'lit': False}, 'camera', True)
+    ['the session bar shows no mark while the camera is shared']
+    >>> mark_faults({'shown': True, 'name': 'Camera shared', 'icon': 'camera', 'lit': False}, 'camera', True)
+    ["the session bar's mark says 'Camera shared', its light off, while the camera is in use"]
+    >>> mark_faults({'shown': True, 'name': 'Microphone in use', 'icon': 'microphone', 'lit': True}, 'camera', True)
+    ["the session bar's mark shows a microphone, as 'Microphone in use', while the camera is in use"]
+    >>> mark_faults({'shown': True, 'name': 'Camera in use', 'icon': 'camera', 'lit': True}, None, False)
+    ["the session bar's mark still shows, as 'Camera in use', with nothing shared"]
+    >>> mark_faults(None, 'camera', True)
+    ['the page has no mark for the devices on its session bar']
+    """
+    if not isinstance(mark, dict):
+        return ['the page has no mark for the devices on its session bar']
+    name = mark.get('name')
+    if device is None:
+        return [f"the session bar's mark still shows, as {name!r}, with nothing shared"] if mark.get('shown') else []
+    if not mark.get('shown'):
+        return [f'the session bar shows no mark while the {device} is shared']
+    state = 'in use' if in_use else 'shared'
+    if mark.get('icon') != device:
+        return [f"the session bar's mark shows a {mark.get('icon') or 'nothing'}, as {name!r}, while the {device} is {state}"]
+    if bool(mark.get('lit')) != bool(in_use) or not str(name).lower().startswith(f'{device} {state}'):
+        return ["the session bar's mark says {!r}, its light {}, while the {} is {}".format(
+            name, 'on' if mark.get('lit') else 'off', device, state)]
+    return []
+
+
+# What a camera its connection shares was offered as at the sign-in, for a connection that has
+# what the fake camera gives (`REMEMBERED_TYPES`, static/input.mjs's cameraTypesKept of it): whether
+# the browser lets the page use cameras with no question (Permissions' query), and Logs' lines of
+# the camera before the remote desktop first started its stream, the engine's `opened at` (the
+# camera turned on) and the page's `shared`.
+REMEMBERED_TYPES = [[CAMERA_W, CAMERA_H, CAMERA_FPS], [CAMERA_W // 2, CAMERA_H // 2, CAMERA_FPS]]
+SIGN_IN_JS = """
+(async () => {
+  let allowed = 'unknown';
+  try { allowed = (await navigator.permissions.query({ name: 'camera' })).state; } catch (_) { /* unknown */ }
+  const lines = [...document.querySelectorAll('#detailsLines li')].map((li) => li.textContent.replace(/\\s+/g, ' '));
+  const started = lines.findIndex((line) => /camera \\d+ stream \\d+ started/.test(line));
+  const before = started < 0 ? lines : lines.slice(0, started);
+  return { allowed, started: started >= 0, opened: before.filter((line) => /camera: opened at/.test(line)).length,
+           shared: before.filter((line) => /camera \\d+ shared:/.test(line)).length };
+})()
+"""
+
+
+def sign_in_faults(how):
+    """What a sign-in that shared the camera by itself has wrong, as SIGN_IN_JS read it: in a
+    browser that already lets the page use cameras, a camera whose connection keeps what it gives
+    is offered without being turned on, and opened only when the remote desktop takes pictures.
+    A browser that would ask is asked, the camera opened for it, which is no fault.
+
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 0, 'shared': 1})
+    []
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 0, 'shared': 2})
+    []
+    >>> sign_in_faults({'allowed': 'prompt', 'started': True, 'opened': 1, 'shared': 1})
+    []
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 2, 'shared': 2})
+    ['the page turned the camera on 2 times before the remote desktop used it, in a browser that already lets it use cameras']
+    >>> sign_in_faults({'allowed': 'granted', 'started': True, 'opened': 0, 'shared': 0})
+    ["Logs has no line of the camera shared before the remote desktop's stream started"]
+    >>> sign_in_faults({'allowed': 'granted', 'started': False, 'opened': 0, 'shared': 1})
+    ["Logs has no line of the remote desktop's stream started"]
+    >>> sign_in_faults(None)
+    ['the page said nothing of how the camera was shared at the sign-in']
+    """
+    if not isinstance(how, dict):
+        return ['the page said nothing of how the camera was shared at the sign-in']
+    if not how.get('started'):
+        return ["Logs has no line of the remote desktop's stream started"]
+    if not how.get('shared'):
+        return ["Logs has no line of the camera shared before the remote desktop's stream started"]
+    opened = how.get('opened') or 0
+    if how.get('allowed') == 'granted' and opened:
+        return ['the page turned the camera on {} time{} before the remote desktop used it, in a browser that already '
+                'lets it use cameras'.format(opened, '' if opened == 1 else 's')]
+    return []
 
 
 # Each colour patch's mean colour where the remote screen shows it, read off the page's canvas

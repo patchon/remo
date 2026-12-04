@@ -34,24 +34,28 @@ the remote session. They chose, from the three ways below, all three, the camera
   channel when the server opens it (BUG-024's list grows by four names) and, for the microphone,
   sets `INFO_AUDIOCAPTURE` in Client Info.
 - **Accepting a channel shares nothing.** A camera exists in the session only once the person turns
-  Share camera on in a session (a Device Added Notification); a microphone sends silence until the
+  Share camera on (a Device Added Notification); a microphone sends silence until the
   person turns Share microphone on; a USB device goes only once the person picks it in the
   browser's own chooser. Each stops at a switch, at Disconnect and at the session's end, and the
-  browser's own indicator shows a camera or microphone in use as it does for any page.
+  browser's own indicator shows a camera or microphone in use as it does for any page. Since
+  2026-12-04 the two switches are the connection's, as the person left them (section 11): a
+  connection whose switch is on shares the device at each sign-in without being asked again, and
+  that is still the person's doing, once.
 - **What a device carries is the person's, as the clipboard is**: camera pictures, microphone sound
   and the bytes of a USB transfer are never logged at any level, stored or shown, but the camera's
-  own preview and the microphone's level meter in the popover, which the person sees of
+  own preview and the microphone's level meter where the person shares them, which they see of
   themselves. Lines and Statistics say states, formats, counts, sizes and rates. Core's types that
   carry such bytes print their lengths in `Debug`.
-- The bar gets one button, Share devices (`#devicesBtn`), shown once the remote desktop has opened
-  any of the three channels, marked live (the accent picture, `data-live`) while anything is
-  shared, its popover (`#devicesMenu`) holding a group for each channel the server opened.
+- Each is shared from the session window's Settings, under Devices, a group a device (section 10,
+  the maintainer's ask of 2026-12-04). Until then the bar had one button, Share devices, shown
+  once the remote desktop had opened any of the three channels, its popover holding a group for
+  each channel the server opened.
 
 ## 3. The camera (MS-RDPECAM)
 
 - The server opens `RDCamera_Device_Enumerator`; the client sends a Select Version Request
   (2.2.2.1, version 2) and reads the Select Version Response. Core then says the enumerator is
-  ready (`CameraEvent::Ready`), and the page shows the Camera group.
+  ready (`CameraEvent::Ready`), and the page's Share camera can be turned on.
 - Share camera on: the page opens the camera, works out the media types it offers (H.264 at the
   standard sizes the camera's capabilities reach, at its frame rate, `DecodingRequired`), and asks
   core to add it with an id the page chose. Core sends a Device Added Notification (2.2.2.3) naming
@@ -76,12 +80,12 @@ the remote session. They chose, from the three ways below, all three, the camera
   client does) and the page sends a packet at a time (`microphone_data`, an Incoming Data PDU and a
   Data PDU each).
 - Before the person shares, the page sends silence of the open format, so an application recording
-  in the session gets a microphone that is quiet rather than one that fails; the popover says the
-  remote desktop is listening and the bar says so once as news.
+  in the session gets a microphone that is quiet rather than one that fails; the Microphone group
+  says the remote desktop is listening and the bar says so once as news.
 - gnome-remote-desktop 51.0 (read in its `grd-rdp-dvc-audio-input.c`) opens the channel only
   while an application in the session records from its PipeWire source and closes it when the
-  recording stops, so `Ready` and `Open` come together for each recording, and the Microphone
-  group shows while something records and stays for the session once shown. It offers A-law and
+  recording stops, so `Ready` and `Open` come together for each recording, which is why Share
+  microphone can be turned on before either (section 10). It offers A-law and
   PCM, two channels at 44100 Hz, and asks for 441 frames (10 ms) a packet: about 1.4 Mbit/s of
   PCM upstream, which A-law would halve (not built). It ends its audio input for the rest of the
   connection at any misstep: no Open Reply within 10 s, a client Sound Formats or Data PDU not
@@ -145,7 +149,11 @@ methods wrap what a hub answers in DVC PDUs (`wrap_data_pdus`) on `drdynvc`.
   microphone and the scene's own reading of its frequencies; `usb`, a virtual device made on this
   computer with the kernel's dummy controller and FunctionFS, echoing what it is sent, held to the
   guest's own reading of it. Each with a fault it has to see: `--alter-camera`, `--alter-tone`,
-  `--alter-usb`.
+  `--alter-usb`. Since section 11 the `camera` check also holds the session bar's mark to be
+  there, a camera and lit while the guest takes pictures, and gone once Share camera is off; and
+  with `--remembered` the connection is saved before the sign-in as one that shares its camera,
+  no switch is pressed and the page has to share it itself, `--forgotten` (the switch saved off)
+  being the fault that has to fail.
 - In the lab: gnome-remote-desktop 51.0 (lab-grd-fedora) for the camera and the microphone, the
   Windows guests for all three.
 
@@ -193,11 +201,210 @@ Open:
   starts over; Edge says `NotReadableError`. Windows' H.264 decoder is there. Neither the stream's
   shareable flag nor the channels held changed it. Next: a FreeRDP client with a real camera
   against the same guest, to see what Windows asks of a client it streams from.
-- **gnome-remote-desktop's microphone after a channel it closed at once.** When the guest's
-  recording paused and resumed within milliseconds, grd opened a new `AUDIO_INPUT` before the
-  client saw the old one close, the protocol ran on the new one, and the guest heard silence
-  (once in four runs). Next: the run again with grd's debug log (`G_MESSAGES_DEBUG`).
+- **gnome-remote-desktop's microphone gives no sound for a whole recording, at some recording
+  starts, and it is its own doing** (SC-39 of `docs/audit/2026-11-16-server-compatibility.md`):
+  7 of 15 runs were silent on the morning of 2026-12-04 and 1 of 8 that afternoon; in each the
+  page sent the sound and the protocol ran as in a run that works, and the guest's source node
+  gave a second listener nothing, at whose link gnome-remote-desktop logged a PipeWire error and
+  shut its audio input for the connection. **The cause, traced the same afternoon, is a PipeWire
+  race that gnome-remote-desktop's stream walks into by asking to be suspended when idle**
+  (`node.suspend-on-idle`): a recorder that pauses and resumes its capture within milliseconds
+  of starting it, as Firefox does, leaves the source running with no format on its ports. It is
+  settled before `AUDIO_INPUT` is opened and was made with PipeWire's tools alone, so nothing a
+  client does changes it; a stream rule in the remote desktop's PipeWire configuration that
+  turns the property off for that node removed it (0 silent of 48 recording starts against 4 of
+  33, and the `microphone` check 0 of 12 against 1 of 8, then 0 of 20 with the rule where
+  every account reads it, `/etc/pipewire/client.conf.d/`). gnome-remote-desktop reads it at each
+  connection, so nothing is restarted for it; the readme's Compatibility gives it, and testhost and
+  the lab's guest have it since the same day. The channel opened twice, taken for the cause on
+  the first night ("once in four runs"), is not: a run with two channels within 5 ms played the
+  tones whole. On a server without the rule, a person reconnects.
 - Windows Server 2019 and 2025 open no camera and no USB channel without the Remote Desktop
   Session Host role; Windows 10 and 11 open `URBDRC` only with the policy "Do not allow supported
   Plug and Play device redirection" disabled and Remote Desktop Services restarted.
+
+## 10. Shared from Settings, not from the bar (2026-12-04)
+
+The maintainer, having used it on testhost the morning after: "I prefer to have it under settings
+rather in the floating bar though, we try to keep that minimal", and of the camera and the
+microphone, "Is it separate settings ... if so we should design it that way". They are: two
+channels, two switches, neither following the other. So:
+
+- **The bar has no Share devices button.** The session window's Settings has a topic, **Devices**,
+  after Clipboard (`#navDevices`, `#paneDevices`). That morning it was a session's alone, nothing of
+  it stored and so nothing to set before connecting (`SESSION_ONLY_TOPICS` in `store.mjs`); the same
+  day's section 11 made the two switches the connection's, the topic the card's window's too, and
+  that list went.
+- **A group a device, each a setting of its own**: Camera, Microphone and USB devices, in that
+  order, each under its own heading with its own switch or list, its own state and its own words.
+  Sharing the camera shares no microphone, a webcam's own included, and the other way round.
+- **Each group's chip said `This session`**, the window's third scope beside a connection's and
+  Every connection (the Island's Settings): what is shared here is shared until its switch, a
+  Disconnect or the session's end. Since section 11 the camera's and the microphone's chips name
+  the connection, and USB devices' alone says `This session`.
+- **Every group shows for the whole session, and says why where it cannot be used** (`deviceGroup`
+  in `input.mjs`), where the popover showed a group only once its channel had come: `Not connected
+  to the remote desktop` while a reconnect waits; `Devices cannot be shared in Use all screens`;
+  `This browser cannot share a camera` (`a microphone`, `USB devices`) where Connect asked for
+  none; `The remote desktop takes no camera` (`no USB devices`) while the server has not opened
+  the channel, which for USB on gnome-remote-desktop and xrdp is the whole session, the note under
+  it saying that Windows takes them where its settings allow USB redirection. The answer to "why
+  can I not share this here" is on the page.
+- **The microphone can be shared before the remote desktop listens.** gnome-remote-desktop opens
+  the channel only while an application records, so with the group always there its switch works
+  from go-live in every session that asked for the microphone: the browser asks at the switch,
+  the microphone is let go at once, and it is opened again when the remote desktop's Open comes,
+  as it already was between two recordings. A person turns it on before a call, not during it,
+  and a reconnect shares it again at go-live for the same reason. The camera and a USB device
+  still wait for their channel, which core announces a device on.
+- **The camera's and the microphone's lines say the same things in the same words**
+  (`cameraLine`, `microphoneLine`): what the switch does while it is off (`The remote desktop sees
+  it while this is on`, `hears it`), `Shared, not in use by the remote desktop`, `In use by the
+  remote desktop` (the camera's with its size), and the microphone's one line more, that the
+  remote desktop is listening and hears silence.
+- The microphone's level is drawn in its row, before the switch, and the camera's preview under
+  its box at the picture's own shape, both while the topic shows. The cameras, the microphones and
+  the USB devices this browser was allowed before are listed again each time the topic is shown,
+  and when the browser says its devices changed (`devicechange`, Media Capture and Streams 9.2).
+- **Nothing on the bar said that something is shared** that morning: the browser's own indicator
+  and the camera's light do, as for any page, and Statistics' Devices. A mark on the bar only while
+  something is shared, as the clipboard button's For files, was offered as the way back if that is
+  missed, and the maintainer took it the same day (section 11).
+- The mark has the button's name in the bar's order (`devices` in `BAR_ORDER`), so an order stored
+  while the button existed keeps its place for the mark.
+- The live checks open Settings at Devices where they opened the popover (`tools/suite/devices.py`,
+  `live_usb.py`), and are otherwise as section 7 has them.
+
+### Smart cards, and why not every USB device (asked the same day)
+
+- **A smart card reader has a channel of its own in RDP: MS-RDPESC**, the Smart Card Virtual
+  Channel Extension, which carries the PC/SC calls (list the readers, connect to a card, transmit)
+  over the device redirection channel (`rdpdr`, MS-RDPEFS), not the reader's USB traffic. Windows
+  takes it, and so does gnome-remote-desktop 51.0 (read on testhost: its daemon carries
+  `[RDP.SMARTCARD]` handlers for EstablishContext, ListReaders, Connect and the rest, and it ships
+  a PC/SC daemon of its own, `grd-pcscd`).
+- **A page cannot serve it.** The client's side is a PC/SC API, and a web page has none: the Web
+  Smart Card API is a draft that Chrome offers to Isolated Web Apps on ChromeOS alone, and WebUSB
+  refuses a reader's interface (class 0x0B, section 1). So neither the reader as a smart card nor
+  the reader as USB can leave a browser tab. Not built; it needs a browser API that does not
+  exist for a page, or a helper program on this computer, which is out of this product's scope.
+- **RDP does forward USB devices, and remo does where both ends let it** (section 5). The two
+  ends are the limit, not the protocol: the server has to take them, which Windows does and
+  gnome-remote-desktop and xrdp do not, and a page reaches a USB device only through WebUSB, which
+  hands over no camera, microphone, keyboard, mouse, disk or smart card. A webcam as raw USB would
+  also be the worst way to carry it: its isochronous transfers hold a network to USB's timing,
+  uncompressed or MJPEG, which is why RDP has the camera channel and Windows' own client uses it.
+
+## 11. Remembered for each connection, and a mark on the bar while shared (2026-12-04)
+
+Asked of the two things section 10 left open, the maintainer: "Yes, remember sharing per
+connection" and "Yes, show an icon when something is shared".
+
+### What a connection remembers
+
+- **Share camera and Share microphone are the connection's, as the person left them**: the entry's
+  `shareCamera` and `shareMicrophone`, off unless stored `true`, and with them which camera and
+  microphone (`cameraDevice`, `microphoneDevice`: the browser's `deviceId`, Media Capture and
+  Streams 9.2.1, an identifier of the device for this origin; `''` is the browser's own choice) and
+  what the camera gave when it was last read (`cameraTypes`, each size as width, height and frames
+  a second). Whether and which, and sizes: never a picture, never sound. Their groups' chips name
+  the connection, as every setting changed in a session does (the Island's Settings). **USB devices
+  stay a session's**, picked in the browser's chooser each time, their chip `This session`: giving
+  a device away takes it from this computer, and only Windows takes one.
+- **A switch is what the connection is set to share, never what happens to be shared.** While it is
+  on, the page shares the device whenever it can: the camera once its channel is ready and the
+  microphone from go-live, **at each sign-in of the session**, the first, a redirect's and a
+  reconnect's, once each (`shareWished`), and again when a remote desktop that stopped taking
+  cameras takes them once more. A redirected login is given the microphone as it signs in, as
+  go-live gives the first (`devicesSignedIn`). Its line says what became of it. So a daily connection has the
+  camera before the call without a visit to Settings, a reconnect needs no list of what the lost
+  session shared, and a redirect, which section 2 let share nothing, is given what the connection
+  shares: gnome-remote-desktop's sign-in is two or three logins, and the desktop is the last of
+  them. A USB device is shared again by a reconnect, as before, and by a redirect not.
+- **A new connection starts with neither** (`newEntrySettings`), whatever the one used last
+  shares: a computer connected to for the first time is given no camera until the person turns it
+  on there. Which camera and microphone they use is carried, as a setting is.
+- **Devices shows before connecting too**, with the two switches as stored and what each does
+  (`Each session starts with the camera shared`), so that a connection set to share its camera can
+  be told not to without a session, which would share it. Which camera and microphone, the
+  camera's picture, the microphone's level and USB devices are a session's and are not shown there
+  (`data-when="session"`). A switch can be turned on wherever this browser can share the device
+  and the card's Desktop size is not Use all screens (`deviceGroup` with `card`), and one that is
+  on can always be turned off, in a session as well: a switch is never off for use while it is on.
+- **A share that comes to nothing**: one the person just turned on puts its switch back off, as
+  they see it happen, and that is what the connection keeps; one the page made by itself keeps the
+  switch, the standing choice, which an unplugged camera does not change, says why in its line and
+  is a notice on the bar (`Not sharing the camera: no camera found`), since something asked for did
+  not happen; said once a session for one reason, since a sign-in of several logins fails the same
+  way at each.
+- **At a sign-in nothing is turned on that need not be.** Where the browser already lets the page
+  use cameras or microphones (the permission's state `granted`, Permissions' `query()`), the
+  microphone is shared without being opened, since it is opened when the remote desktop listens
+  anyway, and the camera is offered by the media types it gave when last read and the name the
+  browser lists it by (`cameraKnown`), and opened when the remote desktop takes pictures; what it
+  gives then is kept again. So no camera light and no microphone, which on a Bluetooth headset is
+  a change of profile, as you connect. Where the browser would ask, the device is opened as at the
+  switch, and the browser asks as you connect: the connection is set to share it. A camera never
+  read is read once.
+- **The camera or microphone a connection remembers may be at another desk.** At a sign-in, and
+  when a stream starts on a camera offered without being opened, one that is not there
+  (`deviceGone`: getUserMedia's OverconstrainedError or NotFoundError) gives way to the browser's
+  own choice, for that session alone: the connection's choice is kept for the desk it belongs to,
+  and the camera standing in is read each time it is shared, what it gives never kept as the
+  remembered one's. A camera or microphone picked or shared by hand in the session is the one
+  asked for, at the switch and when the remote desktop uses it, and one that is gone fails.
+- Use all screens asks for no device (section 2), so a connection's switches do nothing there, and
+  say so.
+
+### The mark on the bar
+
+- **On the bar only while something is shared** (`#devicesMarker`, `devicesMarker` in `input.mjs`):
+  a camera or a microphone shared, or a USB device given to the remote desktop. With nothing
+  shared the bar is as it was, minimal.
+- **One mark, its picture what is shared**: what the remote desktop uses now before what is only
+  shared, and the camera before the microphone before a USB device, as a browser's own indicator
+  orders them. Its accessible name and its tooltip say all of it (`Microphone in use, camera
+  shared`; `The remote desktop is using the microphone. The camera is shared too. Click to change
+  what is shared.`).
+- **Lit while the remote desktop uses a camera or a microphone**: the lens or the capsule filled
+  and a light at the mark's corner in the danger colour, as a recording light is, held to 3:1 on
+  every tint of the bar as Disconnect's cross is (`tintPairs`). A USB device is the remote
+  desktop's for as long as it is shared and lights nothing. In the bar's grammar the mark is
+  `data-live`, the accent, while anything is shared, and its light is a second picture, never
+  colour alone.
+- **It shares nothing itself**: a click opens the session window at Devices, the window's second
+  opener (`registerMenu`), which closes it at its own press; while that window shows the mark
+  stays, so it never leaves from under the pointer as the last switch goes off.
+- Its place in the bar's order is `devices`, after the clipboard, a control a person can carry as
+  any other.
+- The bar says what a sign-in shared by itself (`Sharing the camera`, after the first sign-in
+  `Sharing the camera again`), as news, not a notice.
+
+### Checked (2026-12-04, afternoon)
+
+- `make check`, with the page's runs of each rule above in a fake DOM (`static/input.test.mjs`,
+  `static/store.test.mjs`).
+- In Chrome through a replayed session (`tools/suite/replay.py view`): the microphone shared by
+  hand, the mark on the bar, the window opened by it at Devices, the two switches on the card
+  after Disconnect, and the next session of the connection sharing the microphone by itself,
+  not opened, the browser's permission `granted`.
+- In the lab, gnome-remote-desktop 51.0 (lab-grd-fedora), the `camera` check through this page:
+  by hand, pass (180 frame numbers in 6 s, 30.0 a second, 41 ms at the median from encoder to
+  screen), the mark there, a camera and lit while the guest took pictures and gone after;
+  `--remembered`, pass (the same rate; Logs: the camera shared at two of the sign-in's logins,
+  the sign-in window's and the desktop's, and not opened before the stream started, the
+  permission `granted`); `--forgotten`, failing as it has to (`the guest's scene got no camera
+  within 45 s`). The `microphone` check, by hand: 7 of 8 passes with the guest as installed, the
+  one silent run SC-39's, and 12 of 12 with SC-39's rule on the guest.
+- Not run again: the `usb` check (its path changed in the reconnect alone, which its page runs
+  hold), and the Windows guests. Not checked live: the microphone shared at a sign-in against a
+  real server (the camera's is), and a browser that asks at the sign-in.
+
+### Not built
+
+- **Remembering USB devices for a connection.** The browser keeps which devices the page may open
+  (`getDevices`), so a device could be given to a Windows server again at sign-in; not asked for,
+  and a device that leaves this computer by itself at every sign-in wants its own yes.
+- **A setting for whether a connection remembers at all.** The two switches are remembered as every
+  setting of a connection is; a person who shares for one call turns the switch off after it.
 

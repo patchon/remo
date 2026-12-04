@@ -141,7 +141,15 @@ test('the session window\'s last topics are this browser\'s, and sessionTopicFor
   const written = (p) => JSON.parse(serialisePrefs({ ...defaultPrefs(), ...p }));
   eq(['topicSettings' in written({ topicSettings: 'display' }), written({ topicSettings: 'clipboard' }).topicSettings, written({ topicSession: 'statistics' }).topicSession],
      [false, 'clipboard', 'statistics']);
-  eq(store.SESSION_VIEWS, { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about'] });
+  eq(store.SESSION_VIEWS, { session: ['details', 'statistics', 'monitor', 'logs'], settings: ['display', 'sound', 'clipboard', 'devices', 'keyboard', 'connection', 'appearance', 'about'] });
+  // Devices is listed before connecting too, since a connection remembers
+  // whether it shares the camera and the microphone, and that has to be
+  // within reach without a session
+  // (docs/design/2026-12-03-camera-microphone-and-usb.md, 11): for half a
+  // day it was a session's alone, by a list that is gone.
+  eq(store.SESSION_ONLY_TOPICS, undefined);
+  eq([read({ topicSettings: 'devices' }).topicSettings, written({ topicSettings: 'devices' }).topicSettings, store.sessionTopicFor('settings', 'devices', true)],
+     ['devices', 'devices', 'devices'], "remembered as a session's last settings topic, on a touch screen too");
   eq([store.sessionTopicFor('settings', 'sound', false), store.sessionTopicFor('session', 'monitor', false)], ['sound', 'monitor']);
   eq(store.sessionTopicFor('settings', 'keyboard', true), 'display', 'no Keyboard topic on a touch screen');
   eq([store.sessionTopicFor('settings', 'logs', false), store.sessionTopicFor('session', undefined, false)], ['display', 'details'], 'another view\'s, or none: the first');
@@ -674,10 +682,15 @@ const ENTRY_MOVED = Object.freeze({ reconnect: true, filesClearAfter: true, file
 
 /// A stored entry has exactly these keys, and a password is not among them.
 const CONNECTION_KEYS = [
-  'audio', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'clipboardLimit', 'colour',
-  'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'name', 'port', 'reconnect',
-  'rememberSound', 'soundWhole', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
+  'audio', 'cameraDevice', 'cameraTypes', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'clipboardLimit', 'colour',
+  'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'microphoneDevice', 'name', 'port', 'reconnect',
+  'rememberSound', 'shareCamera', 'shareMicrophone', 'soundWhole', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
 ];
+
+/// What a connection shares of this computer's devices, at its defaults:
+/// nothing, by the browser's own choice of camera and microphone
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
+const ENTRY_SHARES = Object.freeze({ shareCamera: false, shareMicrophone: false, cameraDevice: '', microphoneDevice: '', cameraTypes: Object.freeze([]) });
 
 function conn(over) {
   return Object.assign({
@@ -685,6 +698,7 @@ function conn(over) {
     domain: '', display: '1280 × 800', audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
     ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false, rememberSound: true, soundWhole: true,
+    ...ENTRY_SHARES,
   }, over || {});
 }
 
@@ -727,7 +741,53 @@ test('parseConnections repairs a field of the wrong type and keeps the entry', (
     domain: '', display: DEFAULT_DISPLAY, audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
     ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true, rememberSound: true, soundWhole: true,
+    ...ENTRY_SHARES,
   }]);
+});
+
+test("devicesHelp says whose the two switches are, when the devices are on, when the browser asks and what USB cannot carry", () => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11.
+  const paras = store.devicesHelp();
+  eq(paras.length, 4);
+  eq([/remembered for this connection/.test(paras[0]), /you have not used before starts with neither/.test(paras[0])], [true, true], 'the connection\'s, and never a new one\'s');
+  eq([/only while an application there uses them, and for a moment as you turn a switch on/.test(paras[1]), /mark while anything is shared, with a light while it is in use/.test(paras[1])], [true, true]);
+  eq(/The browser asks before a camera or a microphone is first used/.test(paras[2]), true);
+  eq([/one session at a time/.test(paras[3]), /cannot share a smart card reader/.test(paras[3])], [true, true]);
+  // Sentences each with a full stop, no semicolon chains (the wording design).
+  eq(paras.filter((p) => !p.endsWith('.') || p.includes(';')), []);
+});
+
+test('a connection remembers whether it shares the camera and the microphone, and which, off unless stored on', () => {
+  // docs/design/2026-12-03-camera-microphone-and-usb.md, 11: the two
+  // switches of Settings' Devices are the connection's, as the person left
+  // them, and so is the camera and the microphone chosen, by the id the
+  // browser gives each (Media Capture and Streams 9.2.1, deviceId), '' the
+  // browser's own choice.
+  const read = (fields) => { const e = normaliseConnection({ host: 'testhost', ...fields }); return [e.shareCamera, e.shareMicrophone, e.cameraDevice, e.microphoneDevice]; };
+  eq(read({}), [false, false, '', ''], 'absent: nothing shared');
+  eq(read({ shareCamera: true, shareMicrophone: true, cameraDevice: 'a1b2c3', microphoneDevice: 'default' }), [true, true, 'a1b2c3', 'default'], 'kept');
+  // Only the exact true shares: an entry saved before the field, a
+  // hand-edited value, anything else is off, the safe reading.
+  for (const junk of ['true', 1, 'yes', {}, [], null]) eq(read({ shareCamera: junk, shareMicrophone: junk }).slice(0, 2), [false, false], JSON.stringify(junk));
+  // An id is what a browser gives: printable characters with no blank, at
+  // most 256 of them. Anything else is the browser's own choice.
+  const id = (v) => normaliseConnection({ host: 'testhost', cameraDevice: v, microphoneDevice: v }).cameraDevice;
+  eq([id('E3B0c442/98fc+1c1==')], ['E3B0c442/98fc+1c1=='], 'hex or base64');
+  eq([id('x'.repeat(256)).length, id('x'.repeat(257))], [256, ''], 'at most 256');
+  eq([id('two words'), id('line\nbreak'), id('é'), id(7), id(null), id({}), id('')], ['', '', '', '', '', '', ''], 'nothing else');
+  const stored = JSON.parse(serialiseConnections({ v: CONNECTIONS_VERSION, items: [conn({ shareCamera: true, cameraDevice: 'cam-a' })] })).items[0];
+  eq([stored.shareCamera, stored.shareMicrophone, stored.cameraDevice, stored.microphoneDevice], [true, false, 'cam-a', ''], 'written with the entry');
+  // What the camera gave when it was last read, each size as its width,
+  // height and frames a second, so that a sign-in can offer it without
+  // turning it on: whole numbers within what a camera gives, at most 8
+  // sizes, or none of it.
+  const types = (v) => normaliseConnection({ host: 'testhost', cameraTypes: v }).cameraTypes;
+  eq(types([[1280, 720, 30], [640, 360, 30]]), [[1280, 720, 30], [640, 360, 30]], 'kept');
+  eq([types(undefined), types('1280x720'), types([]), types([[1280, 720]]), types([[1280, 720, 30], [0, 0, 0]]), types([[1280.5, 720, 30]]),
+      types([[9000, 720, 30]]), types([[1280, 720, 500]]), types([['1280', 720, 30]]), types(Array.from({ length: 9 }, () => [640, 480, 30]))],
+     [[], [], [], [], [], [], [], [], [], []], 'anything else: none, and the camera is read again');
+  const mine = [[1280, 720, 30]];
+  eq(normaliseConnection({ host: 'testhost', cameraTypes: mine }).cameraTypes === mine, false, 'a copy, never the list handed in');
 });
 
 // ── The Island: what a connection remembers (docs/design/2026-10-26-island.md, Settings) ──
@@ -756,7 +816,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
       clipboardDirection: 'to-local', colour: 5 })];
   const d = store.newEntrySettings(items);
   eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
-    'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'],
+    'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'cameraDevice', 'microphoneDevice', 'cameraTypes'],
      'the settings, and no name, target, domain, colour or id');
   eq([d.display, d.audio, d.clipboard, d.clipboardDirection], ['1280 × 800', true, true, 'to-local'], "the last one's");
   const fresh = normaliseConnection({});
@@ -772,6 +832,13 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
   const left = store.newEntrySettings([conn({ id: 1, usedAt: 5, startMuted: false, rememberSound: false })]);
   eq([left.startMuted, left.rememberSound], [true, false], 'first session muted; the switch carried');
   eq(store.newEntrySettings([conn({ id: 1, usedAt: 5, soundWhole: false })]).soundWhole, false, 'Keep sound whole carried as well');
+  // A new connection never starts with this computer's camera or
+  // microphone shared, whatever the last one shares: a computer connected
+  // to for the first time is given neither until the person turns it on
+  // there. Which camera and microphone they use is carried, as a setting is
+  // (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
+  const shares = store.newEntrySettings([conn({ id: 1, usedAt: 5, shareCamera: true, shareMicrophone: true, cameraDevice: 'cam-a', microphoneDevice: 'mic-b' })]);
+  eq([shares.shareCamera, shares.shareMicrophone, shares.cameraDevice, shares.microphoneDevice], [false, false, 'cam-a', 'mic-b'], 'never shared from the start');
   // Never used, the newest saved is the last one.
   eq(store.newEntrySettings([conn({ id: 1 }), conn({ id: 2, audio: true })]).audio, true, 'the newest');
 });

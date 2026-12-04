@@ -116,7 +116,7 @@ export function defaultPrefs(mac) {
 /// first of each where its button opens it until another was shown.
 export const SESSION_VIEWS = Object.freeze({
   session: Object.freeze(['details', 'statistics', 'monitor', 'logs']),
-  settings: Object.freeze(['display', 'sound', 'clipboard', 'keyboard', 'connection', 'appearance', 'about']),
+  settings: Object.freeze(['display', 'sound', 'clipboard', 'devices', 'keyboard', 'connection', 'appearance', 'about']),
 });
 
 /// The words a setting read when you connect shows in a session in place
@@ -1081,6 +1081,26 @@ export function swapKeysHelp() {
   ];
 }
 
+/// Devices' ? bubble, on its Camera heading, before connecting and in a
+/// session (docs/design/2026-12-03-camera-microphone-and-usb.md, 11): that
+/// the two switches are the connection's and a new connection starts with
+/// neither, what sharing gives the remote desktop and when the devices are
+/// on, when the browser asks, and what USB can and cannot carry, a
+/// paragraph each.
+export function devicesHelp() {
+  return [
+    'Share camera and Share microphone are remembered for this connection. '
+      + 'Each session starts with what you left on, and a connection you have not used before starts with neither.',
+    "Sharing lets applications on the remote desktop use this computer's camera and microphone. "
+      + 'They are turned on only while an application there uses them, and for a moment as you turn a switch on. '
+      + 'The session bar shows a mark while anything is shared, with a light while it is in use.',
+    'The browser asks before a camera or a microphone is first used. '
+      + 'Where it asks every time, it asks as you connect.',
+    'USB devices are shared for one session at a time, from here once you are connected. '
+      + 'A browser cannot share a smart card reader.',
+  ];
+}
+
 /// The session window's Sound ? bubble (docs/design/2026-11-10-sound-and-pointer-numbers.md,
 /// 11): what the picture shows, how to choose its kind and look, when it
 /// rests, and where sound is turned on, a paragraph each.
@@ -1385,7 +1405,45 @@ export function normaliseConnection(raw) {
     // Keep sound whole on a shaky connection, on unless stored off
     // (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 3).
     soundWhole: r.soundWhole !== false,
+    // Whether the connection shares this computer's camera and microphone
+    // with the remote desktop, the two switches of Settings' Devices as the
+    // person left them, and which camera and microphone
+    // (docs/design/2026-12-03-camera-microphone-and-usb.md, 11). Shared
+    // only where the entry says true: absent is an entry saved before the
+    // field, and off is the safe reading of it and of anything else. No
+    // picture and no sound is ever stored: these say whether and which.
+    shareCamera: r.shareCamera === true,
+    shareMicrophone: r.shareMicrophone === true,
+    cameraDevice: normaliseDeviceId(r.cameraDevice),
+    microphoneDevice: normaliseDeviceId(r.microphoneDevice),
+    // What that camera gave when it was last read, so that a sign-in can
+    // offer it to the remote desktop without turning it on.
+    cameraTypes: normaliseCameraTypes(r.cameraTypes),
   };
+}
+
+/// What a camera gave when the page last read it, as a connection keeps it
+/// (docs/design/2026-12-03-camera-microphone-and-usb.md, 11): the sizes it
+/// was offered at, each `[width, height, frames a second]`, largest first,
+/// whole numbers within what a camera gives (16 to 8192 pixels a side, 1
+/// to 240 frames), at most 8 of them. Sizes and a rate, never a picture.
+/// Anything else stored reads as none, and the camera is read again. A new
+/// list each time.
+export function normaliseCameraTypes(value) {
+  if (!Array.isArray(value) || value.length > 8) return [];
+  const whole = (n, least, most) => Number.isInteger(n) && n >= least && n <= most;
+  const sizes = value.filter((t) => Array.isArray(t) && t.length === 3 && whole(t[0], 16, 8192) && whole(t[1], 16, 8192) && whole(t[2], 1, 240));
+  return sizes.length === value.length ? sizes.map((t) => t.slice()) : [];
+}
+
+/// A camera's or a microphone's id as a browser gives it (Media Capture and
+/// Streams 9.2.1, MediaDeviceInfo's deviceId: an identifier of the device
+/// for this origin, the same across the page's visits while the person
+/// keeps the site's data), or '' for the browser's own choice: printable
+/// characters with no blank, at most 256, as hexadecimal and base64 are and
+/// Chrome's `default` is. Anything else stored reads as ''.
+export function normaliseDeviceId(value) {
+  return typeof value === 'string' && /^[\x21-\x7e]{1,256}$/.test(value) ? value : '';
 }
 
 /// How many colours a connection can have (docs/design/2026-10-26-island.md,
@@ -1442,7 +1500,7 @@ export function scopeChip(entry, unsaved = { name: 'New connection', title: 'Sav
 /// computer (its name, target and domain), its colour and its use.
 const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
   'clipboardLimit',
-  'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing'];
+  'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'cameraDevice', 'microphoneDevice', 'cameraTypes'];
 
 /// `items` most recently used first, those never used after them in the
 /// order they were saved. The list passed in is left as it is.
@@ -1497,7 +1555,11 @@ export function newEntrySettings(items) {
   const last = normaliseConnection(used || list[list.length - 1] || {});
   // A new connection's first session is muted, whatever the last one was
   // left as (docs/design/2026-11-10-sound-page-volume-password-notices.md, 2).
-  return { ...Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]])), startMuted: true };
+  // Nor does it start with this computer's camera or microphone shared: a
+  // computer connected to for the first time is given neither until the
+  // person turns it on there; which camera and microphone they use is
+  // carried (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
+  return { ...Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]])), startMuted: true, shareCamera: false, shareMicrophone: false };
 }
 
 /// Whether a session of a connection with `settings` starts muted: as the
