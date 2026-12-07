@@ -2101,7 +2101,6 @@
     :root[data-touch="true"] .seg { height: auto; }
     :root[data-touch="true"] .seg button { min-height: var(--control); }
     :root[data-touch="true"] :is(input, select, textarea) { font-size: var(--t-l); }
-    :root[data-touch="true"] #canvasWrapper { align-items: center; }
     /* The zoomed view is the canvas's transform (step 2), which would
        otherwise grow the wrapper's scrollable overflow; the view pans by
        the fingers, never by scrolling. */
@@ -4063,6 +4062,8 @@
              snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, connTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, viewTransform,
+             layoutChange, drawnView, glideFrames, glideTiming, glideWait, takesText, fitWaitsForKeyboard,
+             heldRoom, shownRoomHeight, ROOM_HELD_MS,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
              normaliseBarEdge, BAR_ORDER, BAR_CARRY_SLOP_PX, BAR_CARRY_TOUCH_SLOP_PX, normaliseBarOrder, barOrderMoved, barItemDrag,
              BAR_HINT_SESSIONS, activityAdd, connState, connSince, activityTime,
@@ -6519,14 +6520,78 @@
       placeSoftRow();
     }
     // The row at the visual viewport's bottom, over the keyboard, and the
-    // desktop's view held to the room above it.
+    // desktop's view held to the room above it. Both glide to a new place
+    // (glide, the maintainer's recording of 2026-12-07): as the keyboard
+    // comes the viewport is cut to the room over it at once and the
+    // keyboard slides up over the next quarter second, and a row and a
+    // picture put there at once stood apart from it, the picture after
+    // three jumps in 80 ms. A row just shown is where it is, with nothing
+    // to glide from.
+    /// The row's top as placed, CSS px, null while it is hidden: where a
+    /// glide ends, which is what the room over it is measured to. And when
+    /// it was shown, from which the keyboard is waited for (keyboardWait).
+    let softRowTop = null;
+    let softRowShownAt = null;
     function placeSoftRow() {
-      if (!softRowEl.hidden) {
+      if (softRowEl.hidden) {
+        softRowTop = null;
+        softRowShownAt = null;
+      } else {
+        if (softRowTop === null) softRowShownAt = performance.now();
         const vv = window.visualViewport;
         const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-        softRowEl.style.top = Math.max(0, bottom - softRowEl.offsetHeight) + 'px';
+        const top = Math.max(0, bottom - (softRowEl.offsetHeight || 0));
+        // Where it is drawn now, a glide under way included.
+        const drawn = softRowTop === null ? null : softRowEl.getBoundingClientRect().top;
+        softRowEl.style.top = top + 'px';
+        softRowTop = top;
+        if (drawn !== null && Math.abs(drawn - top) >= 0.5) {
+          glide(softRowEl, [`translateY(${drawn - top}px)`, 'translateY(0px)'], glideTiming(drawn, top), keyboardWait());
+        }
       }
-      if (gestures && oneCanvas) showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()));
+      if (gestures && oneCanvas) showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
+    }
+    /// `el` glided between two transforms, the browser's own animation over
+    /// the place its style gives it, so that it ends where it is: nothing
+    /// under reduced motion or where the browser has no Element.animate
+    /// (Web Animations 1, 6.5), and a glide still running on it is ended.
+    /// Composited: a transform alone.
+    /// After `wait` ms, standing meanwhile where it is drawn (the first
+    /// frame filled backwards over the delay).
+    const gliding = new Map();
+    function glide(el, frames, timing, wait = 0) {
+      const running = gliding.get(el);
+      if (running) { gliding.delete(el); running.cancel(); }
+      if (!frames || !wantsMotion() || typeof el.animate !== 'function') return;
+      const made = el.animate(frames.map((transform) => ({ transform })),
+        wait > 0 ? { ...timing, delay: wait, fill: 'backwards' } : timing);
+      gliding.set(el, made);
+      const over = () => { if (gliding.get(el) === made) gliding.delete(el); };
+      made.onfinish = over;
+      made.oncancel = over;
+    }
+    /// Whether `el` is in a glide: its drawn place is then not its style's.
+    function glides(el) {
+      const running = gliding.get(el);
+      return Boolean(running) && running.playState === 'running';
+    }
+    /// Whether the visual viewport says a keyboard is up (softKeyboardShown).
+    function keyboardShown() {
+      const view = window.visualViewport;
+      return Boolean(view) && softKeyboardShown(view.height, window.innerHeight);
+    }
+    /// How long a glide begun now waits for the phone's keyboard (glideWait):
+    /// asked for by the row's showing, and not there yet.
+    function keyboardWait() {
+      return glideWait({
+        coming: softOpen() && !keyboardShown(),
+        sinceMs: softRowShownAt === null ? NaN : performance.now() - softRowShownAt,
+      });
+    }
+    /// Whether the person takes movement: not under prefers-reduced-motion
+    /// (Media Queries 5, 11.1), where a thing is put where it goes.
+    function wantsMotion() {
+      return !(typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true);
     }
     // Pressed, neither button moves the focus, so the keyboard stays open
     // under a key and a tap on Hide finds it open.
@@ -6561,6 +6626,14 @@
       };
       window.visualViewport.addEventListener('resize', onView);
       window.visualViewport.addEventListener('scroll', onView);
+      // A keyboard gone is a window to follow again: what Fit to browser
+      // window left alone while it was up (fitWaitsForKeyboard), a phone
+      // turned meanwhile included. Debounced, and it asks for nothing where
+      // the desktop is the window's already.
+      if (onTouchScreen) {
+        window.visualViewport.addEventListener('resize', () => followWindow());
+        document.addEventListener('focusout', () => followWindow());
+      }
     }
 
     // ── Leaving a live session asks first ───────────────────────────────────
@@ -6692,8 +6765,9 @@
         // The session's zoom goes with it: the next session's box can be
         // laid out the same, which alone would leave its first picture
         // framed by this one's view (audit 2026-10-22, BUG-018).
-        touchLaid = '';
+        touchLaid = null;
         touchViewFrom = null;
+        roomHeld = null;
         if (gestures) showTouchView(null);
       }
       hideLoading();
@@ -9665,9 +9739,10 @@
       if (!oneCanvas) return;
       const shown = oneCanvas.desktop_shown(store.width, store.height, desktopRatio);
       pointerAtRatio();
-      const stage = stageEl.getBoundingClientRect();
-      // On a touch screen the whole desktop, fitted into the stage by core's
+      // On a touch screen the whole desktop, fitted into its room, the stage
+      // no taller than a keyboard found it (touchStage), by core's
       // letterbox; a stage not laid out yet fits nothing.
+      const stage = onTouchScreen ? touchStage() : stageEl.getBoundingClientRect();
       const fitted = onTouchScreen && stage.width > 0 && stage.height > 0
         ? oneCanvas.fitted(stage.width, stage.height) : undefined;
       const box = fitted || heldToStage(shown, stageEl.getBoundingClientRect(), window.devicePixelRatio);
@@ -9681,10 +9756,25 @@
         canvas.style.removeProperty('width');
         canvas.style.removeProperty('height');
       }
-      // A box laid out anew, or in a room of another size, is shown whole.
+      // A new desktop, or a room of another width, is shown whole, in the
+      // room it has: over the keyboard's row while that is open, where
+      // until 2026-12-07 a picture laid out anew went back behind the
+      // keyboard. A room only taller or shorter keeps its view, zoom and
+      // all, held to the room and glided there (layoutChange).
       if (fitted) {
-        const laid = `${box.width}x${box.height} in ${stage.width}x${stage.height}`;
-        if (laid !== touchLaid) { touchLaid = laid; showTouchView(null); }
+        // In the room's middle, by its own margin, not the stage's: the
+        // stage is 28 px taller while Chrome on Android has its part of
+        // the window away for a keyboard, and the room is not (heldRoom).
+        canvas.style.marginTop = Math.max(0, (stage.height - box.height) / 2) + 'px';
+        const laid = { width: store.width, height: store.height, roomWidth: stage.width, roomHeight: stage.height };
+        const change = layoutChange(touchLaid, laid);
+        touchLaid = laid;
+        if (change === 'new') {
+          touchView = null;
+          showTouchView(clampView({ zoom: 1, x: 0, y: 0 }, touchBox(), touchRoom()));
+        } else if (change === 'room') {
+          showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
+        }
       }
     }
 
@@ -9956,7 +10046,19 @@
       // Only while that is the choice: picking a fixed size is how you say
       // the desktop should stop following the window.
       if (!controller || !followsWindow(sizeChoice, sessionLayout)) return;
-      requestDesktopSize(FIT_TO_WINDOW, desktopFor(FIT_TO_WINDOW));
+      const want = desktopFor(FIT_TO_WINDOW);
+      // A keyboard's change of a phone's window is not followed: the
+      // browser's address bar shrunk while it is up, or the page resized for it
+      // (fitWaitsForKeyboard; the maintainer's recording of 2026-12-07,
+      // the remote desktop resized as the keyboard came and again as it
+      // went). The window is followed again when the keyboard has gone.
+      const view = window.visualViewport;
+      if (fitWaitsForKeyboard({
+        touch: onTouchScreen, editing: takesText(document.activeElement), held: onTouchScreen && roomKept() !== null,
+        viewHeight: view ? view.height : undefined, windowHeight: window.innerHeight,
+        width: want.width, widthRunning: debugState.width,
+      })) return;
+      requestDesktopSize(FIT_TO_WINDOW, want);
       // Wrapped rather than passed by reference: a browser's setTimeout
       // must be called with `window` as its receiver, and handing the bare
       // function over makes `timers` the receiver instead, which throws
@@ -16808,10 +16910,15 @@
     // to send once it knows; a pen and a mouse stay on the listeners below.
     // The view is the canvas's transform over the box laid out whole:
     // `touchView` is null while whole, `touchViewFrom` the view a pinch
-    // started from, `touchLaid` what the box was last laid out as.
+    // started from, `touchLaid` the layout the view was last shown in
+    // (layoutChange), `touchDrawn` where the picture was last put in the
+    // stage and `touchDrawnLaid` where its box then lay, from which a glide
+    // under way is read.
     let touchView = null;
     let touchViewFrom = null;
-    let touchLaid = '';
+    let touchLaid = null;
+    let touchDrawn = null;
+    let touchDrawnLaid = null;
     let touchEvent = null;
     const gestures = onTouchScreen ? touchGestures({
       set: (fn, ms) => window.setTimeout(fn, ms),
@@ -16823,23 +16930,64 @@
     // as laid out, untransformed.
     // With the phone's keyboard open, the room ends at its row of keys.
     function touchRoom() {
-      const r = stageEl.getBoundingClientRect();
+      const r = touchStage();
       let height = r.height;
-      if (softOpen() && !softRowEl.hidden) height = Math.max(0, Math.min(height, softRowEl.getBoundingClientRect().top - r.top));
+      // To the row's place as put (placeSoftRow), not as drawn: it glides.
+      if (softOpen() && softRowTop !== null) height = Math.max(0, Math.min(height, softRowTop - r.top));
       return { left: r.left, top: r.top, width: r.width, height };
     }
     // Where the box lies, whole in the stage, as the page's style lays it.
     function touchLaidView() {
-      const r = stageEl.getBoundingClientRect();
+      const r = touchStage();
       return clampView({ zoom: 1, x: 0, y: 0 }, touchBox(), { width: r.width, height: r.height });
+    }
+    // The stage as a touch screen's desktop has it for its room: no taller
+    // than a keyboard found it, for as long as heldRoom holds that, which
+    // is read here, wherever the room is asked for, so that a text field's
+    // focus is seen before the browser takes anything of the window away.
+    let roomHeld = null;
+    let roomHeldTimer = 0;
+    function roomKept() {
+      const before = roomHeld;
+      roomHeld = heldRoom(roomHeld, {
+        up: takesText(document.activeElement) || keyboardShown(),
+        stageHeight: stageEl.getBoundingClientRect().height, now: performance.now(),
+      });
+      // A keyboard gone and the stage still taller: looked at again when the
+      // hold is over, since nothing says that a browser keeps its part away.
+      if (roomHeld && roomHeld.goneAt !== null && !(before && before.goneAt !== null)) {
+        window.clearTimeout(roomHeldTimer);
+        roomHeldTimer = window.setTimeout(() => {
+          if (!onTouchScreen || !oneCanvas || sessionEl.hidden) return;
+          showCanvasBox();
+          followWindow();
+        }, ROOM_HELD_MS + 20);
+      }
+      return roomHeld;
+    }
+    function touchStage() {
+      const r = stageEl.getBoundingClientRect();
+      const held = roomKept();
+      return { left: r.left, top: r.top, width: r.width, height: shownRoomHeight(r.height, held ? held.height : 0) };
     }
     // The box as showCanvasBox laid it out, before the transform.
     function touchBox() { return { width: parseFloat(canvas.style.width) || 0, height: parseFloat(canvas.style.height) || 0 }; }
-    function showTouchView(view) {
+    // `glided`, the picture moves there from where it is drawn: a move no
+    // finger makes (the keyboard's room, the stage's height, a view let go
+    // back to whole). Under a finger it is put there, as the finger is.
+    function showTouchView(view, glided = false) {
       const laid = touchLaidView();
+      // Where it is drawn now, in the stage: mid-glide, where the browser
+      // says, over the box as it lay when that glide began.
+      const from = glides(canvas) && typeof window.getComputedStyle === 'function'
+        ? drawnView(window.getComputedStyle(canvas).transform, touchDrawnLaid) : touchDrawn;
       touchView = view && (view.zoom !== 1 || view.x !== laid.x || view.y !== laid.y) ? view : null;
       canvas.style.transformOrigin = '0 0';
       canvas.style.transform = touchView ? viewTransform(touchView, laid) : '';
+      const to = touchView || { zoom: 1, x: laid.x, y: laid.y };
+      touchDrawn = to;
+      touchDrawnLaid = laid;
+      glide(canvas, glided && from ? glideFrames(from, to, laid) : null, glideTiming(from ? from.y : to.y, to.y), keyboardWait());
     }
     function currentTouchView() {
       return touchView || clampView({ zoom: 1, x: 0, y: 0 }, touchBox(), touchRoom());
@@ -16885,7 +17033,7 @@
         touchScroll(rest.dx, rest.dy);
       } else if (a.kind === 'viewEnd') {
         touchViewFrom = null;
-        showTouchView(settleView(currentTouchView(), touchBox(), room));
+        showTouchView(settleView(currentTouchView(), touchBox(), room), true);
       }
     }
     // Every finger's events, the browser's own handling of them cancelled.

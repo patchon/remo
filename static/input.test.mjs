@@ -7319,6 +7319,182 @@ test('settleView takes a view lifted just past whole back to whole', () => {
   eq(input.ZOOM_SNAP, 1.1);
 });
 
+test("fitWaitsForKeyboard: a touch screen's Fit desktop does not follow what a keyboard does to the window", () => {
+  // The maintainer's recording from the phone, 2026-12-07, read frame by
+  // frame: Chrome on Android shrinks its address bar, at the bottom on that
+  // phone, to a strip naming the site as the keyboard comes, which makes
+  // the window 28 CSS px taller, and gives it back as the keyboard goes. Fit to browser window followed both, so the remote
+  // desktop was resized twice a keyboard, 640 x 958 to 986 and back, and
+  // each answer laid the picture out anew. A keyboard never changes the
+  // window's width; a phone turned does.
+  const phone = { touch: true, editing: false, viewHeight: 885, windowHeight: 885, width: 640, widthRunning: 640 };
+  eq(input.fitWaitsForKeyboard(phone), false, 'no keyboard: the window is followed');
+  eq(input.fitWaitsForKeyboard({ ...phone, editing: true }), true, 'a text field has the focus: its keyboard is up, coming or going');
+  eq(input.fitWaitsForKeyboard({ ...phone, viewHeight: 485 }), true, 'the visual viewport says a keyboard is up');
+  eq(input.fitWaitsForKeyboard({ ...phone, editing: true, viewHeight: 485 }), true);
+  // The keyboard just gone and Chrome's 28 px not back yet: the room is still
+  // held as the keyboard found it (heldRoom), and so is the desktop.
+  eq(input.fitWaitsForKeyboard({ ...phone, held: true }), true, 'the room held for a keyboard that has just gone');
+  eq(input.fitWaitsForKeyboard({ ...phone, held: 'yes' }), false, 'only true is held');
+  // Turned, or a split screen dragged: the width is another, and that is followed.
+  eq(input.fitWaitsForKeyboard({ ...phone, editing: true, viewHeight: 485, width: 986 }), false, 'another width is no keyboard');
+  eq(input.fitWaitsForKeyboard({ ...phone, editing: true, widthRunning: undefined }), false, 'no desktop running yet');
+  // A computer's window is its desktop, text field or not.
+  for (const touch of [false, undefined, 'true', 1]) {
+    eq(input.fitWaitsForKeyboard({ ...phone, touch, editing: true, viewHeight: 485 }), false, String(touch));
+  }
+  eq(input.fitWaitsForKeyboard(), false);
+  eq(input.fitWaitsForKeyboard({ ...phone, viewHeight: undefined, windowHeight: undefined, editing: 'yes' }), false, 'only true is a text field');
+});
+
+test('takesText: the elements a phone raises its keyboard for', () => {
+  eq(input.takesText({ tagName: 'TEXTAREA' }), true);
+  eq(input.takesText({ tagName: 'textarea' }), true);
+  for (const type of ['text', 'password', 'search', 'email', 'url', 'tel', 'number', '', undefined]) {
+    eq(input.takesText({ tagName: 'INPUT', type }), true, String(type));
+  }
+  for (const type of ['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image', 'hidden']) {
+    eq(input.takesText({ tagName: 'INPUT', type }), false, type);
+  }
+  eq(input.takesText({ tagName: 'DIV', isContentEditable: true }), true);
+  for (const not of [{ tagName: 'DIV' }, { tagName: 'BUTTON' }, { tagName: 'CANVAS' }, { tagName: 'SELECT' }, {}, null, undefined, 'INPUT']) {
+    eq(input.takesText(not), false, JSON.stringify(not));
+  }
+});
+
+test("heldRoom: a touch screen's room is as tall as a keyboard found it until the stage is that again", () => {
+  // The maintainer's recording, 2026-12-07: 67 ms after the tap that
+  // brings the keyboard Chrome on Android takes 28 CSS px of its own away
+  // at the window's bottom, under where the keyboard comes, and gives them
+  // back once the keyboard has gone. A picture in the middle of that stage
+  // moved 14 px down and later 14 px up, for nothing a person can see.
+  const at = (ms, up, stageHeight) => ({ up, stageHeight, now: ms });
+  eq(input.heldRoom(null, at(0, false, 857)), null, 'no keyboard: nothing held');
+  const held = input.heldRoom(null, at(0, true, 857));
+  eq(held, { height: 857, goneAt: null }, 'a text field takes the focus: the stage as it is');
+  eq(input.heldRoom(held, at(67, true, 885)), held, "the browser's 28 px gone: held");
+  eq(input.heldRoom(held, at(80, true, 885)), held, 'the keyboard up: held');
+  // The keyboard gone, the stage still taller: held from then, a second at most.
+  const gone = input.heldRoom(held, at(5000, false, 885));
+  eq(gone, { height: 857, goneAt: 5000 }, 'the keyboard gone: held on, from now');
+  eq(input.heldRoom(gone, at(5100, false, 885)), gone, 'a tenth of a second on');
+  eq(input.heldRoom(gone, at(5150, false, 857)), null, 'the stage as it was: let go, nothing having moved');
+  eq(input.heldRoom(gone, at(5000 + input.ROOM_HELD_MS - 1, false, 885)), gone);
+  eq(input.heldRoom(gone, at(5000 + input.ROOM_HELD_MS, false, 885)), null, 'a stage that stays taller is the room after a second');
+  eq(input.ROOM_HELD_MS, 1000);
+  // A keyboard back meanwhile: held as before, the wait forgotten.
+  eq(input.heldRoom(gone, at(5200, true, 885)), held);
+  // A keyboard that resizes the page, or a phone turned: a stage no taller
+  // than what is held is let go as the keyboard goes.
+  eq(input.heldRoom(held, at(300, true, 485)), held);
+  eq(input.heldRoom(held, at(900, false, 448)), null);
+  // A stage not laid out says nothing.
+  for (const none of [0, undefined, NaN, -1]) {
+    eq(input.heldRoom(held, at(10, false, none)), held, String(none));
+    eq(input.heldRoom(null, at(10, true, none)), null, String(none));
+  }
+  eq(input.heldRoom(null, at(0, 'yes', 857)), null, 'only true is a keyboard');
+});
+
+test("shownRoomHeight: the room is the stage, no taller than what is held for a keyboard", () => {
+  eq(input.shownRoomHeight(857, 0), 857, 'nothing held: the stage');
+  eq(input.shownRoomHeight(885, 857), 857, "the browser's 28 px are under the keyboard, and no room");
+  eq(input.shownRoomHeight(485, 857), 485, 'a keyboard that resizes the page: what is left');
+  for (const none of [0, undefined, NaN, -1, null]) eq(input.shownRoomHeight(885, none), 885, String(none));
+});
+
+test("glideWait: a glide begun while the phone's keyboard is on its way waits for it", () => {
+  // The recording again: the tap, 67 ms later the browser's 28 px gone,
+  // 13 ms later the visual viewport cut to the room over the keyboard. A
+  // picture that set off at the tap was sent three ways in 80 ms. It
+  // waits half as long again as the keyboard took, and sets off once, with
+  // the keyboard; with none coming (a keyboard of keys attached) it goes
+  // where the row leaves it, 150 ms after the tap.
+  eq(input.KEYBOARD_COMES_MS, 150);
+  eq(input.glideWait({ coming: true, sinceMs: 0 }), 150, 'at the tap');
+  eq(input.glideWait({ coming: true, sinceMs: 67 }), 83, "the browser's 28 px gone: still waiting");
+  eq(input.glideWait({ coming: true, sinceMs: 150 }), 0);
+  eq(input.glideWait({ coming: true, sinceMs: 4000 }), 0);
+  eq(input.glideWait({ coming: false, sinceMs: 80 }), 0, 'the keyboard there, or none asked for: at once');
+  for (const none of [undefined, NaN, null, 'soon']) eq(input.glideWait({ coming: true, sinceMs: none }), 0, String(none));
+  eq(input.glideWait({ coming: true, sinceMs: -5 }), 150);
+  eq(input.glideWait({ coming: 'yes', sinceMs: 0 }), 0);
+  eq(input.glideWait(), 0);
+});
+
+test('layoutChange: a new desktop or a turned phone is a new layout, a room only taller or shorter keeps the view', () => {
+  // Until 2026-12-07 any change of the stage threw the view back to whole:
+  // the 28 px Chrome's address bar gives the window as the keyboard comes took
+  // a zoomed view away at the moment the person wanted to type into it
+  // (measured with the page as a phone on the lab's GNOME guest: a view at
+  // 4.2 was whole 73 ms after the tap on the keyboard button).
+  const laid = { width: 640, height: 856, roomWidth: 448, roomHeight: 857 };
+  eq(input.layoutChange(null, laid), 'new', 'the first layout');
+  eq(input.layoutChange(undefined, laid), 'new');
+  eq(input.layoutChange(laid, { ...laid }), null, 'nothing changed');
+  eq(input.layoutChange(laid, { ...laid, roomHeight: 885 }), 'room', "the browser's address bar shrunk");
+  eq(input.layoutChange(laid, { ...laid, roomHeight: 485 }), 'room', 'a keyboard that resizes the page');
+  eq(input.layoutChange(laid, { ...laid, height: 884 }), 'new', 'another desktop');
+  eq(input.layoutChange(laid, { ...laid, width: 800 }), 'new');
+  eq(input.layoutChange(laid, { ...laid, roomWidth: 857, roomHeight: 448 }), 'new', 'the phone turned');
+  eq(input.layoutChange(laid, { ...laid, roomWidth: 449 }), 'new');
+});
+
+test('drawnView: where a picture is drawn in its room, by the transform the browser says it has now', () => {
+  const laid = { x: 0, y: 143 };
+  eq(input.drawnView('none', laid), { zoom: 1, x: 0, y: 143 }, 'as it lies');
+  eq(input.drawnView('', laid), { zoom: 1, x: 0, y: 143 });
+  eq(input.drawnView('matrix(1, 0, 0, 1, 0, -60.5)', laid), { zoom: 1, x: 0, y: 82.5 }, 'half way up a glide');
+  eq(input.drawnView('matrix(2, 0, 0, 2, -150, -125)', { x: 0, y: 275 }), { zoom: 2, x: -150, y: 150 }, 'zoomed');
+  // What the page can make nothing of: no view, so nothing glides from it.
+  for (const not of ['matrix3d(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)', 'matrix(1, 0, 0, 1, 0)', 'matrix(a, 0, 0, 1, 0, 0)',
+    'matrix(0, 0, 0, 0, 0, 0)', 'translate(1px, 2px)', undefined, null, 7]) {
+    eq(input.drawnView(not, laid), null, String(not));
+  }
+});
+
+test('glideFrames: from where the picture is drawn to where it goes, as two transforms of the box where it now lies', () => {
+  const laid = { x: 0, y: 143 };
+  eq(input.glideFrames({ zoom: 1, x: 0, y: 129 }, { zoom: 1, x: 0, y: 0 }, laid),
+    ['translate(0px, -14px) scale(1)', 'translate(0px, -143px) scale(1)'], 'up over the keyboard, from where it lay in a shorter stage');
+  eq(input.glideFrames({ zoom: 1, x: 0, y: 0 }, { zoom: 1, x: 0, y: 143 }, laid),
+    ['translate(0px, -143px) scale(1)', 'translate(0px, 0px) scale(1)'], 'back to where it lies: spelled out, never none');
+  eq(input.glideFrames({ zoom: 1.08, x: -10, y: 120 }, { zoom: 1, x: 0, y: 143 }, laid),
+    ['translate(-10px, -23px) scale(1.08)', 'translate(0px, 0px) scale(1)'], 'a view let go just past whole');
+  // Nothing to glide: no place to come from, or the place it is at.
+  eq(input.glideFrames(null, { zoom: 1, x: 0, y: 0 }, laid), null);
+  eq(input.glideFrames({ zoom: 1, x: 0, y: 0 }, null, laid), null);
+  eq(input.glideFrames({ zoom: 1, x: 0, y: 143 }, { zoom: 1, x: 0, y: 143 }, laid), null);
+  eq(input.glideFrames({ zoom: 1, x: 0.2, y: 143.3 }, { zoom: 1, x: 0, y: 143 }, laid), null, 'under half a pixel is no move');
+  eq(input.glideFrames({ zoom: 2, x: 0, y: 143 }, { zoom: 2.0004, x: 0, y: 143 }, laid), null);
+});
+
+test("glideTiming: up as a phone's keyboard comes, down as it goes, each at the keyboard's own pace", () => {
+  // Fitted to the keyboard in the maintainer's recording, 2026-12-07
+  // (Gboard on Android, its top edge found in each frame): coming, 21 % of
+  // its way at 29 ms, 55 % at 62 ms, 80 % at 112 ms, there at 247 ms;
+  // going, off the screen in about 100 ms.
+  eq(input.glideTiming(129, 0), { duration: 260, easing: 'cubic-bezier(0.1, 0.4, 0.2, 1)' });
+  eq(input.glideTiming(0, 129), { duration: 120, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' });
+  // The curve is the keyboard's, at the frames it was read at: a share of
+  // the way against the share of 260 ms gone, the keyboard starting 15 ms
+  // after the viewport is cut.
+  const curve = (x) => {
+    let lo = 0;
+    let hi = 1;
+    for (let i = 0; i < 40; i += 1) {
+      const t = (lo + hi) / 2;
+      if (3 * (1 - t) ** 2 * t * 0.1 + 3 * (1 - t) * t * t * 0.2 + t ** 3 < x) lo = t; else hi = t;
+    }
+    const t = (lo + hi) / 2;
+    return 3 * (1 - t) ** 2 * t * 0.4 + 3 * (1 - t) * t * t + t ** 3;
+  };
+  for (const [ms, share] of [[14, 0.21], [30, 0.41], [47, 0.55], [64, 0.66], [97, 0.80], [131, 0.89], [164, 0.95], [215, 0.99]]) {
+    eq(Math.abs(curve(ms / 260) - share) < 0.02, true, `${ms} ms: ${curve(ms / 260).toFixed(3)} for ${share}`);
+  }
+  eq(input.glideTiming(50, 50), input.glideTiming(0, 129), 'no way up or down: the shorter');
+});
+
 test('viewTransform is the CSS transform for a view of a box laid out at its corner', () => {
   eq(input.viewTransform({ zoom: 1, x: 0, y: 275 }, { x: 0, y: 275 }), 'none', 'whole: none');
   eq(input.viewTransform({ zoom: 2, x: -200, y: 150 }, { x: 0, y: 275 }), 'translate(-200px, -125px) scale(2)');
@@ -29700,6 +29876,146 @@ pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize a
   eq(run.controller.sizes.slice(asked), [[856, 480, 100]], "turned: the new window's size asked for");
 });
 
+pageRun("on a touch screen the phone's keyboard asks the remote desktop for nothing, and the picture glides to the room over it and stays there", async (text) => {
+  // The maintainer's recording from the phone, 2026-12-07, read frame by
+  // frame, and the same sequence replayed with the page as a phone on the
+  // lab's GNOME guest: as the keyboard comes Chrome shrinks its address bar
+  // and the window is 28 px taller; Fit to browser window followed that
+  // 300 ms later, the remote desktop was resized (640 x 856 to 884 in the
+  // lab), and its answer laid the picture out anew, whole in the stage and
+  // so behind the keyboard, 350 ms after it had gone up over it. The
+  // keyboard going did the same the other way. Five jumps coming and three
+  // going, two of them the remote desktop changing size.
+  const phone = async ({ row = 0 } = {}) => {
+    const run = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+    Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
+    const { el } = run;
+    run.stage = (height) => {
+      Object.assign(run.tab, { innerHeight: height });
+      el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height };
+    };
+    run.stage(857);
+    // The text area the phone's keyboard types into, as the markup has it:
+    // a field that takes text, which is what holds the room (takesText).
+    eq(/<textarea id="softKeys"/.test(text), true, 'the markup: a text area');
+    el('softKeys').tagName = 'TEXTAREA';
+    // The row of keys' own height, where a run gives it one.
+    if (row) el('softRow').offsetHeight = row;
+    await oneWindowLive(text, 'Fit to browser window', run);
+    run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+    const canvas = el('rdp-canvas');
+    const view = run.tab.visualViewport;
+    run.said = (height) => { view.height = height; view.dispatch('resize'); run.tab.dispatch('resize'); };
+    run.glides = [];
+    canvas.animate = (frames, timing) => {
+      run.glides.push([frames.map((f) => f.transform), timing]);
+      return { playState: 'finished', cancel() {} };
+    };
+    run.shown = () => [canvas.style.width, canvas.style.height, canvas.style.marginTop, canvas.style.transform || ''];
+    run.tap = () => { el('kbdBtn').dispatch('click'); el('softKeys').dispatch('focus'); };
+    return run;
+  };
+  const UP = [['translate(0px, 0px) scale(1)', 'translate(0px, -129px) scale(1)'], input.glideTiming(129, 0)];
+  const DOWN = [['translate(0px, -129px) scale(1)', 'translate(0px, 0px) scale(1)'], input.glideTiming(0, 129)];
+  const run = await phone();
+  const { el } = run;
+  eq(run.shown(), ['448px', '599px', '129px', ''], 'whole, in the middle of its room: 129 px down');
+  const asked = run.controller.sizes.length;
+  // The tap, the browser's 28 px gone, then the keyboard.
+  run.tap();
+  run.stage(885);
+  run.said(885);
+  eq([run.shown(), run.glides], [['448px', '599px', '129px', ''], []], "the 28 px are no room: the picture stays where it is");
+  run.said(485);
+  eq(run.shown(), ['448px', '599px', '129px', 'translate(0px, -129px) scale(1)'], 'at the top of the room over the keyboard');
+  eq(run.glides, [UP], 'in one glide, at the pace a keyboard comes');
+  await waitOut(run, 400);
+  eq([run.shown(), run.controller.sizes.length], [['448px', '599px', '129px', 'translate(0px, -129px) scale(1)'], asked],
+    'the window followed, the keyboard up: nothing asked, and the picture stays over the keyboard');
+  // The keyboard taken down, then the browser's 28 px back.
+  el('kbdBtn').dispatch('click');
+  eq(run.shown(), ['448px', '599px', '129px', ''], 'whole in its room again, at the tap');
+  eq(run.glides, [UP, DOWN], 'in one glide down');
+  run.said(885);
+  await waitOut(run, 100);
+  run.stage(857);
+  run.said(857);
+  eq(run.glides, [UP, DOWN], 'and the 28 px back move nothing');
+  await waitOut(run, 1500);
+  eq([run.shown(), run.glides, run.controller.sizes.length], [['448px', '599px', '129px', ''], [UP, DOWN], asked],
+    'the window followed again: the desktop is the one it has, and nothing is let go of late');
+  // A new desktop while the keyboard is up is shown in the room over it,
+  // not behind the keyboard, and is put there: nothing to glide from.
+  run.tap();
+  run.said(485);
+  eq(run.glides.length, 3);
+  run.o.onResize(640, 700, [{ x: 0, y: 0, width: 640, height: 700 }]);
+  eq(run.shown(), ['448px', '490px', '183.5px', 'translate(0px, -183.5px) scale(1)'], 'a new desktop: at the top of the room over the keyboard');
+  eq(run.glides.length, 3, 'put there');
+  run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  // Turned while the keyboard is up, the width is another: that is followed.
+  const turned = run.controller.sizes.length;
+  Object.assign(run.tab, { innerWidth: 857, innerHeight: 448 });
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 857, height: 448 };
+  Object.assign(run.tab.visualViewport, { width: 857, height: 200 });
+  run.tab.visualViewport.dispatch('resize');
+  run.tab.dispatch('resize');
+  await waitOut(run, 400);
+  eq(run.controller.sizes.slice(turned), [[856, 480, 100]], 'turned: asked for, keyboard or not');
+  // A browser that keeps its 28 px away once the keyboard has gone: the
+  // room is the taller stage a second later, glided to, and the desktop
+  // the window's.
+  const kept = await phone();
+  const keptAsked = kept.controller.sizes.length;
+  kept.tap();
+  kept.stage(885);
+  kept.said(885);
+  kept.said(485);
+  kept.el('kbdBtn').dispatch('click');
+  kept.said(885);
+  await waitOut(kept, 600);
+  eq([kept.shown(), kept.glides, kept.controller.sizes.length], [['448px', '599px', '129px', ''], [UP, DOWN], keptAsked], 'held for a second');
+  await waitOut(kept, 1000);
+  eq(kept.shown(), ['448px', '599px', '143px', ''], 'then the stage is the room');
+  eq(kept.glides, [UP, DOWN, [['translate(0px, -14px) scale(1)', 'translate(0px, 0px) scale(1)'], input.glideTiming(129, 143)]], 'glided to');
+  eq(kept.controller.sizes.length, keptAsked, 'the window is followed from then, at its own pause');
+  await waitOut(kept, 400);
+  eq(kept.controller.sizes.slice(keptAsked), [[640, 884, 100]], 'and the desktop follows the window');
+  // The row of keys has a height: at the tap it stands at the window's
+  // bottom and the room over it is shorter, so the picture has a new place
+  // 26.5 px up, and waits for the keyboard before it sets off. The
+  // browser's 28 px gone move the row and so the place, 14 px, still
+  // waited; the keyboard there, it goes at once, from where it stood.
+  const rowed = await phone({ row: 53 });
+  rowed.tap();
+  const waited = (glide) => [glide[0], glide[1].delay > 0 && glide[1].delay <= input.KEYBOARD_COMES_MS, glide[1].fill, glide[1].duration];
+  eq(rowed.shown(), ['448px', '599px', '129px', 'translate(0px, -26.5px) scale(1)']);
+  eq(rowed.glides.map(waited), [[['translate(0px, 0px) scale(1)', 'translate(0px, -26.5px) scale(1)'], true, 'backwards', 260]],
+    'at the tap: a place over the row, and a wait for the keyboard before it goes there');
+  rowed.stage(885);
+  rowed.said(885);
+  eq(rowed.shown(), ['448px', '599px', '129px', 'translate(0px, -12.5px) scale(1)'], 'the row 28 px lower');
+  eq(waited(rowed.glides.at(-1)).slice(1, 3), [true, 'backwards'], 'still waited');
+  rowed.said(485);
+  eq(rowed.shown(), ['448px', '599px', '129px', 'translate(0px, -129px) scale(1)'], 'over the keyboard');
+  eq([rowed.glides.at(-1)[1].delay, rowed.glides.at(-1)[1].fill], [undefined, undefined], 'the keyboard there: at once');
+  // Reduced motion: placed, never glided.
+  const reduced = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+  Object.assign(reduced.tab, { innerWidth: 448, innerHeight: 857 });
+  reduced.tab.matchMedia = (q) => ({ matches: q === input.TOUCH_QUERY || q === '(prefers-reduced-motion: reduce)' });
+  reduced.el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+  reduced.el('softKeys').tagName = 'TEXTAREA';
+  await oneWindowLive(text, 'Fit to browser window', reduced);
+  reduced.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  let moved = 0;
+  reduced.el('rdp-canvas').animate = () => { moved += 1; return { playState: 'finished', cancel() {} }; };
+  reduced.el('kbdBtn').dispatch('click');
+  reduced.el('softKeys').dispatch('focus');
+  reduced.tab.visualViewport.height = 485;
+  reduced.tab.visualViewport.dispatch('resize');
+  eq([reduced.el('rdp-canvas').style.transform, moved], ['translate(0px, -129px) scale(1)', 0], 'reduced motion: there at once');
+});
+
 pageRun('the desktop bar has Full screen, which locks every key while the document is full screen and leaves it with the session', async (text) => {
   const run = await barLive(text);
   const { el, doc } = run;
@@ -29861,6 +30177,27 @@ pageRun('on a touch screen a tap clicks, a hold is the right button, two fingers
   finger('pointerup', 2, 350, 400);
   finger('pointerup', 1, 150, 400);
   eq([wireOf(run), canvas.style.transform], [[['mouse_move', 480, 400]], 'translate(-150px, -125px) scale(2)'], 'kept when let go');
+  // The room 28 px taller, as Chrome's address bar leaves it when a keyboard
+  // comes: the view is kept, zoom and all (the maintainer's recording of
+  // 2026-12-07; until then any change of the stage took the zoom away as
+  // the person went to type). A picture shorter than its room is in the
+  // room's middle, as its box is, so the transform between them stays.
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 400, height: 828 };
+  run.tab.dispatch('resize');
+  eq(canvas.style.transform, 'translate(-150px, -125px) scale(2)', 'a taller room: the zoom kept');
+  // Zoomed past the room's height it is held where it was on the screen,
+  // the box lying 14 px lower under it.
+  finger('pointerdown', 1, 150, 414);
+  finger('pointerdown', 2, 250, 414);
+  finger('pointermove', 2, 450, 414);
+  finger('pointerup', 2, 450, 414);
+  finger('pointerup', 1, 150, 414);
+  eq(canvas.style.transform, 'translate(-750px, -625px) scale(6)', 'zoomed further, about the fingers: 336 px of it above the room');
+  wireOf(run);
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 400, height: 800 };
+  run.tab.dispatch('resize');
+  await waitOut(run, 1000);
+  eq(canvas.style.transform, 'translate(-750px, -611px) scale(6)', 'the room as it was: where it was on the screen');
   // Laid out again: whole.
   el('canvasWrapper').rect = { left: 0, top: 0, width: 800, height: 400 };
   run.tab.dispatch('resize');

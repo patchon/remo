@@ -2996,6 +2996,42 @@ export function softKeyboardShown(viewHeight, windowHeight) {
   return Number.isFinite(viewHeight) && Number.isFinite(windowHeight) && viewHeight < windowHeight * 0.85;
 }
 
+/// Whether `el` is one a phone raises its keyboard for: a text area, a
+/// text-like input or an editable element.
+const NO_TEXT_INPUTS = new Set(['checkbox', 'radio', 'range', 'button', 'submit', 'reset', 'file', 'color', 'image', 'hidden']);
+export function takesText(el) {
+  if (!el || typeof el !== 'object') return false;
+  if (el.isContentEditable === true) return true;
+  const tag = typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+  if (tag === 'TEXTAREA') return true;
+  return tag === 'INPUT' && !NO_TEXT_INPUTS.has(typeof el.type === 'string' ? el.type.toLowerCase() : '');
+}
+
+/// On a touch screen, whether Fit to browser window leaves the window's
+/// change alone because a keyboard made it. Chrome on Android with its
+/// address bar at the bottom shrinks the bar to a strip naming the site
+/// while a keyboard is up, so the window is taller for as long (28 CSS px
+/// in the maintainer's recording of 2026-12-07), and a browser
+/// whose keyboard resizes the page makes it far shorter. Followed, each is
+/// a new desktop asked of the server as the keyboard comes and another as
+/// it goes: the remote desktop's windows laid out twice, and the picture
+/// with them (measured with the page as a phone on the lab's GNOME guest:
+/// 640 x 856 to 884 and back, a keyboard). So while a keyboard is or may be
+/// up, `editing` (a text field has the focus: `takesText`) or the visual
+/// viewport saying one is (`viewHeight` against `windowHeight`,
+/// `softKeyboardShown`), a window whose Fit desktop is as wide as the one
+/// running, `width` against `widthRunning`, is not followed. Nor while the
+/// room is still `held` as a keyboard found it (`heldRoom`): the keyboard
+/// just gone, the browser's own part of the window not back yet. A keyboard
+/// never changes a window's width; a phone turned does, and that is
+/// followed, keyboard or not. The page follows the window again when the
+/// keyboard has gone.
+export function fitWaitsForKeyboard({ touch, editing, held, viewHeight, windowHeight, width, widthRunning } = {}) {
+  if (touch !== true) return false;
+  if (editing !== true && held !== true && !softKeyboardShown(viewHeight, windowHeight)) return false;
+  return Number.isFinite(width) && width === widthRunning;
+}
+
 /// The most a view zooms the whole desktop, and the zoom under which a view
 /// let go of goes back to whole.
 export const ZOOM_MAX = 8;
@@ -3047,6 +3083,131 @@ export function viewTransform(view, laid) {
   const ty = view.y - laid.y;
   if (view.zoom === 1 && tx === 0 && ty === 0) return 'none';
   return `translate(${tx}px, ${ty}px) scale(${view.zoom})`;
+}
+
+/// How long a touch screen's room stays as a keyboard found it once the
+/// keyboard has gone and the stage is still taller, ms: the browser gave
+/// its part of the window back within a quarter second of the keyboard's
+/// going in the recording `heldRoom` is written from.
+export const ROOM_HELD_MS = 1000;
+
+/// The room a touch screen's desktop is shown in, held as a keyboard found
+/// it: what was held before (`null` for nothing), and whether a keyboard is
+/// `up` or on its way (a field that takes text has the focus, or the visual
+/// viewport is cut), the stage's height now and the time, give what is held
+/// now, `{ height, goneAt }` or `null`.
+///
+/// Chrome on Android takes 28 CSS px of its own away at the window's bottom
+/// 67 ms after the tap that brings a keyboard, 13 ms before the keyboard,
+/// and gives them back once the keyboard has gone (the maintainer's
+/// recording of 2026-12-07, read frame by frame: its address bar, at the
+/// bottom on that phone, shrunk to a strip naming the site for as long as
+/// the keyboard is up). The stage is as tall as
+/// the page, so it was 28 px taller for as long, all of it where the
+/// keyboard is, and a picture in the stage's middle moved 14 px down as the
+/// keyboard came and 14 px up after it had gone. So the room is the stage
+/// as the keyboard found it, from the moment a text field takes the focus,
+/// which is before the browser takes anything, until the stage is that
+/// height again, or `ROOM_HELD_MS` after the keyboard went for a browser
+/// that keeps its part away: then the taller stage is the room. Nothing
+/// here asks which part of the browser left or how CSS's small viewport
+/// (`100svh`) counts it, which was not measured on the phone. A stage not
+/// laid out says nothing.
+export function heldRoom(held, { up, stageHeight, now } = {}) {
+  if (!Number.isFinite(stageHeight) || stageHeight <= 0) return held || null;
+  if (!held) return up === true ? { height: stageHeight, goneAt: null } : null;
+  if (up === true) return held.goneAt === null ? held : { height: held.height, goneAt: null };
+  if (stageHeight <= held.height) return null;
+  if (held.goneAt === null) return { height: held.height, goneAt: now };
+  return now - held.goneAt >= ROOM_HELD_MS ? null : held;
+}
+
+/// How tall the room is that a touch screen's desktop shows in: the stage,
+/// `stageHeight`, no taller than what is held for a keyboard, `heldHeight`
+/// (`heldRoom`'s; nothing held is 0), both CSS px.
+export function shownRoomHeight(stageHeight, heldHeight) {
+  return Number.isFinite(heldHeight) && heldHeight > 0 ? Math.min(stageHeight, heldHeight) : stageHeight;
+}
+
+/// How long a phone's keyboard is waited for after the tap that asks for
+/// it, ms: it came 80 ms after the tap in the maintainer's recording of
+/// 2026-12-07, and this is about twice that.
+export const KEYBOARD_COMES_MS = 150;
+
+/// How long a glide waits before it sets off, ms: while the phone's
+/// keyboard is `coming` (asked for, the visual viewport not cut yet), until
+/// `KEYBOARD_COMES_MS` after the row of keys was shown, `sinceMs` ago. At
+/// the tap the row stands at the window's bottom and the room over it is
+/// shorter; then the browser takes its 28 px and the row is lower; then the
+/// keyboard is there: a picture and a row that set off at each were sent
+/// three ways in 80 ms. Waiting, they set off once, with the keyboard, and
+/// with no keyboard coming (one of keys attached) they go where the row
+/// leaves them when the wait is over.
+export function glideWait({ coming, sinceMs } = {}) {
+  if (coming !== true || !Number.isFinite(sinceMs)) return 0;
+  return Math.max(0, KEYBOARD_COMES_MS - Math.max(0, sinceMs));
+}
+
+/// What a layout of the fitted desktop is to its view, `before` the layout
+/// the view was last shown in and `after` this one, each `{ width, height,
+/// roomWidth, roomHeight }`: the desktop's size in its own pixels and the
+/// stage's in CSS px. `'new'` for a first layout, another desktop or a room
+/// of another width (the phone turned): the view starts whole. `'room'` for
+/// a room only taller or shorter, which is what a keyboard does to a window:
+/// Chrome on Android shrinks an address bar at the bottom as the keyboard
+/// comes, 28 CSS px in the maintainer's recording of 2026-12-07, and a
+/// browser whose keyboard
+/// resizes the page takes the keyboard's height. The view is kept there, held
+/// to the room it now has: until then every change of the stage took a
+/// zoomed view back to whole as the person went to type into it. `null`
+/// when nothing changed.
+export function layoutChange(before, after) {
+  if (!before) return 'new';
+  if (before.width !== after.width || before.height !== after.height || before.roomWidth !== after.roomWidth) return 'new';
+  return before.roomHeight !== after.roomHeight ? 'room' : null;
+}
+
+/// Where the picture is drawn in its room, `{ zoom, x, y }`, by `transform`,
+/// the canvas's computed transform (CSS Transforms 1, 13: `none` or
+/// `matrix(a, b, c, d, tx, ty)`), over the box laid out with its top left at
+/// `laid`: read while a glide runs, so that the next one starts where the
+/// picture is. Null for anything else, from which nothing glides.
+export function drawnView(transform, laid) {
+  if (transform === 'none' || transform === '') return { zoom: 1, x: laid.x, y: laid.y };
+  const m = /^matrix\(([^)]*)\)$/.exec(typeof transform === 'string' ? transform : '');
+  if (!m) return null;
+  const n = m[1].split(',').map((s) => Number(s));
+  if (n.length !== 6 || !n.every(Number.isFinite) || !(n[0] > 0)) return null;
+  return { zoom: n[0], x: laid.x + n[4], y: laid.y + n[5] };
+}
+
+/// The two transforms a glide of the picture runs between, `from` the view
+/// it is drawn at and `to` the view it goes to, over the box laid out at
+/// `laid`: each spelled out, `viewTransform`'s `none` included, so that the
+/// browser interpolates like with like. Null where there is no place to
+/// come from or the picture is there already, to within half a CSS px.
+export function glideFrames(from, to, laid) {
+  if (!from || !to) return null;
+  if (Math.abs(from.x - to.x) < 0.5 && Math.abs(from.y - to.y) < 0.5 && Math.abs(from.zoom - to.zoom) < 0.001) return null;
+  const at = (v) => `translate(${v.x - laid.x}px, ${v.y - laid.y}px) scale(${v.zoom})`;
+  return [at(from), at(to)];
+}
+
+/// How long a glide takes and how it eases, by whether it goes up, as a
+/// phone's keyboard comes, or down, as it goes: the keyboard's own pace, so
+/// that the picture and the row of keys move with it. Fitted to the
+/// keyboard in the maintainer's recording of 2026-12-07 (Gboard on Android,
+/// its top edge found in each frame, about 100 frames a second while it
+/// moves). Coming, it has gone 21 % of its way 29 ms after the visual
+/// viewport is cut, 55 % at 62 ms, 80 % at 112 ms and all of it at 247 ms:
+/// fast first, which this curve over 260 ms is to within a hundredth at
+/// every frame. Going, it is off the screen about 100 ms after the tap,
+/// slow at neither end for long. Another keyboard's pace is its own, and no
+/// API says it.
+const GLIDE_UP = Object.freeze({ duration: 260, easing: 'cubic-bezier(0.1, 0.4, 0.2, 1)' });
+const GLIDE_DOWN = Object.freeze({ duration: 120, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' });
+export function glideTiming(fromY, toY) {
+  return toY < fromY ? GLIDE_UP : GLIDE_DOWN;
 }
 
 /// The edge an arrow key on the bar's grip moves it to, or null.
