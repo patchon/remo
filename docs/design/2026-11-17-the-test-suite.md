@@ -848,6 +848,17 @@ offer, for a newer copy there; with core's rule for lists that cross,
 automatic mode's steps (Statistics' Clipboard: the copies heard and the
 reads made of them), a desktop Chrome's numbers to read a phone's against.
 
+**Run against gnome-remote-desktop alone.** On the lab's Windows 11 the
+check does not pass as written, with the delay or without (one run each,
+2026-12-07): the page is back in 3 to 4 s and offers the copy, the keys
+are sent 0.2 s later, and the guest says nothing of them, no paste and no
+request for the text, where before the cut the same keys pasted. No list
+of the server's came, so the rule for lists that cross had no part in it.
+Not looked into: whether Windows is not yet showing its desktop that soon
+after a reconnect, which is the check's to wait for, or does not take an
+offer made then, which would be remo's. The ordinary clipboard check
+passes there.
+
 ## 21. A lost connection, and the same session back
 
 `tools/suite/live.py reconnect` (2026-11-18): the page signs in, the
