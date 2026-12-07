@@ -35104,7 +35104,7 @@ pageRun('clipboard, run: one window, a remote image is written as image/png unde
   eq(run.written.length, 5, 'written at the key');
   const overlay = overlayText(run);
   eq(overlay.slice(overlay.indexOf('Images'), overlay.indexOf('Image in')), 'Images5 in, 0 out, 0 already there, 0 refused, 0 not copied');
-  eq(overlay.slice(overlay.indexOf('Image writes')), 'Image writes5 made, 1 held, 0 dropped, 0 failed');
+  eq(overlay.slice(overlay.indexOf('Image writes'), overlay.indexOf('This browser')), 'Image writes5 made, 1 held, 0 dropped, 0 failed');
 });
 
 pageRun('clipboard, run: a remote image is said copied here once it is, waiting while held, and not at all when it is dropped', async (text) => {
@@ -35482,7 +35482,12 @@ pageRun('clipboard, run: the status line and Statistics name outcomes and sizes,
     'Offers1 sent, 1 already there, 4 refused', 'Texts in1, 1 not copied',
     `In / out${input.formatBytes(coreSize(MARKER))} / 30 B`, 'Writes1 made, 0 held, 0 dropped, 0 failed',
     'Images0 in, 0 out, 0 already there, 0 refused, 0 not copied', 'Image in / out0 B / 0 B',
-    'Image writes0 made, 0 held, 0 dropped, 0 failed'].join(''));
+    'Image writes0 made, 0 held, 0 dropped, 0 failed',
+    // What automatic mode did with the copies it heard of: none, in a
+    // key-driven session whose browser says nothing of a copy.
+    'This browser', 'does not say when a copy is made here, reading the clipboard unknown',
+    'Copies heard', '0, 0 while reconnecting, 0 without the focus, 0 with no session to offer them to',
+    'Clipboard reads', "0, 0 once reconnected, 0 refused, 0 offered, 0 this page's own writes"].join(''));
   // Logs too, which the wasm's records reach through set_step_sink and
   // Copy details hands out (R3-14 in docs/audit/2026-11-06-release-review/),
   // its capture shown live first.
@@ -36556,6 +36561,45 @@ pageRun('clipboard, run: automatic mode offers a copy made while the session was
   run.local = 'two';
   await back();
   eq([run.clip.length, wireOf(run)], [2, [['share_clipboard_text', 'two']]], 'one read, of what the clipboard holds then');
+});
+
+pageRun('clipboard, run: Statistics counts what automatic mode did with each copy it heard of, since the page started, never a text', async (text) => {
+  // The maintainer's phone, 2026-12-07: a copy made in another app still
+  // did not reach the remote desktop, and nothing said which step had not
+  // happened there: whether the phone's Chrome said a copy was made, whether
+  // the page could read it, whether it was kept for the session's return.
+  // Counts, sent with the pane to the server's log.
+  const run = await clipboardLive(await runPage(text, { clipboardChange: true, clipboardRead: 'granted', connections: [AUTO_ENTRY], lastUsed: 1 }));
+  const rows = () => Object.fromEntries(run.tab.remoStatistics().find((g) => g.title === 'Clipboard').rows.map((r) => [r.key, r.value]));
+  eq([rows()['This browser'], rows()['Copies heard'], rows()['Clipboard reads']], [
+    'says when a copy is made here, reading the clipboard allowed',
+    '0, 0 while reconnecting, 0 without the focus, 0 with no session to offer them to',
+    "0, 0 once reconnected, 0 refused, 0 offered, 0 this page's own writes",
+  ], 'nothing heard yet');
+  const MARKER = 'zq-auto-4417';
+  await localCopy(run, MARKER);
+  eq([rows()['Copies heard'].slice(0, 2), rows()['Clipboard reads'].slice(0, 2), rows()['Clipboard reads'].includes('1 offered')], ['1,', '1,', true],
+     'heard, read and offered');
+  // Without the focus nothing is read.
+  run.tab.document.focused = false;
+  await localCopy(run, 'unseen');
+  eq([rows()['Copies heard'].includes('2, 0 while reconnecting, 1 without the focus'), rows()['Clipboard reads'].slice(0, 2)], [true, '1,'], 'no focus: no read');
+  run.tab.document.focused = true;
+  // A read the browser refuses.
+  await localCopy(run, Promise.reject(new Error('NotAllowedError')));
+  eq(rows()['Clipboard reads'].includes('2, 0 once reconnected, 1 refused, 1 offered'), true, 'refused: ' + rows()['Clipboard reads']);
+  // Heard while the session is coming back, read once it is: the counts
+  // are the page's, so a new login starts none of them over.
+  const back = await lostAndBack(run);
+  await localCopy(run, 'copied while away');
+  await back();
+  eq([rows()['Copies heard'], rows()['Clipboard reads']], [
+    '4, 1 while reconnecting, 1 without the focus, 0 with no session to offer them to',
+    "3, 1 once reconnected, 1 refused, 2 offered, 0 this page's own writes",
+  ], 'kept for the return, and read at it');
+  for (const where of [JSON.stringify(run.tab.remoStatistics()), ...run.storage.values(), run.console.join('\n'), run.el('detailsLines').textContent]) {
+    if (where.includes(MARKER)) throw new Error('a copied text was counted, stored, logged or shown: ' + where);
+  }
 });
 
 pageRun('clipboard, run: a copy heard while a session was coming back is offered only to that session, in automatic mode, with the page in front', async (text) => {

@@ -2562,6 +2562,34 @@ test('sizeNotes: the row asked for says it is asked for, then that the remote de
   }
 });
 
+test('Clipboard says what automatic mode did with each copy it heard of, as counts, where the page hands them', () => {
+  // The maintainer's phone, 2026-12-07: a copy made in another app still
+  // did not reach the remote desktop, and nothing the page showed said
+  // which step had not happened there. Counts alone, since the page's
+  // start, sent with the pane to the server's log
+  // (docs/design/2026-10-19-reconnect.md, A copy made on the way back).
+  const steps = { events: true, permission: 'granted', heard: 5, kept: 2, unfocused: 1, off: 0, read: 3, caughtUp: 1, refused: 1, offered: 2, own: 0 };
+  const rows = (autoSteps) => rowsOf(statisticsGroups(liveState({ clipboard: clipboardState({ auto: true, autoSteps }) })), 'Clipboard');
+  eq(rows(steps).slice(-3), [
+    'This browser=says when a copy is made here, reading the clipboard allowed',
+    'Copies heard=5, 2 while reconnecting, 1 without the focus, 0 with no session to offer them to',
+    "Clipboard reads=3, 1 once reconnected, 1 refused, 2 offered, 0 this page's own writes",
+  ]);
+  eq(rows(steps).length, rows(undefined).length + 3, 'three rows more, after the others');
+  eq(rows({ ...steps, events: false, permission: 'prompt' }).at(-3), 'This browser=does not say when a copy is made here, reading the clipboard not allowed yet');
+  eq(rows({ ...steps, permission: 'denied' }).at(-3), 'This browser=says when a copy is made here, reading the clipboard blocked');
+  eq(rows({ ...steps, permission: undefined }).at(-3), 'This browser=says when a copy is made here, reading the clipboard unknown');
+  eq(rows({}).slice(-3), [
+    'This browser=—, reading the clipboard unknown',
+    'Copies heard=—, — while reconnecting, — without the focus, — with no session to offer them to',
+    "Clipboard reads=—, — once reconnected, — refused, — offered, — this page's own writes",
+  ], 'what it does not know');
+  for (const odd of [null, 'junk', 7, [], true]) eq(rows(odd), rows(undefined), JSON.stringify(odd) + ': no rows');
+  // In the lines for the server's log too, no row parted.
+  const lines = store.statisticsLines(statisticsGroups(liveState({ clipboard: clipboardState({ auto: true, autoSteps: steps }) })));
+  eq(lines.filter((l) => l.startsWith('clipboard: ')).join(' ').includes('Copies heard 5, 2 while reconnecting'), true);
+});
+
 test("Clipboard's channel row says what the session has, never what it asked for", () => {
   const channel = (value) => rowsOf(statisticsGroups(liveState({ clipboard: clipboardState({ channel: value }) })), 'Clipboard')[0];
   eq(channel(true), 'Channel=open');

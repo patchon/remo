@@ -16597,9 +16597,31 @@
       if (autoMissed === null || !autoReading() || sessionClipboard.started !== true) return;
       const win = clipboardWindow(autoMissed);
       if (!win || !win.document.hasFocus()) return;
+      autoSteps.caughtUp += 1;
       autoClipboardRead(autoMissed);
     }
     window.addEventListener('focus', autoCatchUp);
+
+    /// What automatic mode did with each copy made on this computer that it
+    /// heard of, counted since the page started, for Statistics' Clipboard
+    /// (autoStepsRows, store.mjs): the copies heard, and of them those kept
+    /// for a session coming back, heard in a window without the focus, or
+    /// with no session to offer them to; the reads made, and of them those
+    /// made once a session was back, refused by the browser, offered, or
+    /// found to be the page's own write. Counts alone, never a text, and
+    /// the page's, so a session's new login starts none over: a copy is
+    /// heard while a reconnect is under way and read once it is done.
+    ///
+    /// For a phone: the maintainer's copy made in another app still did not
+    /// reach the remote desktop (2026-12-07), the phone's Chrome could not
+    /// be driven from here, and nothing the page showed said which of these
+    /// steps had not happened there. Sent with the pane to the server's log.
+    const autoSteps = { heard: 0, kept: 0, unfocused: 0, off: 0, read: 0, caughtUp: 0, refused: 0, offered: 0, own: 0 };
+    /// A copy made on this computer, as the browser says it in `view`.
+    function autoCopyHeard(view) {
+      autoSteps.heard += 1;
+      autoClipboardRead(view);
+    }
 
     /// Automatic mode, from this computer to the remote: Chrome fires
     /// clipboardchange at the focused document only (Clipboard API and
@@ -16613,11 +16635,19 @@
     /// refused as no-channel.
     function autoClipboardRead(view) {
       if (!autoReading()) {
-        if (autoAwaitsSession()) autoMissed = view;
+        if (autoAwaitsSession()) {
+          autoMissed = view;
+          autoSteps.kept += 1;
+        } else {
+          autoSteps.off += 1;
+        }
         return;
       }
       const win = clipboardWindow(view);
-      if (!win || !win.document.hasFocus()) return;
+      if (!win || !win.document.hasFocus()) {
+        autoSteps.unfocused += 1;
+        return;
+      }
       // What is read now is the newest copy: none is owed any more.
       autoMissed = null;
       // autoReading's, read again where the guards look for it: a read
@@ -16626,11 +16656,14 @@
       // Where the page's writes carry their mark, the clipboard's first
       // item is read whole, images included; elsewhere the text alone, as
       // before (docs/design/2026-10-25-clipboard-image-formats.md, 4).
+      autoSteps.read += 1;
+      // A read the browser refuses offers nothing, and is counted.
+      const refused = () => { autoSteps.refused += 1; };
       if (!marksWrites(win.ClipboardItem)) {
-        win.navigator.clipboard.readText().then(autoClipboardOffer, () => { /* refused: nothing to offer */ });
+        win.navigator.clipboard.readText().then(autoClipboardOffer, refused);
         return;
       }
-      win.navigator.clipboard.read().then((items) => autoClipboardItems(win, items), () => { /* refused: nothing to offer */ });
+      win.navigator.clipboard.read().then((items) => autoClipboardItems(win, items), refused);
     }
 
     /// Automatic mode's read of the local clipboard, its first item (the
@@ -16644,7 +16677,10 @@
       let kind = autoReadKind(item.types);
       if (kind === 'mark') {
         const nonce = await (await item.getType(WRITE_MARK_TYPE)).text();
-        if (writeMarks.includes(nonce)) return;
+        if (writeMarks.includes(nonce)) {
+          autoSteps.own += 1;
+          return;
+        }
         kind = autoReadKind(item.types.filter((t) => t !== WRITE_MARK_TYPE));
       }
       // Not the page's own write: this computer's clipboard is the newest
@@ -16661,7 +16697,12 @@
         OffscreenCanvas: win.OffscreenCanvas,
       });
       if (!controller || !sessionClipboard.auto) return;
-      if (decoded.ok) shareClipboardImage(decoded); else pasteImageRefused(decoded);
+      if (decoded.ok) {
+        autoSteps.offered += 1;
+        shareClipboardImage(decoded);
+      } else {
+        pasteImageRefused(decoded);
+      }
     }
 
     /// A text automatic mode read, offered as a pasted one is: held first
@@ -16676,11 +16717,15 @@
         return;
       }
       // The page's own refusal: no offer of the wasm's to settle.
-      if (size.over) clipboardReport({ kind: 'offer', outcome: 'too-large', bytes: size.bytes });
-      else shareClipboardText(text);
+      if (size.over) {
+        clipboardReport({ kind: 'offer', outcome: 'too-large', bytes: size.bytes });
+        return;
+      }
+      autoSteps.offered += 1;
+      shareClipboardText(text);
     }
     if (navigator.clipboard && 'onclipboardchange' in navigator.clipboard) {
-      navigator.clipboard.addEventListener('clipboardchange', () => autoClipboardRead(0));
+      navigator.clipboard.addEventListener('clipboardchange', () => autoCopyHeard(0));
     }
 
     /// Statistics' Clipboard section, in a session that asked for it:
@@ -16689,7 +16734,11 @@
     function clipboardNumbers() {
       if (!sessionClipboard.asked) return undefined;
       const { channel, started, auto, direction, controls, limit } = sessionClipboard;
-      return { channel, started, auto, direction, controls, limit, ...clip.tally.counts(), writes: clip.writes.counts() };
+      const autoEnv = clipboardAutoEnv();
+      return {
+        channel, started, auto, direction, controls, limit, ...clip.tally.counts(), writes: clip.writes.counts(),
+        autoSteps: { events: autoEnv.clipboardChange, permission: autoEnv.permission, ...autoSteps },
+      };
     }
 
     // ── Mouse input ──────────────────────────────────────────────────────────
@@ -17854,7 +17903,7 @@
       // the companion's is heard here.
       const clipboard = c.win.navigator.clipboard;
       if (clipboard && 'onclipboardchange' in clipboard) {
-        clipboard.addEventListener('clipboardchange', () => { if (c === companion) autoClipboardRead(1); });
+        clipboard.addEventListener('clipboardchange', () => { if (c === companion) autoCopyHeard(1); });
       }
       const button = doc.createElement('button');
       button.type = 'button';

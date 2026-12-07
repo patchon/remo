@@ -2601,6 +2601,34 @@ function clipboardRows(c) {
     row('Image in / out', `${formatBytes(c.imageBytesIn)} / ${formatBytes(c.imageBytesOut)}`),
     row('Image writes', `${count(wi.made)} made, ${count(wi.held)} held, ${count(wi.dropped)} dropped,`
       + ` ${count(wi.failed)} failed`, wi.failed > 0),
+    ...autoStepsRows(c.autoSteps),
+  ];
+}
+
+/// What automatic mode did with each copy made on this computer that it
+/// heard of, since the page started, where the page hands its counts
+/// (`autoSteps`): whether this browser says when a copy is made here
+/// (`clipboardchange`) and whether the page may read the clipboard without
+/// asking; the copies heard, and of them those heard while the session was
+/// coming back, in a window without the focus, or with no session to offer
+/// them to; the reads made, and of them those made once a session was back,
+/// refused by the browser, offered, or found to be the page's own write.
+/// Counts and outcomes alone, as everything of the clipboard's here.
+///
+/// For a phone, whose copy made in another app did not reach the remote
+/// desktop and where nothing said which of these had not happened (the
+/// maintainer, 2026-12-07; docs/design/2026-10-19-reconnect.md, A copy
+/// made on the way back): sent with the pane, they say.
+function autoStepsRows(a) {
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return [];
+  const says = typeof a.events === 'boolean' ? (a.events ? 'says when a copy is made here' : 'does not say when a copy is made here') : '—';
+  const reading = { granted: 'allowed', prompt: 'not allowed yet', denied: 'blocked' }[a.permission] || 'unknown';
+  return [
+    row('This browser', `${says}, reading the clipboard ${reading}`),
+    row('Copies heard', `${count(a.heard)}, ${count(a.kept)} while reconnecting, ${count(a.unfocused)} without the focus,`
+      + ` ${count(a.off)} with no session to offer them to`),
+    row('Clipboard reads', `${count(a.read)}, ${count(a.caughtUp)} once reconnected, ${count(a.refused)} refused,`
+      + ` ${count(a.offered)} offered, ${count(a.own)} this page's own writes`),
   ];
 }
 

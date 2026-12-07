@@ -295,6 +295,33 @@ Not measured on a phone itself, whose Chrome I could not drive that day:
 that its `clipboardchange` comes while the reconnect is under way is read
 off the journal's two reconnects and the page's code, not off the phone.
 
+### What the page counts of it (2026-12-07)
+
+On the phone pasting still did not work (the maintainer, 2026-12-07). The
+proxy's journal had both returns as reconnects again (`page hidden,
+online; back after 1 attempt`, 4.1 and 3.5 s later), and says nothing of
+what the phone's Chrome did between: whether it said a copy was made at
+all, in which window state, whether the read was let through. So the page
+now counts each step of automatic mode's, since the page started and
+never by a session, since a copy is heard during a reconnect and read
+after it (`autoSteps` in `index.html`, `autoStepsRows` in `store.mjs`,
+three rows at the end of Statistics' Clipboard, which Send to the server's
+log sends with the pane):
+
+- **This browser**: whether it says when a copy is made here
+  (`clipboardchange` on `navigator.clipboard`), and whether the page may
+  read the clipboard without asking (the clipboard-read permission).
+- **Copies heard**: how many, and of them how many while a session was
+  coming back (kept for its return), in a window without the focus (not
+  read), or with no session to offer them to.
+- **Clipboard reads**: how many, and of them how many once a session was
+  back, refused by the browser, offered to the remote desktop, or found to
+  be the page's own write.
+
+Counts and outcomes alone, as everything of the clipboard's. The lab's
+`live.py clipboard --away` prints the three rows as a desktop Chrome has
+them, to read a phone's against.
+
 ## As built, 2026-10-31 (D-7, docs/audit/2026-10-30-full-review/)
 
 The wasm classifies the end itself, where it writes the text, and hands the

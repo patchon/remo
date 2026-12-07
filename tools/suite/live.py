@@ -2090,6 +2090,11 @@ def clipboard_away(args, live, report, field):
     if fault:
         report['faults'].append(fault + '; ' + br.clipboard_counts(page))
     note('after the cut: the guest pasted ' + ('the text copied while the connection was down' if not fault else 'something else'))
+    # What the page itself counted of automatic mode's steps (Statistics' Clipboard): what a
+    # desktop Chrome does at a copy made during a cut, to read a phone's own numbers against.
+    rows = ((page.evaluate(br.CLIPBOARD_STATE_JS) or {}).get('groups') or {}).get('Clipboard') or {}
+    report['away']['page'] = {key: rows.get(key) for key in ('This browser', 'Copies heard', 'Clipboard reads')}
+    note('automatic mode, by the page: ' + '; '.join(f'{key} {value}' for key, value in report['away']['page'].items()))
 
 
 def clipboard_check(args, out):
