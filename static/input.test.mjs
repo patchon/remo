@@ -7228,10 +7228,12 @@ test('softKeyItems sends a character as itself but for a line break, a tab, < an
   eq(input.softKeyItems(0, '\r\n'), [{ key: 'Enter' }], 'a CR LF is one Enter');
 });
 
-test('softKeyEvents: characters as their UTF-16 units, keys as keys, Shift around a shifted one', () => {
+test('softKeyEvents: characters as their UTF-16 units, each whole, keys as keys, Shift around a shifted one', () => {
   const ev = (items, latched) => input.softKeyEvents(items, latched);
-  eq(ev([{ char: 'a' }]), [['unicode', 0x61, true], ['unicode', 0x61, false]]);
-  eq(ev([{ char: '😀' }]), [['unicode', 0xD83D, true], ['unicode', 0xD83D, false], ['unicode', 0xDE00, true], ['unicode', 0xDE00, false]]);
+  // A unit is one event, its press and release never apart: one Input PDU
+  // on the wire (docs/design/2026-11-04-typing-modes.md, 2026-12-07).
+  eq(ev([{ char: 'a' }]), [['unicode', 0x61]]);
+  eq(ev([{ char: '😀' }]), [['unicode', 0xD83D], ['unicode', 0xDE00]]);
   eq(ev([{ key: 'Backspace' }]), [['key', 'Backspace', true], ['key', 'Backspace', false]]);
   eq(ev([{ key: 'IntlBackslash', shift: true }]),
      [['key', 'ShiftLeft', true], ['key', 'IntlBackslash', true], ['key', 'IntlBackslash', false], ['key', 'ShiftLeft', false]]);
@@ -7248,10 +7250,10 @@ test('softKeyEvents: latched keys are held around the first thing typed alone, a
      [['key', 'ControlLeft', true], ['key', 'AltLeft', true], ['key', 'Digit5', true], ['key', 'Digit5', false],
       ['key', 'AltLeft', false], ['key', 'ControlLeft', false]]);
   eq(ev([{ char: 'é' }], ['ControlLeft']),
-     [['key', 'ControlLeft', true], ['unicode', 0xE9, true], ['unicode', 0xE9, false], ['key', 'ControlLeft', false]], 'no key for it: its character');
+     [['key', 'ControlLeft', true], ['unicode', 0xE9], ['key', 'ControlLeft', false]], 'no key for it: its character');
   eq(ev([{ char: 'a' }, { char: 'b' }], ['ControlLeft']),
      [['key', 'ControlLeft', true], ['key', 'KeyA', true], ['key', 'KeyA', false], ['key', 'ControlLeft', false],
-      ['unicode', 0x62, true], ['unicode', 0x62, false]], 'the first only');
+      ['unicode', 0x62]], 'the first only');
   eq(ev([{ key: 'ArrowLeft' }], ['MetaLeft']),
      [['key', 'MetaLeft', true], ['key', 'ArrowLeft', true], ['key', 'ArrowLeft', false], ['key', 'MetaLeft', false]]);
   eq(ev([], ['ControlLeft']), [], 'nothing typed: nothing held');
@@ -16632,7 +16634,7 @@ const DEVICE_CALLS = ['add_camera', 'remove_camera', 'camera_sample', 'camera_sa
 
 /// RdpController's methods that put input on the wire, the clipboard's
 /// among them, since an offer goes on the same queue as the keys.
-const WIRE_CALLS = ['key_down', 'key_up', 'key_tap', 'unicode_key', 'mouse_button', 'mouse_move', 'mouse_wheel', 'mouse_hwheel', 'sync',
+const WIRE_CALLS = ['key_down', 'key_up', 'key_tap', 'unicode_tap', 'mouse_button', 'mouse_move', 'mouse_wheel', 'mouse_hwheel', 'sync',
   'share_clipboard_text', 'share_clipboard_image', 'set_clipboard_direction', 'set_clipboard_controls', 'set_clipboard_text_limit',
   'share_clipboard_files', 'fetch_file_range', 'fetch_file_size', 'file_range', 'file_range_failed', 'clear_remote_clipboard'];
 
@@ -17042,6 +17044,9 @@ async function runPage(text, how = {}) {
   if (how.connections) {
     storage.set(store.CONNECTIONS_KEY, store.serialiseConnections({ v: store.CONNECTIONS_VERSION, items: how.connections }));
   }
+  // Entries an older build stored, as it stored them (`connectionsStored`):
+  // not read and written again on their way in, as `connections` are.
+  if (how.connectionsStored) storage.set(store.CONNECTIONS_KEY, JSON.stringify({ v: store.CONNECTIONS_VERSION, items: how.connectionsStored }));
   const quiet = (level) => (...args) => { run.console.push(level + ' ' + args.map(String).join(' ')); };
   const globals = {
     window: tab, document: doc, location: { protocol: 'http:', hostname: 'localhost', host: 'localhost:8081', search: how.search || '',
@@ -17324,7 +17329,10 @@ async function runPage(text, how = {}) {
   // A card whose connection has the automatic reconnect switched off, or
   // `card`'s file settings, the connection's since
   // docs/design/2026-10-26-island.md, set on the card as a person would.
-  const cardIds = { reconnect: 'reconnectAuto', filesClearAfter: 'filesClearAfterSwitch', filesBundle: 'filesBundleSwitch', filesArchive: 'filesArchive' };
+  // `typing: 'as-typed'` is for a run about a key held on the remote
+  // desktop, its repeat or its release, which whole key presses, the
+  // default since 2026-12-07, never have.
+  const cardIds = { reconnect: 'reconnectAuto', filesClearAfter: 'filesClearAfterSwitch', filesBundle: 'filesBundleSwitch', filesArchive: 'filesArchive', typing: 'typing' };
   const cardSet = { ...(how.reconnect === false ? { reconnect: false } : {}), ...(how.card || {}) };
   for (const [key, value] of Object.entries(cardSet)) {
     const control = run.el(cardIds[key]);
@@ -17359,7 +17367,7 @@ async function connectAllScreens(run) {
 /// `how.before(run)` runs just before Connect.
 async function cWaiting(text, again, how = {}) {
   const tab = how.tab || input.TAB_FULLSCREEN;
-  const run = again || await runPage(text, { tab });
+  const run = again || await runPage(text, { tab, ...(how.card ? { card: how.card } : {}) });
   const { el } = run;
   run.mode = tab;
   if (tab === input.TAB_WINDOW) {
@@ -17421,6 +17429,13 @@ function loginsChannel(run, open = true, agreed = true) {
   }
   if (agreed && run.pending.options.audio) run.pending.options.onStatus('audio', 'agreed');
 }
+
+/// For a run about a key held on the remote desktop, its repeat, its
+/// release at a blur or what a redirect forgets of it: Typing set to As you
+/// type on the card before connecting (runPage's `card`). Whole key presses,
+/// the default since 2026-12-07, send a key's press and release as one, so
+/// nothing of it is ever held there.
+const KEYS_AS_TYPED = { card: { typing: 'as-typed' } };
 
 /// The same, then the login done and the server's parts in.
 async function cLive(text, again, how) {
@@ -18037,7 +18052,7 @@ pageRun("Use all screens on Windows, run: a view's AltGr+< sends AltGr and the k
   key('keyup', 'IntlBackslash', 32072.6, { key: '<' });
   key('keyup', 'ControlLeft', 32178.4);
   key('keyup', 'AltRight', 32178.9, { key: 'AltGraph' });
-  eq(keysOf(wireOf(run)), [['key_down', 0x100, 0x38], ['key_down', 0, 0x56], ['key_up', 0, 0x56], ['key_up', 0x100, 0x38]]);
+  eq(keysOf(wireOf(run)), [['key_down', 0x100, 0x38], ['key_tap', 0, 0x56], ['key_up', 0x100, 0x38]]);
   key('keydown', 'ControlLeft', 40000);
   tabView.dispatch('blur');
   run.clock.now += input.ALTGR_HOLD_MS;
@@ -18137,7 +18152,7 @@ pageRun('Use all screens, run: a release whose position maps to nothing still le
 });
 
 pageRun('Use all screens, run: a pointer stream cancelled, or uncaptured before its pointerup, lets its buttons go', async (text) => {
-  const run = await cInputLive(text);
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   const { tabView, lgView } = run;
   // A pan or zoom cannot be stopped by cancelling a pointer event, only by
   // touch-action (Pointer Events 3, 4.1.3.1 and 8), so a touch or a pen on a
@@ -18234,8 +18249,9 @@ pageRun('Use all screens, run: Meta, KeyC, Meta up give key_down(Meta), key_down
   // without the release under Command, Cmd+C would leave C held. These
   // events say nothing of Command; a C whose keydown says it is down goes
   // whole instead ("a key pressed under Command goes whole in either view").
+  // As you type: whole key presses leave nothing of C to let go.
   const CMD_C = [['key_down', 0x100, 0x5B], ['key_down', 0, 0x2E], ['key_up', 0, 0x2E], ['key_up', 0x100, 0x5B]];
-  const run = await cInputLive(text);
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   const lgDoc = run.popup.doc;
   // The companion's keys are on its document, where nothing else takes one.
   const down = lgDoc.dispatch('keydown', keyEvent('MetaLeft'));
@@ -18348,7 +18364,7 @@ pageRun("Use all screens, run: Cmd+W is the layout's W, not the key in QWERTY's 
 pageRun('Use all screens, run: a keydown without the focus is dropped, and a keyup for a held key always goes out', async (text) => {
   // Spike 2: 4 of 1,076 keydowns reached a document without hasFocus(),
   // all modifiers after a Cmd+Tab back, and their releases never came.
-  const run = await cInputLive(text);
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   const lgDoc = run.popup.doc;
   lgDoc.focused = false;
   lgDoc.dispatch('keydown', keyEvent('ShiftLeft'));
@@ -18371,13 +18387,13 @@ pageRun("Use all screens, run: the lock keys go as a sync, and a view's focus as
   lgDoc.dispatch('keydown', keyEvent('KeyA', caps));
   lgDoc.dispatch('keydown', keyEvent('KeyB', caps));
   // Num Lock is reported on for a Mac, which has none (toggleFlags).
-  eq(run.controller.wire.splice(0), [['sync', 0x06], ['key_down', 0, 0x1E], ['key_down', 0, 0x30]],
+  eq(run.controller.wire.splice(0), [['sync', 0x06], ['key_tap', 0, 0x1E], ['key_tap', 0, 0x30]],
      'the first key after the login syncs');
   lgDoc.dispatch('keydown', keyEvent('CapsLock'));
   eq(run.controller.wire.splice(0), [['sync', 0x02]], 'Caps Lock itself is a sync, never a scancode');
   run.tabView.dispatch('focus');
   run.tabView.dispatch('keydown', keyEvent('KeyC'));
-  eq(run.controller.wire.splice(0), [['sync', 0x02], ['key_down', 0, 0x2E]], "a view's focus asks for one again");
+  eq(run.controller.wire.splice(0), [['sync', 0x02], ['key_tap', 0, 0x2E]], "a view's focus asks for one again");
   lgDoc.focused = false;
   lgDoc.dispatch('keydown', keyEvent('CapsLock'));
   eq(run.controller.wire.splice(0), [], 'not from a keydown without the focus');
@@ -18403,7 +18419,7 @@ pageRun('Use all screens, run: an auto-repeat press goes out with KBDFLAGS_DOWN,
   // The slow path's "the key was down prior to this event" (MS-RDPBCGR
   // 2.2.8.1.1.3.1.1.1), set from the platform's own repeat flag for a
   // server that leaves the session on the slow path.
-  const run = await cInputLive(text);
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   run.popup.doc.dispatch('keydown', keyEvent('KeyA'));
   run.popup.doc.dispatch('keydown', keyEvent('KeyA', { repeat: true }));
   run.popup.doc.dispatch('keyup', keyEvent('KeyA'));
@@ -18471,7 +18487,7 @@ pageRun("Use all screens, run: what a view pressed is let go at its window's blu
     ["the companion's pagehide", (run) => run.popup.close(), 1],
   ];
   for (const [what, act, view] of cases) {
-    const run = await cInputLive(text);
+    const run = await cInputLive(text, null, KEYS_AS_TYPED);
     run.tabView.dispatch('keydown', keyEvent('KeyA'));
     run.tabView.dispatch('pointerdown', mouse({ button: 0, buttons: 1, clientX: 100, clientY: 144 }));
     run.popup.doc.dispatch('keydown', keyEvent('KeyB'));
@@ -18496,7 +18512,7 @@ pageRun("Use all screens, run: what a view pressed is let go at its window's blu
 pageRun('Use all screens, run: a redirect forgets what the views held without a word', async (text) => {
   // The redirected login is a new session on the server, with nothing
   // pressed; a release sent into it would be for a key it never saw.
-  const run = await cInputLive(text);
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   run.tabView.dispatch('keydown', keyEvent('KeyA'));
   run.tabView.dispatch('keydown', keyEvent('MetaLeft'));
   // A let go as Command came down, whose release macOS will not send
@@ -19367,7 +19383,7 @@ pageRun("Use all screens, run: the window mode's tab moved is measured again at 
 });
 
 pageRun("Use all screens, run: the window mode's tab hanging off its screen is taken away until it is back on it", async (text) => {
-  const run = await cInputLive(text, null, { tab: input.TAB_WINDOW });
+  const run = await cInputLive(text, null, { tab: input.TAB_WINDOW, ...KEYS_AS_TYPED });
   run.tabView.dispatch('keydown', keyEvent('KeyA'));
   wireOf(run);
   // 100 px below the laptop's bottom edge.
@@ -19657,7 +19673,7 @@ pageRun("Use all screens, run: in the window mode a press on the letterbox is ca
   const onView = stage.dispatch('mousedown', mouse({ button: 0, clientX: 600, clientY: 400, target: run.tabView }));
   eq([bar.defaultPrevented, onView.defaultPrevented, wireOf(run)], [true, false, []], 'the stage itself only');
   run.tabView.dispatch('keydown', keyEvent('KeyA'));
-  eq(wireOf(run), [['key_down', 0, 0x1E]], 'a key after it still goes out');
+  eq(wireOf(run), [['key_tap', 0, 0x1E]], 'a key after it still goes out');
   // Item 5's stage, and one window's, are as they were.
   const five = await cInputLive(text);
   eq(five.el('canvasWrapper').dispatch('mousedown', mouse({ button: 0 })).defaultPrevented, false, 'the fullscreen choice');
@@ -19681,7 +19697,7 @@ pageRun("Use all screens, run: in the window mode the press that places the view
   eq([noteOf(run.tabBox), down.defaultPrevented, run.doc.activeElement === run.tabView], ['', true, true],
      "placed again, its mousedown cancelled and the view's canvas focused");
   run.tabView.dispatch('keydown', keyEvent('KeyA'));
-  eq(wireOf(run), [['key_down', 0, 0x1E]], 'a key after it goes out');
+  eq(wireOf(run), [['key_tap', 0, 0x1E]], 'a key after it goes out');
   // A press the Desk then refuses leaves the view away and the focus where
   // it was: a wider side panel, and the focus in the bar.
   tabWindow(run, 0, 39, 1800, 1130, 400);
@@ -19775,7 +19791,7 @@ pageRun("Use all screens, run: a press on 'click to return to fullscreen' leaves
     // document, so only the tab's were lost; both views are focused alike.
     wireOf(run);
     (tab ? canvas : doc).dispatch('keydown', keyEvent('KeyA'));
-    eq(wireOf(run), [['key_down', 0, 0x1E]], where + ': a key after it goes out');
+    eq(wireOf(run), [['key_tap', 0, 0x1E]], where + ': a key after it goes out');
     // Out again and back by other means, with no press on the note: the
     // focus stays where it is, and an earlier press does not carry over.
     await doc.exitFullscreen();
@@ -22829,8 +22845,8 @@ pageRun("two tabs of the page: a connection made after the session's own was del
   b.el('target').dispatch('input');
   await oneWindowLive(text, '1280 × 800', b);
   eq(storedEntries(a).map((e) => [e.id, e.host]), [[1, 'testhost'], [3, 'lab.example']], 'an id never given');
-  chooseTyping(a.el, 'typingChoices', 'whole');
-  eq(storedEntries(a).map((e) => [e.host, e.typing]), [['testhost', 'auto'], ['lab.example', 'auto']], "A's change goes into no other connection");
+  chooseTyping(a.el, 'typingChoices', 'as-typed');
+  eq(storedEntries(a).map((e) => [e.host, e.typing]), [['testhost', 'whole'], ['lab.example', 'whole']], "A's change goes into no other connection");
   eq(a.sessScopes.some((chip) => chip.children.some((c) => c.textContent === 'lab.example')), false, "A's chips do not name B's connection");
 });
 
@@ -23358,7 +23374,7 @@ pageRun("a one-window session, run: the back and forward buttons go to the remot
 
 pageRun("a one-window session on Windows, run: AltGr+< sends AltGr and the key, without Windows' own Ctrl", async (text) => {
   // docs/design/2026-10-20-windows-altgr.md, with the timeStamps measured.
-  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { platform: 'Win32' }));
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { platform: 'Win32', ...KEYS_AS_TYPED }));
   const canvas = run.el('rdp-canvas');
   const key = (type, code, timeStamp, init) => canvas.dispatch(type, keyEvent(code, { timeStamp, ...init }));
   key('keydown', 'ControlLeft', 31870.9);
@@ -23389,7 +23405,8 @@ pageRun('a one-window session off Windows, run: a left Ctrl goes out at once, as
 // docs/design/2026-11-05-mac-iso-keys.md: what Chrome 156 said on an
 // ISO Mac keyboard with the Swedish layout, Backquote for < and IntlBackslash for §.
 pageRun("a one-window session on a Mac, run: § and < go as the keys pressed once a press shows them swapped, unless Correct the § and < keys is off", async (text) => {
-  const run = await oneWindowLive(text, '1280 × 800', await runPage(text));
+    // As you type, so that each press and each release is seen by its name.
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, KEYS_AS_TYPED));
   const { el } = run;
   const canvas = el('rdp-canvas');
   const tap = (code, key, init = {}) => {
@@ -23432,7 +23449,7 @@ pageRun("a one-window session on a Mac, run: § and < go as the keys pressed onc
 });
 
 pageRun("a one-window session on a Mac, run: Chrome's layout map at load makes Alt+< right at its first press", async (text) => {
-  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { layoutMap: { Backquote: '<', IntlBackslash: '§', KeyA: 'a' } }));
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { layoutMap: { Backquote: '<', IntlBackslash: '§', KeyA: 'a' }, ...KEYS_AS_TYPED }));
   const canvas = run.el('rdp-canvas');
   canvas.dispatch('keydown', keyEvent('AltLeft'));
   canvas.dispatch('keydown', keyEvent('Backquote', { key: '|', altKey: true }));
@@ -23447,7 +23464,7 @@ pageRun("a one-window session on a Mac, run: Chrome's layout map at load makes A
 // gives for a U.S. layout is the same on a keyboard with no key left of Z
 // as on one with it, its IntlBackslash being the layout's § either way.
 pageRun("a one-window session on a Mac, run: a U.S. layout's map leaves ` as named, until a press of the key left of 1 shows the keys swapped", async (text) => {
-  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { layoutMap: { Backquote: '`', IntlBackslash: '§', KeyA: 'a' } }));
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { layoutMap: { Backquote: '`', IntlBackslash: '§', KeyA: 'a' }, ...KEYS_AS_TYPED }));
   const canvas = run.el('rdp-canvas');
   const tap = (code, key, init = {}) => {
     canvas.dispatch('keydown', keyEvent(code, { key, ...init }));
@@ -23469,7 +23486,7 @@ pageRun("a one-window session on a Mac, run: a U.S. layout's map leaves ` as nam
 });
 
 pageRun('a one-window session off a Mac, run: § and < go as named, and Correct the § and < keys is not shown', async (text) => {
-  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { platform: 'Linux x86_64', layoutMap: { Backquote: '<', IntlBackslash: '§' } }));
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { platform: 'Linux x86_64', layoutMap: { Backquote: '<', IntlBackslash: '§' }, ...KEYS_AS_TYPED }));
   const canvas = run.el('rdp-canvas');
   canvas.dispatch('keydown', keyEvent('Backquote', { key: '<' }));
   canvas.dispatch('keyup', keyEvent('Backquote', { key: '<' }));
@@ -23478,7 +23495,7 @@ pageRun('a one-window session off a Mac, run: § and < go as named, and Correct 
 });
 
 pageRun("Use all screens on a Mac, run: a view's § and < go as the keys pressed", async (text) => {
-  const run = await cInputLive(text, await runPage(text, { tab: input.TAB_FULLSCREEN }));
+  const run = await cInputLive(text, await runPage(text, { tab: input.TAB_FULLSCREEN, ...KEYS_AS_TYPED }));
   const { tabView } = run;
   for (const [code, key] of [['Backquote', '<'], ['IntlBackslash', '§']]) {
     tabView.dispatch('keydown', keyEvent(code, { key }));
@@ -23636,8 +23653,10 @@ pageRun('a one-window session, run: its input on #rdp-canvas and the window is w
   // Open question 5 kept one monitor and A as they were: every C path
   // branches off before these listeners. The wires are those from before
   // wave 3b, but for the bare Command tap (ONE_WINDOW_WIRE).
-  eq(await oneWindowBattery(await oneWindowLive(text, '1280 × 800')), ONE_WINDOW_WIRE, 'fresh');
-  const run = await cInputLive(text);
+  // As you type: the battery holds keys across a blur, a hidden document
+  // and a redirect, which whole key presses never hold.
+  eq(await oneWindowBattery(await oneWindowLive(text, '1280 × 800', await runPage(text, KEYS_AS_TYPED))), ONE_WINDOW_WIRE, 'fresh');
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   run.tabView.dispatch('keydown', keyEvent('KeyA'));
   run.el('disconnectBtn').dispatch('click');
   await flush();
@@ -23783,7 +23802,7 @@ pageRun('one window and two monitors in it, run: a pointer stream cancelled, or 
   // none, which the wiring guard reads in the style), but the browser can
   // still take the pointer.
   for (const choice of ['1280 × 800', TWO_MONITORS]) {
-    const run = await oneWindowLive(text, choice);
+    const run = await oneWindowLive(text, choice, await runPage(text, KEYS_AS_TYPED));
     const canvas = run.el('rdp-canvas');
     wireOf(run);
     canvas.dispatch('keydown', keyEvent('KeyA'));
@@ -24450,8 +24469,8 @@ pageRun("one window, run: at a ratio of 0.9 the rescale after a resize still ask
 });
 
 pageRun('two monitors in this window, run: its input is what it was before C, fresh and after a C session', async (text) => {
-  eq(await oneWindowBattery(await oneWindowLive(text, TWO_MONITORS)), A_WIRE, 'fresh');
-  const run = await cInputLive(text);
+  eq(await oneWindowBattery(await oneWindowLive(text, TWO_MONITORS, await runPage(text, KEYS_AS_TYPED))), A_WIRE, 'fresh');
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   run.el('disconnectBtn').dispatch('click');
   await flush();
   eq(await oneWindowBattery(await oneWindowLive(text, TWO_MONITORS, run)), A_WIRE, 'after a C session');
@@ -25513,7 +25532,7 @@ pageRun("a server that measures nothing: the page's own round trip to the proxy 
   // docs/design/2026-11-17-a-round-trip-of-our-own.md: xrdp asks for no
   // round trip, so the signal was unlit, Automatic never switched and a
   // dead connection waited for the browser's own close.
-  const run = await oneWindowLive(text, '1280 × 800');
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { card: { typing: 'by-network' } }));
   const wire = { bytes: 0n, pathMs: undefined, answers: 0, waitingMs: undefined, pings: [] };
   Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => 0, round_trip_requests_unprompted: () => 0,
     round_trip_ms: () => undefined, round_trip_reports: () => 0, heartbeats: () => 0,
@@ -26885,12 +26904,12 @@ pageRun("the sidebar's tuning panel, temporary: behind ?tune=1, its defaults the
 
 pageRun('in a session the window shows the session\'s Reconnect, Typing and Use full resolution, changes them for the session and its connection, and the facts it signed in with', async (text) => {
   // docs/design/2026-11-12-one-window.md.
-  const run = await barLive(text, { connections: [savedEntry({ reconnect: true, typing: 'auto', domain: 'CORP' })], lastUsed: 1 });
+  const run = await barLive(text, { connections: [savedEntry({ reconnect: true, typing: 'by-network', domain: 'CORP' })], lastUsed: 1 });
   const { el } = run;
   el('settingsBtn').dispatch('click');
   eq([el('win').dataset.mode, el('win').parent === el('sessionWin')], ['bar', true], 'the window moved into the bar\'s popover');
   el('navConnection').dispatch('click');
-  eq([el('reconnectAuto').checked, el('typing').value], [true, 'auto'], "the session's");
+  eq([el('reconnectAuto').checked, el('typing').value], [true, 'by-network'], "the session's");
   el('reconnectAuto').checked = false;
   el('reconnectAuto').dispatch('change');
   eq(storedEntries(run)[0].reconnect, false, 'its connection\'s, stored as it changes');
@@ -27726,16 +27745,16 @@ pageRun("Keys types its characters, sends the keys this computer keeps, types te
   eq(chars.map((b) => b.textContent), input.KEY_CHARS, 'every character a button');
   eq(chars.map((b) => b.getAttribute('aria-label')).slice(0, 2), ['Type |', 'Type \\'], 'named for what it does');
   chars[0].dispatch('click');
-  eq(wireOf(run), [['unicode_key', 0x7C, true], ['unicode_key', 0x7C, false]], '| as itself');
+  eq(wireOf(run), [['unicode_tap', 0x7C]], '| as itself, its press and release one message');
   chars[10].dispatch('click');
   chars[11].dispatch('click');
-  eq(wireOf(run), [['key_down', 0, 0x56], ['key_up', 0, 0x56], ['key_down', 0, 0x2A], ['key_down', 0, 0x56], ['key_up', 0, 0x56], ['key_up', 0, 0x2A]],
-     '< and > as the key left of Z, > with Shift');
+  eq(wireOf(run), [['key_tap', 0, 0x56], ['key_down', 0, 0x2A], ['key_tap', 0, 0x56], ['key_up', 0, 0x2A]],
+     '< and > as the key left of Z, each a whole key press, > with Shift around it');
   const combos = el('keysCombos').children;
   eq(combos.map((b) => b.textContent), input.KEY_COMBOS.map((c) => c.name), 'every combination a button');
   combos[0].dispatch('click');
-  eq(wireOf(run), [['key_down', 0, 0x1D], ['key_down', 0, 0x38], ['key_down', 0x100, 0x53], ['key_up', 0x100, 0x53], ['key_up', 0, 0x38], ['key_up', 0, 0x1D]],
-     'Ctrl+Alt+Del, let go in reverse');
+  eq(wireOf(run), [['key_down', 0, 0x1D], ['key_down', 0, 0x38], ['key_tap', 0x100, 0x53], ['key_up', 0, 0x38], ['key_up', 0, 0x1D]],
+     'Ctrl+Alt+Del: Del whole between its modifiers, let go in reverse');
   el('swapAltMeta').checked = true;
   el('swapAltMeta').dispatch('change');
   combos[1].dispatch('click');
@@ -27743,8 +27762,7 @@ pageRun("Keys types its characters, sends the keys this computer keeps, types te
   // Type text: the person's words, sent and forgotten.
   el('keysText').value = 'hi\n<';
   el('keysType').dispatch('click');
-  eq(wireOf(run), [['unicode_key', 0x68, true], ['unicode_key', 0x68, false], ['unicode_key', 0x69, true], ['unicode_key', 0x69, false],
-    ['key_down', 0, 0x1C], ['key_up', 0, 0x1C], ['key_down', 0, 0x56], ['key_up', 0, 0x56]], 'a line break as Enter, < as its key');
+  eq(wireOf(run), [['unicode_tap', 0x68], ['unicode_tap', 0x69], ['key_tap', 0, 0x1C], ['key_tap', 0, 0x56]], 'a line break as Enter, < as its key');
   eq([el('keysText').value, el('keysSent').textContent, el('keysSent').hidden], ['', 'Sent 4 characters', false], 'emptied, a count said');
   // Searched for raw, as a marker JSON leaves alone: the page stores JSON
   // blobs, in which a line break is no longer itself (R3-13 in
@@ -27752,7 +27770,7 @@ pageRun("Keys types its characters, sends the keys this computer keeps, types te
   const MARKER = 'zq-keys-7731';
   el('keysText').value = MARKER;
   el('keysType').dispatch('click');
-  eq([wireOf(run).length, el('keysSent').textContent], [2 * MARKER.length, `Sent ${MARKER.length} characters`], 'the marker typed');
+  eq([wireOf(run).length, el('keysSent').textContent], [MARKER.length, `Sent ${MARKER.length} characters`], 'the marker typed');
   eq([run.storage.size > 0, el('detailsLines').children.length > 0], [true, true], 'storage and Logs have something to search');
   for (const where of [...run.storage.values(), run.console.join('\n'), el('detailsLines').textContent, el('sessionStatus').textContent]) {
     if (where.includes(MARKER)) throw new Error('the typed words were stored, logged or shown: ' + where);
@@ -27769,7 +27787,7 @@ pageRun("Keys types its characters, sends the keys this computer keeps, types te
   }
   el('keysText').value = 'a';
   const enter = el('keysText').dispatch('keydown', { key: 'Enter' });
-  eq([wireOf(run).length, enter.defaultPrevented, el('keysSent').textContent], [2, true, 'Sent 1 character'], 'Enter in the field types it');
+  eq([wireOf(run).length, enter.defaultPrevented, el('keysSent').textContent], [1, true, 'Sent 1 character'], 'Enter in the field types it');
   // The Enter that confirms an input method's composition is the input
   // method's (UI Events: isComposing, and keyCode 229, which Safari's
   // commit keydown carries without it), as the phone keyboard's is: R2-05
@@ -27830,7 +27848,7 @@ pageRun("Keys sends nothing and keeps the text while a redirect signs in again, 
   await flush();
   eq(el('keysSent').hidden, true, 'the line gone');
   el('keysType').dispatch('click');
-  eq([wireOf(run).length, el('keysText').value, el('keysSent').textContent], [6, '', 'Sent 3 characters'], 'sent once signed in');
+  eq([wireOf(run).length, el('keysText').value, el('keysSent').textContent], [3, '', 'Sent 3 characters'], 'sent once signed in, a message a character');
 });
 
 pageRun("Keys sends nothing and keeps the text while a reconnect waits, and says so", async (text) => {
@@ -27863,7 +27881,7 @@ pageRun("Keys sends nothing and keeps the text while a reconnect waits, and says
   el('keysBtn').dispatch('click');
   el('keysText').value = 'abc';
   el('keysType').dispatch('click');
-  eq([wireOf(run).length, el('keysText').value, el('keysSent').textContent], [6, '', 'Sent 3 characters'], 'sent once connected');
+  eq([wireOf(run).length, el('keysText').value, el('keysSent').textContent], [3, '', 'Sent 3 characters'], 'sent once connected, a message a character');
 });
 
 pageRun("the bar names who you are connected as on a lying bar off a touch screen, Settings is the sliders there and on the card, and a touch screen has no Keys", async (text) => {
@@ -28074,7 +28092,7 @@ pageRun("Typing is the connection's, a list of four modes with a line each in Ke
   // and its release nothing.
   el('settingsBtn').dispatch('click');
   chooseTyping(el, 'typingChoices', 'whole');
-  eq([storedEntries(run)[0].typing, 'steadyTyping' in storedEntries(run)[0], el('typing').value, typingRows(el, 'typingChoices')[2][3]],
+  eq([storedEntries(run)[0].typing, 'steadyTyping' in storedEntries(run)[0], el('typing').value, typingRows(el, 'typingChoices')[0][3]],
      ['whole', false, 'whole', true], 'stored in the connection, the card showing it');
   canvas.dispatch('focus');
   canvas.dispatch('keydown', keyEvent('KeyT', { timeStamp: run.clock.now }));
@@ -28098,12 +28116,57 @@ pageRun("Typing is the connection's, a list of four modes with a line each in Ke
   eq((statsText(run).match(/Keys handled late(\d+, longest \d+ ms)/) || [])[1], '1, longest 820 ms', 'the page late once');
 });
 
+pageRun("whole key presses are how a connection sends keys unless it says another way: a typed target's, and a connection an older build stored as Automatic", async (text) => {
+  // docs/design/2026-11-04-typing-modes.md, the revision of 2026-12-07 (the
+  // maintainer's word): sent as typed, a key whose press crossed and whose
+  // release went into a connection that had just dropped stayed down on the
+  // remote desktop, which repeated it until the page was back, 50 to 80
+  // spaces in their terminal.
+  const T = 0x14;
+  const keys = (run) => {
+    const canvas = run.el('rdp-canvas');
+    const at = { timeStamp: run.clock.now };
+    wireOf(run);
+    canvas.dispatch('keydown', keyEvent('KeyT', at));
+    const pressed = wireOf(run);
+    canvas.dispatch('keydown', keyEvent('KeyT', { ...at, repeat: true }));
+    const repeated = wireOf(run);
+    canvas.dispatch('keyup', keyEvent('KeyT', at));
+    return [pressed, repeated, wireOf(run)];
+  };
+  const WHOLE = [[['key_tap', 0, T]], [['key_tap', 0, T]], []];
+  const storedTyping = (run) => JSON.parse(run.storage.get(store.CONNECTIONS_KEY)).items.map((e) => e.typing);
+  const chosen = (run) => typingRows(run.el, 'typingChoices').map((row) => [row[0], row[3]]);
+  // A typed target, nothing stored.
+  const typed = await barLive(text);
+  eq([typed.el('typing').value, storedTyping(typed)], ['whole', ['whole']], 'a new connection: on the card, and stored so as it goes live');
+  eq(chosen(typed), [['whole', true], ['as-typed', false], ['by-network', false], ['steady', false]], 'the first of the list, chosen');
+  eq(keys(typed), WHOLE, 'its press whole at once, its repeat another, its release nothing');
+  eq(/TypingWhole key presses/.test(statsText(typed)), true, 'Statistics says so');
+  // A modifier still goes as it is pressed and released.
+  const canvas = typed.el('rdp-canvas');
+  for (const [type, code] of [['keydown', 'ShiftLeft'], ['keydown', 'KeyT'], ['keyup', 'KeyT'], ['keyup', 'ShiftLeft']]) canvas.dispatch(type, keyEvent(code));
+  eq(wireOf(typed), [['key_down', 0, 0x2A], ['key_tap', 0, T], ['key_up', 0, 0x2A]], 'Shift held around a whole T');
+  // A connection an older build stored: `auto`, the default it wrote into
+  // every entry, chosen or not, read as the default is now.
+  const old = await barLive(text, { connectionsStored: [{ ...savedEntry({}), typing: 'auto' }], lastUsed: 1 });
+  eq([old.el('typing').value, chosen(old)[0], storedTyping(old)], ['whole', ['whole', true], ['whole']], "an older build's Automatic: whole key presses, stored so at go-live");
+  eq(keys(old), WHOLE);
+  // Automatic chosen since is kept, under a spelling of its own.
+  old.el('settingsBtn').dispatch('click');
+  chooseTyping(old.el, 'typingChoices', 'by-network');
+  eq([storedTyping(old), keys(old)], [['by-network'], [[['key_down', 0, T]], [['key_down', 0x4000, T]], [['key_up', 0, T]]]], 'Automatic, chosen: as you type on a calm network');
+  const again = await barLive(text, { storage: old.storage });
+  eq([again.el('typing').value, /TypingAutomatic, as you type/.test(statsText(again))], ['by-network', true], 'and still Automatic at the next load');
+});
+
 pageRun("Automatic sends whole key presses from a reported round trip of 0.3 s until two calm minutes of fresh reports, said, and kept across a reconnect", async (text) => {
-  // docs/design/2026-11-04-typing-modes.md: the default, and since the
-  // maintainer's ask of 2026-11-04 it switches back.
-  const run = await barLive(text, { connections: [savedEntry({})], lastUsed: 1 });
+  // docs/design/2026-11-04-typing-modes.md: the default until 2026-12-07,
+  // a choice since, and since the maintainer's ask of 2026-11-04 it
+  // switches back.
+  const run = await barLive(text, { connections: [savedEntry({ typing: 'by-network' })], lastUsed: 1 });
   const { el } = run;
-  eq([storedEntries(run)[0].typing, el('typing').value, el('typing').value], ['auto', 'auto', 'auto'], 'the default');
+  eq([storedEntries(run)[0].typing, el('typing').value], ['by-network', 'by-network'], 'as the connection says');
   let roundTrip, reports = 0;
   const report = (ms) => { roundTrip = ms; reports += 1; };
   const wire = (c) => { c.round_trip_ms = () => roundTrip; c.round_trip_reports = () => reports; };
@@ -28153,7 +28216,7 @@ pageRun("Automatic sends whole key presses from a reported round trip of 0.3 s u
   el('settingsBtn').dispatch('click');
   chooseTyping(el, 'typingChoices', 'as-typed');
   eq(type(), AS_TYPED, 'As you type, chosen');
-  chooseTyping(el, 'typingChoices', 'auto');
+  chooseTyping(el, 'typingChoices', 'by-network');
   eq(type(), WHOLE, 'Automatic again: the stall seen while it was not the mode stands');
   // A drop and a reconnect keep it: a drop is a shaky network too, and the
   // new login's count starts at 0.
@@ -29540,6 +29603,54 @@ pageRun('on a touch screen the desktop is asked at 100% and fitted whole into th
   eq(el('densityHint').textContent, 'Not on a touch screen, where the desktop is shown whole', 'its row says why');
 });
 
+pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize at the window too, leaves a Fit desktop's picture as it is fitted", async (text) => {
+  // The maintainer, from the phone, 2026-12-07: a tap on the keyboard
+  // button stretched the desktop over the whole screen, and it shrank back
+  // as the keyboard came up. Chrome says `resize` at the window whenever
+  // the visible viewport changes, the layout viewport as it was (Chromium's
+  // WebViewImpl::ResizeWithBrowserControls: "virtual keyboard causes resize
+  // of only visual viewport", crbug.com/1353728), and with Fit to browser
+  // window every such event stretched the canvas over the stage until the
+  // debounced request found the desktop already there, 300 ms later. That
+  // is a computer's window, whose desktop is its stage; a phone's desktop
+  // is shown whole inside it. Measured in Chrome with the page as a phone
+  // on the lab's GNOME guest: a picture of 448 x 599 drawn 448 x 857 for
+  // 300 ms, as the keyboard came and again as it went.
+  const run = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+  Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
+  const { el } = run;
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+  await oneWindowLive(text, 'Fit to browser window', run);
+  eq([run.o.width, run.o.height], [640, 856], "the window's size at 100%, no narrower than the page asks for");
+  const canvas = el('rdp-canvas');
+  run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  const box = () => [canvas.style.width, canvas.style.height];
+  eq(box(), ['448px', '599px'], 'the whole desktop, as wide as the stage');
+  const view = run.tab.visualViewport;
+  const asked = run.controller.sizes.length;
+  for (const [height, what] of [[500, 'the keyboard up'], [857, 'the keyboard down again']]) {
+    if (height < 857) {
+      el('kbdBtn').dispatch('click');
+      el('softKeys').dispatch('focus');
+    }
+    view.height = height;
+    view.dispatch('resize');
+    run.tab.dispatch('resize');
+    eq(box(), ['448px', '599px'], what + ': as fitted, at once');
+    await waitOut(run, 300);
+    eq([box(), run.controller.sizes.length], [['448px', '599px'], asked], what + ': and once the window is followed, nothing asked');
+  }
+  // Turned, the window is another: the picture is fitted whole into it,
+  // never stretched over it, while its size is asked for.
+  Object.assign(run.tab, { innerWidth: 857, innerHeight: 448 });
+  Object.assign(view, { width: 857, height: 448 });
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 857, height: 448 };
+  run.tab.dispatch('resize');
+  eq(box(), ['334px', '448px'], 'turned: whole in the new stage while the request waits');
+  await waitOut(run, 300);
+  eq(run.controller.sizes.slice(asked), [[856, 480, 100]], "turned: the new window's size asked for");
+});
+
 pageRun('the desktop bar has Full screen, which locks every key while the document is full screen and leaves it with the session', async (text) => {
   const run = await barLive(text);
   const { el, doc } = run;
@@ -29603,54 +29714,6 @@ pageRun("Firefox's full screen asks for its own keyboard lock, and the button pr
   eq([doc.fullscreenElement === doc.documentElement, full.dataset.why, run.log.filter((l) => l.startsWith('keyboard.'))], [true, 'Hold Esc to leave', []],
      'taken: Esc held to leave, no other lock asked');
   eq(said(run, "full screen: the browser's own shortcuts go to the remote desktop, not the system's; hold Esc to leave"), true, 'said in Logs');
-pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize at the window too, leaves a Fit desktop's picture as it is fitted", async (text) => {
-  // The maintainer, from the phone, 2026-12-07: a tap on the keyboard
-  // button stretched the desktop over the whole screen, and it shrank back
-  // as the keyboard came up. Chrome says `resize` at the window whenever
-  // the visible viewport changes, the layout viewport as it was (Chromium's
-  // WebViewImpl::ResizeWithBrowserControls: "virtual keyboard causes resize
-  // of only visual viewport", crbug.com/1353728), and with Fit to browser
-  // window every such event stretched the canvas over the stage until the
-  // debounced request found the desktop already there, 300 ms later. That
-  // is a computer's window, whose desktop is its stage; a phone's desktop
-  // is shown whole inside it. Measured in Chrome with the page as a phone
-  // on the lab's GNOME guest: a picture of 448 x 599 drawn 448 x 857 for
-  // 300 ms, as the keyboard came and again as it went.
-  const run = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
-  Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
-  const { el } = run;
-  el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
-  await oneWindowLive(text, 'Fit to browser window', run);
-  eq([run.o.width, run.o.height], [640, 856], "the window's size at 100%, no narrower than the page asks for");
-  const canvas = el('rdp-canvas');
-  run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
-  const box = () => [canvas.style.width, canvas.style.height];
-  eq(box(), ['448px', '599px'], 'the whole desktop, as wide as the stage');
-  const view = run.tab.visualViewport;
-  const asked = run.controller.sizes.length;
-  for (const [height, what] of [[500, 'the keyboard up'], [857, 'the keyboard down again']]) {
-    if (height < 857) {
-      el('kbdBtn').dispatch('click');
-      el('softKeys').dispatch('focus');
-    }
-    view.height = height;
-    view.dispatch('resize');
-    run.tab.dispatch('resize');
-    eq(box(), ['448px', '599px'], what + ': as fitted, at once');
-    await waitOut(run, 300);
-    eq([box(), run.controller.sizes.length], [['448px', '599px'], asked], what + ': and once the window is followed, nothing asked');
-  }
-  // Turned, the window is another: the picture is fitted whole into it,
-  // never stretched over it, while its size is asked for.
-  Object.assign(run.tab, { innerWidth: 857, innerHeight: 448 });
-  Object.assign(view, { width: 857, height: 448 });
-  el('canvasWrapper').rect = { left: 0, top: 0, width: 857, height: 448 };
-  run.tab.dispatch('resize');
-  eq(box(), ['334px', '448px'], 'turned: whole in the new stage while the request waits');
-  await waitOut(run, 300);
-  eq(run.controller.sizes.slice(asked), [[856, 480, 100]], "turned: the new window's size asked for");
-});
-
   full.dispatch('click');
   await flush();
   eq([doc.fullscreenElement, full.dataset.why], [null, 'Keys the browser keeps, Ctrl+W among them, reach the remote desktop in full screen'],
@@ -29845,21 +29908,20 @@ pageRun("on a touch screen the keyboard button opens the phone's keyboard, whose
      [true, 'true', 'Hide the keyboard', false, F], 'open, the filler in place');
   wireOf(run);
   const typed = (value) => { soft.value = value; soft.dispatch('input'); return wireOf(run); };
-  eq(typed(F + 'h'), [['unicode_key', 0x68, true], ['unicode_key', 0x68, false]], 'a character');
+  eq(typed(F + 'h'), [['unicode_tap', 0x68]], 'a character, its press and release one message');
   eq(soft.value, F, 'and the filler put back');
-  eq(typed(F.slice(1)), [['key_down', 0, 0x0E], ['key_up', 0, 0x0E]], 'Backspace on the filler');
+  eq(typed(F.slice(1)), [['key_tap', 0, 0x0E]], 'Backspace on the filler, a whole key press');
   soft.dispatch('compositionstart');
-  eq(typed(F + 'te').length, 4, 'a word being composed goes as it comes');
-  eq(typed(F + 'teh').length, 2);
-  eq(typed(F + 'the'), [['key_down', 0, 0x0E], ['key_up', 0, 0x0E], ['key_down', 0, 0x0E], ['key_up', 0, 0x0E],
-    ['unicode_key', 0x68, true], ['unicode_key', 0x68, false], ['unicode_key', 0x65, true], ['unicode_key', 0x65, false]],
+  eq(typed(F + 'te').length, 2, 'a word being composed goes as it comes');
+  eq(typed(F + 'teh').length, 1);
+  eq(typed(F + 'the'), [['key_tap', 0, 0x0E], ['key_tap', 0, 0x0E], ['unicode_tap', 0x68], ['unicode_tap', 0x65]],
      'its correction as Backspaces and the rest');
   eq(soft.value, F + 'the', 'the filler waits for the composition to end');
   soft.dispatch('compositionend');
   eq([wireOf(run), soft.value], [[], F], 'then put back, nothing sent twice');
-  eq(typed(F + '<'), [['key_down', 0, 0x56], ['key_up', 0, 0x56]], '< by its key');
+  eq(typed(F + '<'), [['key_tap', 0, 0x56]], '< by its key');
   const enter = soft.dispatch('keydown', { key: 'Enter', keyCode: 13 });
-  eq([wireOf(run), enter.defaultPrevented], [[['key_down', 0, 0x1C], ['key_up', 0, 0x1C]], true], 'a key the keyboard names');
+  eq([wireOf(run), enter.defaultPrevented], [[['key_tap', 0, 0x1C]], true], 'a key the keyboard names');
   soft.dispatch('keydown', { key: 'Unidentified', keyCode: 229 });
   eq(wireOf(run), [], "a 229 is the input's to read");
   // The row: Ctrl latched, then a letter typed.
@@ -29867,10 +29929,10 @@ pageRun("on a touch screen the keyboard button opens the phone's keyboard, whose
   eq(row.dispatch('pointerdown', { pointerType: 'touch' }).defaultPrevented, true, "the row takes no focus from the keyboard");
   press({ latch: 'ControlLeft' });
   eq(wireOf(run), [], 'latched, nothing sent');
-  eq(typed(F + 'c'), [['key_down', 0, 0x1D], ['key_down', 0, 0x2E], ['key_up', 0, 0x2E], ['key_up', 0, 0x1D]], 'Ctrl+C');
-  eq(typed(F + 'c'), [['unicode_key', 0x63, true], ['unicode_key', 0x63, false]], 'for one key only');
+  eq(typed(F + 'c'), [['key_down', 0, 0x1D], ['key_tap', 0, 0x2E], ['key_up', 0, 0x1D]], 'Ctrl+C: C whole under Ctrl');
+  eq(typed(F + 'c'), [['unicode_tap', 0x63]], 'for one key only');
   press({ key: 'ArrowLeft' });
-  eq(wireOf(run), [['key_down', 0x100, 0x4B], ['key_up', 0x100, 0x4B]], 'an arrow');
+  eq(wireOf(run), [['key_tap', 0x100, 0x4B]], 'an arrow');
   // The tab that brings a tucked bar out takes no focus, so the keyboard
   // stays open (the maintainer, 2026-10-28: it closed it).
   eq(el('barTab').dispatch('pointerdown', { pointerType: 'touch' }).defaultPrevented, true, "the tab's press takes no focus");
@@ -31691,7 +31753,7 @@ pageRun("clipboard, run: one window on a Mac, a key's own metaKey overrules what
   wireOf(run);
   keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(run, 'keydown', 'KeyC', { metaKey: false });
-  eq(wireOf(run), [['key_down', 0, 0x2E]], 'a plain C, the lost Command held back and forgotten');
+  eq(wireOf(run), [C_TAP], 'a plain C, the lost Command held back and forgotten');
 });
 
 pageRun('a one-window session on a Mac, run: a key pressed under Command goes whole whatever Typing says, so the remote desktop never holds it', async (text) => {
@@ -31739,7 +31801,8 @@ pageRun('a one-window session on a Mac, run: a key pressed just before Command i
   // C let go under Command got no keyup, and where Command stood for
   // Control nothing let it go: it stayed down on the remote desktop.
   const C_UP = ['key_up', 0, 0x2E];
-  const shared = await sharingLive(text);
+  // As you type: a whole key press leaves nothing of C to let go.
+  const shared = await sharingLive(text, 'both', KEYS_AS_TYPED);
   keyOn(shared, 'keydown', 'KeyC');
   keyOn(shared, 'keydown', 'MetaLeft', { metaKey: true });
   eq(wireOf(shared), [['key_down', 0, 0x2E], C_UP], 'C let go as Command comes down');
@@ -31771,7 +31834,8 @@ pageRun('a one-window session on a Mac, run: a key pressed just before Command i
 pageRun('Use all screens on a Mac, run: a key pressed under Command goes whole in either view', async (text) => {
   // R2-02, as in one window: the record lets it go at Command's keyup,
   // which sends nothing of it.
-  const run = await cInputLive(text);
+  // As you type, the mode in which a key is not whole already.
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
   for (const [where, target] of [['the companion', run.popup.doc], ['the tab', run.tabView]]) {
     target.dispatch('keydown', keyEvent('MetaLeft', { metaKey: true }));
     target.dispatch('keydown', keyEvent('KeyC', { metaKey: true }));
@@ -31837,7 +31901,7 @@ pageRun("clipboard, run: one window, a blur before the paste sends nothing of th
     keyOn(run, 'keydown', 'KeyV');
     // Command's keyup goes out as every one-window keyup does, held or not
     // (a redirect's, above); the chord's V never does.
-    eq(wireOf(run), [['key_up', 0x100, 0x5B], V_DOWN], blur + ': nothing of the chord late, and the next V is a plain one');
+    eq(wireOf(run), [['key_up', 0x100, 0x5B], V_TAP], blur + ': nothing of the chord late, and the next V is a plain one');
   }
 });
 
@@ -31850,7 +31914,7 @@ pageRun('clipboard, run: paused, Ctrl+V is a plain key at once and the copy chor
   eq(wireOf(run), [['set_clipboard_direction', 'paused']]);
   keyOn(run, 'keydown', 'ControlLeft', { ctrlKey: true });
   const v = keyOn(run, 'keydown', 'KeyV', { ctrlKey: true });
-  eq([v.defaultPrevented, wireOf(run)], [true, [CTRL_DOWN, V_DOWN]], 'V at once, not held for an offer');
+  eq([v.defaultPrevented, wireOf(run)], [true, [CTRL_DOWN, V_TAP]], 'V at once, not held for an offer');
   keyOn(run, 'keyup', 'KeyV', { ctrlKey: true });
   keyOn(run, 'keyup', 'ControlLeft');
   wireOf(run);
@@ -34240,7 +34304,7 @@ pageRun('files, run: files pasted or dropped are offered ahead of the chord, and
   });
   eq(wireOf(run), [
     ['share_clipboard_files', [{ path: ['test.txt'], size: 12, directory: false, modified: 116_444_736_000_000_000 }]],
-    V_DOWN,
+    V_TAP,
   ], 'the offer, then V');
   run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: 12, image: false, files: true });
   // docs/design/2026-10-24-one-clipboard-box.md, 4: a progress bar and a
@@ -34327,7 +34391,7 @@ pageRun('files, run: files a paste cannot send are said and keep V back, so the 
   // true for an offer it built.
   run.controller.share_clipboard_files = (list) => { run.controller.wire.push(['share_clipboard_files', list.map((f) => f.size)]); return true; };
   ctrlVPasting([fakeFile('small.txt', 3)]);
-  eq(wireOf(run), [CTRL_DOWN, ['share_clipboard_files', [3]], V_DOWN, V_UP, CTRL_UP_], 'taken');
+  eq(wireOf(run), [CTRL_DOWN, ['share_clipboard_files', [3]], V_TAP, CTRL_UP_], 'taken');
 });
 
 pageRun('drop, run: a drop of more than a copy may hold says so without the count of a walk that stopped short', async (text) => {
@@ -34697,12 +34761,12 @@ pageRun('clipboard, run: one window off a Mac, Ctrl+V goes with Control at once 
   const v = keyOn(run, 'keydown', 'KeyV', { ctrlKey: true });
   eq([v.defaultPrevented, wireOf(run)], [false, [CTRL_DOWN]]);
   pasteOn(run, 'from here');
-  eq(wireOf(run), [['share_clipboard_text', 'from here'], V_DOWN]);
+  eq(wireOf(run), [['share_clipboard_text', 'from here'], V_TAP]);
   // Command is Super here, sent as it comes: off a Mac there is no gate.
   keyOn(run, 'keyup', 'KeyV', { ctrlKey: true });
   keyOn(run, 'keyup', 'ControlLeft');
   keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
-  eq(wireOf(run), [V_UP, CTRL_UP_, ['key_down', 0x100, 0x5B]]);
+  eq(wireOf(run), [CTRL_UP_, ['key_down', 0x100, 0x5B]]);
 });
 
 pageRun('clipboard, run: one window, text going to this computer only leaves Cmd+V a plain Ctrl+V, read from nowhere', async (text) => {
@@ -34756,7 +34820,7 @@ pageRun('clipboard, run: one window on a Mac, a press or a wheel sends a Command
   keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(run, 'keyup', 'MetaLeft');
   keyOn(run, 'keydown', 'KeyA');
-  eq(wireOf(run), [['key_down', 0x100, 0x5B], ['key_up', 0x100, 0x5B], ['key_down', 0, 0x1E]], 'a key first');
+  eq(wireOf(run), [['key_down', 0x100, 0x5B], ['key_up', 0x100, 0x5B], ['key_tap', 0, 0x1E]], 'a key first');
 });
 
 /// The key calls on `wire`, and the offer among them, without the pointer's.
@@ -35231,27 +35295,27 @@ pageRun("clipboard, run: one window, a paste chord after the person's copy on th
   };
   // grd's list at connect, which nothing follows: this computer's text goes.
   run.o.onClipboard({ kind: 'remote-copy', text: true, image: false, files: false, other: false });
-  eq([ctrlV('from here'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'from here'], V_DOWN, V_UP, CTRL_UP_]], 'the list at connect');
+  eq([ctrlV('from here'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'from here'], V_TAP, CTRL_UP_]], 'the list at connect');
   run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('from here') });
   // Files copied there: the keydown is cancelled, so no paste event reads
   // this computer's clipboard, and the keys go at once.
   remoteFilesCopied(run, [{ path: ['a.txt'], size: 3 }]);
-  eq([ctrlV(), wireOf(run)], [true, [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_]], 'files copied there');
+  eq([ctrlV(), wireOf(run)], [true, [CTRL_DOWN, V_TAP, CTRL_UP_]], 'files copied there');
   eq(detailLines(run.el).filter(([, source, line]) => source === 'page' && line.startsWith('the paste chord')).map(([, , line]) => line),
      ["the paste chord goes as keys: the remote desktop's copy is newer than this computer's clipboard"], 'said in Logs');
   // The page left and came back: this computer's clipboard may be newer.
   run.doc.focused = false;
   run.tab.dispatch('blur');
   run.doc.focused = true;
-  eq([ctrlV('copied here since'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here since'], V_DOWN, V_UP, CTRL_UP_]], 'after the page was left');
+  eq([ctrlV('copied here since'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here since'], V_TAP, CTRL_UP_]], 'after the page was left');
   run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('copied here since') });
   // A copy core could not bring here.
   run.o.onClipboard({ kind: 'remote-copy', text: false, image: false, files: true, other: false });
   run.o.onClipboard({ kind: 'not-copied', reason: 'too-many-files', count: 2000 });
-  eq([ctrlV(), wireOf(run)], [true, [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_]], 'more files than a copy may hold');
+  eq([ctrlV(), wireOf(run)], [true, [CTRL_DOWN, V_TAP, CTRL_UP_]], 'more files than a copy may hold');
   // A copy of the page's own: copied in its Logs, and so newer.
   run.doc.dispatch('copy', {});
-  eq([ctrlV('a line of the log'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'a line of the log'], V_DOWN, V_UP, CTRL_UP_]], "the page's own copy");
+  eq([ctrlV('a line of the log'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'a line of the log'], V_TAP, CTRL_UP_]], "the page's own copy");
   run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('a line of the log') });
   // Ctrl+C, then its list, and Ctrl+V before the text comes: its fetch in
   // flight, the remote pastes its own copy; come, it is this computer's.
@@ -35261,18 +35325,18 @@ pageRun("clipboard, run: one window, a paste chord after the person's copy on th
   keyOn(run, 'keyup', 'ControlLeft');
   wireOf(run);
   run.o.onClipboard({ kind: 'remote-copy', text: true, image: false, files: false, other: false });
-  eq([ctrlV(), wireOf(run)], [true, [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_]], 'the fetch in flight');
+  eq([ctrlV(), wireOf(run)], [true, [CTRL_DOWN, V_TAP, CTRL_UP_]], 'the fetch in flight');
   run.o.onClipboard({ kind: 'text', text: 'copied there' });
   await flush();
   eq(run.written, [['tab', 'copied there']], 'written here by its copy chord');
-  eq([ctrlV('copied there'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied there'], V_DOWN, V_UP, CTRL_UP_]], 'come here');
+  eq([ctrlV('copied there'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied there'], V_TAP, CTRL_UP_]], 'come here');
   // A Ctrl+C that copied nothing, an interrupt in a terminal, changes nothing.
   keyOn(run, 'keydown', 'ControlLeft', { ctrlKey: true });
   keyOn(run, 'keydown', 'KeyC', { ctrlKey: true });
   keyOn(run, 'keyup', 'KeyC', { ctrlKey: true });
   keyOn(run, 'keyup', 'ControlLeft');
   wireOf(run);
-  eq([ctrlV('a command'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'a command'], V_DOWN, V_UP, CTRL_UP_]], 'an interrupt');
+  eq([ctrlV('a command'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'a command'], V_TAP, CTRL_UP_]], 'an interrupt');
   // On a Mac, Cmd+V the same: Control and V go at once.
   const mac = await sharingLive(text);
   remoteFilesCopied(mac, [{ path: ['a.txt'], size: 3 }]);
@@ -35294,11 +35358,11 @@ pageRun("clipboard, run: one window, a paste chord after the person's copy on th
     keyOn(toRemote, 'keyup', 'ControlLeft');
     return wireOf(toRemote);
   };
-  eq(keys('KeyV'), [CTRL_DOWN, ['share_clipboard_text', 'from here'], V_DOWN, V_UP, CTRL_UP_], 'to the remote: a paste');
+  eq(keys('KeyV'), [CTRL_DOWN, ['share_clipboard_text', 'from here'], V_TAP, CTRL_UP_], 'to the remote: a paste');
   toRemote.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('from here') });
   keys('KeyC');
   toRemote.o.onClipboard({ kind: 'remote-copy', text: true, image: false, files: false, other: false });
-  eq(keys('KeyV'), [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_], 'to the remote: a copy there, then its paste');
+  eq(keys('KeyV'), [CTRL_DOWN, V_TAP, CTRL_UP_], 'to the remote: a copy there, then its paste');
 });
 
 pageRun("clipboard, run: one window, the remote's copy stays newer after a copy with the mouse, a text only held, and automatic mode left", async (text) => {
@@ -35319,7 +35383,7 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   toRemote.el('rdp-canvas').dispatch('pointerup', mouse({ button: 0, buttons: 0, clientX: 10, clientY: 54 }));
   wireOf(toRemote);
   toRemote.o.onClipboard({ kind: 'remote-copy', text: true, image: false, files: false, other: false, intent: true });
-  eq(ctrlV(toRemote, 'older local'), [true, [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_]], 'a copy there with the mouse');
+  eq(ctrlV(toRemote, 'older local'), [true, [CTRL_DOWN, V_TAP, CTRL_UP_]], 'a copy there with the mouse');
   // Both ways, a text that came after the copy chord's wait and with no
   // activation is only held for a gesture: the paste chord is none, so the
   // remote still pastes its own copy, and it is this computer's once the
@@ -35336,13 +35400,13 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   both.o.onClipboard({ kind: 'text', text: 'copied there' });
   await flush();
   wireOf(both);
-  eq([both.written, ctrlV(both, 'older local')], [[], [true, [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_]]], 'a text only held');
+  eq([both.written, ctrlV(both, 'older local')], [[], [true, [CTRL_DOWN, V_TAP, CTRL_UP_]]], 'a text only held');
   both.tab.navigator.userActivation.isActive = true;
   keyOn(both, 'keydown', 'KeyA');
   keyOn(both, 'keyup', 'KeyA');
   await flush();
   wireOf(both);
-  eq([both.written, ctrlV(both, 'copied there')], [[['tab', 'copied there']], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied there'], V_DOWN, V_UP, CTRL_UP_]]],
+  eq([both.written, ctrlV(both, 'copied there')], [[['tab', 'copied there']], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied there'], V_TAP, CTRL_UP_]]],
      'written here by the next key');
   // The same for an image.
   both.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('copied there') });
@@ -35351,7 +35415,7 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   both.o.onClipboard({ kind: 'image', format: 'png', bytes: 3, width: 4, height: 4, png: new Uint8Array([1, 2, 3]) });
   await flush();
   wireOf(both);
-  eq(ctrlV(both, 'older local'), [true, [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_]], 'an image only held');
+  eq(ctrlV(both, 'older local'), [true, [CTRL_DOWN, V_TAP, CTRL_UP_]], 'an image only held');
   // Automatic mode: left and come back with nothing copied here, so no
   // clipboardchange, the remote's files are still the newer copy.
   const auto = await clipboardLive(await runPage(text, {
@@ -35364,19 +35428,19 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   auto.doc.focused = true;
   auto.tab.dispatch('focus');
   await flush();
-  eq(ctrlV(auto, 'older local'), [true, [CTRL_DOWN, V_DOWN, V_UP, CTRL_UP_]], 'automatic mode left with nothing copied here');
+  eq(ctrlV(auto, 'older local'), [true, [CTRL_DOWN, V_TAP, CTRL_UP_]], 'automatic mode left with nothing copied here');
   // A copy here while it was away comes back as clipboardchange: newer,
   // even one automatic mode offers nothing of, files from a file manager.
   auto.localItems = [{ types: ['text/uri-list'], getType: async () => new FakeBlob(['file:///a']) }];
   auto.tab.navigator.clipboard.dispatch('clipboardchange');
   await flush();
-  eq(ctrlV(auto, 'copied here'), [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here'], V_DOWN, V_UP, CTRL_UP_]], 'a copy here since');
+  eq(ctrlV(auto, 'copied here'), [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here'], V_TAP, CTRL_UP_]], 'a copy here since');
   // A key-driven session left still starts over, as it cannot know.
   remoteFilesCopied(both, [{ path: ['b.txt'], size: 3 }]);
   both.doc.focused = false;
   both.tab.dispatch('blur');
   both.doc.focused = true;
-  eq(ctrlV(both, 'copied here'), [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here'], V_DOWN, V_UP, CTRL_UP_]], 'key-driven, left');
+  eq(ctrlV(both, 'copied here'), [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here'], V_TAP, CTRL_UP_]], 'key-driven, left');
 });
 
 pageRun('clipboard, run: one window, an auto-repeat of the paste chord is cancelled and not sent: one paste per press', async (text) => {
@@ -35638,7 +35702,7 @@ pageRun('Use all screens, run: off a Mac, sharing the clipboard translates no Co
   const c = cKey(run, 'companion', 'keydown', 'KeyC', { metaKey: true });
   cKey(run, 'companion', 'keyup', 'KeyC', { metaKey: true });
   cKey(run, 'companion', 'keyup', 'MetaLeft');
-  eq([c.defaultPrevented, run.clip, wireOf(run)], [true, [], [META, ['key_down', 0, 0x2E], ['key_up', 0, 0x2E], META_UP]],
+  eq([c.defaultPrevented, run.clip, wireOf(run)], [true, [], [META, C_TAP, META_UP]],
      'Super and C, as without sharing');
 });
 
@@ -35822,7 +35886,7 @@ pageRun("Use all screens, run: sharing the clipboard, a key's own metaKey overru
       wireOf(run);
       cKey(run, where, 'keydown', 'MetaLeft', { metaKey: true });
       cKey(run, where, 'keydown', 'KeyC', { metaKey: false });
-      eq(wireOf(run), [['key_down', 0, 0x2E]], at + ': a plain C, the lost Command held back and forgotten');
+      eq(wireOf(run), [C_TAP], at + ': a plain C, the lost Command held back and forgotten');
     }
   }
 });
@@ -35850,7 +35914,8 @@ pageRun("clipboard, run: one window, after a blur drops a chord whose keyups nev
   // Fails with pasteHold's press not clearing the drop's record of its key:
   // the next V's release is swallowed, and V stays down on the server. Off
   // a Mac, that is: on one V goes whole since R2-02 of
-  // docs/audit/2026-11-06-release-review/, its release sending nothing.
+  // docs/audit/2026-11-06-release-review/, its release sending nothing,
+  // as in whole key presses anywhere: so As you type off a Mac.
   const mac = await sharingLive(text);
   keyOn(mac, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(mac, 'keydown', 'KeyV', { metaKey: true });
@@ -35861,7 +35926,7 @@ pageRun("clipboard, run: one window, after a blur drops a chord whose keyups nev
   pasteOn(mac, 'second');
   keyOn(mac, 'keyup', 'MetaLeft');
   eq(wireOf(mac), [['share_clipboard_text', 'second'], CTRL_DOWN, V_TAP, CTRL_UP_], 'Cmd+V');
-  const linux = await sharingLive(text, 'both', { platform: 'Linux x86_64' });
+  const linux = await sharingLive(text, 'both', { platform: 'Linux x86_64', ...KEYS_AS_TYPED });
   keyOn(linux, 'keydown', 'ControlLeft', { ctrlKey: true });
   keyOn(linux, 'keydown', 'KeyV', { ctrlKey: true });
   linux.tab.dispatch('blur');
@@ -35925,7 +35990,7 @@ pageRun('Use all screens, run: a paste chord in a window without the focus is ca
   const v = cKey(run, 'companion', 'keydown', 'KeyV', { metaKey: true });
   eq([v.defaultPrevented, wireOf(run)], [true, []]);
   cKey(run, 'tab', 'keydown', 'KeyA');
-  eq(wireOf(run), [['key_down', 0, 0x1E]], 'the next key goes at once, not held behind it');
+  eq(wireOf(run), [['key_tap', 0, 0x1E]], 'the next key goes at once, not held behind it');
 });
 
 pageRun('clipboard, run: one window on a Mac, a keyup whose event says Command is up ends a Command whose release never came', async (text) => {

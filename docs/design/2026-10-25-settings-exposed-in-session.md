@@ -77,7 +77,7 @@ group's chip says `This session` and which the card's window does not show.
 | Archive format (zip or tar) | `filesArchive` | **mid-session** (read per copy in `filePrefs`) | bar clipboard popover, Files | exposed |
 | Clear files once saved or dragged out | `filesClearAfter` | **mid-session** (read at save and at drag-out) | bar clipboard popover, Files | exposed |
 | Reconnect automatically | `reconnect` | the connection's (the Island), affects the next drop | session window, Connection | exposed |
-| Typing, how keys are sent | `typing` | **mid-session** (read at each key; Steady typing's switch from 2026-10-28, `docs/design/2026-10-28-steady-typing.md`, four modes since 2026-11-04, `docs/design/2026-11-04-typing-modes.md`) | session window, Keyboard | exposed |
+| Typing, how keys are sent | `typing` | **mid-session** (read at each key; Steady typing's switch from 2026-10-28, `docs/design/2026-10-28-steady-typing.md`, four modes since 2026-11-04, `docs/design/2026-11-04-typing-modes.md`, whole key presses unless the connection says another since 2026-12-07) | session window, Keyboard | exposed |
 | What shows where the bar hides (tab, line or none) | `barMark` (was `barLine`) | browser, bar behaviour | session window, Appearance | exposed |
 | The tab's size (Normal or Small, added 2026-10-29) | `barTabSize` | browser, bar behaviour | session window, Appearance | exposed |
 | Number of bar hints | `barHints` | browser, bar behaviour | Preferences only | correct: Preferences only |

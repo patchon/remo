@@ -73,14 +73,16 @@ pub enum InputEvent {
         /// The make code `KeyDown` would carry.
         scancode: u8,
     },
-    /// A character pressed or released, one UTF-16 code unit: a Unicode
-    /// keyboard event (MS-RDPBCGR 2.2.8.1.2.2.2), what a phone's keyboard
-    /// gives (docs/design/2026-10-20-phone-step-3.md).
-    UnicodeKey {
+    /// A character typed, one UTF-16 code unit pressed and released as
+    /// Unicode keyboard events (MS-RDPBCGR 2.2.8.1.2.2.2) in one Input PDU:
+    /// what a phone's keyboard and Keys give
+    /// (docs/design/2026-10-20-phone-step-3.md). Never a press alone, since
+    /// a character is never held: a press whose release was lost with the
+    /// connection stayed down on the remote desktop, which repeated it
+    /// (docs/design/2026-11-04-typing-modes.md, the revision of 2026-12-07).
+    UnicodeTap {
         /// The UTF-16 code unit; a character past U+FFFF is two of these.
         code: u16,
-        /// A press, or a release.
-        down: bool,
     },
     /// `TS_SYNC_EVENT`: the client's toggle-key state (`TS_SYNC_*` bits).
     Sync {
@@ -429,7 +431,7 @@ pub fn after_login(queued: Vec<InputEvent>) -> (Vec<InputEvent>, usize) {
                 InputEvent::KeyDown { .. }
                     | InputEvent::KeyUp { .. }
                     | InputEvent::KeyTap { .. }
-                    | InputEvent::UnicodeKey { .. }
+                    | InputEvent::UnicodeTap { .. }
                     | InputEvent::MouseButton { .. }
                     | InputEvent::PicturePixels { .. }
             )
@@ -793,14 +795,15 @@ impl RdpController {
             .unbounded_send(InputEvent::KeyTap { flags, scancode });
     }
 
-    /// Press (`down`) or release a character, one UTF-16 code unit, as a
-    /// Unicode keyboard event: a phone's keyboard's characters, whose keys
-    /// the page cannot know. A server that takes none is sent nothing, and
-    /// the session says so once in its log.
-    pub fn unicode_key(&self, code: u16, down: bool) {
+    /// Type a character, one UTF-16 code unit, pressed and released as
+    /// Unicode keyboard events in one Input PDU, which the network cannot
+    /// part: a phone's keyboard's characters and Keys', whose keys the page
+    /// cannot know. A server that takes none is sent nothing, and the
+    /// session says so once in its log.
+    pub fn unicode_tap(&self, code: u16) {
         let _ = self
             .input_tx
-            .unbounded_send(InputEvent::UnicodeKey { code, down });
+            .unbounded_send(InputEvent::UnicodeTap { code });
     }
 
     /// Tell the server the client's lock-key state: bit 0 Scroll Lock,
@@ -1626,6 +1629,7 @@ mod tests {
         controller.key_down(0x0100, 0x4b);
         controller.key_up(0x0100, 0x4b);
         controller.key_tap(0, 0x1e);
+        controller.unicode_tap(0xe5);
         controller.sync(0x07);
         controller.mouse_move(10, 20);
         controller.mouse_button(1, true, 10, 20);
@@ -1649,6 +1653,7 @@ mod tests {
                     flags: 0,
                     scancode: 0x1e
                 },
+                InputEvent::UnicodeTap { code: 0xe5 },
                 InputEvent::Sync { flags: 0x07 },
                 InputEvent::MouseMove { x: 10, y: 20 },
                 InputEvent::MouseButton {
@@ -2075,10 +2080,7 @@ mod tests {
             },
             layout.clone(),
             key(0x0100),
-            InputEvent::UnicodeKey {
-                code: 0xE5,
-                down: true,
-            },
+            InputEvent::UnicodeTap { code: 0xE5 },
             InputEvent::KeyTap {
                 flags: 0,
                 scancode: 0x1e,

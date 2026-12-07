@@ -71,7 +71,7 @@ fn events() -> impl Strategy<Value = InputEvent> {
             flags,
             scancode
         }),
-        1 => (any::<u16>(), any::<bool>()).prop_map(|(code, down)| InputEvent::UnicodeKey { code, down }),
+        1 => any::<u16>().prop_map(|code| InputEvent::UnicodeTap { code }),
         1 => any::<u32>().prop_map(|flags| InputEvent::Sync { flags }),
         // Weighted so runs of moves are common, as they are in a real burst.
         4 => (any::<u16>(), any::<u16>()).prop_map(|(x, y)| InputEvent::MouseMove { x, y }),
@@ -168,7 +168,7 @@ fn send(controller: &RdpController, event: &InputEvent) {
         InputEvent::KeyDown { flags, scancode } => controller.key_down(flags, scancode),
         InputEvent::KeyUp { flags, scancode } => controller.key_up(flags, scancode),
         InputEvent::KeyTap { flags, scancode } => controller.key_tap(flags, scancode),
-        InputEvent::UnicodeKey { code, down } => controller.unicode_key(code, down),
+        InputEvent::UnicodeTap { code } => controller.unicode_tap(code),
         InputEvent::Sync { flags } => controller.sync(flags),
         InputEvent::MouseMove { x, y } => controller.mouse_move(x, y),
         InputEvent::MouseButton { button, down, x, y } => {
@@ -371,7 +371,7 @@ fn is_key_or_button(event: &InputEvent) -> bool {
         InputEvent::KeyDown { .. }
             | InputEvent::KeyUp { .. }
             | InputEvent::KeyTap { .. }
-            | InputEvent::UnicodeKey { .. }
+            | InputEvent::UnicodeTap { .. }
             | InputEvent::MouseButton { .. }
     )
 }

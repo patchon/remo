@@ -431,30 +431,40 @@ test('asking before disconnecting is off unless switched on, and stored only the
   eq(JSON.parse(serialisePrefs({ ...defaultPrefs(), askDisconnect: true })).askDisconnect, true, 'on: written');
 });
 
-test("an entry's typing is one of four modes, Automatic unless it says another, and an older build's Steady typing reads as When released", () => {
-  // docs/design/2026-11-04-typing-modes.md (the maintainer's ask of 2026-11-04).
+test("an entry's typing is one of four modes, Whole key presses unless it says another, an older build's Automatic among what reads so, and its Steady typing as When released", () => {
+  // docs/design/2026-11-04-typing-modes.md (the maintainer's ask of
+  // 2026-11-04, and their word of 2026-12-07 for the default: a key cut off
+  // from its release when the connection dropped typed 50 to 80 spaces).
   eq(store.TYPING_MODES.map((m) => [m.value, m.label]),
-     [['auto', 'Automatic'], ['as-typed', 'As you type'], ['whole', 'Whole key presses'], ['steady', 'When released']]);
+     [['whole', 'Whole key presses'], ['as-typed', 'As you type'], ['by-network', 'Automatic'], ['steady', 'When released']]);
+  eq([store.TYPING_DEFAULT, store.TYPING_AUTOMATIC], ['whole', 'by-network']);
   // Each row says in one line what it does: a phrase, no full stop.
   for (const m of store.TYPING_MODES) eq([typeof m.sub, m.sub.length > 20, /[.;]/.test(m.sub), /^[A-Z]/.test(m.sub)], ['string', true, false, true], m.value);
   const read = (fields) => normaliseConnection({ host: 'testhost', ...fields }).typing;
-  eq([read({}), read({ typing: 'whole' }), read({ typing: 'as-typed' }), read({ typing: 'steady' }), read({ typing: 'auto' })],
-     ['auto', 'whole', 'as-typed', 'steady', 'auto']);
-  eq([read({ steadyTyping: true }), read({ steadyTyping: false }), read({ steadyTyping: true, typing: 'whole' })], ['steady', 'auto', 'whole'],
+  eq([read({}), read({ typing: 'whole' }), read({ typing: 'as-typed' }), read({ typing: 'steady' }), read({ typing: 'by-network' })],
+     ['whole', 'whole', 'as-typed', 'steady', 'by-network']);
+  // `auto` was the default every entry carried until 2026-12-07, chosen or
+  // not, so it is read as the default is now; Automatic chosen since is
+  // stored under a spelling of its own.
+  eq(read({ typing: 'auto' }), 'whole', "an older build's default");
+  eq([read({ steadyTyping: true }), read({ steadyTyping: false }), read({ steadyTyping: true, typing: 'whole' })], ['steady', 'whole', 'whole'],
      "an older build's switch, where a mode is not said");
-  for (const odd of ['WHOLE', 1, null, 'tap', ['auto']]) eq(read({ typing: odd }), 'auto', JSON.stringify(odd));
+  for (const odd of ['WHOLE', 1, null, 'tap', ['by-network']]) eq(read({ typing: odd }), 'whole', JSON.stringify(odd));
   eq('steadyTyping' in normaliseConnection({ host: 'testhost', steadyTyping: true }), false, 'the switch is not kept');
 });
 
-test('typingMode is how keys go now, Automatic as you type until a round trip of 0.3 s, then whole key presses', () => {
+test('typingMode is how keys go now: whole key presses unless another mode is chosen, Automatic as you type until a round trip of 0.3 s', () => {
   eq(store.TYPING_STALL_MS, 300);
-  eq([store.typingMode('auto', false), store.typingMode('auto', true)], ['as-typed', 'whole']);
+  eq([store.typingMode('by-network', false), store.typingMode('by-network', true)], ['as-typed', 'whole']);
   for (const m of ['as-typed', 'whole', 'steady']) eq([store.typingMode(m, false), store.typingMode(m, true)], [m, m], m);
-  eq(store.typingMode('junk', true), 'whole', 'anything else is Automatic');
+  for (const other of ['junk', 'auto', undefined, null]) {
+    eq([store.typingMode(other, false), store.typingMode(other, true)], ['whole', 'whole'], `${other}: the default, whatever the network`);
+  }
   eq([0, 1, 299, 300, 950].map(store.typingStalls), [false, false, false, true, true]);
   for (const none of [undefined, null, NaN, '400', -1]) eq(store.typingStalls(none), false, String(none));
-  eq([store.typingWords('auto', false), store.typingWords('auto', true), store.typingWords('as-typed'), store.typingWords('whole', true), store.typingWords('steady')],
+  eq([store.typingWords('by-network', false), store.typingWords('by-network', true), store.typingWords('as-typed'), store.typingWords('whole', true), store.typingWords('steady')],
      ['Automatic, as you type', 'Automatic, whole key presses while the network is unsteady', 'As you type', 'Whole key presses', 'When released']);
+  eq([store.typingWords('auto', true), store.typingWords(undefined, false)], ['Whole key presses', 'Whole key presses'], 'anything else is the default');
 });
 
 test('a connection keeps its playback volume (0-100, default 100) and whether it starts muted', () => {
@@ -697,7 +707,7 @@ function conn(over) {
     id: 1, name: 'testhost', host: 'testhost', port: 3389, user: 'testuser',
     domain: '', display: '1280 × 800', audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: false, rememberSound: true, soundWhole: true,
+    ...ENTRY_MOVED, typing: 'whole', usedAt: 0, colour: null, volume: 100, startMuted: false, rememberSound: true, soundWhole: true,
     ...ENTRY_SHARES,
   }, over || {});
 }
@@ -740,7 +750,7 @@ test('parseConnections repairs a field of the wrong type and keeps the entry', (
     id: 4, name: 'testhost', host: 'testhost', port: DEFAULT_PORT, user: '',
     domain: '', display: DEFAULT_DISPLAY, audio: false, density: true,
     clipboard: false, clipboardDirection: 'both', clipboardAuto: false, clipboardControls: 'strip', clipboardLimit: 2,
-    ...ENTRY_MOVED, typing: 'auto', usedAt: 0, colour: null, volume: 100, startMuted: true, rememberSound: true, soundWhole: true,
+    ...ENTRY_MOVED, typing: 'whole', usedAt: 0, colour: null, volume: 100, startMuted: true, rememberSound: true, soundWhole: true,
     ...ENTRY_SHARES,
   }]);
 });
@@ -1460,24 +1470,27 @@ test("Mac keyboard's ? says what macOS swaps, what the switch sends, and when to
   for (const para of store.isoKeysHelp()) eq([/[.]$/.test(para), para.includes(';'), (para.match(/\(/g) || []).length <= 1], [true, false, true], para);
 });
 
-test("Typing's ? says why a shaky network repeats letters, and what each of the four modes does and costs", () => {
+test("Typing's ? says why a letter repeats by itself, and what each of the four modes does and costs", () => {
   // docs/design/2026-11-04-typing-modes.md: 0.3 s is TYPING_STALL_MS and
-  // KEY_TAP_HOLD_MS, half a second GNOME's default delay.
+  // KEY_TAP_HOLD_MS, half a second GNOME's default delay. The default
+  // first, as the list has them.
   eq(store.typingHelp(), [
-    'On a slow or unsteady network a letter can come out many times while you type, as if its key were held down. '
+    'A letter can come out many times while you type, as if its key were held down. '
       + 'The remote desktop repeats a key it has been told is pressed and has not yet heard released, on GNOME after half a second by default. '
-      + "When the network holds a key's release back that long, the letter repeats until the release arrives.",
-    'Automatic sends each key as you type until the remote desktop reports a round trip of 0.3 seconds or more, '
-      + 'then sends whole key presses until it has reported steady round trips for two minutes. It changes nothing while the network is steady. '
-      + 'It needs a remote desktop that reports its round trips, as GNOME does, and with one that does not it keeps sending keys as you type.',
-    'As you type sends each press and each release the moment it happens. Holding a key works everywhere, but on a shaky network a letter can repeat by itself.',
+      + "When a slow network holds a key's release back that long, the letter repeats until the release arrives. "
+      + 'When the connection drops between the two, it repeats until the connection is back.',
     'Whole key presses sends each key pressed and released together, in one message, the moment you press it, with no wait. '
-      + 'A pause on the network can delay a letter but not repeat it. A key you hold repeats at the rate this computer repeats keys. '
+      + 'A pause or a lost connection can delay a letter but not repeat it. A key you hold repeats at the rate this computer repeats keys. '
       + 'The remote desktop never sees a key held down, which games and keys you hold to do something need. '
       + 'Shift, Ctrl, Alt and the Windows key still go as you press and release them.',
+    'As you type sends each press and each release the moment it happens. '
+      + 'Holding a key works everywhere, but a letter can repeat by itself on a shaky network or when the connection drops.',
+    "Automatic sends each key as you type until the connection's round trip is 0.3 seconds or more, "
+      + 'then sends whole key presses until the round trips have been steady for two minutes. '
+      + 'It cannot see a connection that drops with no warning, so a letter can still repeat then.',
     'When released holds each key back until you let go of it, then sends it whole, so each letter arrives about a tenth of a second late. '
       + 'A key you hold longer than 0.3 seconds is sent as pressed then, so a held Backspace or arrow key still repeats, starting 0.3 seconds later.',
-    'None of them changes what Keys or the phone keyboard types.',
+    'Keys and the phone keyboard send each character whole, whichever of these is chosen.',
   ]);
   for (const para of store.typingHelp()) eq([/[.]$/.test(para), para.includes(';'), (para.match(/\(/g) || []).length <= 1], [true, false, true], para);
   eq(store.steadyTypingHelp, undefined, 'one ? for the four');
@@ -1777,7 +1790,7 @@ function liveState(over) {
     codec: 'avc1.64082A', decoder: 'prefer-software',
     frames: 312, dropped: 0, decodeMs: 6.42,
     heldKeys: 0, unmapped: [], lateKeys: { count: 0, longestMs: 0 }, visible: '1280 × 800 at 0,0, scale 1',
-    typing: { chosen: 'auto', stalled: false },
+    typing: { chosen: 'whole', stalled: false },
   }, over || {});
 }
 
@@ -2219,11 +2232,12 @@ test('Display reads the desktop and the visible area', () => {
 
 test('Input counts held keys, names the codes it could not map, the keys handled late, and how keys go', () => {
   eq(rowsOf(statisticsGroups(liveState({ heldKeys: 2, unmapped: ['F13', 'Lang1'] })), 'Input'),
-     ['Held keys=2', 'Unmapped key codes=F13, Lang1', 'Keys handled late=0', 'Typing=Automatic, as you type']);
-  eq(rowsOf(statisticsGroups(liveState()), 'Input'), ['Held keys=0', 'Unmapped key codes=none', 'Keys handled late=0', 'Typing=Automatic, as you type']);
+     ['Held keys=2', 'Unmapped key codes=F13, Lang1', 'Keys handled late=0', 'Typing=Whole key presses']);
+  eq(rowsOf(statisticsGroups(liveState()), 'Input'), ['Held keys=0', 'Unmapped key codes=none', 'Keys handled late=0', 'Typing=Whole key presses']);
   // docs/design/2026-11-04-typing-modes.md: which way keys go now, read
   // off typingWords.
-  eq(rowsOf(statisticsGroups(liveState({ typing: { chosen: 'auto', stalled: true } })), 'Input')[3], 'Typing=Automatic, whole key presses while the network is unsteady');
+  eq(rowsOf(statisticsGroups(liveState({ typing: { chosen: 'by-network', stalled: false } })), 'Input')[3], 'Typing=Automatic, as you type');
+  eq(rowsOf(statisticsGroups(liveState({ typing: { chosen: 'by-network', stalled: true } })), 'Input')[3], 'Typing=Automatic, whole key presses while the network is unsteady');
   eq(rowsOf(statisticsGroups(liveState({ typing: { chosen: 'steady', stalled: false } })), 'Input')[3], 'Typing=When released');
   // Key events the page handled KEY_LATE_MS or more after the browser
   // stamped them (docs/design/2026-10-28-steady-typing.md).
@@ -2293,7 +2307,7 @@ function pointerState(over) {
 
 test("Statistics' Input has the pointer's rows after the keyboard's, and a touch screen's last gesture", () => {
   const input = (over, rates) => rowsOf(statisticsGroups(liveState({ pointer: pointerState(over) }), rates), 'Input');
-  const keys = ['Held keys=0', 'Unmapped key codes=none', 'Keys handled late=0', 'Typing=Automatic, as you type'];
+  const keys = ['Held keys=0', 'Unmapped key codes=none', 'Keys handled late=0', 'Typing=Whole key presses'];
   eq(input(), [...keys, 'Held buttons=none', 'Pointer=812, 440 on 2560 × 1440', 'Pointer handled late=0', 'Moves sent=4210', 'Wheel steps sent=36']);
   eq(input({ held: ['left', 'right'] })[4], 'Held buttons=left, right');
   eq(input({ late: { count: 2, longestMs: 140.6 } })[6], 'Pointer handled late=2, longest 141 ms');

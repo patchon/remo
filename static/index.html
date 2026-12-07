@@ -4072,7 +4072,7 @@
              layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
-    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, typingMode, clipShowHelp,
+    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
              clipboardAutoOption, scopeChip, commitLink, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
@@ -4625,7 +4625,7 @@
       const { state, change } = autoTyping(typingState, { at: now, roundTrip, reports: fed.typing.reports });
       typingState = state;
       typingStalled = state.stalled;
-      if (!change || sessionSettings.typing !== 'auto') return;
+      if (!change || sessionSettings.typing !== TYPING_AUTOMATIC) return;
       if (change === 'stalled') {
         // Until two calm minutes switch back, so not "from now on" (R1-11
         // in docs/audit/2026-11-06-release-review/).
@@ -6420,7 +6420,15 @@
     /// the wire, for the phone's keyboard and for Keys: a character as a
     /// Unicode event, a key by its code through the one keymap, swapped by
     /// Swap Alt and Meta only where `swap` says, since Keys names its keys.
-    /// Never held back by Steady typing: what it holds goes first. Whether
+    /// **Each goes whole, whatever Typing says**: a character's press and
+    /// release as one Input PDU (unicode_tap), and a key through the gate's
+    /// rule for a whole key press (keyTapGate's `whole`: its press a tap and
+    /// its release nothing, a modifier as it is pressed and released), since
+    /// nothing typed here is ever held, and a press whose release went into
+    /// a connection that had just dropped stayed down on the remote desktop,
+    /// which repeated it until the page was back
+    /// (docs/design/2026-11-04-typing-modes.md, the revision of 2026-12-07).
+    /// Never held back by When released: what it holds goes first. Whether
     /// there was a session to send to, which Keys says when there was not:
     /// none while a redirect's login runs either, which drops every key
     /// event queued meanwhile (T1-22, docs/audit/2026-11-06-release-review/).
@@ -6429,9 +6437,9 @@
       if (!ops.length) return true;
       flushOneWindow();
       for (const [kind, what, down] of ops) {
-        if (kind === 'unicode') { controller.unicode_key(what, down); continue; }
+        if (kind === 'unicode') { controller.unicode_tap(what); continue; }
         for (const ev of swap ? eventsFor(what, down) : keyEvents(what, down)) {
-          if (down) controller.key_down(ev.flags, ev.scancode); else controller.key_up(ev.flags, ev.scancode);
+          if (down) keyTaps.key_down(ev.flags, ev.scancode, true); else keyTaps.key_up(ev.flags, ev.scancode);
         }
       }
       return true;
@@ -7385,7 +7393,7 @@
     /// card at Connect (doConnect); the session bar's copy of the file rows
     /// changes it, and the session's connection stores the change
     /// (keepSessionChange).
-    let sessionSettings = { reconnect: true, typing: 'auto', soundWhole: true, filesClearAfter: true, filesBundle: true, filesArchive: FILE_ARCHIVE_OPTIONS[0].value };
+    let sessionSettings = { reconnect: true, typing: TYPING_DEFAULT, soundWhole: true, filesClearAfter: true, filesBundle: true, filesArchive: FILE_ARCHIVE_OPTIONS[0].value };
     /// One copy of the file rows, its elements named `<base>ClearAfterSwitch`,
     /// `BundleSwitch`, `Archive` (the hidden select), `ArchiveRow` and
     /// `ArchiveChoices`, the segmented choice at that row's end: `read`

@@ -2913,16 +2913,18 @@ function shortcutKey(c) {
 /// The wire for `items` (softKeyItems'), with the `latched` keys (codes, in
 /// the order latched) held around the first item alone: `['key', code,
 /// down]` for a key the page maps as the desktop page does, `['unicode',
-/// unit, down]` for a UTF-16 unit. A letter or digit under a latched key
-/// goes as its key, any other character as itself between them.
+/// unit]` for a UTF-16 unit, typed: its press and its release as one event,
+/// which the page sends as one Input PDU, since a character is never held
+/// and a press whose release was lost with the connection stayed down on
+/// the remote desktop, which repeated it
+/// (docs/design/2026-11-04-typing-modes.md, the revision of 2026-12-07). A
+/// letter or digit under a latched key goes as its key, any other character
+/// as itself between them.
 export function softKeyEvents(items, latched = []) {
   const out = [];
   const tap = (item) => {
     if (item.char !== undefined) {
-      for (let i = 0; i < item.char.length; i++) {
-        const unit = item.char.charCodeAt(i);
-        out.push(['unicode', unit, true], ['unicode', unit, false]);
-      }
+      for (let i = 0; i < item.char.length; i++) out.push(['unicode', item.char.charCodeAt(i)]);
       return;
     }
     if (item.shift) out.push(['key', 'ShiftLeft', true]);

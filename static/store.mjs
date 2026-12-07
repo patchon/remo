@@ -1156,12 +1156,29 @@ export function isoKeysHelp() {
 }
 
 // ── How keys are sent (docs/design/2026-11-04-typing-modes.md) ─────────────
+/// Automatic's value, as an entry stores it. Not `auto`: that was the
+/// default until 2026-12-07, and every entry carried it whether or not
+/// anyone had chosen it, so it is read as the default is now, as any value
+/// this build does not offer is; Automatic chosen since is told from it by
+/// a spelling of its own, which an older build reads as its Automatic.
+export const TYPING_AUTOMATIC = 'by-network';
+
+/// How a connection sends keys unless its entry says another way: whole
+/// key presses (the maintainer's word of 2026-12-07, the design's revision
+/// of that day). Sent as typed, a key whose press crossed and whose release
+/// went into a connection that had just dropped stayed down on the remote
+/// desktop, which repeated it until the page was back: 50 to 80 spaces in
+/// the maintainer's terminal over a VPN's drop, and 25 in the 1.2 s of a
+/// reconnect on the lab's GNOME guest, where a whole key press typed one.
+export const TYPING_DEFAULT = 'whole';
+
 /// The four ways a connection sends keys, as its entry stores `typing`, in
-/// the order Keyboard's Typing lists them, each with its row's line.
+/// the order Keyboard's Typing lists them, the default first, each with its
+/// row's line.
 export const TYPING_MODES = [
-  { value: 'auto', label: 'Automatic', sub: 'As you type, and whole key presses while the network is unsteady' },
-  { value: 'as-typed', label: 'As you type', sub: 'Each press and release goes the moment it happens' },
-  { value: 'whole', label: 'Whole key presses', sub: 'Each key goes pressed and released at once, so a pause cannot repeat it' },
+  { value: 'whole', label: 'Whole key presses', sub: 'Each key goes pressed and released at once, so a pause or a lost connection cannot repeat it' },
+  { value: 'as-typed', label: 'As you type', sub: 'Each press and release goes the moment it happens, so a key you hold is held on the remote desktop too' },
+  { value: TYPING_AUTOMATIC, label: 'Automatic', sub: 'As you type, and whole key presses while the network is unsteady' },
   { value: 'steady', label: 'When released', sub: 'Each key goes when you let go of it, a tenth of a second later' },
 ];
 const TYPING_VALUES = TYPING_MODES.map((m) => m.value);
@@ -1213,43 +1230,51 @@ export function typingStalls(roundTripMs) {
   return typeof roundTripMs === 'number' && roundTripMs >= TYPING_STALL_MS;
 }
 
-/// How keys go now for a connection whose `typing` is `chosen`: Automatic
-/// as you type until the session has seen a stall, then whole key presses;
-/// any other mode as itself. What keyTapGate reads at each key.
+/// How keys go now for a connection whose `typing` is `chosen`: As you type
+/// and When released as themselves; Automatic as you type until the session
+/// has seen a stall, then whole key presses; and whole key presses for
+/// Whole key presses and for anything else, the default. What keyTapGate
+/// reads at each key.
 export function typingMode(chosen, stalled) {
-  if (chosen === 'as-typed' || chosen === 'whole' || chosen === 'steady') return chosen;
-  return stalled === true ? 'whole' : 'as-typed';
+  if (chosen === 'as-typed' || chosen === 'steady') return chosen;
+  if (chosen === TYPING_AUTOMATIC) return stalled === true ? 'whole' : 'as-typed';
+  return TYPING_DEFAULT;
 }
 
 /// Statistics' words for how keys go now.
 export function typingWords(chosen, stalled) {
-  const label = (value) => TYPING_MODES.find((m) => m.value === value).label;
-  if (!TYPING_VALUES.includes(chosen) || chosen === 'auto') {
+  if (chosen === TYPING_AUTOMATIC) {
     return stalled === true ? 'Automatic, whole key presses while the network is unsteady' : 'Automatic, as you type';
   }
-  return label(chosen);
+  const label = (value) => TYPING_MODES.find((m) => m.value === value).label;
+  return label(TYPING_VALUES.includes(chosen) ? chosen : TYPING_DEFAULT);
 }
 
 /// Keyboard's Typing ? bubble, a paragraph an entry, in both windows: why a
-/// shaky network repeats letters (GNOME's 500 ms delay), then what each mode
-/// does and costs (TYPING_STALL_MS, keyTapGate's whole presses as one Input
-/// PDU, KEY_TAP_HOLD_MS for a key held back).
+/// letter repeats by itself (GNOME's 500 ms delay, a release held back by a
+/// slow network or lost with a connection that dropped), then what each
+/// mode does and costs, the default first as the list has them
+/// (TYPING_STALL_MS, keyTapGate's whole presses as one Input PDU,
+/// KEY_TAP_HOLD_MS for a key held back), and that Keys and the phone
+/// keyboard send each character whole in any of them (sendTyped).
 export function typingHelp() {
   return [
-    'On a slow or unsteady network a letter can come out many times while you type, as if its key were held down. '
+    'A letter can come out many times while you type, as if its key were held down. '
       + 'The remote desktop repeats a key it has been told is pressed and has not yet heard released, on GNOME after half a second by default. '
-      + "When the network holds a key's release back that long, the letter repeats until the release arrives.",
-    'Automatic sends each key as you type until the remote desktop reports a round trip of 0.3 seconds or more, '
-      + 'then sends whole key presses until it has reported steady round trips for two minutes. It changes nothing while the network is steady. '
-      + 'It needs a remote desktop that reports its round trips, as GNOME does, and with one that does not it keeps sending keys as you type.',
-    'As you type sends each press and each release the moment it happens. Holding a key works everywhere, but on a shaky network a letter can repeat by itself.',
+      + "When a slow network holds a key's release back that long, the letter repeats until the release arrives. "
+      + 'When the connection drops between the two, it repeats until the connection is back.',
     'Whole key presses sends each key pressed and released together, in one message, the moment you press it, with no wait. '
-      + 'A pause on the network can delay a letter but not repeat it. A key you hold repeats at the rate this computer repeats keys. '
+      + 'A pause or a lost connection can delay a letter but not repeat it. A key you hold repeats at the rate this computer repeats keys. '
       + 'The remote desktop never sees a key held down, which games and keys you hold to do something need. '
       + 'Shift, Ctrl, Alt and the Windows key still go as you press and release them.',
+    'As you type sends each press and each release the moment it happens. '
+      + 'Holding a key works everywhere, but a letter can repeat by itself on a shaky network or when the connection drops.',
+    "Automatic sends each key as you type until the connection's round trip is 0.3 seconds or more, "
+      + 'then sends whole key presses until the round trips have been steady for two minutes. '
+      + 'It cannot see a connection that drops with no warning, so a letter can still repeat then.',
     'When released holds each key back until you let go of it, then sends it whole, so each letter arrives about a tenth of a second late. '
       + 'A key you hold longer than 0.3 seconds is sent as pressed then, so a held Backspace or arrow key still repeats, starting 0.3 seconds later.',
-    'None of them changes what Keys or the phone keyboard types.',
+    'Keys and the phone keyboard send each character whole, whichever of these is chosen.',
   ];
 }
 
@@ -1377,10 +1402,11 @@ export function normaliseConnection(raw) {
     filesClearAfter: r.filesClearAfter !== false,
     filesBundle: r.filesBundle !== false,
     filesArchive: normaliseFileArchive(r.filesArchive),
-    // How keys are sent (docs/design/2026-11-04-typing-modes.md):
-    // Automatic unless the entry names another mode, and an older build's
+    // How keys are sent (docs/design/2026-11-04-typing-modes.md): whole
+    // key presses unless the entry names another mode, an older build's
+    // `auto`, its default, among what does not (TYPING_AUTOMATIC), and its
     // Steady typing switch, on, as When released.
-    typing: TYPING_VALUES.includes(r.typing) ? r.typing : (r.steadyTyping === true ? 'steady' : 'auto'),
+    typing: TYPING_VALUES.includes(r.typing) ? r.typing : (r.steadyTyping === true ? 'steady' : TYPING_DEFAULT),
     // When its last session went live, in milliseconds since the epoch, 0
     // for never: what orders the card's chips and the Saved list
     // (docs/design/2026-10-26-island.md, Settings). Nothing secret.

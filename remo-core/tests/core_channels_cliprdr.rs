@@ -766,7 +766,7 @@ fn in_grds_order_the_pull_list_is_kept_out_by_copy_intent_alone() {
     }
 }
 
-/// A character from a phone's keyboard (`send_unicode_key`) is a key event
+/// A character from a phone's keyboard (`send_unicode_tap`) is a key event
 /// for copy intent as a key is (docs/design/2026-10-20-phone-step-3.md).
 #[test]
 fn a_character_typed_is_copy_intent_as_a_key_is() {
@@ -785,7 +785,7 @@ fn a_character_typed_is_copy_intent_as_a_key_is() {
     let mut s = Shared { rdp, server };
     s.init();
     clock.at(10_000);
-    assert!(block_on(s.rdp.send_unicode_key(0x0063, true)).unwrap());
+    assert!(block_on(s.rdp.send_unicode_tap(0x0063)).unwrap());
     clock.at(11_000);
     s.server_sends(&list(&[13]));
     assert!(s.events().is_empty());

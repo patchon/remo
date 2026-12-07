@@ -2113,10 +2113,21 @@ impl<T: Transport> RdpSession<T> {
         self.clipboard_input().await
     }
 
-    /// Press (`down`) or release the character `code`, one UTF-16 code unit,
-    /// as a Unicode keyboard event (MS-RDPBCGR 2.2.8.1.2.2.2 fast-path,
-    /// 2.2.8.1.1.3.1.1.2 slow-path): what a phone's on-screen keyboard
-    /// gives, whose keys the page cannot know.
+    /// Type the character `code`, one UTF-16 code unit: its press and its
+    /// release as Unicode keyboard events (MS-RDPBCGR 2.2.8.1.2.2.2
+    /// fast-path, 2.2.8.1.1.3.1.1.2 slow-path) in one Input PDU, as
+    /// [`send_key_tap`](Self::send_key_tap) is a key tapped (2.2.8.1.2,
+    /// numEvents; 2.2.8.1.1.3.1, numberEvents). What a phone's on-screen
+    /// keyboard and the browser's Keys give, whose keys the page cannot
+    /// know.
+    ///
+    /// A character is never held, so there is no press or release of one
+    /// alone: sent as two PDUs, a character whose release went into a
+    /// connection that had just dropped stayed pressed on the remote
+    /// desktop, which repeated it until the client was back (measured for a
+    /// key on GNOME, 2026-12-07: 25 times in the 1.2 s of a reconnect;
+    /// docs/design/2026-11-04-typing-modes.md, the revision of that day).
+    /// One PDU arrives whole or not at all.
     ///
     /// Answers `false` and sends nothing to a server whose latest Demand
     /// Active lacks `INPUT_FLAG_UNICODE`: a character not taken is an
@@ -2127,14 +2138,20 @@ impl<T: Transport> RdpSession<T> {
     ///
     /// [`RdpError::Io`] or [`RdpError::Closed`] if the transport cannot take
     /// the PDU.
-    pub async fn send_unicode_key(&mut self, code: u16, down: bool) -> Result<bool, RdpError> {
+    pub async fn send_unicode_tap(&mut self, code: u16) -> Result<bool, RdpError> {
         if !self.unicode_input {
             return Ok(false);
         }
-        self.send_input_event(Input::Unicode {
-            code,
-            release: !down,
-        })
+        self.send_input_events(&[
+            Input::Unicode {
+                code,
+                release: false,
+            },
+            Input::Unicode {
+                code,
+                release: true,
+            },
+        ])
         .await?;
         self.clipboard_input().await?;
         Ok(true)
@@ -5136,14 +5153,13 @@ mod tests {
             session.unicode_input = true;
             let typed = "S3cret";
             for code in typed.encode_utf16() {
-                assert!(block_on(session.send_unicode_key(code, true)).unwrap());
-                assert!(block_on(session.send_unicode_key(code, false)).unwrap());
+                assert!(block_on(session.send_unicode_tap(code)).unwrap());
             }
             block_on(session.send_key_down(0, 0x1F)).unwrap();
             block_on(session.send_key_up(0, 0x1F)).unwrap();
             block_on(session.send_key_tap(0, 0x1F)).unwrap();
             let pdus = sent.borrow().len();
-            assert_eq!(pdus, 2 * typed.len() + 3, "each event went slow-path");
+            assert_eq!(pdus, typed.len() + 3, "each went slow-path, a PDU a call");
             let records = crate::test_log::records();
             for layer in ["[X224] send", "[TPKT] send"] {
                 let redacted = records
@@ -5226,26 +5242,37 @@ mod tests {
         }
 
         #[test]
-        fn a_character_goes_as_a_unicode_event_in_the_sessions_form() {
+        fn a_character_tap_is_one_pdu_holding_its_press_and_its_release() {
+            // As a key's tap: sent as two PDUs, a character whose release
+            // went into a connection that had just dropped stayed pressed
+            // on the remote desktop, which repeated it until the client was
+            // back (the maintainer, 2026-12-07).
             let (mut session, _, sent) = session();
             session.unicode_input = true;
-            assert!(block_on(session.send_unicode_key(0x00E5, true)).unwrap());
+            assert!(block_on(session.send_unicode_tap(0x00E5)).unwrap());
             session.fastpath_input = true;
-            assert!(block_on(session.send_unicode_key(0x00E5, false)).unwrap());
+            assert!(block_on(session.send_unicode_tap(0x00E5)).unwrap());
             let sent = sent.borrow();
-            assert_eq!(sent.len(), 2);
-            assert!(
-                sent[0].ends_with(&build_unicode_event(0x00E5, false)),
-                "slow-path: the event closes an Input PDU"
+            assert_eq!(sent.len(), 2, "one PDU each way");
+            // Slow-path: numEvents 2, then the press and the release, each
+            // 2.2.8.1.1.3.1.1.2's event.
+            let mut both = vec![2, 0, 0, 0];
+            both.extend(build_unicode_event(0x00E5, false));
+            both.extend(build_unicode_event(0x00E5, true));
+            assert_eq!(input_body(&sent[0]), &both[..]);
+            // Fast-path: numEvents 2 in the header's middle bits, then the
+            // press and the release (0x01), each event code 4 over its unit.
+            assert_eq!(
+                sent[1],
+                vec![0b0000_1000, 8, 0x80, 0xE5, 0x00, 0x81, 0xE5, 0x00]
             );
-            assert_eq!(sent[1], vec![0b0000_0100, 5, 0x81, 0xE5, 0x00]);
         }
 
         #[test]
-        fn a_server_without_unicode_input_is_sent_no_character() {
+        fn a_server_without_unicode_input_is_sent_no_character_tap() {
             let (mut session, _, sent) = session();
             session.fastpath_input = true;
-            assert!(!block_on(session.send_unicode_key(0x0061, true)).unwrap());
+            assert!(!block_on(session.send_unicode_tap(0x0061)).unwrap());
             assert!(
                 sent.borrow().is_empty(),
                 "nothing on the wire, and no error"

@@ -199,10 +199,11 @@ instead of the real one, and the real computer would refuse it.
   round. remo corrects it, so the remote desktop gets the key you press
   (if you want).*
 
-- **No repeated letters on a slow network.** *By default keys go as you
-  type, and once the network gets slow each key goes pressed and released at
-  once, so a delay cannot make the remote repeat it. Keyboard's Typing
-  setting chooses another way for each connection.*
+- **No repeated letters on a slow or dropped connection.** *By default each
+  key goes pressed and released at once, so neither a delay nor a
+  connection that drops can make the remote repeat it. Keyboard's Typing
+  setting chooses another way for each connection, such as keys held as
+  you hold them, for games.*
 
 - **Sound just works.** *Turn sound on for a connection and the remote
   computer's sound plays in your tab, with volume controls in the

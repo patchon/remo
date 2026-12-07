@@ -1191,17 +1191,15 @@ async fn send_inputs<H: SessionHost>(
             InputEvent::KeyDown { flags, scancode } => session.send_key_down(flags, scancode).await,
             InputEvent::KeyUp { flags, scancode } => session.send_key_up(flags, scancode).await,
             InputEvent::KeyTap { flags, scancode } => session.send_key_tap(flags, scancode).await,
-            InputEvent::UnicodeKey { code, down } => {
-                session.send_unicode_key(code, down).await.map(|sent| {
-                    if !sent && !*characters_refused {
-                        *characters_refused = true;
-                        log::warn!(
-                            "the server takes no typed characters (no INPUT_FLAG_UNICODE): \
+            InputEvent::UnicodeTap { code } => session.send_unicode_tap(code).await.map(|sent| {
+                if !sent && !*characters_refused {
+                    *characters_refused = true;
+                    log::warn!(
+                        "the server takes no typed characters (no INPUT_FLAG_UNICODE): \
                              the on-screen keyboard's characters are not sent"
-                        );
-                    }
-                })
-            }
+                    );
+                }
+            }),
             InputEvent::Sync { flags } => session.send_sync(flags).await,
             InputEvent::MouseMove { x, y } => session.send_mouse_move(x, y).await,
             InputEvent::MouseButton { button, down, x, y } => {

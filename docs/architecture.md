@@ -129,7 +129,8 @@ Three details worth knowing before you touch it:
   gnome-remote-desktop, are `docs/design/2026-09-28-clipboard.md`.
 
 Input goes the other way through `send_key_down/up`, `send_key_tap` (a press
-and its release in one PDU), `send_unicode_key`, `send_mouse_move`,
+and its release in one PDU), `send_unicode_tap` (a character, pressed and
+released in one PDU too), `send_mouse_move`,
 `send_mouse_button`, `send_mouse_wheel`, `send_mouse_hwheel` and `send_sync`.
 A key release takes the same flags as the press: `KBDFLAGS_EXTENDED` for
 arrows, right Ctrl/Alt, Insert..PgDn, keypad Enter and the Windows key. A
