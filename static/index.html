@@ -3798,6 +3798,14 @@
             <span class="toggle"><input type="checkbox" id="barShareClipboard" role="switch" /><span class="switch" aria-hidden="true"></span></span>
           </label>
           <div class="choices" id="barDirectionChoices" role="radiogroup" aria-label="Direction"></div>
+          <!-- Whether copies cross by themselves, as this session has it: a
+               fact, since it is settled when you connect (clipboardConnect)
+               and its switch is the card's
+               (docs/design/2026-11-12-one-window.md, B). Shown where this
+               browser has automatic mode at all. -->
+          <div class="prow" id="barAutoRow" hidden>
+            <span class="rowtext"><span class="title">Sync automatically</span><span class="subtitle" id="barAutoFact"></span></span>
+          </div>
           <!-- The session's largest text, the connection's: core takes a new
                limit at once (docs/design/2026-11-23-a-paste-in-slices.md, 14). -->
           <div class="prow" id="barClipboardLimitRow">
@@ -11221,14 +11229,14 @@
     /// once the permission's state is read, after the first draw.
     function showClipboardAuto() {
       clipboardAutoWhy = clipboardAutoUnavailable(clipboardAutoEnv());
-      const option = clipboardAutoOption(clipboardAutoWhy);
+      const option = clipboardAutoOption(clipboardAutoWhy, onTouchScreen);
       clipboardAutoEl.disabled = option.disabled;
       document.getElementById('clipboardAutoHint').textContent = option.hint;
       clipboardAutoShown = option.shown;
       showCardClipboard();
       const help = document.getElementById('clipboardHelp');
       help.textContent = '';
-      for (const words of clipboardHelp(option.shown)) {
+      for (const words of clipboardHelp(option.shown, onTouchScreen)) {
         const para = document.createElement('p');
         para.textContent = words;
         help.appendChild(para);
@@ -13010,6 +13018,10 @@
         if (control.title) el.title = control.title; else el.removeAttribute('title');
       }
       drawBarDirection();
+      // Sync automatically as this session runs it, which can end mid-session
+      // (clipboardGrantChanged) and is turned on only before connecting.
+      document.getElementById('barAutoRow').hidden = !clipboardAutoShown;
+      document.getElementById('barAutoFact').textContent = connectFact(s.auto === true ? 'On' : 'Off');
       barClipboardControlsRow.hidden = !clipboardControlsShown({ clipboard: s.channel && !paused, clipboardDirection: s.direction });
       // The text and the file settings settle what comes here.
       for (const el of barComingSettings) el.hidden = barClipboardControlsRow.hidden;
@@ -14413,7 +14425,7 @@
         clipboard: clipboardShared, option: clipboardAutoEl.checked, unavailable: clipboardAutoWhy,
         state: clipboardPermission, asked: Boolean(reconnecting) || clipboardAsked.has(connection),
         fullscreen: Boolean(document.fullscreenElement || (companion && companion.doc.fullscreenElement)),
-        mac: isMac, direction: clipboardDirection, needsGesture,
+        mac: isMac, direction: clipboardDirection, needsGesture, touch: onTouchScreen,
       });
       let clipboardDecision = clipboardConnect(clipboardArgs());
       if (clipboardDecision.run === 'ask') {
@@ -14442,6 +14454,9 @@
       // A copy heard while a session was coming back is that session's: a
       // Connect from the card starts another, which is offered nothing.
       if (!reconnecting) autoMissed = null;
+      // And what a session was told of its clipboard at go-live is told the
+      // next one anew.
+      if (!reconnecting) clipboardNoteSaid = null;
       clipboardEnded();
       clip = newClipboardSession();
 
@@ -14633,9 +14648,15 @@
           if (cardHeld) densityEl.checked = density;
           showAudioState();
           showSessionClipboard();
-          // Why automatic mode is not what runs, once the bar is up.
+          // Why automatic mode is not what runs, or on a touch screen what
+          // the keys leave unsent, once the bar is up. Once a session: a
+          // phone is back from every other app by a reconnect, and a note
+          // said at each of them is a notice at every return.
           const clipboardNote = () => {
-            if (clipboardDecision.status) sayClipboard(clipboardDecision.status);
+            const status = clipboardDecision.status;
+            if (!status || status === clipboardNoteSaid) return;
+            clipboardNoteSaid = status;
+            sayClipboard(status);
           };
           // What it ran with: the card's at Connect, and a change made in the
           // session window before go-live, which Use all screens shows from
@@ -16575,6 +16596,10 @@
     /// what the clipboard holds then is read, by the read automatic mode
     /// makes for any copy.
     let autoMissed = null;
+    /// What the session was told of its clipboard at go-live
+    /// (clipboardConnect's status), so that a reconnect's go-live does not
+    /// say it again; null from each Connect made on the card.
+    let clipboardNoteSaid = null;
 
     /// Whether automatic mode would read now but for the session itself:
     /// its connection lost and a reconnect bringing it back, waiting or

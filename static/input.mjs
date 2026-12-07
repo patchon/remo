@@ -7325,10 +7325,36 @@ function remoteImage(event) {
 /// `direction`, which of them share anything; and `needsGesture`, whether
 /// this Connect will open a window (Use all screens), which cannot follow a
 /// waited-for prompt.
-export function clipboardConnect({ clipboard, option, unavailable, state, asked, fullscreen, mac, direction, needsGesture } = {}) {
+///
+/// **On a touch screen** (`touch` true; the maintainer's phone, 2026-12-07,
+/// by its own Statistics: the session on the keys, the permission never
+/// given, a copy heard and never read) the keys send nothing made here: a
+/// copy goes to the remote desktop in the paste event, which a keyboard's
+/// paste chord makes and a tap on the remote desktop's own Paste does not.
+/// So where the connection shares toward the remote desktop and the keys
+/// are what runs, the status says that, and what to do: for a connection
+/// without Sync automatically, which on a computer needs no word, that the
+/// switch is off and where it is (before connecting: it is settled at
+/// Connect, and a session shows it as a fact), or, in a browser that has none, that this
+/// browser cannot send a copy; for one with it, each reason it is not what
+/// runs, as anywhere, with what that means here. Said `without a keyboard`,
+/// since a tablet may have one.
+export function clipboardConnect({ clipboard, option, unavailable, state, asked, fullscreen, mac, direction, needsGesture, touch } = {}) {
   if (clipboard !== true) return { run: 'off', status: null };
-  if (option !== true) return { run: 'keys', status: null };
-  const keys = `so ${sharingKeys(mac, direction)} this session`;
+  // Whether the keys leave a copy made here unsent.
+  const unsent = touch === true && clipboardToRemote(direction);
+  if (option !== true) {
+    if (!unsent) return { run: 'keys', status: null };
+    if (unavailable === 'not in this browser') {
+      return { run: 'keys', status: 'clipboard: without a keyboard, this browser cannot send a copy made here to the remote desktop' };
+    }
+    return {
+      run: 'keys',
+      status: 'clipboard: without a keyboard, a copy made here is sent only with Sync automatically, which is off for this connection;'
+        + ' disconnect, turn it on in Settings under Clipboard, and connect again',
+    };
+  }
+  const keys = unsent ? 'so without a keyboard a copy made here is not sent this session' : `so ${sharingKeys(mac, direction)} this session`;
   const off = (reason) => ({
     run: 'keys',
     status: `clipboard: automatic mode is off (${reason}), ${keys}` + (reason === SITE_BLOCKED ? '; ' + RESET_ADVICE : ''),
@@ -7337,7 +7363,14 @@ export function clipboardConnect({ clipboard, option, unavailable, state, asked,
   if (state === 'granted') return { run: 'auto', status: null };
   if (state === 'denied') return off(SITE_BLOCKED);
   if (state !== 'prompt') return off('not in this browser');
-  if (asked === true) return { run: 'keys', status: `clipboard: automatic mode was not allowed, ${keys}` };
+  if (asked === true) {
+    // Asked once a page load (the page's `clipboardAsked`), so a reload is
+    // what asks again: said where the keys share nothing made here.
+    return {
+      run: 'keys',
+      status: `clipboard: automatic mode was not allowed, ${keys}` + (unsent ? '; reload the page and connect again to be asked' : ''),
+    };
+  }
   if (fullscreen === true) {
     return {
       run: 'keys',

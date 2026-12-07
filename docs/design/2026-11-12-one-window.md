@@ -148,7 +148,7 @@ made in the card's window.
 |---|---|---|
 | Play remote audio (`audio`) | Sound | On or Off |
 | Share clipboard at sign-in (`shareClipboard`) | Clipboard | On or Off |
-| Sync automatically (`clipboardAuto`) | Clipboard | On or Off, shown while the clipboard is shared |
+| Sync automatically (`clipboardAuto`) | Clipboard | On or Off, shown while the clipboard is shared: built 2026-12-07 as `#barAutoRow` in the session's Sharing box, what the session runs (Off once its grant ends), where the browser has automatic mode |
 | Domain (`domain`) | Connection | the domain, or None |
 | Decoder (`decoder`) | Display | Software or Hardware: the hint asked for |
 | Full screen on both screens (`allScreensTab`) | Display | On or Off, in a Use all screens session alone, as now |

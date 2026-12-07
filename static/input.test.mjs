@@ -7417,6 +7417,50 @@ test("clipboardConnect: the keys it names are the platform's and the direction's
   eq(status({ direction: 'to-local', mac: false }), 'clipboard: automatic mode was not allowed, so Ctrl+C shares it this session');
 });
 
+test("clipboardConnect: on a touch screen the keys send nothing made here, and it says so with what to do", () => {
+  // The maintainer's phone, 2026-12-07, by its own Statistics: Share
+  // clipboard on, the session on the keys, the permission never given, a
+  // copy heard and never read. Without Sync automatically a copy made here
+  // reaches the remote desktop in the paste event alone, a keyboard's paste
+  // chord, which a phone has not, and the page said nothing of it: on a
+  // computer the keys are the default and need no word.
+  const touch = (over) => input.clipboardConnect(connecting({ mac: false, touch: true, ...over }));
+  const NOT_SENT = 'so without a keyboard a copy made here is not sent this session';
+  const OFF = 'clipboard: without a keyboard, a copy made here is sent only with Sync automatically, which is off for this connection;'
+    + ' disconnect, turn it on in Settings under Clipboard, and connect again';
+  // Not chosen for the connection: the keys, and what they cannot do here.
+  eq(touch({ option: false }), { run: 'keys', status: OFF });
+  eq(touch({ option: false, direction: 'to-remote' }).status, OFF);
+  // Where its row is off with a reason, the row says the reason.
+  eq(touch({ option: false, unavailable: 'blocked in site settings', state: 'denied' }).status, OFF);
+  // A browser that has no automatic mode has no way at all.
+  eq(touch({ option: false, unavailable: 'not in this browser', state: undefined }),
+    { run: 'keys', status: 'clipboard: without a keyboard, this browser cannot send a copy made here to the remote desktop' });
+  // Chosen, and not what runs: each reason as anywhere, with what it means here.
+  eq(touch({ asked: true }).status,
+    `clipboard: automatic mode was not allowed, ${NOT_SENT}; reload the page and connect again to be asked`);
+  eq(touch({ state: 'denied' }).status, `clipboard: automatic mode is off (blocked in site settings), ${NOT_SENT}; ${RESET_TEXT}`);
+  eq(touch({ unavailable: 'not in an embedded page' }).status, `clipboard: automatic mode is off (not in an embedded page), ${NOT_SENT}`);
+  eq(touch({ fullscreen: true }).status,
+    `clipboard: automatic mode is asked for only outside full screen, ${NOT_SENT}; leave full screen and connect again to be asked`);
+  // Running, or about to ask: as anywhere.
+  eq(touch({ state: 'granted' }), { run: 'auto', status: null });
+  eq([touch().run, touch().wait], ['ask', true]);
+  // Nothing made here is shared in the first place: as anywhere.
+  eq(touch({ clipboard: false }), { run: 'off', status: null });
+  eq(touch({ option: false, direction: 'to-local' }), { run: 'keys', status: null });
+  eq(touch({ asked: true, direction: 'to-local' }).status, 'clipboard: automatic mode was not allowed, so Ctrl+C shares it this session');
+  // And only on a touch screen.
+  for (const not of [false, undefined, 'true', 1]) {
+    eq(input.clipboardConnect(connecting({ option: false, touch: not })), { run: 'keys', status: null }, String(not));
+    eq(input.clipboardConnect(connecting({ asked: true, touch: not })).status,
+      `clipboard: automatic mode was not allowed, ${KEYS_THIS_SESSION}`, String(not));
+  }
+  // The bar's words for it (barWords): sentences, no semicolon chain.
+  eq(input.barWords(OFF), 'Without a keyboard, a copy made here is sent only with Sync automatically, which is off for this connection.'
+    + ' Disconnect, turn it on in Settings under Clipboard, and connect again.');
+});
+
 test('clipboardConnect: asked at most once per connection per page load, as the page keeps it', () => {
   // The page keeps the ids it asked for, never in storage; a reload is a
   // new set, and asks again.
@@ -36561,6 +36605,44 @@ pageRun('clipboard, run: automatic mode offers a copy made while the session was
   run.local = 'two';
   await back();
   eq([run.clip.length, wireOf(run)], [2, [['share_clipboard_text', 'two']]], 'one read, of what the clipboard holds then');
+});
+
+pageRun('clipboard, run: on a touch screen a session on the keys says that a copy made here is not sent, once a session, and its settings say why', async (text) => {
+  // The maintainer's phone, 2026-12-07 (clipboardConnect's test): the page
+  // said nothing, and the Sharing ? said a copy goes over when it is pasted
+  // on the remote desktop, which without a keyboard it does not.
+  const phone = { touch: true, screenDetails: false, clipboardChange: true, clipboardRead: 'prompt', lastUsed: 1 };
+  const OFF = input.clipboardConnect({ clipboard: true, option: false, unavailable: '', state: 'prompt', direction: 'both', touch: true }).status;
+  const run = await clipboardLive(await runPage(text, { ...phone, connections: [savedEntry({ clipboard: true })] }));
+  eq(run.el('sessionStatus').textContent, input.barWords(OFF), 'said on the bar at go-live');
+  eq(/Sync automatically, which is off for this connection/.test(run.el('sessionStatus').textContent), true);
+  // A phone is back from another app by a reconnect, each time: not again.
+  const back = await lostAndBack(run);
+  await back();
+  eq(run.el('sessionStatus').textContent, 'Reconnected', 'the same session back: said once');
+  // The session's Clipboard says how the session has it, a fact: it is
+  // settled when you connect, and its switch is the card's.
+  eq([run.el('barAutoRow').hidden, run.el('barAutoFact').textContent], [false, 'Off · Set when you connect']);
+  // The settings' own words on a touch screen.
+  eq(run.el('clipboardAutoHint').textContent,
+    'Copies cross without a key press while this tab has focus. Without a keyboard, a copy made here is sent only with this on.');
+  eq(/Without a keyboard, a copy made here goes over only with Sync automatically on/.test(run.el('clipboardHelp').textContent), true);
+  eq(/goes over when you paste it on the remote desktop/.test(run.el('clipboardHelp').textContent), false, 'which a phone cannot do');
+  // Only from the remote desktop shares nothing made here, and a computer has its keys: no word.
+  const from = await clipboardLive(await runPage(text, { ...phone, connections: [savedEntry({ clipboard: true, clipboardDirection: 'to-local' })] }));
+  eq(from.el('sessionStatus').textContent, '', 'only from the remote desktop');
+  const desk = await clipboardLive(await runPage(text, { ...phone, touch: false, connections: [savedEntry({ clipboard: true })] }));
+  eq(desk.el('sessionStatus').textContent, '', 'a computer');
+  eq([desk.el('barAutoRow').hidden, desk.el('barAutoFact').textContent], [false, 'Off · Set when you connect'], 'the fact on every screen');
+  // On, and allowed: the fact says so. A browser with no automatic mode has no row.
+  const auto = await clipboardLive(await runPage(text, { ...phone, clipboardRead: 'granted', connections: [AUTO_ENTRY] }));
+  eq([auto.el('barAutoRow').hidden, auto.el('barAutoFact').textContent, auto.el('sessionStatus').textContent],
+    [false, 'On · Set when you connect', '']);
+  const none = await clipboardLive(await runPage(text, { touch: true, screenDetails: false, lastUsed: 1, connections: [savedEntry({ clipboard: true })] }));
+  eq([none.el('barAutoRow').hidden, none.el('sessionStatus').textContent],
+    [true, 'Without a keyboard, this browser cannot send a copy made here to the remote desktop']);
+  eq([desk.el('clipboardAutoHint').textContent, /goes over when you paste it on the remote desktop/.test(desk.el('clipboardHelp').textContent)],
+    ['Copies cross without a key press while this tab has focus', true]);
 });
 
 pageRun('clipboard, run: Statistics counts what automatic mode did with each copy it heard of, since the page started, never a text', async (text) => {

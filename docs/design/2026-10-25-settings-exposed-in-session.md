@@ -53,7 +53,7 @@ is running.
 | Direction | `clipboardDirection` | **mid-session** (`set_clipboard_direction`) | bar clipboard popover | exposed |
 | Control characters | `clipboardControls` | **mid-session** (`set_clipboard_controls`) | bar clipboard popover | exposed |
 | Largest text | `clipboardLimit` | **mid-session** (`set_clipboard_text_limit`) | session window's Clipboard | exposed |
-| Sync automatically | `clipboardAuto` | fixed at login (settled once at Connect, `clipboardConnect`) | — | correct: card only |
+| Sync automatically | `clipboardAuto` | fixed at login (settled once at Connect, `clipboardConnect`) | — | correct: card only; the session window's Clipboard shows it as a fact (2026-12-07) |
 
 | Share camera | `shareCamera` | **mid-session** (`add_camera`, `remove_camera`; the camera is offered at each sign-in while it is on) | session window's Devices, and the card's window's before connecting (2026-12-04, `docs/design/2026-12-03-camera-microphone-and-usb.md`, 11) | exposed |
 | Share microphone | `shareMicrophone` | **mid-session** (its sound in place of silence; shared from go-live while it is on) | session window's Devices, and the card's window's before connecting | exposed |

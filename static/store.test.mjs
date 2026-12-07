@@ -1434,6 +1434,19 @@ test("the clipboard's ? says how copies cross and where remote files go, and nam
   for (const auto of [false, undefined, 'true']) {
     eq(store.clipboardHelp(auto), words(false), `${auto}: no word of a switch that is not there`);
   }
+  // On a touch screen (the maintainer's phone, 2026-12-07): a paste on the
+  // remote desktop makes no paste event here without a keyboard, so a copy
+  // made here goes over with Sync automatically alone, and where the
+  // browser has none, not at all.
+  const first = "A copy on the remote desktop comes here when you make it with a key or a click, since a browser lets a page write this computer's clipboard only then. ";
+  eq(store.clipboardHelp(true, true)[0], first
+    + 'Without a keyboard, a copy made here goes over only with Sync automatically on, which lets copies cross without a key press while this tab has focus.');
+  eq(store.clipboardHelp(false, true)[0], first + 'Without a keyboard, this browser cannot send a copy made here.');
+  eq([store.clipboardHelp(true, true).slice(1), store.clipboardHelp(false, true).slice(1)], [words(true).slice(1), words(false).slice(1)]);
+  for (const touch of [false, undefined, 'true', 1]) eq(store.clipboardHelp(true, touch), words(true), `${touch}: not a touch screen`);
+  for (const para of [...store.clipboardHelp(true, true), ...store.clipboardHelp(false, true)]) {
+    eq([/[.]$/.test(para), para.includes(';'), /channel|negotiat|bidi/i.test(para)], [true, false, false], para);
+  }
   // The page's wording rules (docs/design/2026-10-19-wording.md): sentences
   // each ending in a full stop, no semicolon chains, the page's words, and
   // no browser named for what Chromium's all have.
@@ -3501,6 +3514,16 @@ test("Sync automatically shows only in a browser that has it, and off with its r
   // (docs/design/2026-10-19-wording.md); for a grant the site's settings
   // block, how to lift the block.
   eq(store.clipboardAutoOption(''), { shown: true, disabled: false, hint: 'Copies cross without a key press while this tab has focus' });
+  // On a touch screen it is the one way a copy made here is sent, and its
+  // subtitle says so (the maintainer's phone, 2026-12-07); a reason it
+  // cannot run is the reason, as anywhere.
+  eq(store.clipboardAutoOption('', true), {
+    shown: true, disabled: false,
+    hint: 'Copies cross without a key press while this tab has focus. Without a keyboard, a copy made here is sent only with this on.',
+  });
+  eq(store.clipboardAutoOption('not in this browser', true), { shown: false, disabled: true, hint: '' });
+  eq(store.clipboardAutoOption('not in an embedded page', true), store.clipboardAutoOption('not in an embedded page'));
+  for (const touch of [false, undefined, 'true', 1]) eq(store.clipboardAutoOption('', touch), store.clipboardAutoOption(''), String(touch));
   eq(store.CLIPBOARD_AUTO_HINT, 'Copies cross without a key press while this tab has focus');
   eq(store.clipboardAutoOption('not in this browser'), { shown: false, disabled: true, hint: '' }, 'hidden: nothing here turns it on');
   eq(store.clipboardAutoOption('blocked in site settings'),

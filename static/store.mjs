@@ -735,6 +735,10 @@ export function clipboardAutoUnavailable(env) {
 /// API's (the design's "Chrome's automatic mode", "What it claims").
 export const CLIPBOARD_AUTO_HINT = 'Copies cross without a key press while this tab has focus';
 
+/// The same on a touch screen, with what the switch is there
+/// (`clipboardAutoOption`).
+export const CLIPBOARD_AUTO_HINT_TOUCH = `${CLIPBOARD_AUTO_HINT}. Without a keyboard, a copy made here is sent only with this on.`;
+
 /// How the window offers Chrome's automatic mode, Sync automatically,
 /// given `unavailable`, `clipboardAutoUnavailable`'s answer: `{ shown,
 /// disabled, hint }`. Hidden in a browser without it (the maintainer,
@@ -746,8 +750,15 @@ export const CLIPBOARD_AUTO_HINT = 'Copies cross without a key press while this 
 /// where it can run, the hint says what it claims. A connection saved with
 /// it keeps it even so; Connect is what runs the keys instead, and says
 /// why (`clipboardConnect`).
-export function clipboardAutoOption(unavailable) {
-  if (!unavailable) return { shown: true, disabled: false, hint: CLIPBOARD_AUTO_HINT };
+///
+/// On a touch screen (`touch` true) the hint also says what the switch is
+/// there: without it a copy made here is sent in the paste event alone, a
+/// keyboard's paste chord, which a phone has not, so it is the one way a
+/// copy made on a phone reaches the remote desktop (the maintainer's phone,
+/// 2026-12-07, its session on the keys and nothing saying what that meant;
+/// `clipboardConnect`, input.mjs).
+export function clipboardAutoOption(unavailable, touch) {
+  if (!unavailable) return { shown: true, disabled: false, hint: touch === true ? CLIPBOARD_AUTO_HINT_TOUCH : CLIPBOARD_AUTO_HINT };
   if (unavailable === 'not in this browser') return { shown: false, disabled: true, hint: '' };
   const reason = sentenceCase(unavailable);
   const hint = unavailable === SITE_BLOCKED ? `${reason}. ${sentenceCase(RESET_ADVICE)}.` : reason;
@@ -1031,12 +1042,21 @@ export function clipboardSwitchHint(mac, direction) {
 /// paste event (`pasteChord`). It names no key to paste with: how a person
 /// pastes on the remote desktop is theirs (the maintainer, 2026-11-04).
 /// Remote files are brought by the clipboard popover, and dragged out
-/// only in Chromium.
-export function clipboardHelp(auto) {
+/// only in Chromium. On a touch screen (`touch` true) a paste on the remote
+/// desktop makes no paste event here without a keyboard, so the words say
+/// what does send a copy made here: Sync automatically where it shows,
+/// nothing where the browser has none (the maintainer's phone, 2026-12-07).
+export function clipboardHelp(auto, touch) {
+  let here = 'A copy on this computer goes over when you paste it on the remote desktop.'
+    + (auto === true ? ' With Sync automatically on, the browser lets copies cross without a key press while this tab has focus.' : '');
+  if (touch === true) {
+    here = auto === true
+      ? 'Without a keyboard, a copy made here goes over only with Sync automatically on, which lets copies cross without a key press while this tab has focus.'
+      : 'Without a keyboard, this browser cannot send a copy made here.';
+  }
   return [
     "A copy on the remote desktop comes here when you make it with a key or a click, since a browser lets a page write this computer's clipboard only then. "
-      + 'A copy on this computer goes over when you paste it on the remote desktop.'
-      + (auto === true ? ' With Sync automatically on, the browser lets copies cross without a key press while this tab has focus.' : ''),
+      + here,
     "Files copied on the remote desktop can't be pasted here, since a browser can't put files on this computer's clipboard. "
       + 'The clipboard button on the session bar brings them here to save. In Chrome you can also drag them into a folder. '
       + 'To send files there, drop them on the remote desktop.',

@@ -1915,7 +1915,10 @@ before core's.
   and tested there with its words, since wave 5; wave 4 composed them in `index.html`,
   where only a fake-DOM run read them.
 - **Connect** decides by `clipboardConnect({ clipboard, option, unavailable, state, asked,
-  fullscreen, mac, direction, needsGesture })`, pure,
+  fullscreen, mac, direction, needsGesture, touch })`, pure (`touch`, since 2026-12-07:
+  on a touch screen the keys send nothing made here, and each key-driven outcome that
+  shares toward the remote desktop says so in its status, the option off included;
+  `docs/design/2026-10-19-reconnect.md`, What the phone's own numbers said),
   in `input.mjs`, and it runs first in `doConnect`, before anything else Connect does, in
   every mode (one window, A and C):
   - the option off or unavailable: key-driven, the reason in the status line when it is

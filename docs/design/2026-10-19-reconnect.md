@@ -400,6 +400,84 @@ phone, whose Chrome cannot be driven from here: that this is what its
 paste met is what a path of its length predicts, every time, and the
 three rows above are what will say so or say what else it is.
 
+### What the phone's own numbers said (2026-12-07)
+
+They said what else it is. With the rule above deployed the maintainer's
+phone still pasted the older text, and one Send of its Statistics read
+
+```
+Mode keys
+This browser says when a copy is made here, reading the clipboard not allowed yet
+Copies heard 1, 0 while reconnecting, 0 without the focus, 1 with no session to offer them to
+Clipboard reads 0, 0 once reconnected, 0 refused, 0 offered, 0 this page's own writes
+```
+
+The session was never in automatic mode: the permission had not been
+given, so Connect ran it on the keys. A copy made on the way back
+(2026-12-04) and Lists that cross are both faults of automatic mode, real
+ones, found in the lab and held there; neither is what the phone met.
+That the phone ran automatic mode was taken for granted on 2026-12-04 and
+not measured, which the counters now do.
+
+On the keys a copy made here reaches the remote desktop in the paste
+event alone (Clipboard in the page, Local to remote): a keyboard's paste
+chord makes one, and a tap on the remote desktop's own Paste makes none.
+So **on a touch screen, without a keyboard, the keys send nothing made
+here**, and nothing on the page said so: the keys are the default, and on
+a computer they need no word. The Sharing ? even said that a copy here
+goes over when it is pasted on the remote desktop.
+
+What the page does now, on a touch screen (`TOUCH_QUERY`), where the
+connection shares toward the remote desktop and the keys are what runs
+(`clipboardConnect`'s `touch`):
+
+- **Sync automatically off for the connection**: at go-live the bar says,
+  as a notice, `Without a keyboard, a copy made here is sent only with
+  Sync automatically, which is off for this connection. Disconnect, turn
+  it on in Settings under Clipboard, and connect again.` Before
+  connecting, since the mode is settled at Connect, in whose click the
+  permission is asked.
+- **A browser with no automatic mode** (no `clipboardchange`, or no
+  clipboard-read permission to ask about): `Without a keyboard, this
+  browser cannot send a copy made here to the remote desktop`.
+- **Sync automatically on and not what runs**: the reason, as anywhere,
+  ending `so without a keyboard a copy made here is not sent this
+  session` in place of the keys' names, and for a prompt that was not
+  allowed, `reload the page and connect again to be asked`, since the
+  page asks once a connection a page load.
+- **Once a session** (`clipboardNoteSaid`): the note is go-live's, a
+  phone is back from every other app by a reconnect, and a notice at each
+  of them would ring Settings' badge at every return. A Connect from the
+  card says it anew.
+- The switch's subtitle adds `Without a keyboard, a copy made here is
+  sent only with this on`, and the Sharing ? says the same in place of
+  the sentence about pasting (`clipboardAutoOption`, `clipboardHelp`).
+- On every screen, the session window's Sharing box shows `Sync
+  automatically` as the session runs it, `On` or `Off` and `Set when you
+  connect` (`#barAutoRow`), where the browser has automatic mode: the
+  one-window design listed the fact (B) and it had not been built, so a
+  session gave no way to see which mode it was in but Statistics.
+
+Said `without a keyboard` and not `on a phone`: a tablet with a keyboard
+pastes with its chord as a computer does.
+
+**Not changed: the default.** Sync automatically stays off for a new
+connection on every screen. With it on, every copy made on the phone
+while the tab has the focus is sent to the remote desktop, a password
+copied for another app among them, which is the person's to turn on.
+Turning it on by default on a touch screen, and turning it on during a
+session at a tap (the prompt needs one, and a session's mode is settled
+at Connect today), are the maintainer's to decide.
+
+Checked on the lab's gnome-remote-desktop 51.0 with the page made a
+phone's by Chrome's own emulation (448 x 857 at a ratio of 2, touch, no
+hover): with Sync automatically off the notice is in the activity at
+go-live, Settings' badge is on and the Sharing box reads `Off · Set when
+you connect`; with it on and the permission given, `clipboard --away
+--delay-ms 40` passes, the guest pasting the text copied during the cut.
+Not measured: the maintainer's phone in automatic mode, which their next
+try is.
+
 ## As built, 2026-10-31 (D-7, docs/audit/2026-10-30-full-review/)
 
 The wasm classifies the end itself, where it writes the text, and hands the
