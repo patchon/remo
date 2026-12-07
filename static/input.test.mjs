@@ -16221,9 +16221,14 @@ class FakeWindow extends FakeTarget {
     this.frames.push(fn);
     return this.frames.length;
   }
-  /// Every timer due by the run's clock, once each.
+  /// Every timer due by the run's clock, once each, but one that a timer
+  /// run before it cleared: a browser runs no cleared timer (HTML 8.6,
+  /// "clearTimeout"), and run here it took a debounce's handle with it, so
+  /// that the debounce's next timer was never cleared and fired beside the
+  /// one after.
   runTimers() {
     for (const t of this.timers.filter((x) => !x.cleared && !x.done && x.due <= this.run.clock.now)) {
+      if (t.cleared) continue;
       if (t.every) t.due += t.every; else t.done = true;
       t.fn();
     }
