@@ -834,6 +834,20 @@ lab's gnome-remote-desktop 51.0: the page as it was failed, nothing
 offered once back and the old text pasted; with the copy kept for the
 session's return, 3 runs of 3 pass.
 
+**The same over a path longer than a LAN** (`--delay-ms 40`, 2026-12-07;
+`docs/design/2026-10-19-reconnect.md`, Lists that cross). A phone's return
+is over the internet, and there the copy is offered before the server's
+own announcement of its clipboard has arrived, which on the lab's LAN it
+is in one run of several: a check that passed on the LAN said nothing of
+it. `--delay-ms` puts a delay each way between the check's proxy and the
+server (`tools/netem_relay.py`), as `latency`'s does. What it found: with
+40 ms each way, 2 runs of 2 failed, the copy offered and the guest pasting
+nothing, core having taken the server's announcement, which crossed the
+offer, for a newer copy there; with core's rule for lists that cross,
+3 runs of 3 pass. The check also prints what the page itself counted of
+automatic mode's steps (Statistics' Clipboard: the copies heard and the
+reads made of them), a desktop Chrome's numbers to read a phone's against.
+
 ## 21. A lost connection, and the same session back
 
 `tools/suite/live.py reconnect` (2026-11-18): the page signs in, the

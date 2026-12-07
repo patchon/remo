@@ -322,6 +322,84 @@ Counts and outcomes alone, as everything of the clipboard's. The lab's
 `live.py clipboard --away` prints the three rows as a desktop Chrome has
 them, to read a phone's against.
 
+### Lists that cross (2026-12-07)
+
+The first run of the lab's check with those rows failed, where it had
+passed every time before: the copy made during the cut was heard, kept,
+read and offered once back (`Copies heard 2, 1 while reconnecting`,
+`Clipboard reads 2, 1 once reconnected, 2 offered`), and the guest pasted
+nothing. The page's log of that login's clipboard, core's lines:
+
+```
+26.089  Format List of 0 formats sent              the login's first list
+26.097  Format List of 1 format sent, offering 104 bytes     the copy
+26.100  the server answered the first Format List
+26.101  server Format List of 1 formats, ids [13]
+26.101  the remote clipboard moved on: the offer is forgotten
+26.103  the server asked for format 13, answered FAIL
+26.401  the server asked for format 13, answered FAIL        the paste
+```
+
+gnome-remote-desktop announces the clipboard it holds straight after it
+answers a connection's first list: the list at 26.101, of the text it
+kept from before the cut. Core took every server list for a newer copy on
+the remote desktop and forgot its own offer at it. But this list was sent
+before the server had read the offer: a static channel delivers in order,
+and a Format List's recipient "has to update its local system clipboard
+... and then send the Format List Response PDU in response" (MS-RDPECLIP
+1.3.2.2.1; 3.1.5.2.2, "the recipient MUST send a Format List Response
+PDU"), so a server list that comes before the answer to our list is older
+than our list there. The server then read the offer, put it over its own
+clipboard and asked for its text, twice, and was told FAIL, twice.
+
+Whether the two cross is a matter of milliseconds. The offer goes once
+the clipboard's read, a promise, has settled; the server's announcement
+arrives a round trip after the login's first list. On the LAN, in the four
+runs of the check that had passed, the announcement came 6 to 11 ms after
+that list and the offer 13 to 31 ms after it: the announcement first, and
+nothing is wrong, the offer going after it. In the run that failed the
+offer went 8 ms after the list and the announcement came 11 ms after it.
+On any path longer than a LAN the offer goes first every time, which is a
+phone's path. With 40 ms each way between the proxy and the server
+(`live.py clipboard --away --delay-ms 40`) the check failed 2 runs of 2
+with the same lines, the offer 3 and 10 ms after the first list and the
+answer to that list 105 and 120 ms after it.
+
+**The rule, core's** (`crossed_ours` in `cliprdr/handler.rs`): a server
+Format List that comes while our latest offer awaits its answer crossed
+it, and moves nothing on. It is answered OK, as every list is; the offer
+stays, to answer the server's requests; nothing of the list is fetched,
+since the server has put ours over what it listed; and no frontend hears
+of it. The specification says nothing of lists that cross, so this is
+what the order on the channel means and not a rule of its own. **Not for
+ever**: an offer's answer is waited for as long as a request's
+(`CLIPBOARD_REQUEST_TIMEOUT`, 5 s), after which a server list is a copy
+made there, as before, so a server that answered no list of ours, which
+3.1.5.2.2 forbids and none of the lab's does, would lose an offer to its
+own copy as it did and not every copy it makes for the session's rest.
+
+Held by core's tests of the order above (the offer kept, the text answered
+at each request, nothing said of the crossed list, the next list after
+the answer a newer copy as before) and of the wait's end. On the lab's
+gnome-remote-desktop 51.0, `live.py clipboard --away --delay-ms 40`:
+2 runs of 2 failed before, the guest pasting nothing; 3 runs of 3 pass
+with the rule, the guest pasting the text copied during the cut, the
+login's lines then
+
+```
+35.435  Format List of 0 formats sent
+35.441  Format List of 1 format sent, offering 104 bytes
+35.526  the server answered the first Format List
+35.527  server Format List of 1 formats, ids [13]
+35.527  the server sent its Format List before it read ours: ours is the newer there and stays offered
+35.537  the server asked for format 13, answered with 104 bytes
+```
+
+and the check without the delay passes as before. Not measured on the
+phone, whose Chrome cannot be driven from here: that this is what its
+paste met is what a path of its length predicts, every time, and the
+three rows above are what will say so or say what else it is.
+
 ## As built, 2026-10-31 (D-7, docs/audit/2026-10-30-full-review/)
 
 The wasm classifies the end itself, where it writes the text, and hands the

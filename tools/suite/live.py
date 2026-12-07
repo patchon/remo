@@ -2039,7 +2039,10 @@ def clipboard_away(args, live, report, field):
     page is back. A phone does this at every return from another app: Android cuts a hidden
     page's connection, and Chrome says the clipboard changed once, as the page gets the focus,
     which is while it reconnects. With `--away-no-copy` no text is copied during the cut, so the
-    guest pastes the one from before: the check's own check, which has to fail."""
+    guest pastes the one from before: the check's own check, which has to fail. With `--delay-ms`
+    the path to the server is that much longer each way, as a phone's is: the copy is then offered
+    before the server's own announcement of its clipboard has arrived, and has to survive it
+    (docs/design/2026-10-19-reconnect.md, Lists that cross)."""
     page, stage = live.page, live.stage
 
     def pastes():
@@ -2104,7 +2107,7 @@ def clipboard_check(args, out):
     live = Live(args, out, report)
     try:
         away = args.away or args.away_no_copy
-        ready = live.open('clipboard', seconds=600, clipboard='both', clipboard_auto=away)
+        ready = live.open('clipboard', seconds=600, clipboard='both', clipboard_auto=away, delay_ms=args.delay_ms)
         page, stage = live.page, live.stage
         texts = ready.get('texts') or []
         report['texts'] = len(texts)
@@ -3420,6 +3423,11 @@ def main():
                      help='in a session that syncs the clipboard automatically, cut the connection, copy a text '
                           'here while it is down, and hold what the guest pastes once the page is back to that '
                           'text (a phone back from another app)')
+    clp.add_argument('--delay-ms', type=float, default=0,
+                     help='a delay each way between the proxy and the server (tools/netem_relay.py), a path '
+                          'longer than a LAN: with --away at 40, the copy made during the cut is offered before '
+                          "the server's own announcement of its clipboard has arrived, every time, as from a "
+                          'phone (docs/design/2026-10-19-reconnect.md, Lists that cross)')
     clp.add_argument('--away-no-copy', action='store_true',
                      help="as --away with no text copied during the cut, so the guest pastes the one from before: "
                           "the check's own check, which has to fail")

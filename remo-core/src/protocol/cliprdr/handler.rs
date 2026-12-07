@@ -293,6 +293,9 @@ pub(crate) struct CliprdrHandler {
     first_list_awaiting: bool,
     /// Offers sent after it that await theirs, in order.
     offers_awaiting: u32,
+    /// When the latest offer's Format List went, by the caller's clock: how
+    /// long its answer has been awaited ([`Self::crossed_ours`]).
+    offer_sent: Option<Duration>,
     /// The user's copy intent since the answer.
     intent: Intent,
     /// What this client last offered, while the remote clipboard is still
@@ -366,6 +369,7 @@ impl CliprdrHandler {
             answered: false,
             first_list_awaiting: false,
             offers_awaiting: 0,
+            offer_sent: None,
             intent: Intent::None,
             offer: None,
             input_since_offer: false,
@@ -603,7 +607,7 @@ impl CliprdrHandler {
         };
         if outcome == ClipboardOffer::Sent {
             let (count, bytes) = (offer.len(), offer.total_bytes());
-            self.send_offer(file_offer_formats(), Held::Files(offer), &mut out);
+            self.send_offer(file_offer_formats(), Held::Files(offer), now, &mut out);
             log::debug!(
                 "[cliprdr] Format List of 1 format sent, offering {count} files of {bytes} bytes"
             );
@@ -873,6 +877,7 @@ impl CliprdrHandler {
             self.send_offer(
                 text_offer_formats(),
                 Held::Text(text.into_bytes()),
+                now,
                 &mut out,
             );
             log::debug!("[cliprdr] Format List of 1 format sent, offering {bytes} bytes");
@@ -904,7 +909,7 @@ impl CliprdrHandler {
             let (width, height) = (image.width, image.height);
             let formats = image_offer_formats(image.original_format());
             let count = formats.len();
-            self.send_offer(formats, Held::Image(image), &mut out);
+            self.send_offer(formats, Held::Image(image), now, &mut out);
             log::debug!(
                 "[cliprdr] Format List of {count} formats sent, offering an image {width}x{height} of \
                  {bytes} bytes"
@@ -943,6 +948,7 @@ impl CliprdrHandler {
             self.send_offer(
                 text_offer_formats(),
                 Held::Text(encode_unicode_text("")),
+                now,
                 &mut out,
             );
             log::debug!("[cliprdr] Format List of 1 format sent, clearing the remote clipboard");
@@ -954,12 +960,19 @@ impl CliprdrHandler {
 
     /// An offer's Format List goes, and what it offers is kept to answer the
     /// server's requests.
-    fn send_offer(&mut self, formats: Vec<Format>, held: Held, out: &mut Output) {
+    fn send_offer(
+        &mut self,
+        formats: Vec<Format>,
+        held: Held,
+        now: Option<Duration>,
+        out: &mut Output,
+    ) {
         // A range the frontend was answering is of the offer this replaces:
         // failed before the new list goes, so the server reads them in order.
         self.fail_pending_ranges(out);
         out.send(&Pdu::FormatList(formats), self.long_names);
         self.offers_awaiting = self.offers_awaiting.saturating_add(1);
+        self.offer_sent = now;
         self.offer = Some(held);
         self.input_since_offer = false;
         // The remote's files are no longer its clipboard's once ours is.
@@ -1313,6 +1326,7 @@ impl CliprdrHandler {
         self.answered = false;
         self.first_list_awaiting = true;
         self.offers_awaiting = 0;
+        self.offer_sent = None;
         self.intent = Intent::None;
         self.delivered = None;
         // The request in flight goes unanswered, the restarted server owing
@@ -1423,6 +1437,33 @@ impl CliprdrHandler {
                 id(list.jpeg),
                 id(list.gif)
             );
+        }
+        // Lists that cross. A static channel delivers in order, and a
+        // Format List's recipient "has to update its local system clipboard
+        // ... and then send the Format List Response PDU in response"
+        // (MS-RDPECLIP 1.3.2.2.1; 3.1.5.2.2, "the recipient MUST send a
+        // Format List Response PDU"), so a server list that reaches us
+        // before the answer to our latest offer was sent before the server
+        // took that offer. There ours came second: ours is what the remote
+        // clipboard holds now, the server asks us for it, and its own list
+        // names a clipboard it has already put ours over. So such a list
+        // moves nothing on, is not fetched and is said to no frontend. The
+        // specification says nothing of lists that cross; this is what the
+        // order on the channel means, and what gnome-remote-desktop 51.0
+        // does, measured on 2026-12-07: taken for a newer copy on the remote
+        // desktop, as every server list was, the offer was forgotten here
+        // and each request for it answered FAIL, so a paste there gave
+        // nothing. It announces the clipboard it holds straight after
+        // answering a connection's first list, which is when a page back
+        // from a reconnect offers the copy made meanwhile: on a path longer
+        // than a LAN, every time (docs/design/2026-10-19-reconnect.md, Lists
+        // that cross).
+        if self.crossed_ours(now) {
+            log::debug!(
+                "[cliprdr] the server sent its Format List before it read ours: ours is the \
+                 newer there and stays offered"
+            );
+            return;
         }
         self.remote_moved_on(out);
         // What the remote clipboard holds now, by kind, for every list
@@ -1612,6 +1653,24 @@ impl CliprdrHandler {
                 format: format_id,
                 early: !self.input_since_offer,
             });
+        }
+    }
+
+    /// Whether a server list that comes now crossed an offer of ours on its
+    /// way (`on_server_list`): our latest offer's list still awaits its
+    /// answer. Not for ever: an answer is waited for as long as a request's
+    /// is ([`CLIPBOARD_REQUEST_TIMEOUT`]), and a list of the server's after
+    /// that is a copy made there, as every list was before this rule, so a
+    /// server that answered no list of ours would lose an offer to its own
+    /// copy as before, and not every copy it makes for the rest of the
+    /// session. Without a clock nothing expires, as for a request.
+    fn crossed_ours(&self, now: Option<Duration>) -> bool {
+        if self.offers_awaiting == 0 {
+            return false;
+        }
+        match (self.offer_sent, now) {
+            (Some(sent), Some(now)) => now.saturating_sub(sent) <= CLIPBOARD_REQUEST_TIMEOUT,
+            _ => true,
         }
     }
 
@@ -2884,6 +2943,7 @@ mod tests {
             offer_of(vec![entry("a", Some(4), false), entry("d", None, true)]),
             at(10),
         );
+        h.on_message(OK.to_vec(), at(10));
         // Past the offer, negative, a directory's range.
         assert_eq!(
             sent(&h.on_message(file_request(5, 2, FileRequest::Size), at(11))),
@@ -3466,6 +3526,7 @@ mod tests {
         );
         h.set_text_limit(8 << 20);
         assert_eq!(h.offer(&text(&just_past), at(1)).0, ClipboardOffer::Sent);
+        h.on_message(OK.to_vec(), at(1));
         // A remote text of that size comes here under the larger limit, and
         // not once the limit is back.
         h.on_input(at(2));
@@ -4409,6 +4470,118 @@ mod tests {
         assert_eq!(
             sent(&h.on_message(request(13), at(3))),
             [DATA_FAIL.to_vec()]
+        );
+    }
+
+    /// Lists that cross. A server list that comes before the server's answer
+    /// to ours was sent before the server read ours: there ours came second,
+    /// so ours is what the remote clipboard holds, and the server asks us for
+    /// it. Taken for a newer copy on the remote desktop, as it was, the
+    /// offer was forgotten and every request for it failed, so a paste there
+    /// gave nothing. Found 2026-12-07 by the lab's check, after a copy made
+    /// on the maintainer's phone still did not reach the remote desktop;
+    /// the order below is the lab's gnome-remote-desktop 51.0 after a
+    /// rejoin, off the page's log: its own list for the clipboard it still
+    /// held, 4 ms after the offer of a copy made while the page was away,
+    /// then its request.
+    #[test]
+    fn a_server_list_that_crossed_our_offer_leaves_the_offer() {
+        crate::test_log::install();
+        let mut h = CliprdrHandler::new(
+            ClipboardDirection::Both,
+            ClipboardControls::Strip,
+            false,
+            false,
+        );
+        h.on_message(GRD_CLIPRDR_CAPS.to_vec(), at(0));
+        // Monitor Ready: our empty first list goes.
+        h.on_message(RDPECLIP_4_1_2.to_vec(), at(0));
+        // The copy made while away, offered before that list is answered.
+        let (outcome, out) = h.offer(&text("hello world"), at(8));
+        assert_eq!(outcome, ClipboardOffer::Sent);
+        assert_eq!(sent(&out), [LONG_OFFER.to_vec()]);
+        // The server's answer to the empty list, then its own list, sent
+        // before it read our offer.
+        h.on_message(OK.to_vec(), at(11));
+        let crossed = h.on_message(list(&[13]), at(12));
+        assert_eq!(
+            sent(&crossed),
+            [OK.to_vec()],
+            "answered OK as every list is, and nothing asked of it"
+        );
+        assert!(
+            crossed.events.is_empty(),
+            "no copy on the remote desktop is said: ours is what it holds"
+        );
+        assert!(crate::test_log::records().iter().any(|(l, m)| {
+            *l == Level::Debug && m.starts_with("[cliprdr]") && m.contains("before it read ours")
+        }));
+        // Its request for ours, as grd makes at once, and at the paste.
+        for ms in [14, 300] {
+            assert_eq!(
+                sent(&h.on_message(RDPECLIP_4_4_1.to_vec(), at(ms))),
+                [RDPECLIP_4_4_2.to_vec()],
+                "the text, not FAIL"
+            );
+        }
+        // Its answer to our offer is said to the frontend as the offer's.
+        let answered = h.on_message(OK.to_vec(), at(301));
+        assert!(matches!(
+            answered.events[..],
+            [ClipboardEvent::OfferAnswered { ok: true }]
+        ));
+        // A list after that answer is a newer copy on the remote desktop,
+        // as before: the offer goes.
+        let newer = h.on_message(list(&[13]), at(400));
+        assert!(newer
+            .events
+            .iter()
+            .any(|e| matches!(e, ClipboardEvent::RemoteList { .. })));
+        assert_eq!(
+            sent(&h.on_message(request(13), at(401))),
+            [DATA_FAIL.to_vec()]
+        );
+    }
+
+    /// The same mid-session, with the person's own key before the server's
+    /// list: a list that crossed our offer is not fetched either, the
+    /// server having put ours over what it listed.
+    #[test]
+    fn a_server_list_that_crossed_our_offer_is_not_fetched() {
+        let mut h = both();
+        h.on_input(at(0));
+        h.offer(&text("mine"), at(10));
+        let crossed = h.on_message(list(&[13]), at(11));
+        assert_eq!(sent(&crossed), [OK.to_vec()], "no Format Data Request");
+        assert!(crossed.events.is_empty());
+        // Answered, the next list of the server's is fetched as any is.
+        h.on_message(OK.to_vec(), at(12));
+        h.on_input(at(20));
+        let fetched = h.on_message(list(&[13]), at(21));
+        assert_eq!(sent(&fetched).len(), 2, "OK and the request for the text");
+    }
+
+    /// The crossing is no wait for ever: a server that has not answered our
+    /// offer within the time a request is given has its next list taken as
+    /// a copy made there, as before, so its copies still come here.
+    #[test]
+    fn an_offer_unanswered_for_5_s_no_longer_holds_the_servers_list_off() {
+        let mut h = both();
+        h.offer(&text("mine"), at(0));
+        // Within the wait the list crossed ours, and says nothing.
+        assert!(h.on_message(list(&[13]), at(5_000)).events.is_empty());
+        // Past it, a list is the remote desktop's newer copy.
+        h.on_input(at(5_100));
+        let out = h.on_message(list(&[13]), at(5_101));
+        assert!(out
+            .events
+            .iter()
+            .any(|e| matches!(e, ClipboardEvent::RemoteList { .. })));
+        assert_eq!(sent(&out).len(), 2, "OK and the request for the text");
+        assert_eq!(
+            sent(&h.on_message(request(13), at(5_102)))[0],
+            DATA_FAIL.to_vec(),
+            "the offer is gone, as before"
         );
     }
 
