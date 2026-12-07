@@ -29603,6 +29603,54 @@ pageRun("Firefox's full screen asks for its own keyboard lock, and the button pr
   eq([doc.fullscreenElement === doc.documentElement, full.dataset.why, run.log.filter((l) => l.startsWith('keyboard.'))], [true, 'Hold Esc to leave', []],
      'taken: Esc held to leave, no other lock asked');
   eq(said(run, "full screen: the browser's own shortcuts go to the remote desktop, not the system's; hold Esc to leave"), true, 'said in Logs');
+pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize at the window too, leaves a Fit desktop's picture as it is fitted", async (text) => {
+  // The maintainer, from the phone, 2026-12-07: a tap on the keyboard
+  // button stretched the desktop over the whole screen, and it shrank back
+  // as the keyboard came up. Chrome says `resize` at the window whenever
+  // the visible viewport changes, the layout viewport as it was (Chromium's
+  // WebViewImpl::ResizeWithBrowserControls: "virtual keyboard causes resize
+  // of only visual viewport", crbug.com/1353728), and with Fit to browser
+  // window every such event stretched the canvas over the stage until the
+  // debounced request found the desktop already there, 300 ms later. That
+  // is a computer's window, whose desktop is its stage; a phone's desktop
+  // is shown whole inside it. Measured in Chrome with the page as a phone
+  // on the lab's GNOME guest: a picture of 448 x 599 drawn 448 x 857 for
+  // 300 ms, as the keyboard came and again as it went.
+  const run = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+  Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
+  const { el } = run;
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+  await oneWindowLive(text, 'Fit to browser window', run);
+  eq([run.o.width, run.o.height], [640, 856], "the window's size at 100%, no narrower than the page asks for");
+  const canvas = el('rdp-canvas');
+  run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  const box = () => [canvas.style.width, canvas.style.height];
+  eq(box(), ['448px', '599px'], 'the whole desktop, as wide as the stage');
+  const view = run.tab.visualViewport;
+  const asked = run.controller.sizes.length;
+  for (const [height, what] of [[500, 'the keyboard up'], [857, 'the keyboard down again']]) {
+    if (height < 857) {
+      el('kbdBtn').dispatch('click');
+      el('softKeys').dispatch('focus');
+    }
+    view.height = height;
+    view.dispatch('resize');
+    run.tab.dispatch('resize');
+    eq(box(), ['448px', '599px'], what + ': as fitted, at once');
+    await waitOut(run, 300);
+    eq([box(), run.controller.sizes.length], [['448px', '599px'], asked], what + ': and once the window is followed, nothing asked');
+  }
+  // Turned, the window is another: the picture is fitted whole into it,
+  // never stretched over it, while its size is asked for.
+  Object.assign(run.tab, { innerWidth: 857, innerHeight: 448 });
+  Object.assign(view, { width: 857, height: 448 });
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 857, height: 448 };
+  run.tab.dispatch('resize');
+  eq(box(), ['334px', '448px'], 'turned: whole in the new stage while the request waits');
+  await waitOut(run, 300);
+  eq(run.controller.sizes.slice(asked), [[856, 480, 100]], "turned: the new window's size asked for");
+});
+
   full.dispatch('click');
   await flush();
   eq([doc.fullscreenElement, full.dataset.why], [null, 'Keys the browser keeps, Ctrl+W among them, reach the remote desktop in full screen'],

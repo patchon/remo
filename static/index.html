@@ -9975,7 +9975,22 @@
       // window grown past it left the picture squeezed until the next
       // server resize.
       if (!followsWindow(sizeChoice, sessionLayout)) { showCanvasBox(); return; }
-      fitCanvasToWindow();
+      // The stretch is a computer's, whose Fit desktop is its stage. On a
+      // touch screen the desktop is shown whole inside the stage, its
+      // proportions kept (showCanvasBox's `fitted`), so the picture is laid
+      // out so in the stage as it now is and never stretched over it: and
+      // there a resize is often no change of the window at all. Chrome says
+      // `resize` at the window whenever the visible viewport changes, the
+      // layout viewport as it was (Chromium's
+      // WebViewImpl::ResizeWithBrowserControls: "virtual keyboard causes
+      // resize of only visual viewport", crbug.com/1353728), so the phone's
+      // keyboard coming up and going down each stretched a Fit desktop over
+      // the whole screen for the 300 ms until followWindow found it already
+      // there (the maintainer, from the phone, 2026-12-07; measured with
+      // the page as a phone on the lab's GNOME guest, 448 x 599 drawn
+      // 448 x 857). The window is still followed: turned, the phone asks
+      // for its new size.
+      if (onTouchScreen) showCanvasBox(); else fitCanvasToWindow();
       followWindow();
     });
 
