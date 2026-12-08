@@ -165,4 +165,8 @@ harness's Chrome, against the lab (2026-12-08):
 - **The suite has no check that runs the page as a phone.** The lab runs
   behind these numbers were made with a wrapper outside the tree
   (`ideas.md`).
-- The pinch past whole, a desktop smaller than the window, stays an idea.
+- The pinch past whole was built later the same evening
+  (`docs/design/2026-10-20-phone-step-3.md`, A pinch past whole): with the
+  phone's keyboard up, the picture made smaller until all of the desktop
+  shows over the keys. It is the picture's alone: the density follows a zoom
+  in and never a view under whole.

@@ -3066,21 +3066,42 @@ export function fitWaitsForKeyboard({ touch, editing, held, viewHeight, windowHe
   return Number.isFinite(width) && width === widthRunning;
 }
 
-/// The most a view zooms the whole desktop, and the zoom under which a view
-/// let go of goes back to whole.
+/// The most a view zooms the whole desktop, the zoom within which a view
+/// let go of goes back to whole, and the least a view ever zooms.
 export const ZOOM_MAX = 8;
 export const ZOOM_SNAP = 1.1;
+export const ZOOM_LEAST = 0.25;
+
+/// The least a view zooms: the zoom at which the picture, its `box` as laid
+/// out whole, is whole in the `room` it shows in. 1 wherever the room holds
+/// the box, which is everywhere but under a phone's keyboard: the box is
+/// fitted into the room as the keyboard found it, and the room over the keys
+/// is shorter (448 x 599 in 448 x 432 on the lab's phone: 0.72). There a
+/// pinch goes on past whole until all of the desktop shows over the keys
+/// (docs/design/2026-10-20-phone-step-3.md, A pinch past whole; the
+/// maintainer's ask of 2026-12-08). Never under ZOOM_LEAST, whatever the
+/// room, and 1 where nothing is laid out.
+export function wholeZoom(box, room) {
+  if (!box || !room || !(box.width > 0) || !(box.height > 0) || !(room.width > 0) || !(room.height > 0)) return 1;
+  return Math.max(ZOOM_LEAST, Math.min(1, room.width / box.width, room.height / box.height));
+}
 
 /// A view of the fitted desktop: `{ zoom, x, y }`, its picture `zoom` times
 /// the laid-out `box` (`{ width, height }`) with its top left at (x, y) in
-/// the `room` the desktop shows in, CSS px. Held to whole..ZOOM_MAX; on each
-/// axis a picture larger than the room covers it, one no larger is centred.
+/// the `room` the desktop shows in, CSS px. Held to wholeZoom..ZOOM_MAX; on
+/// each axis a picture larger than the room covers it, one no larger is
+/// centred.
 export function clampView(view, box, room) {
-  const z = Number.isFinite(view.zoom) ? Math.min(Math.max(view.zoom, 1), ZOOM_MAX) : 1;
+  const z = Number.isFinite(view.zoom) ? Math.min(Math.max(view.zoom, wholeZoom(box, room)), ZOOM_MAX) : 1;
   const axis = (pos, size, roomSize) => {
-    if (size <= roomSize) return (roomSize - size) / 2;
+    const spare = roomSize - size;
+    // A picture that fills the room to within a thousandth of a pixel
+    // fills it: the zoom that makes it whole there is a quotient, and its
+    // product with the box is the room only to the last bit.
+    if (Math.abs(spare) < 1e-3) return 0;
+    if (spare > 0) return spare / 2;
     const p = Number.isFinite(pos) ? pos : 0;
-    return Math.min(Math.max(p, roomSize - size), 0);
+    return Math.min(Math.max(p, spare), 0);
   };
   return { zoom: z, x: axis(view.x, box.width * z, room.width), y: axis(view.y, box.height * z, room.height) };
 }
@@ -3090,7 +3111,7 @@ export function clampView(view, box, room) {
 /// their first midpoint kept under their midpoint now.
 export function pinchView(start, from, to, box, room) {
   const d0 = span(from[0], from[1]);
-  const zoom = Math.min(Math.max(start.zoom * (d0 > 0 ? span(to[0], to[1]) / d0 : 1), 1), ZOOM_MAX);
+  const zoom = Math.min(Math.max(start.zoom * (d0 > 0 ? span(to[0], to[1]) / d0 : 1), wholeZoom(box, room)), ZOOM_MAX);
   const m0 = middle(from[0], from[1]);
   const m1 = middle(to[0], to[1]);
   const px = (m0[0] - start.x) / start.zoom;
@@ -3105,14 +3126,32 @@ export function panView(view, dx, dy, box, room) {
   return { view: moved, rest: { dx: dx - (moved.x - view.x), dy: dy - (moved.y - view.y) } };
 }
 
-/// A view let go of: under ZOOM_SNAP, whole. Where it was let go, held to
-/// the room: a picture taller than its room, as a phone's keyboard leaves
-/// it, stays where two fingers moved it. Until 2026-12-08 a view under the
+/// A view let go of: near whole, whole. Where it was let go, held to the
+/// room: a picture taller than its room, as a phone's keyboard leaves it,
+/// stays where two fingers moved it. Until 2026-12-08 a view under the
 /// snap was put at its top as well, so what the keyboard covered showed
 /// only for as long as the fingers were down (the maintainer, from the
 /// phone: no way to see what is behind the keyboard).
+///
+/// Near whole is under ZOOM_SNAP, and over its inverse where a view goes
+/// under whole (wholeZoom): a tenth either way. Where the room leaves less
+/// than that under whole, half of what it leaves, so that the rest can
+/// still be had.
 export function settleView(view, box, room) {
-  return clampView(view.zoom < ZOOM_SNAP ? { zoom: 1, x: view.x, y: view.y } : view, box, room);
+  const under = Math.max(1 / ZOOM_SNAP, (1 + wholeZoom(box, room)) / 2);
+  const whole = view.zoom < ZOOM_SNAP && view.zoom > under;
+  return clampView(whole ? { zoom: 1, x: view.x, y: view.y } : view, box, room);
+}
+
+/// `view` as its room changes from `before` to `after`, held to the room it
+/// now has (clampView), and one that showed the picture whole in the room
+/// before, smaller than whole, shows it whole in this one: a keyboard grown
+/// a row leaves all of the desktop over it, as the person put it, and a
+/// keyboard gone leaves it whole. Any other view keeps its size.
+export function roomView(view, box, before, after) {
+  const was = before ? wholeZoom(box, before) : 1;
+  const all = was < 1 && Number.isFinite(view.zoom) && Math.abs(view.zoom - was) < 1e-6;
+  return clampView(all ? { zoom: wholeZoom(box, after), x: view.x, y: view.y } : view, box, after);
 }
 /// The view as a phone's keyboard finds it: held to the `room` over the
 /// keys, and where `point`, the place last pressed on the desktop (CSS px

@@ -2873,7 +2873,7 @@
                      there, in place of the two after them
                      (docs/design/2026-10-20-phone-step-1.md, then
                      docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md). -->
-                <p id="touchSizeHelp" hidden>On a touch screen each size is how big the desktop is, shown whole and scaled to fit this screen. Pinch to zoom in.</p>
+                <p id="touchSizeHelp" hidden>On a touch screen each size is how big the desktop is, shown whole and scaled to fit this screen. Pinch to zoom in. While the keyboard is up, pinch the other way to see all of the desktop over it.</p>
                 <p id="touchFullResHelp" hidden>With Use full resolution on, the remote desktop draws everything for this screen's pixels, and again for a zoom once you stop pinching, so its text is sharp however far you zoom in. The picture sharpens about half a second after your fingers lift. With it off, a zoom enlarges the picture, which is softer.</p>
                 <p id="touchFullResCostHelp" hidden>Full resolution means more pixels, and more still while zoomed in. That is more for the remote desktop to draw and send, and for this screen's device to decode. On a slow connection, or where the remote desktop shows everything smaller instead of sharper, off is the better choice.</p>
                 <p id="fullResHelp">On a high-resolution screen each size is how big the desktop looks. With Use full resolution on, the remote desktop gets every pixel of this screen and draws everything at a matching scale, so its text is as sharp as this computer's. With it off, the remote desktop gets the size as it looks, and the browser enlarges the picture, which is softer.</p>
@@ -4067,7 +4067,7 @@
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
              snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, barFloor, barViewTo, barGlides, translateOffset, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, connTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
-             touchGestures, clampView, pinchView, panView, settleView, viewOverKeys, placeShows, viewTransform,
+             touchGestures, clampView, pinchView, panView, settleView, roomView, viewOverKeys, placeShows, viewTransform,
              layoutChange, drawnView, glideFrames, glideTiming, glideWait, takesText, fitWaitsForKeyboard,
              heldRoom, shownRoomHeight, ROOM_HELD_MS,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
@@ -6610,8 +6610,11 @@
       // keys: the picture kept its top there whatever was pressed, and what
       // was typed into could lie behind the keyboard (the maintainer, from
       // the phone, 2026-12-08).
+      // A view that showed all of the desktop over the keys goes on showing
+      // all of it in the room it now has, whole once the keyboard has gone
+      // (viewInRoom).
       if (gestures && oneCanvas) {
-        showTouchView(viewOverKeys(currentTouchView(), touchBox(), touchRoom(), softFollow), true);
+        showTouchView(viewOverKeys(viewInRoom(), touchBox(), touchRoom(), softFollow), true);
         if (keyboardShown()) softFollow = null;
       }
       // The bar's window ends at the row (barFloor): placed again where the
@@ -9788,7 +9791,11 @@
       if (!density) return 1;
       const same = controller !== null && oneCanvas !== null && sameLooks(desktopLooks, looks);
       const room = same ? touchStage() : stageViewport();
-      const zoom = same && touchView ? touchView.zoom : 1;
+      // A view under whole, which a pinch makes of a picture taller than
+      // the room over the phone's keys (wholeZoom), counts as whole: it
+      // lasts only as long as the keyboard, and a desktop asked with fewer
+      // pixels for it would be asked back as the keyboard goes.
+      const zoom = same && touchView ? Math.max(1, touchView.zoom) : 1;
       const needed = desktop_density(looks.width, looks.height, room.width, room.height, window.devicePixelRatio || 1, zoom);
       return densityFor(needed, same ? desktopRatio : null, looks);
     }
@@ -9928,7 +9935,7 @@
           softFollow = null;
           showTouchView(clampView({ zoom: 1, x: 0, y: 0 }, touchBox(), touchRoom()));
         } else if (change === 'room') {
-          showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
+          showTouchView(viewInRoom(), true);
         } else if (touchView && (box.width !== touchBoxLaid.width || box.height !== touchBoxLaid.height)) {
           // The same desktop in a box a pixel other, as other pixels of
           // it can fit: the view is held to the box it now has.
@@ -17157,6 +17164,9 @@
     let touchBoxLaid = { width: 0, height: 0 };
     let touchDrawn = null;
     let touchDrawnLaid = null;
+    /// The room the view was last shown in, `{ width, height }`: what says
+    /// that a view showed all of the picture there (roomView).
+    let touchShownRoom = null;
     let touchEvent = null;
     const gestures = onTouchScreen ? touchGestures({
       set: (fn, ms) => window.setTimeout(fn, ms),
@@ -17242,10 +17252,21 @@
       const to = touchView || { zoom: 1, x: laid.x, y: laid.y };
       touchDrawn = to;
       touchDrawnLaid = laid;
+      const room = touchRoom();
+      touchShownRoom = { width: room.width, height: room.height };
       glide(canvas, glided && from ? glideFrames(from, to, laid) : null, glideTiming(from ? from.y : to.y, to.y), keyboardWait());
     }
     function currentTouchView() {
       return touchView || clampView({ zoom: 1, x: 0, y: 0 }, touchBox(), touchRoom());
+    }
+    /// The view for the room as it now is (roomView): held to it, and one
+    /// that showed all of the desktop in the room it was last shown in,
+    /// smaller than whole as a pinch past whole leaves it over the phone's
+    /// keys, shows all of it in this one: still all of it over a keyboard
+    /// grown a row, and whole once the keyboard has gone
+    /// (docs/design/2026-10-20-phone-step-3.md, A pinch past whole).
+    function viewInRoom() {
+      return roomView(currentTouchView(), touchBox(), touchShownRoom, touchRoom());
     }
     function touchCoords(x, y) { return pointerCoords({ clientX: x, clientY: y }); }
     // Scrolled by fingers that moved (dx, dy) CSS px, counted in desktop

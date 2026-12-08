@@ -7398,6 +7398,88 @@ test('settleView leaves a view where it was let go: a picture taller than its ro
   eq(input.settleView({ zoom: 1, x: 0, y: 40 }, box, room), { zoom: 1, x: 0, y: 0 }, 'nor its top');
 });
 
+test('wholeZoom is the zoom at which the picture is whole in its room, never over 1', () => {
+  // docs/design/2026-10-20-phone-step-3.md, A pinch past whole. The lab's
+  // phone with its keyboard up: the picture, whole, is 448 x 599, and the
+  // room over the keys 448 x 432.
+  eq(input.wholeZoom({ width: 448, height: 599 }, { width: 448, height: 432 }), 432 / 599, "the room's height over the picture's");
+  eq(input.wholeZoom({ width: 448, height: 599 }, { width: 448, height: 857 }), 1, 'a room that holds it: whole is whole');
+  eq(input.wholeZoom({ width: 716, height: 448 }, { width: 400, height: 448 }), 400 / 716, 'the width where that is what is short');
+  eq(input.wholeZoom({ width: 448, height: 599 }, { width: 448, height: 60 }), input.ZOOM_LEAST, 'never under a quarter');
+  eq(input.ZOOM_LEAST, 0.25);
+  // Nothing laid out says nothing.
+  eq(input.wholeZoom({ width: 0, height: 0 }, { width: 448, height: 432 }), 1);
+  eq(input.wholeZoom({ width: 448, height: 599 }, { width: 448, height: 0 }), 1);
+});
+
+test('clampView lets a picture taller than its room shrink until it is whole there, and no further', () => {
+  const box = { width: 448, height: 599 };
+  const room = { width: 448, height: 432 };
+  const least = 432 / 599;
+  const aside = (448 - 448 * least) / 2;
+  eq(input.clampView({ zoom: 0.5, x: 0, y: 0 }, box, room), { zoom: least, x: aside, y: 0 }, 'whole in the room: its height filled, centred across');
+  eq(input.clampView({ zoom: least, x: -40, y: -40 }, box, room), { zoom: least, x: aside, y: 0 }, 'and nowhere else to be');
+  // Between that and whole it is narrower than the room and still taller.
+  eq(input.clampView({ zoom: 0.9, x: 0, y: -50 }, box, room), { zoom: 0.9, x: (448 - 448 * 0.9) / 2, y: -50 }, 'centred across, where it was put down its height');
+  eq(input.clampView({ zoom: 0.9, x: 0, y: -500 }, box, room).y, 432 - 599 * 0.9, 'to its foot');
+  eq(input.clampView({ zoom: 1, x: 0, y: 0 }, box, room), { zoom: 1, x: 0, y: 0 }, 'whole stays whole: the keyboard shrinks nothing');
+  // The keyboard gone, the room holds the picture: no view is under whole.
+  eq(input.clampView({ zoom: least, x: aside, y: 0 }, box, { width: 448, height: 857 }), { zoom: 1, x: 0, y: 129 }, 'whole again, in its room');
+});
+
+test('pinchView goes on past whole where the room is shorter than the picture', () => {
+  const box = { width: 448, height: 599 };
+  const room = { width: 448, height: 432 };
+  const whole = input.clampView({ zoom: 1, x: 0, y: 0 }, box, room);
+  const least = 432 / 599;
+  // Two fingers 200 px apart brought to 180: nine tenths.
+  eq(input.pinchView(whole, [[124, 200], [324, 200]], [[134, 200], [314, 200]], box, room),
+    { zoom: 0.9, x: (448 - 448 * 0.9) / 2, y: 0 }, 'smaller, centred across, its top at the top: nothing above it to show');
+  // And to a quarter of that distance: as far as whole in the room.
+  eq(input.pinchView(whole, [[124, 200], [324, 200]], [[199, 200], [249, 200]], box, room),
+    { zoom: least, x: (448 - 448 * least) / 2, y: 0 }, 'no smaller than whole in the room');
+  // In a room that holds the picture, whole is the least, as ever.
+  const tall = { width: 448, height: 857 };
+  eq(input.pinchView(input.clampView({ zoom: 1, x: 0, y: 0 }, box, tall), [[124, 200], [324, 200]], [[199, 200], [249, 200]], box, tall),
+    { zoom: 1, x: 0, y: 129 });
+});
+
+test('settleView leaves a view under whole where it was let go, and takes one let go near whole to whole', () => {
+  const box = { width: 448, height: 599 };
+  const room = { width: 448, height: 432 };
+  const least = 432 / 599;
+  eq(input.settleView({ zoom: 0.8, x: 44.8, y: -20 }, box, room), { zoom: 0.8, x: (448 - 448 * 0.8) / 2, y: -20 }, 'under whole: where it is');
+  eq(input.settleView({ zoom: least, x: 0, y: 0 }, box, room), { zoom: least, x: (448 - 448 * least) / 2, y: 0 }, 'whole in the room: there');
+  eq(input.settleView({ zoom: 0.95, x: 11.2, y: -20 }, box, room), { zoom: 1, x: 0, y: -20 }, 'within a tenth of whole: whole');
+  eq(input.settleView({ zoom: 1 / input.ZOOM_SNAP, x: 0, y: -20 }, box, room).zoom, 1 / input.ZOOM_SNAP, 'a tenth under: where it is');
+  // A room that takes little of the picture leaves little under whole: half
+  // of it is whole's, so that the rest can be had.
+  const near = { width: 448, height: 575 };
+  eq(input.wholeZoom(box, near), 575 / 599);
+  eq(input.settleView({ zoom: 0.99, x: 0, y: 0 }, box, near).zoom, 1, 'nearer whole: whole');
+  eq(input.settleView({ zoom: 0.97, x: 0, y: 0 }, box, near).zoom, 0.97, 'nearer whole in the room: where it is');
+});
+
+test('roomView takes a view that showed the picture whole in its room to whole in the next room', () => {
+  const box = { width: 448, height: 599 };
+  const over = { width: 448, height: 432 };
+  const least = 432 / 599;
+  const all = input.clampView({ zoom: least, x: 0, y: 0 }, box, over);
+  // The keyboard a row taller: still all of it, in the room it has.
+  const shorter = { width: 448, height: 392 };
+  eq(input.roomView(all, box, over, shorter), { zoom: 392 / 599, x: (448 - 448 * (392 / 599)) / 2, y: 0 }, 'all of it, smaller');
+  // The keyboard gone: whole.
+  eq(input.roomView(all, box, over, { width: 448, height: 857 }), { zoom: 1, x: 0, y: 129 });
+  // Any other view is held to the room it now has, its size kept.
+  eq(input.roomView({ zoom: 0.9, x: 22.4, y: -50 }, box, over, shorter), { zoom: 0.9, x: (448 - 448 * 0.9) / 2, y: -50 });
+  eq(input.roomView({ zoom: 1, x: 0, y: -100 }, box, over, shorter), { zoom: 1, x: 0, y: -100 }, 'whole and moved: where it is');
+  eq(input.roomView({ zoom: 2, x: -100, y: -100 }, box, over, shorter), { zoom: 2, x: -100, y: -100 });
+  // Whole in a room that holds it is whole, not "all of it": the keyboard
+  // coming shrinks nothing.
+  eq(input.roomView({ zoom: 1, x: 0, y: 129 }, box, { width: 448, height: 857 }, over), { zoom: 1, x: 0, y: 0 });
+  eq(input.roomView(all, box, null, shorter), input.clampView(all, box, shorter), 'no room before: the room alone');
+});
+
 test("viewOverKeys brings the place last pressed over the phone's keys, and moves the picture no more than that takes", () => {
   // The picture as it lies whole in a phone's window of 448 x 857, and the
   // room over the row of keys once the keyboard is up.
@@ -19171,7 +19253,7 @@ pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size
   eq([sizeHelp(desk), sizeHelp(phone)], [[true, true, true, false, false], [false, false, false, true, true]],
      "the ? on what a size and full resolution are: a computer's off a touch screen, the phone's on one");
   const bubble = text.slice(text.indexOf('id="desktopSizeHelp"'), text.indexOf('</div>', text.indexOf('id="desktopSizeHelp"')));
-  eq(/^[^]*?<p id="touchSizeHelp" hidden>On a touch screen each size is how big the desktop is, shown whole and scaled to fit this screen\. Pinch to zoom in\.<\/p>\s*<p id="touchFullResHelp" hidden>With Use full resolution on, the remote desktop draws everything for this screen's pixels, and again for a zoom once you stop pinching[^<]*<\/p>\s*<p id="touchFullResCostHelp" hidden>Full resolution means more pixels, and more still while zoomed in\.[^<]*<\/p>\s*<p id="fullResHelp">On a high-resolution screen[^<]*<\/p>\s*<p id="fullResCostHelp">Full resolution means more pixels/.test(bubble),
+  eq(/^[^]*?<p id="touchSizeHelp" hidden>On a touch screen each size is how big the desktop is, shown whole and scaled to fit this screen\. Pinch to zoom in\. While the keyboard is up, pinch the other way to see all of the desktop over it\.<\/p>\s*<p id="touchFullResHelp" hidden>With Use full resolution on, the remote desktop draws everything for this screen's pixels, and again for a zoom once you stop pinching[^<]*<\/p>\s*<p id="touchFullResCostHelp" hidden>Full resolution means more pixels, and more still while zoomed in\.[^<]*<\/p>\s*<p id="fullResHelp">On a high-resolution screen[^<]*<\/p>\s*<p id="fullResCostHelp">Full resolution means more pixels/.test(bubble),
      true, "the phone's three first, then a computer's two");
   eq([phone.el('density').disabled, phone.el('densityHint').textContent],
      [false, 'Sharper text, also when you zoom in'], 'the switch applies there, and its line says what it does');
@@ -30709,6 +30791,113 @@ pageRun("on a touch screen the place last pressed shows over the phone's keys as
   // down the picture whole, twice that at this zoom.
   const stands = 129 + Number(moved[1]) + 2 * (500 / 856) * 599;
   eq(Math.abs(stands - 216) < 0.01, true, 'the place stands in the middle of the room over the keys: ' + stands);
+});
+
+pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard is up, until all of the desktop shows over the keys", async (text) => {
+  // docs/design/2026-10-20-phone-step-3.md, A pinch past whole (the
+  // maintainer's ask of 2026-12-08, to see the whole desktop while typing).
+  // The picture, whole, is 448 x 599, fitted into the room as the keyboard
+  // found it; the room over the keys is 448 x 432, which holds all of it at
+  // 432 / 599 of that size, 0.72.
+  const run = await runPage(text, { touch: true, card: { density: true }, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+  Object.assign(run.tab, { innerWidth: 448, innerHeight: 857, devicePixelRatio: 2.625 });
+  const { el } = run;
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+  el('softKeys').tagName = 'TEXTAREA';
+  el('softRow').offsetHeight = 53;
+  await oneWindowLive(text, 'Fit to browser window', run);
+  run.o.onResize(1120, 1498, [{ x: 0, y: 0, width: 1120, height: 1498 }]);
+  await waitOut(run, 400);
+  const canvas = el('rdp-canvas');
+  const view = run.tab.visualViewport;
+  const said = (height) => { view.height = height; view.dispatch('resize'); run.tab.dispatch('resize'); };
+  const glides = [];
+  canvas.animate = (frames, timing) => {
+    glides.push([frames.map((f) => f.transform), timing]);
+    return { playState: 'finished', cancel() {} };
+  };
+  const at = () => canvas.style.transform || '';
+  const keyboard = (up) => { el('kbdBtn').dispatch('click'); if (up) { el('softKeys').dispatch('focus'); said(485); } else said(857); };
+  let t = 0;
+  const finger = (type, id, x, y) => canvas.dispatch(type, {
+    pointerId: id, pointerType: 'touch', isPrimary: id === 1, button: type === 'pointermove' ? -1 : 0,
+    buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, timeStamp: (t += 20), getModifierState: () => false,
+  });
+  // Two fingers 200 px apart about (224, 200), the second brought to each
+  // of `tos` in turn and lifted at the last.
+  const pinch = (...tos) => {
+    t += 2000;
+    finger('pointerdown', 1, 124, 200);
+    finger('pointerdown', 2, 324, 200);
+    for (const to of tos) finger('pointermove', 2, to, 200);
+    finger('pointerup', 2, tos.at(-1), 200);
+    finger('pointerup', 1, 124, 200);
+  };
+  const asked = () => run.controller.sizes.splice(0);
+  eq([canvas.style.width, canvas.style.height, canvas.style.marginTop, at()], ['448px', '599px', '129px', ''], 'whole, 129 px down its room');
+  asked();
+  // With no keyboard the room holds the picture, and whole is the least.
+  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  pinch(174);
+  eq(at(), '', 'pinched together with no keyboard: whole, as ever');
+  // The keyboard up: the picture keeps its size, its top over the keys.
+  keyboard(true);
+  eq(at(), 'translate(0px, -129px) scale(1)', 'the keyboard shrinks nothing');
+  // Pinched together to a quarter of the distance: as far as all of it in
+  // the room over the keys, centred across, and it stays there let go.
+  const least = 432 / 599;
+  const aside = (448 - 448 * least) / 2;
+  canvas.rect = { left: 0, top: 0, width: 448, height: 599 };
+  t += 2000;
+  finger('pointerdown', 1, 124, 200);
+  finger('pointerdown', 2, 324, 200);
+  finger('pointermove', 2, 304, 200);
+  eq(at(), `translate(${(448 - 448 * 0.9) / 2}px, -129px) scale(0.9)`, 'under the fingers: nine tenths, centred across, its top where it was');
+  finger('pointermove', 2, 174, 200);
+  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'all of the desktop over the keys, and no smaller');
+  finger('pointerup', 2, 174, 200);
+  finger('pointerup', 1, 124, 200);
+  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'let go: it stays');
+  // The desktop's pixels follow a zoom in, never a view under whole, which
+  // lasts only as long as the keyboard: nothing is asked of the server.
+  await waitOut(run, 400);
+  eq(asked(), [], 'no density asked for a picture made smaller');
+  // A tap on it lands on the pixel under the finger: 230, 220 of a picture
+  // 323 x 432 that lies 62.5 px in, in a desktop of 1120 x 1498, by the
+  // display's pixel the finger is on (core's rule: 167.5 CSS px in is the
+  // display's pixel 439 of the picture's 848).
+  canvas.rect = { left: aside, top: 0, width: 448 * least, height: 432 };
+  wireOf(run);
+  t += 2000;
+  finger('pointerdown', 1, 230, 220);
+  finger('pointerup', 1, 230, 220);
+  eq(wireOf(run), [['mouse_move', 579, 762], ['mouse_button', 1, true, 579, 762], ['mouse_button', 1, false, 579, 762]]);
+  // The keyboard a row taller, and back: still all of it, in the room it has.
+  const less = 392 / 599;
+  said(445);
+  eq(at(), `translate(${(448 - 448 * less) / 2}px, -129px) scale(${less})`, 'a shorter room: all of it there');
+  said(485);
+  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'and in the taller one');
+  // The keyboard gone: the room holds the picture again, and it is whole,
+  // glided there with the keyboard.
+  keyboard(false);
+  eq(at(), '', 'whole again');
+  eq(glides.at(-1)[0], [`translate(${aside}px, -129px) scale(${least})`, 'translate(0px, 0px) scale(1)'], 'glided from all of it to whole');
+  // A view let go a little under whole is whole; one let go further stays.
+  // (The keyboard comes with the place tapped above brought over its keys,
+  // so the picture's place down its height is not the top's here.)
+  keyboard(true);
+  canvas.rect = { left: 0, top: 0, width: 448, height: 599 };
+  const across = () => {
+    const m = /^translate\((-?[\d.]+)px, -?[\d.]+px\) scale\(([\d.]+)\)$/.exec(at());
+    return m ? [Number(m[1]), Number(m[2])] : at();
+  };
+  pinch(294, 314);
+  eq(across(), [0, 1], 'let go at 0.95: whole');
+  pinch(284);
+  eq(across(), [(448 - 448 * 0.8) / 2, 0.8], 'let go at 0.8: there, centred across');
+  await waitOut(run, 400);
+  eq(asked(), [], 'and nothing asked of the server by any of it');
 });
 
 pageRun('the desktop bar has Full screen, which locks every key while the document is full screen and leaves it with the session', async (text) => {
