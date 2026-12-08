@@ -3086,13 +3086,38 @@ export function wholeZoom(box, room) {
   return Math.max(ZOOM_LEAST, Math.min(1, room.width / box.width, room.height / box.height));
 }
 
-/// A view of the fitted desktop: `{ zoom, x, y }`, its picture `zoom` times
-/// the laid-out `box` (`{ width, height }`) with its top left at (x, y) in
-/// the `room` the desktop shows in, CSS px. Held to wholeZoom..ZOOM_MAX; on
-/// each axis a picture larger than the room covers it, one no larger is
+/// How small a view may be made where the person lets a pinch make the
+/// desktop smaller (the page's Pinch to make the desktop smaller, this
+/// browser's, which a room then says as its `least`): half of whole.
+export const ZOOM_SMALL = 0.5;
+
+/// The least a view zooms in `room`: the picture whole there (wholeZoom),
+/// or what the room lets a view be made, `room.least`, where that is
+/// smaller. Never under ZOOM_LEAST.
+export function leastZoom(box, room) {
+  const allowed = room && Number.isFinite(room.least) && room.least > 0 ? room.least : 1;
+  return Math.max(ZOOM_LEAST, Math.min(wholeZoom(box, room), allowed));
+}
+
+/// How far under the least a view goes while two fingers ask for less: a
+/// quarter of what they ask.
+export const ZOOM_GIVE = 0.25;
+
+/// The zoom shown for one `asked` under the `least`, while the fingers are
+/// down: the least less ZOOM_GIVE of the share of it they ask away, so a
+/// quarter under it at the most. A pinch that stopped dead at the least
+/// read as one the page had not heard (the maintainer, 2026-12-08); so the
+/// picture gives a little, and goes back when the fingers lift
+/// (settleView), as a picture in a viewer does.
+export function bandZoom(asked, least) {
+  if (!(least > 0) || !Number.isFinite(asked) || asked >= least) return least;
+  return least * (1 - ZOOM_GIVE * (1 - Math.max(0, asked) / least));
+}
+
+/// `zoom` times the box put in the room: on each axis a picture larger than
+/// the room covers it, from (x, y) held to that, and one no larger is
 /// centred.
-export function clampView(view, box, room) {
-  const z = Number.isFinite(view.zoom) ? Math.min(Math.max(view.zoom, wholeZoom(box, room)), ZOOM_MAX) : 1;
+function placedView(zoom, x, y, box, room) {
   const axis = (pos, size, roomSize) => {
     const spare = roomSize - size;
     // A picture that fills the room to within a thousandth of a pixel
@@ -3103,20 +3128,34 @@ export function clampView(view, box, room) {
     const p = Number.isFinite(pos) ? pos : 0;
     return Math.min(Math.max(p, spare), 0);
   };
-  return { zoom: z, x: axis(view.x, box.width * z, room.width), y: axis(view.y, box.height * z, room.height) };
+  return { zoom, x: axis(x, box.width * zoom, room.width), y: axis(y, box.height * zoom, room.height) };
+}
+
+/// A view of the fitted desktop: `{ zoom, x, y }`, its picture `zoom` times
+/// the laid-out `box` (`{ width, height }`) with its top left at (x, y) in
+/// the `room` the desktop shows in, CSS px. Held to leastZoom..ZOOM_MAX; on
+/// each axis a picture larger than the room covers it, one no larger is
+/// centred.
+export function clampView(view, box, room) {
+  const z = Number.isFinite(view.zoom) ? Math.min(Math.max(view.zoom, leastZoom(box, room)), ZOOM_MAX) : 1;
+  return placedView(z, view.x, view.y, box, room);
 }
 
 /// The view a pinch makes of `start`: zoomed by how far the two fingers
 /// spread `from` their first places `to` their places now, the point under
-/// their first midpoint kept under their midpoint now.
+/// their first midpoint kept under their midpoint now. Asked under the
+/// least a view zooms in the room, it gives a little (bandZoom) for as long
+/// as the fingers are down: settleView is what a view let go is held to.
 export function pinchView(start, from, to, box, room) {
   const d0 = span(from[0], from[1]);
-  const zoom = Math.min(Math.max(start.zoom * (d0 > 0 ? span(to[0], to[1]) / d0 : 1), wholeZoom(box, room)), ZOOM_MAX);
+  const asked = start.zoom * (d0 > 0 ? span(to[0], to[1]) / d0 : 1);
+  const least = leastZoom(box, room);
+  const zoom = asked < least ? bandZoom(asked, least) : Math.min(asked, ZOOM_MAX);
   const m0 = middle(from[0], from[1]);
   const m1 = middle(to[0], to[1]);
   const px = (m0[0] - start.x) / start.zoom;
   const py = (m0[1] - start.y) / start.zoom;
-  return clampView({ zoom, x: m1[0] - px * zoom, y: m1[1] - py * zoom }, box, room);
+  return placedView(zoom, m1[0] - px * zoom, m1[1] - py * zoom, box, room);
 }
 
 /// `view` panned by (dx, dy), and the `rest` of the move the view could not
@@ -3133,14 +3172,18 @@ export function panView(view, dx, dy, box, room) {
 /// only for as long as the fingers were down (the maintainer, from the
 /// phone: no way to see what is behind the keyboard).
 ///
-/// Near whole is under ZOOM_SNAP, and over its inverse where a view goes
-/// under whole (wholeZoom): a tenth either way. Where the room leaves less
-/// than that under whole, half of what it leaves, so that the rest can
-/// still be had.
+/// Near is within ZOOM_SNAP, as a ratio, either way: a tenth. And where
+/// the picture whole is not all of it in the room (wholeZoom under 1, a
+/// phone's keyboard up), all of it is a second place a view let go near
+/// goes to, the nearer of the two winning. A view let go under the least
+/// it zooms, where a pinch gave under the fingers (bandZoom), goes back to
+/// the least.
 export function settleView(view, box, room) {
-  const under = Math.max(1 / ZOOM_SNAP, (1 + wholeZoom(box, room)) / 2);
-  const whole = view.zoom < ZOOM_SNAP && view.zoom > under;
-  return clampView(whole ? { zoom: 1, x: view.x, y: view.y } : view, box, room);
+  const all = wholeZoom(box, room);
+  const off = (stop) => Math.max(view.zoom / stop, stop / view.zoom);
+  const stop = all < 1 && off(all) < off(1) ? all : 1;
+  const near = Number.isFinite(view.zoom) && view.zoom > 0 && off(stop) < ZOOM_SNAP;
+  return clampView(near ? { zoom: stop, x: view.x, y: view.y } : view, box, room);
 }
 
 /// `view` as its room changes from `before` to `after`, held to the room it

@@ -2894,6 +2894,20 @@
               </div>
               <select id="display" class="sel" hidden></select>
               <select id="sizeSelect" class="sel" hidden></select>
+              <!-- A touch screen's alone: whether a pinch may make the
+                   desktop smaller than whole, and leave it so
+                   (docs/design/2026-10-20-phone-step-3.md, A view made
+                   smaller). This browser's, read at each pinch. -->
+              <div id="pinchGroup" hidden>
+                <h4 class="ghead">Zoom <span class="scope">Every connection</span></h4>
+                <div class="boxed">
+                  <label class="prow" for="pinchSmallerSwitch">
+                    <span class="rowtext"><span class="title">Pinch to make the desktop smaller</span>
+                      <span class="subtitle">A pinch together shrinks the desktop on this screen, down to half, and it stays that size</span></span>
+                    <span class="toggle"><input type="checkbox" id="pinchSmallerSwitch" role="switch" /><span class="switch" aria-hidden="true"></span></span>
+                  </label>
+                </div>
+              </div>
               <!-- The decoder this browser asks WebCodecs for
                    (docs/design/2026-10-30-decoder-setting.md): a request the
                    browser need not honour, so named as one; this browser's,
@@ -4067,7 +4081,7 @@
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
              snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, barFloor, barViewTo, barGlides, translateOffset, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, connTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
-             touchGestures, clampView, pinchView, panView, settleView, roomView, viewOverKeys, placeShows, viewTransform,
+             touchGestures, clampView, pinchView, panView, settleView, roomView, ZOOM_SMALL, viewOverKeys, placeShows, viewTransform,
              layoutChange, drawnView, glideFrames, glideTiming, glideWait, takesText, fitWaitsForKeyboard,
              heldRoom, shownRoomHeight, ROOM_HELD_MS,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
@@ -7555,6 +7569,13 @@
     // Ask before disconnecting (docs/design/2026-10-22-bar-popovers.md, 7),
     // read at each press of Disconnect.
     prefSwitches('askDisconnect', ['askDisconnectSwitch']);
+    // Whether a pinch may make the desktop smaller than whole, a touch
+    // screen's (docs/design/2026-10-20-phone-step-3.md, A view made
+    // smaller), read at each pinch; turned off, a view under what the room
+    // then allows goes back to it.
+    prefSwitches('pinchSmaller', ['pinchSmallerSwitch'], () => {
+      if (gestures && oneCanvas && !sessionEl.hidden) showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
+    });
     // Who you are connected as on the bar, or the signal alone
     // (docs/design/2026-11-12-bar-name-and-marks.md); the bar laid out again
     // for its new length.
@@ -10442,6 +10463,8 @@
     if (onTouchScreen) document.getElementById('densityHint').textContent = TOUCH_DENSITY_HINT;
     // And Desktop size's ? what a size and full resolution are there.
     document.getElementById('touchSizeHelp').hidden = !onTouchScreen;
+    // And a pinch's own setting is a touch screen's.
+    document.getElementById('pinchGroup').hidden = !onTouchScreen;
     document.getElementById('touchFullResHelp').hidden = !onTouchScreen;
     document.getElementById('touchFullResCostHelp').hidden = !onTouchScreen;
     document.getElementById('fullResHelp').hidden = onTouchScreen;
@@ -17177,12 +17200,15 @@
     // The room the desktop shows in, its corner in client px, and the box
     // as laid out, untransformed.
     // With the phone's keyboard open, the room ends at its row of keys.
+    // `least`, how small a view may be made in it: half of whole where the
+    // person has Pinch to make the desktop smaller on (leastZoom), and
+    // otherwise no smaller than whole in the room.
     function touchRoom() {
       const r = touchStage();
       let height = r.height;
       // To the row's place as put (placeSoftRow), not as drawn: it glides.
       if (softOpen() && softRowTop !== null) height = Math.max(0, Math.min(height, softRowTop - r.top));
-      return { left: r.left, top: r.top, width: r.width, height };
+      return { left: r.left, top: r.top, width: r.width, height, least: prefs.pinchSmaller === true ? ZOOM_SMALL : 1 };
     }
     // Where the box lies, whole in the stage, as the page's style lays it.
     function touchLaidView() {

@@ -7361,7 +7361,11 @@ test('pinchView zooms by the fingers, the point under their midpoint staying und
   eq(v, { zoom: 2, x: -200, y: 150 }, 'twice the distance: twice the size, (200, 400) kept in place');
   const panned = input.pinchView(whole, [[150, 400], [250, 400]], [[120, 420], [320, 420]], box, room);
   eq(panned, { zoom: 2, x: -180, y: 150 }, 'the midpoint moved by (20, 20): the picture with it, but for the height it is centred in');
-  eq(input.pinchView(v, [[100, 400], [300, 400]], [[190, 400], [210, 400]], box, room), whole, 'pinched in past whole: whole');
+  // Pinched in past whole the picture gives a little under the fingers
+  // (bandZoom), and is whole once they lift (settleView).
+  const past = input.pinchView(v, [[100, 400], [300, 400]], [[190, 400], [210, 400]], box, room);
+  eq(past.zoom, input.bandZoom(0.2, 1), 'pinched in past whole: a little under it');
+  eq(input.settleView(past, box, room), whole, 'and whole let go');
   eq(input.pinchView(whole, [[200, 400], [200, 400]], [[200, 400], [210, 400]], box, room), whole, 'from no distance: no zoom');
 });
 
@@ -7435,13 +7439,56 @@ test('pinchView goes on past whole where the room is shorter than the picture', 
   // Two fingers 200 px apart brought to 180: nine tenths.
   eq(input.pinchView(whole, [[124, 200], [324, 200]], [[134, 200], [314, 200]], box, room),
     { zoom: 0.9, x: (448 - 448 * 0.9) / 2, y: 0 }, 'smaller, centred across, its top at the top: nothing above it to show');
-  // And to a quarter of that distance: as far as whole in the room.
-  eq(input.pinchView(whole, [[124, 200], [324, 200]], [[199, 200], [249, 200]], box, room),
-    { zoom: least, x: (448 - 448 * least) / 2, y: 0 }, 'no smaller than whole in the room');
+  // And to a quarter of that distance: past whole in the room, where it
+  // gives a little under the fingers, in the room's middle, and goes back
+  // to all of it when they lift.
+  const band = input.bandZoom(0.25, least);
+  const past = input.pinchView(whole, [[124, 200], [324, 200]], [[199, 200], [249, 200]], box, room);
+  eq(past, { zoom: band, x: (448 - 448 * band) / 2, y: (432 - 599 * band) / 2 }, 'a little smaller than all of it, under the fingers');
+  eq(input.settleView(past, box, room), { zoom: least, x: (448 - 448 * least) / 2, y: 0 }, 'let go: all of it, and no smaller');
   // In a room that holds the picture, whole is the least, as ever.
   const tall = { width: 448, height: 857 };
-  eq(input.pinchView(input.clampView({ zoom: 1, x: 0, y: 0 }, box, tall), [[124, 200], [324, 200]], [[199, 200], [249, 200]], box, tall),
-    { zoom: 1, x: 0, y: 129 });
+  const start = input.clampView({ zoom: 1, x: 0, y: 0 }, box, tall);
+  const under = input.pinchView(start, [[124, 200], [324, 200]], [[199, 200], [249, 200]], box, tall);
+  eq(under.zoom, input.bandZoom(0.25, 1));
+  eq(input.settleView(under, box, tall), { zoom: 1, x: 0, y: 129 }, 'whole let go');
+});
+
+test('bandZoom gives a quarter of the way under the least, and never more', () => {
+  // A pinch that stops dead at the least reads as one not heard (the
+  // maintainer, 2026-12-08: why may it not zoom out more). So past the
+  // least the picture follows the fingers a quarter as far, and goes back
+  // when they lift.
+  eq(input.ZOOM_GIVE, 0.25);
+  eq(input.bandZoom(1, 1), 1, 'at the least: the least');
+  eq(input.bandZoom(0.5, 1), 0.875, 'asked half: an eighth under');
+  eq(input.bandZoom(0, 1), 0.75, 'asked nothing: a quarter under, the most it gives');
+  eq(input.bandZoom(0.36, 0.72), 0.72 * 0.875, 'by its share of the least, whatever the least');
+  eq(input.bandZoom(2, 1), 1, 'over the least there is nothing to give');
+});
+
+test('leastZoom is whole in the room, or half of whole where the room lets a view be smaller', () => {
+  // The page's Pinch to make the desktop smaller, this browser's: the room
+  // then says how small (`least`, ZOOM_SMALL).
+  const box = { width: 448, height: 599 };
+  eq(input.ZOOM_SMALL, 0.5);
+  eq(input.leastZoom(box, { width: 448, height: 857 }), 1, 'a room that holds the picture: whole');
+  eq(input.leastZoom(box, { width: 448, height: 432 }), 432 / 599, 'over the keys: all of it there');
+  eq(input.leastZoom(box, { width: 448, height: 857, least: 0.5 }), 0.5, 'smaller allowed: half, with no keyboard');
+  eq(input.leastZoom(box, { width: 448, height: 432, least: 0.5 }), 0.5, 'and over the keys');
+  eq(input.leastZoom(box, { width: 448, height: 200, least: 0.5 }), 200 / 599, 'all of it in a room so short is smaller still');
+  eq(input.leastZoom(box, { width: 448, height: 857, least: 0.1 }), input.ZOOM_LEAST, 'never under a quarter');
+  eq(input.leastZoom(box, { width: 448, height: 857, least: NaN }), 1);
+  // A view made smaller stays where it is let go, in the room's middle.
+  const room = { width: 448, height: 857, least: 0.5 };
+  eq(input.clampView({ zoom: 0.6, x: 0, y: 0 }, box, room), { zoom: 0.6, x: (448 - 448 * 0.6) / 2, y: (857 - 599 * 0.6) / 2 });
+  eq(input.settleView({ zoom: 0.6, x: 0, y: 0 }, box, room).zoom, 0.6, 'let go at 0.6: there');
+  eq(input.settleView({ zoom: 0.93, x: 0, y: 0 }, box, room).zoom, 1, 'near whole: whole');
+  eq(input.clampView({ zoom: 0.3, x: 0, y: 0 }, box, room).zoom, 0.5, 'no smaller than half');
+  // Over the keys, all of it is a place to stop at on the way down.
+  const over = { width: 448, height: 432, least: 0.5 };
+  eq(input.settleView({ zoom: 0.75, x: 0, y: 0 }, box, over).zoom, 432 / 599, 'let go near all of it: all of it');
+  eq(input.settleView({ zoom: 0.6, x: 0, y: 0 }, box, over).zoom, 0.6, 'further down: where it is');
 });
 
 test('settleView leaves a view under whole where it was let go, and takes one let go near whole to whole', () => {
@@ -7451,13 +7498,14 @@ test('settleView leaves a view under whole where it was let go, and takes one le
   eq(input.settleView({ zoom: 0.8, x: 44.8, y: -20 }, box, room), { zoom: 0.8, x: (448 - 448 * 0.8) / 2, y: -20 }, 'under whole: where it is');
   eq(input.settleView({ zoom: least, x: 0, y: 0 }, box, room), { zoom: least, x: (448 - 448 * least) / 2, y: 0 }, 'whole in the room: there');
   eq(input.settleView({ zoom: 0.95, x: 11.2, y: -20 }, box, room), { zoom: 1, x: 0, y: -20 }, 'within a tenth of whole: whole');
-  eq(input.settleView({ zoom: 1 / input.ZOOM_SNAP, x: 0, y: -20 }, box, room).zoom, 1 / input.ZOOM_SNAP, 'a tenth under: where it is');
-  // A room that takes little of the picture leaves little under whole: half
-  // of it is whole's, so that the rest can be had.
+  eq(input.settleView({ zoom: 0.9, x: 0, y: -20 }, box, room).zoom, 0.9, 'further under: where it is');
+  eq(input.settleView({ zoom: 0.75, x: 0, y: -20 }, box, room).zoom, least, 'within a tenth of all of it: all of it');
+  // A room that takes little of the picture leaves little under whole, and
+  // a view let go there goes to the nearer of the two.
   const near = { width: 448, height: 575 };
   eq(input.wholeZoom(box, near), 575 / 599);
   eq(input.settleView({ zoom: 0.99, x: 0, y: 0 }, box, near).zoom, 1, 'nearer whole: whole');
-  eq(input.settleView({ zoom: 0.97, x: 0, y: 0 }, box, near).zoom, 0.97, 'nearer whole in the room: where it is');
+  eq(input.settleView({ zoom: 0.97, x: 0, y: 0 }, box, near).zoom, 575 / 599, 'nearer all of it: all of it');
 });
 
 test('roomView takes a view that showed the picture whole in its room to whole in the next room', () => {
@@ -22610,7 +22658,7 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
   // fallback, drawn over at once.
   const heads = [...text.matchAll(/<h4 class="ghead"[^>]*>([^<]*?)(?: <button type="button" class="help"[^>]*><span aria-hidden="true">\?<\/span><\/button>)? <span class="scope"(?: data-conn="(card|session)")?>([^<]*)<\/span><\/h4>/g)]
     .map((m) => [m[1], m[2] || m[3]]);
-  eq(heads, [['Desktop size', 'card'], ['Decoding', 'Every connection'], ['Use all screens', 'Every connection'], ['Sound', 'card'], ['Playback', 'card'],
+  eq(heads, [['Desktop size', 'card'], ['Zoom', 'Every connection'], ['Decoding', 'Every connection'], ['Use all screens', 'Every connection'], ['Sound', 'card'], ['Playback', 'card'],
     ['Sharing', 'card'], ['Direction', 'card'], ['Text from the remote desktop', 'card'],
     // Keyboard's first group, named for its keys under a topic named
     // Keyboard (the maintainer's ask of 2026-10-29).
@@ -30838,8 +30886,17 @@ pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard
   asked();
   // With no keyboard the room holds the picture, and whole is the least.
   canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
-  pinch(174);
-  eq(at(), '', 'pinched together with no keyboard: whole, as ever');
+  // Asked for less it gives a little under the fingers, and is whole again
+  // once they lift, glided: a pinch that stops dead reads as one not heard.
+  t += 2000;
+  finger('pointerdown', 1, 124, 200);
+  finger('pointerdown', 2, 324, 200);
+  finger('pointermove', 2, 174, 200);
+  const give = input.bandZoom(0.25, 1);
+  eq(at(), `translate(${(448 - 448 * give) / 2}px, ${(857 - 599 * give) / 2 - 129}px) scale(${give})`, 'pinched together with no keyboard: a little smaller under the fingers');
+  finger('pointerup', 2, 174, 200);
+  finger('pointerup', 1, 124, 200);
+  eq([at(), glides.at(-1)[0].at(-1)], ['', 'translate(0px, 0px) scale(1)'], 'let go: whole, as ever, glided back');
   // The keyboard up: the picture keeps its size, its top over the keys.
   keyboard(true);
   eq(at(), 'translate(0px, -129px) scale(1)', 'the keyboard shrinks nothing');
@@ -30854,10 +30911,12 @@ pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard
   finger('pointermove', 2, 304, 200);
   eq(at(), `translate(${(448 - 448 * 0.9) / 2}px, -129px) scale(0.9)`, 'under the fingers: nine tenths, centred across, its top where it was');
   finger('pointermove', 2, 174, 200);
-  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'all of the desktop over the keys, and no smaller');
+  const band = input.bandZoom(0.25, least);
+  eq(at(), `translate(${(448 - 448 * band) / 2}px, ${(432 - 599 * band) / 2 - 129}px) scale(${band})`, 'asked for less than all of it: a little smaller, under the fingers');
   finger('pointerup', 2, 174, 200);
   finger('pointerup', 1, 124, 200);
-  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'let go: it stays');
+  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'let go: all of the desktop over the keys, and no smaller');
+  eq(glides.at(-1)[0].at(-1), `translate(${aside}px, -129px) scale(${least})`, 'glided back to it');
   // The desktop's pixels follow a zoom in, never a view under whole, which
   // lasts only as long as the keyboard: nothing is asked of the server.
   await waitOut(run, 400);
@@ -30898,6 +30957,45 @@ pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard
   eq(across(), [(448 - 448 * 0.8) / 2, 0.8], 'let go at 0.8: there, centred across');
   await waitOut(run, 400);
   eq(asked(), [], 'and nothing asked of the server by any of it');
+  keyboard(false);
+  eq(at(), '', 'the keyboard gone: whole');
+
+  // Pinch to make the desktop smaller, this browser's, in Display on a
+  // touch screen: a view may then be made as small as half of whole, with
+  // or without the keyboard, and stays where it is let go.
+  const sw = el('pinchSmallerSwitch');
+  eq([el('pinchGroup').hidden, sw.checked, storedPrefs(run)?.pinchSmaller], [false, false, undefined], 'offered on a touch screen, off unless chosen');
+  sw.checked = true;
+  sw.dispatch('change');
+  eq(storedPrefs(run).pinchSmaller, true, "kept as this browser's");
+  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  pinch(244);
+  eq(at(), `translate(${(448 - 448 * 0.6) / 2}px, ${(857 - 599 * 0.6) / 2 - 129}px) scale(0.6)`, "let go at 0.6 with no keyboard: there, in the room's middle");
+  // Under half it gives, and goes back to half.
+  t += 2000;
+  finger('pointerdown', 1, 124, 200);
+  finger('pointerdown', 2, 324, 200);
+  finger('pointermove', 2, 224, 200);
+  const under = input.bandZoom(0.3, 0.5);
+  eq(at(), `translate(${(448 - 448 * under) / 2}px, ${(857 - 599 * under) / 2 - 129}px) scale(${under})`, 'asked for 0.3: a little under half');
+  finger('pointerup', 2, 224, 200);
+  finger('pointerup', 1, 124, 200);
+  eq(at(), `translate(112px, ${(857 - 599 * 0.5) / 2 - 129}px) scale(0.5)`, 'let go: half, and no smaller');
+  // The keyboard comes and goes: the view keeps its size, in the middle of
+  // the room it has.
+  keyboard(true);
+  eq(at(), `translate(112px, ${(432 - 599 * 0.5) / 2 - 129}px) scale(0.5)`, 'over the keys: as small, in that room');
+  keyboard(false);
+  eq(at(), `translate(112px, ${(857 - 599 * 0.5) / 2 - 129}px) scale(0.5)`, 'and back');
+  await waitOut(run, 400);
+  eq(asked(), [], 'the server asked for nothing');
+  // Turned off, a view under whole is whole again.
+  sw.checked = false;
+  sw.dispatch('change');
+  eq([at(), storedPrefs(run)?.pinchSmaller], ['', undefined], 'off: whole, and nothing stored');
+  // Off a touch screen the setting is not offered.
+  const desk = await runPage(text);
+  eq(desk.el('pinchGroup').hidden, true, 'a computer has no pinch');
 });
 
 pageRun('the desktop bar has Full screen, which locks every key while the document is full screen and leaves it with the session', async (text) => {

@@ -105,7 +105,7 @@ export function defaultPrefs(mac) {
   return {
     v: PREFS_VERSION, theme: THEMES[0], lightDark: 'auto', swapAltMeta: false,
     allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
-    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barOrder: null, barClipboard: 'files', askDisconnect: false,
+    barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barOrder: null, barClipboard: 'files', askDisconnect: false, pinchSmaller: false,
     debugNewest: true, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
     soundVisual: VISUALS[0].key, soundPresets: {}, topicSettings: SESSION_VIEWS.settings[0], topicSession: SESSION_VIEWS.session[0],
   };
@@ -224,6 +224,9 @@ export function parsePrefs(text, mac) {
     barClipboard: raw.barClipboard === 'copies' ? 'copies' : raw.barClipboard === 'always' || raw.barClipboard === true ? 'always' : 'files',
     // Ask before disconnecting (docs/design/2026-10-22-bar-popovers.md, 7).
     askDisconnect: raw.askDisconnect === true,
+    // A touch screen's: whether a pinch may make the desktop smaller than
+    // whole (docs/design/2026-10-20-phone-step-3.md, A view made smaller).
+    pinchSmaller: raw.pinchSmaller === true,
     // Logs' lines newest first (the maintainer's ask of 2026-10-28).
     // Newest first unless switched off (the maintainer's ask of 2026-11-11).
     debugNewest: raw.debugNewest !== false,
@@ -308,6 +311,7 @@ export function serialisePrefs(prefs, mac) {
   if (barOrder) out.barOrder = barOrder;
   if (p.barClipboard === 'copies' || p.barClipboard === 'always') out.barClipboard = p.barClipboard;
   if (p.askDisconnect === true) out.askDisconnect = true;
+  if (p.pinchSmaller === true) out.pinchSmaller = true;
   if (p.debugNewest === false) out.debugNewest = false;
   if (DECODER_HINTS.includes(p.decoder) && p.decoder !== DEFAULT_DECODER_HINT) out.decoder = p.decoder;
   if (p.debugWrap === false) out.debugWrap = false;
