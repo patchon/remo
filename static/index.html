@@ -2879,6 +2879,11 @@
                 <p id="fullResHelp">On a high-resolution screen each size is how big the desktop looks. With Use full resolution on, the remote desktop gets every pixel of this screen and draws everything at a matching scale, so its text is as sharp as this computer's. With it off, the remote desktop gets the size as it looks, and the browser enlarges the picture, which is softer.</p>
                 <p id="fullResCostHelp">Full resolution means more pixels: four times as many on a screen at 200%. That is more for the remote desktop to draw and send, and for this computer to decode. On a slow connection or an older computer, off can be the better choice. At 100% both are the same.</p>
                 <p>Fit to browser window makes the desktop the size of this window, and changes it when the window changes size.</p>
+                <!-- A touch screen's two, where they are offered
+                     (moreSpaceHidden;
+                     docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md,
+                     More space). -->
+                <p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop one and a half times as wide and as tall as this screen, and most space twice. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>
                 <p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two, and the remote desktop gets a monitor for each half.</p>
               </div>
               <div class="boxed">
@@ -4097,8 +4102,8 @@
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
-             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, FIT_TO_WINDOW, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
-             layoutChoiceInSession, twoMonitorsHidden, allScreensUnavailable, allScreensChoice,
+             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
+             layoutChoiceInSession, twoMonitorsHidden, fitTimes, moreSpaceHidden, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
@@ -10107,6 +10112,11 @@
         option.hidden = offer.hidden;
         option.disabled = offer.disabled;
       }
+      // Fit with more space is a touch screen's, and elsewhere only the
+      // one running (moreSpaceHidden).
+      for (const option of sizeSel.options) {
+        if (fitTimes(option.value) > 1) option.hidden = moreSpaceHidden(onTouchScreen, option.value === sizeChoice);
+      }
       // What became of a pick, under its own row: asked for, or kept by
       // the remote desktop (sizeNotes; SC-13). choiceList draws an
       // option's `data-sub` as its row's line.
@@ -10246,7 +10256,8 @@
       // Only while that is the choice: picking a fixed size is how you say
       // the desktop should stop following the window.
       if (!controller || !followsWindow(sizeChoice, sessionLayout)) return;
-      const want = desktopFor(FIT_TO_WINDOW);
+      // The window by the choice running: Fit, or Fit with more space.
+      const want = desktopFor(sizeChoice);
       // A keyboard's change of a phone's window is not followed: the
       // browser's address bar shrunk while it is up, or the page resized for it
       // (fitWaitsForKeyboard; the maintainer's recording of 2026-12-07,
@@ -10263,7 +10274,7 @@
       })) return;
       // The window as it was at another density is the follower's kind of
       // request, and as quiet.
-      requestDesktopSize(FIT_TO_WINDOW, want, sameLooks(want.looks, desktopLooks));
+      requestDesktopSize(sizeChoice, want, sameLooks(want.looks, desktopLooks));
       // Wrapped rather than passed by reference: a browser's setTimeout
       // must be called with `window` as its receiver, and handing the bare
       // function over makes `timers` the receiver instead, which throws
@@ -10313,7 +10324,10 @@
       // the page as a phone on the lab's GNOME guest, 448 x 599 drawn
       // 448 x 857). The window is still followed: turned, the phone asks
       // for its new size.
-      if (onTouchScreen) showCanvasBox(); else fitCanvasToWindow();
+      // Nor is a Fit with more space, which a computer runs only where a
+      // connection has it: its desktop is larger than the stage, and
+      // scrolls there.
+      if (onTouchScreen || fitTimes(sizeChoice) !== 1) showCanvasBox(); else fitCanvasToWindow();
       followWindow();
     });
 
@@ -10336,11 +10350,11 @@
       // window as the keyboard left it.
       if (onTouchScreen) return;
       if (!controller || !followsWindow(sizeChoice, sessionLayout)) return;
-      const want = desktopFor(FIT_TO_WINDOW);
+      const want = desktopFor(sizeChoice);
       if (want.ratio === 1) return;
       if (debugState.width === want.width && debugState.height === want.height
           && desktopRatio === want.ratio) return;
-      requestDesktopSize(FIT_TO_WINDOW, want);
+      requestDesktopSize(sizeChoice, want);
     }
 
     /// Called from onResize with the desktop the server actually chose and
@@ -11106,10 +11120,16 @@
     /// Two monitors left out of the card's Desktop size on a touch screen,
     /// unless it is the card's choice (twoMonitorsHidden; the Island's On a
     /// phone), and out of its ? with it.
+    /// And Fit with more space left out of it everywhere but on a touch
+    /// screen, unless it is the card's choice (moreSpaceHidden), its line of
+    /// the ? shown while either is offered.
     function offerTwoMonitors() {
       const option = Array.from(displayEl.options).find((o) => o.value === TWO_MONITORS);
       option.hidden = twoMonitorsHidden(onTouchScreen, displayEl.value === TWO_MONITORS);
       document.getElementById('twoMonitorsHelpLine').hidden = option.hidden;
+      const roomy = Array.from(displayEl.options).filter((o) => fitTimes(o.value) > 1);
+      for (const o of roomy) o.hidden = moreSpaceHidden(onTouchScreen, displayEl.value === o.value);
+      document.getElementById('moreSpaceHelpLine').hidden = roomy.every((o) => o.hidden);
       drawDisplayChoices();
     }
     displayEl.addEventListener('change', offerTwoMonitors);

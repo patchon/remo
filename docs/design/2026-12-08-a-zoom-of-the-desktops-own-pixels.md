@@ -170,3 +170,69 @@ harness's Chrome, against the lab (2026-12-08):
   phone's keyboard up, the picture made smaller until all of the desktop
   shows over the keys. It is the picture's alone: the density follows a zoom
   in and never a view under whole.
+
+## 7. More space (2026-12-08, the same evening)
+
+Asked why a view may not be made smaller than whole, the maintainer was
+offered three ways on, and asked to try the third beside the other two
+(`docs/design/2026-10-20-phone-step-3.md`, A pinch gives, and a view made
+smaller): more on the screen by a larger desktop, from Desktop size.
+
+What a phone has without it. Fit to browser window is the window as it is,
+each side held to the smallest desktop, 640 x 480: a phone's window of
+448 x 857 CSS px is 640 x 856, the floor's width with the window's height,
+which is not the window's shape, so it is shown 448 x 599 with black over
+and under it. The fixed sizes are landscape, smaller still on an upright
+phone.
+
+**The rule.**
+
+- Desktop size has two more choices, **Fit to browser window, more space**
+  and **Fit to browser window, most space** (`FIT_MORE_SPACE`,
+  `FIT_MOST_SPACE` in `store.mjs`): the window's shape, one and a half
+  times the window a side, and twice (`fitTimes`). More of the desktop
+  fits, everything on it is smaller, and a pinch zooms in. The names are
+  the effect, as macOS names its largest resolution More Space.
+- **They keep the window's shape**, which is what they are for: where
+  those times of the window are under the smallest desktop on a side, the
+  desktop is as many times the window as that side asks, both ways
+  (`choiceSize`), so a phone 360 px wide has 640 x 1316 and not 640 x 1110.
+  Fit itself is as it was.
+- **They are the window's, as Fit is** (`followsWindow` goes by `fitTimes`):
+  a phone turned asks for its new shape, and the phone's keyboard asks for
+  nothing (`fitWaitsForKeyboard`, by the width as the desktop looks). The
+  page follows the window by the choice running, never by Fit's name.
+- **They are a touch screen's** (`moreSpaceHidden`): a computer shows a
+  desktop at its own size, so one larger than its window only scrolls
+  there. A computer lists one only where a connection has it, runs it as
+  that, and does not stretch its picture to the window while a resize is
+  followed, which is Fit's own.
+- **Everything else is a touch screen's desktop like any other**: what it
+  looks like is the choice's size, its pixels the density it is shown with
+  (section 1), under the same budget. On the lab's phone more space is
+  672 x 1286 asked at 175 %, 1176 x 2250, and a zoom to twice asks 300 %,
+  the most the budget takes, where 350 % is what is shown; most space is
+  896 x 1714 at 125 %, and 225 % zoomed to twice.
+
+**Measured**, the page as a phone of 448 x 857 at 2.625 on the lab's GNOME
+guest. More space: the desktop 1176 x 2250 at sign-in, its picture 447 x 857,
+the whole screen; a pinch to twice brought 2016 x 3858, and back 1176 x 2250.
+Most space: 1120 x 2142, its picture 448 x 856; zoomed to twice 2016 x 3856.
+Each tap was sent as the pixel under the finger by the page's own count and
+heard by the guest at that pixel, counted in the guest browser's own CSS
+pixels (its ratio at 175 % reads 1.7647, section 2, so its window is
+666 x 1275 of them where the desktop looks 672 x 1286, as Fit's is
+635 x 849: a hundredth off, its own rounding). With the keyboard up, the
+place last pressed came over the keys, and a pinch together showed all of
+the desktop there, 225 x 432. On the lab's Windows 11 guest more space was
+the same pixels at each step, the guest's window 672 x 1286 at a ratio of
+1.75, and four taps of four, at rest, 470 ms after the pinch, zoomed and
+whole again, were heard within 1.2 pixels of where they were made.
+
+**Not measured, and open.** The phone itself: whether text at two thirds
+or half the size is of use there, and what the larger desktop costs it.
+Most space on Windows, and xrdp with either. **Open, the maintainer's to
+decide**
+once tried: whether Fit itself should have a phone's shape, so that it
+fills the screen as these do (`ideas.md`), and whether both choices stay.
+

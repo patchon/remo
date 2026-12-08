@@ -47,7 +47,7 @@ is running.
 | Volume | `volume` | **mid-session** (client-side gain; the server keeps sending full-scale PCM) | bar audio popover (the speaker) | exposed |
 | Remember the volume | `rememberSound` | applied at go-live (the bar's Mute and volume change playback after, and write `startMuted` and `volume`); Start muted until 2026-11-10 | — | correct: card only |
 | Keep sound whole on a shaky connection | `soundWhole` | **mid-session** (read at each block of sound, `soundPlan`) | session window, Sound, its Playback group, while the session has sound (2026-12-03, `docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md`) | exposed |
-| Desktop size | `display` | **mid-session** (`request_desktop_size`) | session window, Display | exposed |
+| Desktop size (on a touch screen with Fit's two with more space, added 2026-12-08, `docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md`, 7) | `display` | **mid-session** (`request_desktop_size`) | session window, Display | exposed |
 | Use full resolution | `density` | **mid-session** (MS-RDPEDISP carries scale; on a touch screen it also lets the desktop's density follow a zoom, `docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md`) | session window, Display | exposed |
 | Share clipboard (on/off) | `clipboard` | fixed at login (names `cliprdr`) | Paused is the mid-session form, on the bar's Share clipboard switch | correct |
 | Direction | `clipboardDirection` | **mid-session** (`set_clipboard_direction`) | bar clipboard popover | exposed |

@@ -19306,8 +19306,17 @@ pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size
   eq([phone.el('density').disabled, phone.el('densityHint').textContent],
      [false, 'Sharper text, also when you zoom in'], 'the switch applies there, and its line says what it does');
   eq(text.includes('<p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two'), true, 'its own paragraph');
+  // And Fit with more space, a touch screen's two
+  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, More
+  // space), which a computer is not offered.
   eq(phone.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
-     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window'], 'the sizes and Fit');
+     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space', 'Fit to browser window, most space'],
+     'the sizes, Fit and Fit with more space');
+  eq(desk.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value).filter((v) => /more space|most space/.test(v)), [],
+     'a computer: no Fit with more space');
+  eq([phone.el('moreSpaceHelpLine').hidden, desk.el('moreSpaceHelpLine').hidden], [false, true], 'and the ? says what they are where they are offered');
+  eq(text.includes('<p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop one and a half times as wide and as tall as this screen, and most space twice. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>'),
+     true, 'in the page\'s words');
   // A connection saved with it keeps it, shown and chosen, until another
   // choice is made.
   const saved = open(await runPage(text, { touch: true, screenDetails: false, connections: [savedEntry({ display: TWO_MONITORS })], lastUsed: 1 }));
@@ -30147,6 +30156,88 @@ pageRun('on a touch screen with Use full resolution off the desktop is asked at 
   eq(run.controller.sizes.length, asked, 'a zoom asks the remote desktop for nothing');
   eq([el('density').disabled, el('density').checked, el('densityHint').textContent], [false, false, 'Sharper text, also when you zoom in'],
      'Use full resolution applies, off here, its row saying what it does');
+});
+
+pageRun("on a touch screen Fit with more space is this screen's shape with more of the desktop on it, in a session too, and follows a phone turned", async (text) => {
+  // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, More
+  // space, the maintainer's ask of 2026-12-08: a larger desktop to try on
+  // the phone. A window of 448 x 857 CSS px: Fit is 640 x 856 there, shown
+  // 448 x 599; more space is 672 x 1286, the window's own shape, which
+  // fills it.
+  const run = await runPage(text, { touch: true, card: { density: true }, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+  Object.assign(run.tab, { innerWidth: 448, innerHeight: 857, devicePixelRatio: 2.625 });
+  run.el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+  await oneWindowLive(text, 'Fit to browser window, more space', run);
+  const { el } = run;
+  const canvas = el('rdp-canvas');
+  const answer = (width, height) => run.o.onResize(width, height, [{ x: 0, y: 0, width, height }]);
+  const looks = () => run.tab.remoStatistics().find((g) => g.title === 'Display').rows.map((r) => r.key + '=' + r.value)[1];
+  const asked = () => run.controller.sizes.splice(0);
+  // One and a half times the window a side, with the pixels the phone
+  // shows it with: 2.625 of the display's to each 1.5 of the desktop's,
+  // 1.75 to one.
+  eq([run.o.width, run.o.height, run.o.scale], [1176, 2250, 175], 'at Connect: what looks 672 x 1286, at 175 %');
+  answer(1176, 2250);
+  await waitOut(run, 400);
+  eq(looks(), 'Scale=175 %, looks like 672 × 1286', "Statistics' Display says it");
+  eq([canvas.width, canvas.height, parseFloat(canvas.style.height)], [1176, 2250, 857], 'shown whole, as tall as the window: it fills the screen');
+  eq(448 - parseFloat(canvas.style.width) <= 1, true, 'and as wide, to within the pixel its whole and even sides leave: ' + canvas.style.width);
+  eq(asked(), [], 'nothing more asked');
+  // The list in a session offers the two, and a pick asks for it and is
+  // the connection's.
+  el('settingsBtn').dispatch('click');
+  eq(el('sizeChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
+     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space', 'Fit to browser window, most space']);
+  eq(el('sizeSelect').value, 'Fit to browser window, more space', 'the one running');
+  choose(el, 'sizeSelect', 'Fit to browser window, most space');
+  const most = asked();
+  eq([most.length, storedEntries(run)[0].display], [1, 'Fit to browser window, most space'], 'asked for, and kept with the connection');
+  answer(most[0][0], most[0][1]);
+  await waitOut(run, 400);
+  eq([looks().replace(/^Scale=\d+ %, /, ''), el('sizeSelect').value], ['looks like 896 × 1714', 'Fit to browser window, most space'],
+     'twice the window a side, and the list names it once the remote desktop has it');
+  asked();
+  // The phone turned: the window's other shape, twice over, since the
+  // choice is the window's as Fit is.
+  Object.assign(run.tab, { innerWidth: 857, innerHeight: 448 });
+  Object.assign(run.tab.visualViewport, { width: 857, height: 448 });
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 857, height: 448 };
+  run.tab.dispatch('resize');
+  await waitOut(run, 300);
+  const turned = asked();
+  eq(turned.length, 1, 'the turned window is asked for');
+  answer(turned[0][0], turned[0][1]);
+  await waitOut(run, 400);
+  eq(looks().replace(/^Scale=\d+ %, /, ''), 'looks like 1714 × 896');
+  // The phone's keyboard asks for nothing, as with Fit: the window only
+  // taller is the same desktop across.
+  asked();
+  run.tab.innerHeight = 476;
+  run.tab.dispatch('resize');
+  await waitOut(run, 300);
+  eq(asked().filter((s) => s[0] !== turned[0][0]), [], 'a window only taller asks for no other desktop');
+
+  // A computer is not offered them, but runs one a connection has: the
+  // window one and a half times over, which scrolls there, and the picture
+  // is never stretched to the window while a resize is followed.
+  const desk = await runPage(text, { connections: [savedEntry({ display: 'Fit to browser window, more space' })], lastUsed: 1 });
+  Object.assign(desk.tab, { innerWidth: 1000, innerHeight: 700 });
+  const shown = desk.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value);
+  eq([shown.includes('Fit to browser window, more space'), shown.includes('Fit to browser window, most space'), desk.el('moreSpaceHelpLine').hidden],
+     [true, false, false], 'the one chosen shows, with its line in the ?');
+  await oneWindowLive(text, 'Fit to browser window, more space', desk);
+  const stage = [desk.o.width / 1.5, desk.o.height / 1.5];
+  eq([Number.isInteger(stage[0]), Number.isInteger(stage[1]), desk.o.width > 1000], [true, true, true], 'one and a half times the stage: ' + [desk.o.width, desk.o.height]);
+  const deskCanvas = desk.el('rdp-canvas');
+  desk.o.onResize(desk.o.width, desk.o.height, [{ x: 0, y: 0, width: desk.o.width, height: desk.o.height }]);
+  desk.tab.innerWidth = 1100;
+  desk.el('canvasWrapper').rect = { left: 0, top: 44, width: 1100, height: stage[1] };
+  desk.tab.dispatch('resize');
+  eq(deskCanvas.style.width === '1100px', false, 'not stretched to the stage: ' + deskCanvas.style.width);
+  desk.clock.now += 300;
+  desk.tab.runTimers();
+  eq(desk.controller.sizes.map((s) => s[0]), [desk.o.width / 1000 * 1100], 'and the window as it now is, one and a half times over, is asked for');
+  eq(desk.o.width / 1000 * 1100, 1100 * 1.5 * desk.tab.devicePixelRatio, "in the display's pixels");
 });
 
 pageRun("on a touch screen Use full resolution asks for the desktop with this screen's pixels, and with a zoom's once the fingers have stopped", async (text) => {

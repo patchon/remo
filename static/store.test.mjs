@@ -615,7 +615,54 @@ test('every fixed choice parses to the pair it names', () => {
     eq(pixels.calls, [[w, h, 1]], choice + ': core is asked about the pair, not the viewport');
   }
   eq(DISPLAY_CHOICES.filter((c) => !store.FIXED_CHOICES.includes(c)),
-     [FIT_TO_WINDOW, SPLIT, store.ALL_SCREENS]);
+     [FIT_TO_WINDOW, store.FIT_MORE_SPACE, store.FIT_MOST_SPACE, SPLIT, store.ALL_SCREENS]);
+});
+
+test("Fit with more space is the window's shape with more desktop on it, one and a half times and twice a side", () => {
+  // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, More space:
+  // the maintainer's ask of 2026-12-08 to try a larger desktop on the phone.
+  // A phone's Fit is 640 x 856 in a window of 448 x 857, the floor's width
+  // with the window's height, shown with black over and under it; these two
+  // have the window's own shape, so they fill it.
+  eq([store.FIT_MORE_SPACE, store.FIT_MOST_SPACE], ['Fit to browser window, more space', 'Fit to browser window, most space']);
+  eq([FIT_TO_WINDOW, store.FIT_MORE_SPACE, store.FIT_MOST_SPACE, '1280 × 800', SPLIT, store.ALL_SCREENS, undefined, null, 7].map(store.fitTimes),
+     [1, 1.5, 2, null, null, null, null, null, null], 'how many times the window a side, null for a choice that is not the window');
+  const phone = { width: 448, height: 857 };
+  eq(displaySize(FIT_TO_WINDOW, phone, 1, asIs()), { width: 640, height: 856, scale: 100 }, 'Fit, as ever');
+  const more = asIs();
+  eq(displaySize(store.FIT_MORE_SPACE, phone, 1, more), { width: 672, height: 1286, scale: 100 }, 'more space');
+  eq(more.calls, [[672, 1286, 1]], 'core is asked about whole numbers');
+  eq(displaySize(store.FIT_MOST_SPACE, phone, 1, asIs()), { width: 896, height: 1714, scale: 100 }, 'most space');
+  // Turned, the window's other shape.
+  eq(displaySize(store.FIT_MORE_SPACE, { width: 857, height: 448 }, 1, asIs()), { width: 1286, height: 672, scale: 100 });
+  // A window so narrow that one and a half times it is under the smallest
+  // desktop keeps its shape: as many times as the floor asks, both ways.
+  eq(displaySize(store.FIT_MORE_SPACE, { width: 360, height: 740 }, 1, asIs()), { width: 640, height: 1316, scale: 100 },
+     'a narrow phone: the floor across, and the same times down');
+  eq(displaySize(store.FIT_MOST_SPACE, { width: 360, height: 740 }, 1, asIs()), { width: 720, height: 1480, scale: 100 });
+  eq(displaySize(store.FIT_MORE_SPACE, { width: 900, height: 300 }, 1, asIs()), { width: 1440, height: 480, scale: 100 }, 'and a low one');
+  // On a display of two pixels to one, with core's scale, as Fit is.
+  const dense = fakePixels((w, h, r) => ({ width: w * r, height: h * r, scale: 200 }));
+  eq(displaySize(store.FIT_MORE_SPACE, { width: 800, height: 600 }, 2, dense), { width: 2400, height: 1800, scale: 200 });
+  eq(dense.calls, [[1200, 900, 2]]);
+  // A window that cannot be measured is the default size, as for Fit.
+  for (const bad of [null, undefined, {}, { width: 0, height: 600 }, { width: 800.5, height: 600 }]) {
+    eq(displaySize(store.FIT_MOST_SPACE, bad, 1, asIs()), { width: 1280, height: 800, scale: 100 }, JSON.stringify(bad));
+  }
+  // The ceiling stands.
+  eq(displaySize(store.FIT_MOST_SPACE, { width: 5000, height: 3000 }, 1, asIs()), { width: 8192, height: 6000, scale: 100 });
+  // No size is ever named by one: they are the window's.
+  eq([displayChoiceFor(672, 1286), displayChoiceFor(896, 1714)], [null, null]);
+  for (const choice of [store.FIT_MORE_SPACE, store.FIT_MOST_SPACE]) eq(normaliseDisplay(choice), choice, 'a stored one is kept');
+});
+
+test("Fit with more space is offered on a touch screen, and elsewhere only as the one chosen", () => {
+  // A computer shows a desktop at its own size, so one larger than the
+  // window only scrolls there. Chosen, it shows, so the list never shows
+  // nothing chosen.
+  eq([store.moreSpaceHidden(true, false), store.moreSpaceHidden(true, true)], [false, false], 'a touch screen');
+  eq([store.moreSpaceHidden(false, false), store.moreSpaceHidden(false, true)], [true, false], 'anywhere else');
+  eq(store.moreSpaceHidden(undefined, false), true);
 });
 
 test('fit takes the viewport it is given', () => {
@@ -2920,14 +2967,18 @@ test('in a session Desktop size lists two monitors and use all screens only as t
 });
 
 test('the desktop follows the window only as one desktop with Fit chosen', () => {
-  eq(followsWindow(FIT_TO_WINDOW, null), true);
-  eq(followsWindow(FIT_TO_WINDOW, ONE_MONITOR), true);
-  // Following the window is a one-monitor request per drag, and the
-  // canvas stretched to the window with no request behind it would stay
-  // stretched.
-  eq(followsWindow(FIT_TO_WINDOW, TWO_MONITORS), false);
+  // Fit, or Fit with more space: each is the window's, so a phone turned
+  // asks for its new shape.
+  for (const fit of [FIT_TO_WINDOW, store.FIT_MORE_SPACE, store.FIT_MOST_SPACE]) {
+    eq(followsWindow(fit, null), true, fit);
+    eq(followsWindow(fit, ONE_MONITOR), true, fit);
+    // Following the window is a one-monitor request per drag, and the
+    // canvas stretched to the window with no request behind it would stay
+    // stretched.
+    eq(followsWindow(fit, TWO_MONITORS), false, fit);
+  }
   for (const choice of DISPLAY_CHOICES) {
-    if (choice === FIT_TO_WINDOW) continue;
+    if (store.fitTimes(choice) !== null) continue;
     eq(followsWindow(choice, null), false, choice);
     eq(followsWindow(choice, TWO_MONITORS), false, choice);
   }
@@ -3287,7 +3338,9 @@ test('two monitors in this window is offered after Fit', () => {
   // So the card, the saved-connections dialog and the session bar, which
   // all fill from this list, offer it like any other choice.
   eq(SPLIT, 'Two monitors in this window');
-  eq(DISPLAY_CHOICES.indexOf(SPLIT), DISPLAY_CHOICES.indexOf(FIT_TO_WINDOW) + 1);
+  // After Fit and its two with more space, which are the window's too.
+  eq(DISPLAY_CHOICES.indexOf(SPLIT), DISPLAY_CHOICES.indexOf(store.FIT_MOST_SPACE) + 1);
+  eq(DISPLAY_CHOICES.indexOf(store.FIT_MORE_SPACE), DISPLAY_CHOICES.indexOf(FIT_TO_WINDOW) + 1);
   eq(DISPLAY_CHOICES.filter((c) => c === SPLIT).length, 1);
 });
 
