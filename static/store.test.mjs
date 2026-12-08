@@ -664,6 +664,65 @@ test('fit stays inside what the protocol and a desktop can carry', () => {
   eq(displaySize('1920 × 1080', null, 5, huge), { width: 8192, height: 8192, scale: 500 });
 });
 
+// ── A touch screen's density ───────────────────────────────────────────────
+// docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md: how many
+// pixels a touch screen's desktop is asked for to each pixel of what it looks
+// like. The measure is core's (the wasm's desktop_density); the steps, the
+// bound and when a step is given up are the page's, held here.
+
+test("a touch screen's density is the least step that leaves the picture no more than a twentieth short", () => {
+  const looks = { width: 640, height: 856 };
+  // 1176 of the display's pixels over 640 of the desktop's: 1.75 leaves the
+  // picture a twentieth short, which is taken as sharp; 1.85 is past that.
+  eq(store.densityFor(1.8375, null, looks), 1.75);
+  eq(store.densityFor(1.75, null, looks), 1.75);
+  eq(store.densityFor(1.85, null, looks), 2);
+  // A desktop with more pixels than the display shows of it is asked as it is.
+  eq(store.densityFor(0.92, null, { width: 1280, height: 800 }), 1);
+  eq(store.densityFor(1.05, null, looks), 1);
+  eq(store.densityFor(1.06, null, looks), 1.25);
+  // Every step is one a Windows server has, least first.
+  eq(store.DENSITY_STEPS, [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3, 3.5, 4, 4.5, 5]);
+});
+
+test("a touch screen's desktop is asked for no more pixels than a 4K screen has", () => {
+  eq(store.DENSE_PIXELS_MOST, 3840 * 2160);
+  // 640 x 856 at 3.5 is 2240 x 2996, 6.7 million; at 4, 8.8 million.
+  eq(store.densestStep({ width: 640, height: 856 }), 3.5);
+  eq(store.densestStep({ width: 1280, height: 800 }), 2.5);
+  eq(store.densestStep({ width: 1920, height: 1080 }), 2, 'the bound itself is within it');
+  eq(store.densestStep({ width: 3840, height: 2400 }), 1, 'never under the desktop as it is');
+  // A zoom past the bound is the densest step, whatever it would take.
+  eq(store.densityFor(7, null, { width: 640, height: 856 }), 3.5);
+  eq(store.densityFor(7, null, { width: 1280, height: 800 }), 2.5);
+});
+
+test('a density running is kept until the picture is short of it or a quarter past it', () => {
+  const looks = { width: 640, height: 856 };
+  // Zoomed in: the step the zoom needs.
+  eq(store.densityFor(3.3, 1.75, looks), 3.5);
+  // Zoomed back out: what is shown needs far fewer pixels, so they are let go.
+  eq(store.densityFor(1.69, 3.5, looks), 1.75);
+  // A little under the step running is no reason for the remote desktop to
+  // draw itself again: 1.9 would be 2, and 2.25 is not a quarter more.
+  eq(store.densityFor(1.9, 2.25, looks), 2.25);
+  eq(store.densityFor(1.8, 2.25, looks), 1.75, 'a quarter more a side is');
+  // The running step is kept where nothing can be measured.
+  for (const none of [0, NaN, undefined, -1]) {
+    eq(store.densityFor(none, 2.5, looks), 2.5, String(none));
+    eq(store.densityFor(none, null, looks), 1, String(none));
+  }
+});
+
+test('a dense desktop is what it looks like at the ratio, under the same policy', () => {
+  const core = fakePixels((width, height, ratio) => ({ width: Math.round(width * ratio), height: Math.round(height * ratio), scale: Math.round(ratio * 100) }));
+  eq(store.denseSize({ width: 640, height: 856 }, 1.75, core), { width: 1120, height: 1498, scale: 175 });
+  eq(core.calls, [[640, 856, 1.75]]);
+  // Even sides, as every desktop the page asks for has.
+  eq(store.denseSize({ width: 642, height: 858 }, 1.25, core), { width: 802, height: 1072, scale: 125 });
+  eq(store.denseSize({ width: 1280, height: 800 }, 1, asIs()), { width: 1280, height: 800, scale: 100 });
+});
+
 test('an unreadable choice falls back to the default size', () => {
   for (const junk of ['', 'enormous', null, undefined, 7, {}]) {
     const pixels = asIs();
@@ -2241,6 +2300,12 @@ test("Statistics says a round trip to the proxy is one, and has a row for each m
 
 test('Display reads the desktop and the visible area', () => {
   eq(rowsOf(statisticsGroups(liveState()), 'Display'), ['Desktop=1280 × 800', 'Visible area=1280 × 800 at 0,0, scale 1']);
+  // And the scale the desktop was asked at, with what it looks like where
+  // the page knows, a touch screen's
+  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+  eq(rowsOf(statisticsGroups(liveState({ width: 1120, height: 1498, scale: 1.75, looks: { width: 640, height: 856 } })), 'Display'),
+     ['Desktop=1120 × 1498', 'Scale=175 %, looks like 640 × 856', 'Visible area=1280 × 800 at 0,0, scale 1']);
+  eq(rowsOf(statisticsGroups(liveState({ scale: 2, looks: null })), 'Display')[1], 'Scale=200 %');
 });
 
 test('Input counts held keys, names the codes it could not map, the keys handled late, and how keys go', () => {

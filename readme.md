@@ -137,7 +137,9 @@ instead of the real one, and the real computer would refuse it.
 
 - **Fits your window.** *The remote desktop follows your window as you resize
   it, or stays at a size you choose. On high-DPI screens it can use the full
-  resolution, with the remote's scale set to match.*
+  resolution, with the remote's scale set to match. On a phone or tablet that
+  follows a pinch too: zoom in, and a remote desktop that takes the scale
+  (Windows, GNOME on Fedora) draws itself again for the pixels you now see.*
 
 - **Smooth video.** *The screen arrives as [H.264](https://www.rfc-editor.org/info/rfc6184/)
   video and is decoded by your browser's own video decoder (WebCodecs), in a

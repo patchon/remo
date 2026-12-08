@@ -118,6 +118,9 @@ const CORES: &[(&str, Option<&str>)] = &[
     // The letterbox, the Desk's own `fit` until one window on a touch screen
     // needed it too (docs/design/2026-10-20-phone-step-1.md).
     ("fn letterbox(", None),
+    // How many of the display's pixels a desktop shown whole and zoomed has
+    // to each of its own (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+    ("fn shown_density(", None),
     // display::pointer
     ("const CLASSIC_WIDTH", None),
     ("struct PointerImage", None),
@@ -220,8 +223,10 @@ const CALLS: &[(&str, &[&str])] = &[
             "device_extent(",
             "window_extent(",
             ".show(",
-            // The whole desktop fitted into a touch screen's window.
+            // The whole desktop fitted into a touch screen's window, and
+            // the density it is shown at there.
             "letterbox(",
+            "shown_density(",
         ],
     ),
     // Where each H.264 picture is painted, worked out by the session task

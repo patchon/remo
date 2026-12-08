@@ -14024,7 +14024,7 @@ const RETIRED_GEOMETRY = ['displayScalePercent', 'union', 'canvasCoords', 'curso
 /// The wasm's exports CORE_CALLS names: index.html's static import from
 /// './pkg/rdp_wasm.js' binds each under its own name, and none of the
 /// page's files declares one, in any scope.
-const WASM_GEOMETRY = ['desktop_pixels', 'layout_desktop', 'OneCanvas'];
+const WASM_GEOMETRY = ['desktop_pixels', 'layout_desktop', 'OneCanvas', 'desktop_density'];
 
 /// `[function, call, what]`: the page's `function` calls the wasm's rule,
 /// which `call` matches in its body, its strings and comments taken out.
@@ -14035,6 +14035,17 @@ const CORE_CALLS = [
   ['setSessionLayout', /\blayout_desktop\(\s*monitors\s*\)/,
    "the session's layout is kept with its desktop and parts (layout_desktop(monitors))"],
   ['allScreensDesktop', /\blayout_desktop\(\s*monitors\s*\)/, "C's connect() desktop is its layout's (layout_desktop(monitors))"],
+  // A touch screen's density
+  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md): how many
+  // of the display's pixels show each of the desktop's, fitted and zoomed,
+  // is core's measure, handed what the desktop looks like, the room, the
+  // window's ratio and the zoom; and the pixels of a desktop at a density
+  // are core's rounding, as every desktop's are. The steps and the budget
+  // on top are the page's policy (densityFor).
+  ['touchDensity', /\bdesktop_density\(\s*looks\.width\s*,\s*looks\.height\s*,\s*room\.width\s*,\s*room\.height\s*,\s*window\.devicePixelRatio\s*(?:\|\|\s*1\s*)?,\s*zoom\s*\)/,
+   "how densely a touch screen shows the desktop is core's (desktop_density(looks.width, looks.height, room.width, room.height, window.devicePixelRatio, zoom))"],
+  ['denseDesktop', /\bdenseSize\(\s*looks\s*,\s*ratio\s*,\s*desktop_pixels\s*\)/,
+   "a desktop's pixels at a density are core's (denseSize(looks, ratio, desktop_pixels))"],
   // Step 2, the CSS size (R6, R15): one helper sizes the box from core's
   // answer, and every path that leaves the canvas at a size calls it: a
   // new store (applyCanvasSize, which onResize's change branch goes
@@ -14251,12 +14262,17 @@ test('the cookie guard finds document.cookie and cookieStore, and not a cookie i
 
 
 test('the page geometry guard finds a retired copy declared again, a copy under the wasm\'s name, and a call gone, and nothing else', () => {
-  const wasm = "import init, { connect, Desk, OneCanvas, desktop_pixels, layout_desktop } from './pkg/rdp_wasm.js';\n";
+  const wasm = "import init, { connect, Desk, OneCanvas, desktop_pixels, layout_desktop, desktop_density } from './pkg/rdp_wasm.js';\n";
   const calls = wasm + 'function desktopFor(choice) {\n  const monitors = displayLayout(choice, viewport, ratio, desktop_pixels);\n'
     + '  if (monitors) { const { width, height } = layout_desktop(monitors); }\n'
     + '  const size = displaySize(choice, viewport, ratio, desktop_pixels);\n}\n'
     + 'function setSessionLayout(monitors) { const desktop = monitors ? layout_desktop(monitors) : null; }\n'
     + 'function allScreensDesktop(monitors) { const { width, height } = layout_desktop(monitors); }\n'
+    + 'function touchDensity(looks) {\n'
+    + '  const needed = desktop_density(looks.width, looks.height, room.width, room.height, window.devicePixelRatio || 1, zoom);\n'
+    + '  return densityFor(needed, desktopRatio, looks);\n}\n'
+    + 'function denseDesktop(looks) {\n  const ratio = touchDensity(looks);\n'
+    + '  const { width, height, scale } = denseSize(looks, ratio, desktop_pixels);\n}\n'
     + 'function showCanvasBox() {\n  const shown = oneCanvas.desktop_shown(store.width, store.height, desktopRatio);\n'
     + '  pointerAtRatio();\n'
     + '  const box = heldToStage(shown, stageEl.getBoundingClientRect(), window.devicePixelRatio);\n}\n'
@@ -14287,7 +14303,9 @@ test('the page geometry guard finds a retired copy declared again, a copy under 
     [html('function desktop_pixels(w, h, r) { return { width: w, height: h, scale: 100 }; }')
       .replace(' desktop_pixels,', ''), ['index.html: desktop_pixels', unbound('desktop_pixels')]],
     [html('const layout_desktop = (monitors) => ({ width: 1, height: 1, parts: [] });')
-      .replace(' layout_desktop }', ' }'), ['index.html: layout_desktop', unbound('layout_desktop')]],
+      .replace(' layout_desktop,', ''), ['index.html: layout_desktop', unbound('layout_desktop')]],
+    [html('function desktop_density(w, h, rw, rh, r, zoom) { return rw * r * zoom / w; }')
+      .replace(', desktop_density }', ' }'), ['index.html: desktop_density', unbound('desktop_density')]],
     [html('class OneCanvas { desktop_shown() {} }').replace(' OneCanvas,', ''), ['index.html: OneCanvas', unbound('OneCanvas')]],
     [html('function other() {\n  function desktop_pixels(w, h) { return { width: w, height: h }; }\n}'), ['index.html: desktop_pixels']],
     [html('function other() { let layout_desktop = mine; }'), ['index.html: layout_desktop']],
@@ -14297,7 +14315,7 @@ test('the page geometry guard finds a retired copy declared again, a copy under 
     [html('const sized = (choice, desktop_pixels = mine) => 1;'), ['index.html: desktop_pixels']],
     [html('const sized = desktop_pixels => 1;'), ['index.html: desktop_pixels']],
     [html('').replace('{ connect, Desk, OneCanvas,', '{ connect, Desk, OneCanvas as Canvas,'), [unbound('OneCanvas')]],
-    [html('').replace("import init, { connect, Desk, OneCanvas, desktop_pixels, layout_desktop } from './pkg/rdp_wasm.js';",
+    [html('').replace("import init, { connect, Desk, OneCanvas, desktop_pixels, layout_desktop, desktop_density } from './pkg/rdp_wasm.js';",
                       "import * as wasm from './pkg/rdp_wasm.js';"), WASM_GEOMETRY.map(unbound)],
     [html('').replace("from './pkg/rdp_wasm.js'", "from './geometry.js'"), WASM_GEOMETRY.map(unbound)],
     [html('').replace('import init, {', '// import init, {'), WASM_GEOMETRY.map(unbound)],
@@ -14388,6 +14406,13 @@ test('the page geometry guard finds a retired copy declared again, a copy under 
     ['const desktop = monitors ? layout_desktop(monitors) : null;', '', 'setSessionLayout'],
     ['function allScreensDesktop(monitors) { const { width, height } = layout_desktop(monitors); }',
      'function allScreensDesktop(monitors) {}\nconst late = layout_desktop(monitors);', 'allScreensDesktop'],
+    // A touch screen's density by the page's own division, measured against
+    // the desktop's pixels and not what it looks like, or its pixels by the
+    // page's own rounding.
+    ['desktop_density(looks.width, looks.height, room.width, room.height, window.devicePixelRatio || 1, zoom)',
+     'room.width * window.devicePixelRatio * zoom / looks.width', 'touchDensity'],
+    ['desktop_density(looks.width, looks.height,', 'desktop_density(store.width, store.height,', 'touchDensity'],
+    ['denseSize(looks, ratio, desktop_pixels)', 'denseSize(looks, ratio, ownPixels)', 'denseDesktop'],
     // The CSS size by the page's own division, or of another size or ratio.
     ['const shown = oneCanvas.desktop_shown(store.width, store.height, desktopRatio);',
      "canvas.style.width = (store.width / desktopRatio) + 'px';", 'showCanvasBox'],
@@ -16636,6 +16661,20 @@ function corePixels(width, height, ratio) {
   return { width: axis(width), height: axis(height), scale: percent };
 }
 
+/// The wasm's `desktop_density(width, height, room_width, room_height,
+/// ratio, zoom)` by core's rule (`shown_density`), computed here as test
+/// data: the desktop letterboxed into the room's whole CSS px, measured on
+/// the side that fills it in device pixels, times the zoom, over the
+/// desktop's own pixels on that side; 0 where nothing is shown.
+function coreDensity(width, height, roomWidth, roomHeight, ratio, zoom) {
+  const rw = Math.floor(roomWidth), rh = Math.floor(roomHeight);
+  if (!(width > 0 && height > 0) || !(Number.isFinite(zoom) && zoom > 0)) return 0;
+  const [device, window] = coreRatio(ratio);
+  const fitted = rw * height <= rh * width ? rw : Math.floor(rh * width / height);
+  const [shown, own] = fitted === rw ? [rw, width] : [rh, height];
+  return Math.round(shown * device / window) * zoom / own;
+}
+
 /// The wasm's `layout_desktop(monitors)` for a layout it takes: the union's
 /// size, and each monitor's part as a server that honours the layout serves
 /// it, measured from the union's top-left corner. It refuses no layout but
@@ -16956,6 +16995,10 @@ function fakeWasm(run) {
     desktop_pixels(width, height, ratio) {
       run.wasm.push(['desktop_pixels', width, height, ratio]);
       return corePixels(width, height, ratio);
+    },
+    desktop_density(width, height, roomWidth, roomHeight, ratio, zoom) {
+      run.wasm.push(['desktop_density', width, height, roomWidth, roomHeight, ratio, zoom]);
+      return coreDensity(width, height, roomWidth, roomHeight, ratio, zoom);
     },
     layout_desktop(monitors) {
       run.wasm.push(['layout_desktop', monitors.map((m) => ({ ...m }))]);
@@ -17674,8 +17717,13 @@ async function runPage(text, how = {}) {
   // `typing: 'as-typed'` is for a run about a key held on the remote
   // desktop, its repeat or its release, which whole key presses, the
   // default since 2026-12-07, never have.
-  const cardIds = { reconnect: 'reconnectAuto', filesClearAfter: 'filesClearAfterSwitch', filesBundle: 'filesBundleSwitch', filesArchive: 'filesArchive', typing: 'typing' };
-  const cardSet = { ...(how.reconnect === false ? { reconnect: false } : {}), ...(how.card || {}) };
+  // `density`: a touch screen's run starts with Use full resolution off,
+  // the desktop asked as it is and a zoom the picture's, which is what
+  // every such run was written against; the runs of the density itself say
+  // `card: { density: true }`
+  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+  const cardIds = { reconnect: 'reconnectAuto', filesClearAfter: 'filesClearAfterSwitch', filesBundle: 'filesBundleSwitch', filesArchive: 'filesArchive', typing: 'typing', density: 'density' };
+  const cardSet = { ...(how.reconnect === false ? { reconnect: false } : {}), ...(how.touch ? { density: false } : {}), ...(how.card || {}) };
   for (const [key, value] of Object.entries(cardSet)) {
     const control = run.el(cardIds[key]);
     if (typeof value === 'boolean') control.checked = value; else control.value = value;
@@ -19115,13 +19163,18 @@ pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size
   const phone = open(await runPage(text, { touch: true, screenDetails: false, connections: [savedEntry({})], lastUsed: 1 }));
   eq(phone.el('navKeyboard').hidden, true, "no Keyboard: Swap Alt and Meta and Steady typing are a physical keyboard's");
   eq(phone.el('twoMonitorsHelpLine').hidden, true, "Desktop size's ? says nothing of a choice it does not offer");
-  // Nor of Use full resolution, off on a touch screen: what a size is there
-  // instead (docs/design/2026-10-20-phone-step-1.md).
-  const sizeHelp = (run) => ['touchSizeHelp', 'fullResHelp', 'fullResCostHelp'].map((id) => run.el(id).hidden);
-  eq([sizeHelp(desk), sizeHelp(phone)], [[true, false, false], [false, true, true]], "the ? on what a size is: full resolution's off a touch screen, the phone's on one");
+  // What a size is on a touch screen, and what Use full resolution does
+  // and costs there, in place of a computer's two
+  // (docs/design/2026-10-20-phone-step-1.md, then
+  // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+  const sizeHelp = (run) => ['touchSizeHelp', 'touchFullResHelp', 'touchFullResCostHelp', 'fullResHelp', 'fullResCostHelp'].map((id) => run.el(id).hidden);
+  eq([sizeHelp(desk), sizeHelp(phone)], [[true, true, true, false, false], [false, false, false, true, true]],
+     "the ? on what a size and full resolution are: a computer's off a touch screen, the phone's on one");
   const bubble = text.slice(text.indexOf('id="desktopSizeHelp"'), text.indexOf('</div>', text.indexOf('id="desktopSizeHelp"')));
-  eq(/^[^]*?<p id="touchSizeHelp" hidden>On a touch screen each size is the remote desktop's own pixels, shown whole and scaled to fit this screen\. Pinch to zoom in\.<\/p>\s*<p id="fullResHelp">On a high-resolution screen[^<]*<\/p>\s*<p id="fullResCostHelp">Full resolution means more pixels/.test(bubble),
-     true, "the phone's first, then full resolution's two");
+  eq(/^[^]*?<p id="touchSizeHelp" hidden>On a touch screen each size is how big the desktop is, shown whole and scaled to fit this screen\. Pinch to zoom in\.<\/p>\s*<p id="touchFullResHelp" hidden>With Use full resolution on, the remote desktop draws everything for this screen's pixels, and again for a zoom once you stop pinching[^<]*<\/p>\s*<p id="touchFullResCostHelp" hidden>Full resolution means more pixels, and more still while zoomed in\.[^<]*<\/p>\s*<p id="fullResHelp">On a high-resolution screen[^<]*<\/p>\s*<p id="fullResCostHelp">Full resolution means more pixels/.test(bubble),
+     true, "the phone's three first, then a computer's two");
+  eq([phone.el('density').disabled, phone.el('densityHint').textContent],
+     [false, 'Sharper text, also when you zoom in'], 'the switch applies there, and its line says what it does');
   eq(text.includes('<p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two'), true, 'its own paragraph');
   eq(phone.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
      ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window'], 'the sizes and Fit');
@@ -29929,7 +29982,10 @@ pageRun("the grip's arrow keys and Appearance's row move the bar without a drag"
   eq([el('session').dataset.stand, el('session').dataset.menu], ['false', 'down'], 'on the top it lies again');
 });
 
-pageRun('on a touch screen the desktop is asked at 100% and fitted whole into the window, and turning the phone asks nothing', async (text) => {
+pageRun('on a touch screen with Use full resolution off the desktop is asked at 100% and fitted whole into the window, and turning the phone asks nothing', async (text) => {
+  // The rule of docs/design/2026-10-20-phone-step-1.md, every touch
+  // screen's until 2026-12-08 and since then the switch's off: a run on a
+  // touch screen starts with it off (runPage).
   const run = await barLive(text, { touch: true });
   const { el } = run;
   eq([run.o.width, run.o.height, run.o.scale === undefined || run.o.scale === 100], [1280, 800, true],
@@ -29943,8 +29999,196 @@ pageRun('on a touch screen the desktop is asked at 100% and fitted whole into th
   run.tab.dispatch('resize');
   await waitOut(run, 1000);
   eq([canvas.style.width, canvas.style.height, run.controller.sizes.length], ['600px', '375px', asked], 'fitted again, nothing asked');
-  eq([el('density').disabled, el('density').disabled], [true, true], 'Use full resolution does not apply');
-  eq(el('densityHint').textContent, 'Not on a touch screen, where the desktop is shown whole', 'its row says why');
+  // A pinch is the picture's alone: nothing is asked for it, and a tap
+  // straight after it goes at once.
+  canvas.rect = { left: 0, top: 312, width: 600, height: 375 };
+  let t = 0;
+  const finger = (type, id, x, y) => canvas.dispatch(type, {
+    pointerId: id, pointerType: 'touch', isPrimary: id === 1, button: type === 'pointermove' ? -1 : 0,
+    buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, timeStamp: t, getModifierState: () => false,
+  });
+  finger('pointerdown', 1, 250, 500);
+  finger('pointerdown', 2, 350, 500);
+  finger('pointermove', 2, 450, 500);
+  finger('pointerup', 2, 450, 500);
+  finger('pointerup', 1, 250, 500);
+  eq(/scale\(2\)/.test(canvas.style.transform), true, 'zoomed');
+  await waitOut(run, 3000);
+  eq(run.controller.sizes.length, asked, 'a zoom asks the remote desktop for nothing');
+  eq([el('density').disabled, el('density').checked, el('densityHint').textContent], [false, false, 'Sharper text, also when you zoom in'],
+     'Use full resolution applies, off here, its row saying what it does');
+});
+
+pageRun("on a touch screen Use full resolution asks for the desktop with this screen's pixels, and with a zoom's once the fingers have stopped", async (text) => {
+  // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, the
+  // maintainer's ask of 2026-12-08: a zoom that zooms the desktop and not
+  // the picture. The same desktop, 640 x 856 as it looks, with as many
+  // pixels to each of those as the phone shows it with: a window of
+  // 448 x 857 CSS px at a ratio of 2.625 shows it 1176 device pixels wide,
+  // 1.8375 to one, which the step of 175 % is within a twentieth of.
+  const phone = async () => {
+    const run = await runPage(text, { touch: true, card: { density: true }, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+    Object.assign(run.tab, { innerWidth: 448, innerHeight: 857, devicePixelRatio: 2.625 });
+    run.el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+    await oneWindowLive(text, 'Fit to browser window', run);
+    const canvas = run.el('rdp-canvas');
+    let t = 0;
+    run.finger = (type, id, x, y) => canvas.dispatch(type, {
+      pointerId: id, pointerType: 'touch', isPrimary: id === 1, button: type === 'pointermove' ? -1 : 0,
+      buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, timeStamp: (t += 10), getModifierState: () => false,
+    });
+    // Two fingers 100 px apart about (200, 400), the second moved to `to`.
+    run.pinch = (to) => {
+      t += 2000;
+      run.finger('pointerdown', 1, 150, 400);
+      run.finger('pointerdown', 2, 250, 400);
+      run.finger('pointermove', 2, to, 400);
+      run.finger('pointerup', 2, to, 400);
+      run.finger('pointerup', 1, 150, 400);
+    };
+    run.tap = (x, y) => {
+      t += 2000;
+      run.finger('pointerdown', 1, x, y);
+      run.finger('pointerup', 1, x, y);
+    };
+    run.answer = (width, height) => run.o.onResize(width, height, [{ x: 0, y: 0, width, height }]);
+    // The moment a new desktop is given before a finger's presses go.
+    run.settled = () => waitOut(run, 400);
+    run.box = () => [canvas.width, canvas.height, canvas.style.width, canvas.style.height, canvas.style.transform || ''];
+    run.scale = () => run.tab.remoStatistics().find((g) => g.title === 'Display').rows.map((r) => r.key + '=' + r.value)[1];
+    return run;
+  };
+  const run = await phone();
+  const { el } = run;
+  const canvas = el('rdp-canvas');
+  eq([run.o.width, run.o.height, run.o.scale], [1120, 1498, 175], 'at Connect: what looks 640 x 856, at 175 %');
+  run.answer(1120, 1498);
+  await run.settled();
+  eq(run.box(), [1120, 1498, '448px', '599px', ''], 'shown whole, as wide as the window, as at 100 %');
+  eq(run.scale(), 'Scale=175 %, looks like 640 × 856', "Statistics' Display says it");
+  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  const said = el('sessionStatus').textContent;
+  const asked = () => run.controller.sizes.splice(0);
+  asked();
+  wireOf(run);
+  // A pinch to twice the size: the picture's own, at once, as before.
+  run.pinch(350);
+  eq([run.box()[4], wireOf(run), asked()], ['translate(-150px, -271px) scale(2)', [['mouse_move', 374, 677]], []],
+     'zoomed about the fingers, the pointer where the first landed, nothing asked while they move');
+  // And once it has stood 400 ms where they left it, the desktop is asked
+  // with the pixels the zoom shows: 3.675 of the display's to one, the step
+  // of 350 %, and no more pixels than a 4K screen has.
+  await waitOut(run, 399);
+  eq(asked(), [], 'not before the picture has settled');
+  await waitOut(run, 1);
+  eq(asked(), [[2240, 2996, 350]], 'the same desktop with the pixels of the zoom');
+  eq([el('sessionStatus').textContent, el('sizeChoices').children.some((r) => /Asking the remote desktop/.test(r.dataset.sub || ''))], [said, false],
+     'said nowhere: not on the bar, not on the list of sizes');
+  // A tap meanwhile waits for the answer: the server changes to the new
+  // desktop at a moment the page cannot see, and a press sent now could be
+  // read in either desktop's pixels. The box as a browser has it zoomed.
+  canvas.rect = { left: -150, top: -142, width: 896, height: 1198 };
+  run.tap(100, 375);
+  eq(wireOf(run), [], 'a tap while the request waits sends nothing yet');
+  run.answer(2240, 2996);
+  eq(run.box(), [2240, 2996, '448px', '599px', 'translate(-150px, -271px) scale(2)'], 'the new pixels in the same box, the zoom and its place kept');
+  // And then 400 ms more: a Windows server says the resize at once and
+  // goes on changing to it, and drops presses it is sent meanwhile (11 taps
+  // of 37 in the lab, the latest sent 169 ms after the resize, 2026-12-08).
+  // A tap made now waits with the first.
+  eq(wireOf(run), [], 'the resize has come: still nothing sent');
+  run.tap(200, 600);
+  await waitOut(run, 399);
+  eq(wireOf(run), [], 'nor a tap made meanwhile, for 400 ms');
+  await waitOut(run, 1);
+  eq(wireOf(run), [['mouse_move', 749, 1355],
+    ['mouse_move', 625, 1293], ['mouse_button', 1, true, 625, 1293], ['mouse_button', 1, false, 625, 1293],
+    ['mouse_move', 874, 1854], ['mouse_button', 1, true, 874, 1854], ['mouse_button', 1, false, 874, 1854]],
+     'then the pointer put back at its place in the new pixels, and each tap at its own, in order');
+  run.tap(200, 600);
+  eq(wireOf(run).length, 3, 'and from then a tap goes at once');
+  eq(run.scale(), 'Scale=350 %, looks like 640 × 856');
+  await waitOut(run, 1000);
+  eq(asked(), [], 'there: nothing more asked');
+  // The phone's keyboard asks for nothing at a density either: the window
+  // 28 px taller is another desktop, which a keyboard is not followed to.
+  el('softKeys').tagName = 'TEXTAREA';
+  el('kbdBtn').dispatch('click');
+  el('softKeys').dispatch('focus');
+  Object.assign(run.tab, { innerHeight: 885 });
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 885 };
+  run.tab.visualViewport.height = 500;
+  run.tab.visualViewport.dispatch('resize');
+  run.tab.dispatch('resize');
+  await waitOut(run, 1000);
+  eq(asked(), [], 'the keyboard up: nothing asked');
+  el('softKeys').dispatch('blur');
+  Object.assign(run.tab, { innerHeight: 857 });
+  el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+  run.tab.visualViewport.height = 857;
+  run.tab.visualViewport.dispatch('resize');
+  run.tab.dispatch('resize');
+  await waitOut(run, 2000);
+  eq(asked(), [], 'and down again: nothing asked');
+  // Pinched back to whole: fewer pixels are asked for only once the desktop
+  // has a quarter more a side than is shown, as here.
+  wireOf(run);
+  canvas.rect = { left: -150, top: -142, width: 896, height: 1198 };
+  run.pinch(180);
+  eq(/scale/.test(run.box()[4]), false, 'whole again');
+  await waitOut(run, 400);
+  eq(asked(), [[1120, 1498, 175]], 'back to the pixels the whole desktop is shown with');
+  run.answer(1120, 1498);
+  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  await run.settled();
+  wireOf(run);
+  run.tap(224, 300);
+  eq(wireOf(run), [['mouse_move', 560, 426], ['mouse_button', 1, true, 560, 426], ['mouse_button', 1, false, 560, 426]],
+     'whole again, a tap at its pixel there');
+  await waitOut(run, 1000);
+  eq([run.box().slice(0, 4), asked()], [[1120, 1498, '448px', '599px'], []]);
+  // Use full resolution turned off in the session: the desktop as it
+  // looks, at 100 %, the person's own request and said as one.
+  el('settingsBtn').dispatch('click');
+  eq([el('density').checked, el('density').disabled], [true, false], "the session window's switch: on, and the person's to turn");
+  el('density').checked = false;
+  el('density').dispatch('change');
+  eq([asked(), /^Resizing to /.test(el('sessionStatus').textContent)], [[[640, 856, 100]], true], 'off: the desktop in its own pixels, said on the bar');
+  run.answer(640, 856);
+  await run.settled();
+  run.pinch(350);
+  await waitOut(run, 3000);
+  eq(asked(), [], 'and a zoom is the picture alone again');
+
+  // A server that answers no such request: the presses held go after two
+  // seconds in the pixels the desktop still has, nothing is said, and the
+  // same density is not asked for again this login.
+  const deaf = await phone();
+  deaf.answer(1120, 1498);
+  await deaf.settled();
+  const dc = deaf.el('rdp-canvas');
+  dc.rect = { left: 0, top: 129, width: 448, height: 599 };
+  const heard = deaf.el('sessionStatus').textContent;
+  deaf.pinch(350);
+  await waitOut(deaf, 400);
+  eq(deaf.controller.sizes.splice(0), [[2240, 2996, 350]]);
+  dc.rect = { left: -150, top: -142, width: 896, height: 1198 };
+  wireOf(deaf);
+  deaf.tap(100, 375);
+  eq(wireOf(deaf), [], 'held');
+  await waitOut(deaf, 1999);
+  eq(wireOf(deaf), [], 'for two seconds');
+  await waitOut(deaf, 1);
+  eq(wireOf(deaf), [['mouse_move', 312, 646], ['mouse_button', 1, true, 312, 646], ['mouse_button', 1, false, 312, 646]],
+     'then sent where it was made, in the pixels the desktop kept');
+  eq([deaf.box(), deaf.el('sessionStatus').textContent], [[1120, 1498, '448px', '599px', 'translate(-150px, -271px) scale(2)'], heard],
+     'the picture as it was, zoomed, and nothing said');
+  deaf.pinch(360);
+  await waitOut(deaf, 3000);
+  eq(deaf.controller.sizes.splice(0), [], 'not asked again');
+  wireOf(deaf);
+  deaf.tap(100, 375);
+  eq(wireOf(deaf).length, 3, 'and a tap goes at once');
 });
 
 pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize at the window too, leaves a Fit desktop's picture as it is fitted", async (text) => {
@@ -30156,6 +30400,9 @@ pageRun("on a touch screen the bar keeps over the phone's row of keys, and glide
     el('softRow').offsetHeight = 53;
     await oneWindowLive(text, 'Fit to browser window', run);
     run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+    // The moment a finger's presses wait after a resize
+    // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+    await waitOut(run, 400);
     el('session').rect = { left: 24, top: 803, width: 400, height: 46 };
     run.tab.dispatch('resize');
     const view = run.tab.visualViewport;
@@ -30327,6 +30574,9 @@ pageRun("on a touch screen the place last pressed shows over the phone's keys as
     el('softRow').offsetHeight = 53;
     await oneWindowLive(text, 'Fit to browser window', run);
     run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+    // The moment a finger's presses wait after a resize
+    // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+    await waitOut(run, 400);
     const canvas = el('rdp-canvas');
     const view = run.tab.visualViewport;
     run.said = (height) => { view.height = height; view.dispatch('resize'); run.tab.dispatch('resize'); };

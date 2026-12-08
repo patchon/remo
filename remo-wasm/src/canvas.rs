@@ -29,7 +29,7 @@ use crate::login::MonitorRequest;
 use crate::options::whole_in;
 use remo_core::display::dpi::PixelRatio;
 use remo_core::display::monitors::{
-    desktop_point, letterbox, served_parts, DesktopPart, WindowGeometry,
+    desktop_point, letterbox, served_parts, shown_density, DesktopPart, WindowGeometry,
 };
 use remo_core::display::pointer::PointerCache;
 use remo_core::{Monitor, MonitorArea, MonitorLayout, RdpError};
@@ -85,6 +85,38 @@ pub fn desktop_pixels(width: f64, height: f64, ratio: f64) -> Result<DesktopPixe
         height,
         scale: ratio.desktop_scale().map_or(100, |s| s.desktop()),
     })
+}
+
+/// How many of the display's pixels there are to each pixel of a desktop
+/// that looks `width` x `height` when it is shown whole in a `room_width` x
+/// `room_height` CSS px room and enlarged `zoom` times, `ratio` the window's
+/// `devicePixelRatio`: core's [`shown_density`], the measure a touch screen
+/// asks its desktop's density by
+/// (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md). The room's
+/// sides are read as [`OneCanvas::fitted`] reads them ([`room_side`]), so the
+/// box measured is the box shown. A ratio that is no display's is 1, and
+/// where nothing is shown the answer is 0.
+///
+/// # Errors
+///
+/// `width` or `height` is not a whole number of pixels a `u32` holds, or a
+/// side of the room is negative or not a finite number; the message names
+/// it.
+pub fn desktop_density(
+    width: f64,
+    height: f64,
+    room_width: f64,
+    room_height: f64,
+    ratio: f64,
+    zoom: f64,
+) -> Result<f64, String> {
+    let who = "desktop_density";
+    let size = (css_px(who, "width", width)?, css_px(who, "height", height)?);
+    let room = (
+        room_side(who, "room_width", room_width)?,
+        room_side(who, "room_height", room_height)?,
+    );
+    Ok(shown_density(size, room, ratio_of(ratio), zoom))
 }
 
 /// The desktop the layout `monitors` makes, and its parts as a server that
@@ -437,8 +469,9 @@ pub fn pixel_fields((x, y): (u16, u16)) -> [(&'static str, JsScalar); 2] {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::{
-        desktop_pixels, layout_desktop, layout_fields, pixel_fields, pixels_fields, room_side,
-        shown_fields, store_side, DesktopPixels, LayoutDesktop, OneCanvas,
+        desktop_density, desktop_pixels, layout_desktop, layout_fields, pixel_fields,
+        pixels_fields, room_side, shown_fields, store_side, DesktopPixels, LayoutDesktop,
+        OneCanvas,
     };
     use crate::cursors::Cursor;
     use crate::events::JsScalar::Number;
@@ -494,6 +527,50 @@ mod tests {
             canvas.fitted(390, 844),
             Some((390.0, 243.0)),
             "the store's proportions, not its ratio"
+        );
+    }
+
+    // ---- desktop_density (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md) ----
+
+    /// A phone's window of 448 x 857 CSS px at 2.625 device pixels to each:
+    /// what Fit asks there, 640 x 856, is shown 448 CSS px wide, 1176 of the
+    /// display's pixels over 640 of its own, and a zoom multiplies that.
+    #[test]
+    fn a_desktop_s_density_is_the_display_s_pixels_over_its_own() {
+        let whole = desktop_density(640.0, 856.0, 448.0, 857.0, 2.625, 1.0).unwrap();
+        assert!((whole - 1176.0 / 640.0).abs() < 1e-9, "{whole}");
+        let zoomed = desktop_density(640.0, 856.0, 448.0, 857.0, 2.625, 2.0).unwrap();
+        assert!((zoomed - 2.0 * whole).abs() < 1e-9, "{zoomed}");
+    }
+
+    /// The room as the page measures it, fraction and all, is the room
+    /// `fitted` fits the desktop into: rounded down.
+    #[test]
+    fn a_density_s_room_is_read_as_fitted_reads_it() {
+        assert_eq!(
+            desktop_density(640.0, 856.0, 448.9, 857.4, 2.0, 1.0),
+            desktop_density(640.0, 856.0, 448.0, 857.0, 2.0, 1.0)
+        );
+    }
+
+    #[test]
+    fn a_density_names_what_it_cannot_read() {
+        let err = desktop_density(640.5, 856.0, 448.0, 857.0, 2.0, 1.0).unwrap_err();
+        assert!(
+            err.starts_with("desktop_density") && err.contains("`width`"),
+            "{err}"
+        );
+        let err = desktop_density(640.0, 856.0, 448.0, f64::NAN, 2.0, 1.0).unwrap_err();
+        assert!(err.contains("`room_height`"), "{err}");
+        // A ratio that is no display's is 1, as everywhere; no zoom shows
+        // nothing.
+        assert_eq!(
+            desktop_density(640.0, 856.0, 448.0, 857.0, f64::NAN, 1.0),
+            desktop_density(640.0, 856.0, 448.0, 857.0, 1.0, 1.0)
+        );
+        assert_eq!(
+            desktop_density(640.0, 856.0, 448.0, 857.0, 2.0, 0.0),
+            Ok(0.0)
         );
     }
 

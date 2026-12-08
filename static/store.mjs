@@ -482,6 +482,87 @@ export function displaySize(choice, viewport, ratio, pixels) {
   return { ...policy(device), scale: device.scale };
 }
 
+// ── A touch screen's density ───────────────────────────────────────────────
+// docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md. A touch
+// screen shows its desktop whole, fitted into the window, and a pinch
+// enlarges it. With Use full resolution on, the desktop is asked for with as
+// many pixels to each pixel of what it looks like as the display has for it
+// there, at rest and again where a zoom stops, so what a zoom shows is the
+// remote desktop's own drawing and not a picture enlarged. The measure is
+// core's (the wasm's desktop_density); which density is asked for it, here,
+// is the page's policy, as the floor and the ceiling are.
+
+/// The densities a touch screen's desktop is asked at, pixels to each pixel
+/// of what it looks like, least first: the scales a Windows server has for a
+/// display, 100 % to 500 % (MS-RDPEDISP 2.2.2.2.1's DesktopScaleFactor).
+/// Measured 2026-12-08 on Windows 11 and on gnome-remote-desktop 51: each
+/// takes every one of these mid-session and draws the same desktop with that
+/// many pixels; a scale between two of them Windows takes as one of its own
+/// (140 % as 150 %, 206 % as 200 %), which with the pixels asked for is
+/// another desktop, more or less of everything, so none is asked for.
+export const DENSITY_STEPS = [1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3, 3.5, 4, 4.5, 5];
+
+/// The most pixels a touch screen's desktop is asked for, a 4K screen's:
+/// the whole desktop is drawn, sent and decoded at the density a zoom asks
+/// for, though the zoom shows a part of it, so past this a zoom enlarges the
+/// picture as it did. A start, the size this tree's own measurements of a
+/// large desktop were made at; what a phone's decoder makes of it is the
+/// phone's to say (the design, What is not measured).
+export const DENSE_PIXELS_MOST = 3840 * 2160;
+
+/// A picture enlarged by no more than a twentieth is taken as sharp: the
+/// step asked for is the least that leaves the display no shorter of pixels
+/// than that.
+const DENSE_ENOUGH = 0.95;
+
+/// A density running is given up for a lower one only once the desktop has
+/// a quarter more pixels a side than are shown of it: each change has the
+/// remote desktop draw itself again, about half a second, so a step that
+/// saves little is not worth one.
+const DENSE_SPARE = 1.25;
+
+/// The densest of `DENSITY_STEPS` a desktop that looks `looks`, `{ width,
+/// height }`, is asked at: the most whose pixels are within
+/// `DENSE_PIXELS_MOST`, and never under the desktop as it is.
+export function densestStep(looks) {
+  let most = DENSITY_STEPS[0];
+  for (const step of DENSITY_STEPS) {
+    if (looks.width * step * looks.height * step <= DENSE_PIXELS_MOST) most = step;
+  }
+  return most;
+}
+
+/// The density to ask for a desktop that looks `looks`: `needed`, the
+/// display's pixels to each of its own as it is now shown (the wasm's
+/// `desktop_density`), and `running`, the density the desktop on screen was
+/// asked at, or `null` for a desktop not there yet.
+///
+/// The least step that is enough for what is shown, held to the densest the
+/// desktop may have. With one running, that step when it is more, since the
+/// picture is short of pixels; when it is less, only once the desktop has
+/// `DENSE_SPARE` times the pixels a side that are shown; otherwise the one
+/// running. Where nothing is measured (a stage not laid out) the one
+/// running, or the desktop as it is.
+export function densityFor(needed, running, looks) {
+  const now = Number.isFinite(running) && running > 0 ? running : null;
+  if (!Number.isFinite(needed) || needed <= 0) return now ?? DENSITY_STEPS[0];
+  const enough = DENSITY_STEPS.find((step) => step >= needed * DENSE_ENOUGH) ?? DENSITY_STEPS[DENSITY_STEPS.length - 1];
+  const want = Math.min(enough, densestStep(looks));
+  if (now === null || want > now) return want;
+  return want < now && needed * DENSE_SPARE <= now ? want : now;
+}
+
+/// The desktop that looks `looks` at `ratio` pixels to each of its own, `{
+/// width, height, scale }`: core's pixels and scale (`pixels`, the wasm's
+/// `desktop_pixels`) under the page's policy, as `displaySize` makes a
+/// choice's. `looks` is `displaySize`'s answer at a ratio of 1, so the floor
+/// is on what the desktop looks like, and Fit on a phone's narrow window is
+/// the desktop it always was, with more pixels.
+export function denseSize(looks, ratio, pixels) {
+  const device = pixels(looks.width, looks.height, ratio);
+  return { ...policy(device), scale: device.scale };
+}
+
 /// The CSS size `choice` names: a fixed choice's pair, Fit's `viewport`, or
 /// the default size for anything unreadable.
 function choiceSize(choice, viewport) {
@@ -2219,6 +2300,11 @@ export function statisticsGroups(state, rates) {
       title: 'Display',
       rows: [
         row('Desktop', size(s.width, s.height)),
+        // The scale the desktop was asked at, where it has one: its pixels
+        // to each pixel of what it looks like, which on a touch screen
+        // follows the zoom
+        // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+        ...(Number.isFinite(s.scale) && s.scale > 0 ? [row('Scale', scaleWords(s.scale, s.looks))] : []),
         // The visual viewport (visibleArea), under the desktop it shows.
         row('Visible area', shown(s.visible)),
       ],
@@ -3361,6 +3447,14 @@ function count(value) {
 /// A string the page knows, or an em dash for one it does not.
 function shown(value) {
   return typeof value === 'string' && value ? value : '—';
+}
+
+/// Statistics' Scale: the percent, and what the desktop looks like where
+/// the page knows, `175 %, looks like 640 × 856`.
+function scaleWords(scale, looks) {
+  const percent = `${Math.round(scale * 100)} %`;
+  return looks && Number.isFinite(looks.width) && Number.isFinite(looks.height)
+    ? `${percent}, looks like ${size(looks.width, looks.height)}` : percent;
 }
 
 function size(width, height) {

@@ -1043,6 +1043,44 @@ core skips.
   application's was not read. SC-35's way does not reach it as built: it
   keeps the last chunk only for a text four seconds late.
 
+- **SC-40. Windows drops presses sent just after it says a desktop's new
+  size. Windows' own doing; the page waits it out on a touch screen.**
+  Found 2026-12-08 with the page as a phone, as a pinch asked Windows 11
+  for the same desktop at another scale
+  (`docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md`, 3). The
+  server answers a Display Control request with its ResetGraphics 30 to
+  60 ms after it is asked and goes on changing to the new desktop. Of 37
+  taps made as a desktop went from 1120 x 1498 at 175 % to 2240 x 2996 at
+  350 %, 11 were never heard by the guest's browser, every one of them
+  sent within 169 ms of the resize, where 8 others sent as early got
+  through; none of the 18 sent later was lost, and none of 5 on the way
+  back to 175 %. The page had sent each (Statistics' Input named its
+  pixel). The server's first picture of the new desktop came 48 to 230 ms
+  after the resize and marks nothing: taps sent as it came were among the
+  lost. gnome-remote-desktop 51 answers only once it has changed, 0.2 to
+  0.4 s after it is asked, and lost none. So on a touch screen a finger's
+  presses wait from a resize (`TOUCH_SETTLE_MS`): with a wait of 300 ms,
+  24 taps of 24 were heard, and with the 400 ms the page has, 12 of 12. A
+  mouse's press on a computer straight after a Desktop size is chosen goes
+  as it comes and was not looked into.
+
+- **SC-41. Ubuntu 24.04's GNOME takes the pixels of a desktop asked for
+  and not its scale, and after a desktop asked back to a lower scale it
+  reads a press at twice its coordinates. Its own doing. Open: on that
+  server a phone's connection wants Use full resolution off.** Found the
+  same evening the same way, on gnome-remote-desktop 46.3. The guest's
+  browser reads a ratio of 1 whatever scale the desktop is asked at (seen
+  at SC-27, as xrdp's does), so a desktop asked for at 175 % is that many pixels with
+  everything on it smaller, and at 350 % smaller still. And after the
+  desktop was asked from 2240 x 2996 at 350 % back to 1120 x 1498 at
+  175 %, which the server answered with that size, a tap the page sent at
+  560, 426 of 1120 x 1498 was heard by the guest at 1119, 852: twice its
+  coordinates, held to the desktop. 2 runs of 2; taps before the way back
+  landed where they were sent. Not looked into: whether a change of size
+  alone does it, and what in the server does. Nothing in RDP tells a
+  client that a scale was not taken, so the page cannot turn its density
+  off by itself; the Desktop size ? says when to.
+
 - **SC-34. A video on Windows stuttered where testhost's own desktop played
   it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
   YouTube full screen on testhost's own desktop (gnome-remote-desktop, H.264

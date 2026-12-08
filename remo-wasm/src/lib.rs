@@ -29,7 +29,8 @@
 //!   value, with its pure rules such as the scale tested natively),
 //!   [`transport`] (`WsTransport`), [`deliver`] (callbacks into JS),
 //!   [`timer`] (the browser's clock as a future), [`session`] (the spawned
-//!   task), and [`connect`], [`desktop_pixels`], [`layout_desktop`],
+//!   task), and [`connect`], [`desktop_pixels`], [`desktop_density`],
+//!   [`layout_desktop`],
 //!   [`clipboard_text_bytes`], [`max_clipboard_text_bytes`],
 //!   [`max_clipboard_image_bytes`],
 //!   [`console_level`], [`start`], [`set_step_sink`], the [`Desk`] class and the
@@ -178,6 +179,32 @@ pub fn max_file_range_bytes() -> u32 {
 pub fn desktop_pixels(width: f64, height: f64, ratio: f64) -> Result<Object, JsValue> {
     canvas::desktop_pixels(width, height, ratio)
         .map(|pixels| deliver::object(&canvas::pixels_fields(&pixels)))
+        .map_err(|e| JsValue::from_str(&e))
+}
+
+/// How many of the display's pixels there are to each pixel of a desktop
+/// that looks `width` x `height`, shown whole in a `room_width` x
+/// `room_height` CSS px room and enlarged `zoom` times, at `ratio`, the
+/// page's `devicePixelRatio` ([`canvas::desktop_density`], core's
+/// `shown_density`): the measure a touch screen asks its desktop's density
+/// by, the steps and the bounds on top being the page's policy
+/// (`docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md`).
+///
+/// # Errors
+///
+/// A string naming `width` or `height` when it is not a whole number of
+/// pixels, or `room_width` or `room_height` when it is negative or not a
+/// finite number.
+#[wasm_bindgen]
+pub fn desktop_density(
+    width: f64,
+    height: f64,
+    room_width: f64,
+    room_height: f64,
+    ratio: f64,
+    zoom: f64,
+) -> Result<f64, JsValue> {
+    canvas::desktop_density(width, height, room_width, room_height, ratio, zoom)
         .map_err(|e| JsValue::from_str(&e))
 }
 

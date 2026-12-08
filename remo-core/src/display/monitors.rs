@@ -762,6 +762,34 @@ pub fn letterbox(size: (u32, u32), room: (i32, i32, u32, u32)) -> (i64, i64, u32
     )
 }
 
+/// How many of the display's pixels there are to each pixel of a desktop of
+/// `size` when it is shown whole in a `room` of CSS px, its proportions kept
+/// ([`letterbox`]), and then enlarged `zoom` times, by a window of `ratio`
+/// device pixels to a CSS px. One window on a touch screen shows its desktop
+/// so, and a pinch enlarges it: asked for with this many pixels to each of
+/// `size`'s, the desktop has one for each of the display's, so what a zoom
+/// shows is the remote desktop's own drawing and not a picture enlarged
+/// (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md). Which
+/// density is asked for is the page's policy, its steps and its bounds; this
+/// is the measure it goes by.
+///
+/// Measured on the side that fills the room, which the letterbox does not
+/// round, in device pixels as [`PixelRatio::device_extent`] counts a box's.
+/// 0 where nothing is shown: a `size` or a room with a side of 0, or a
+/// `zoom` that is not a finite number over 0.
+pub fn shown_density(size: (u32, u32), room: (u32, u32), ratio: PixelRatio, zoom: f64) -> f64 {
+    if size.0 == 0 || size.1 == 0 || !(zoom.is_finite() && zoom > 0.0) {
+        return 0.0;
+    }
+    let (_, _, width, height) = letterbox(size, (0, 0, room.0, room.1));
+    let (shown, own) = if width == room.0 {
+        (width, size.0)
+    } else {
+        (height, size.1)
+    };
+    f64::from(ratio.device_extent(f64::from(shown))) * zoom / f64::from(own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2757,6 +2785,85 @@ mod tests {
             let free = |room: u32, side: u32| i64::from((room - side) / 2);
             prop_assert_eq!(left - i64::from(rx), free(rw, fw));
             prop_assert_eq!(top - i64::from(ry), free(rh, fh));
+        }
+    }
+
+    // ── shown_density ─────────────────────────────────────────────────────
+    // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md.
+
+    /// A phone's window, 448 x 857 CSS px, of 2.625 device pixels to each.
+    fn phone() -> PixelRatio {
+        PixelRatio::from_f64(2.625).expect("a display's ratio")
+    }
+
+    #[test]
+    fn a_desktop_fitted_by_its_width_has_the_window_s_device_pixels_across_it() {
+        // 640 x 856 in 448 x 857 is 448 CSS px wide: 1176 device pixels over
+        // 640 of the desktop's.
+        let density = shown_density((640, 856), (448, 857), phone(), 1.0);
+        assert!((density - 1176.0 / 640.0).abs() < 1e-9, "{density}");
+    }
+
+    #[test]
+    fn a_desktop_fitted_by_its_height_is_measured_down_it() {
+        // The phone turned: 1280 x 800 in 857 x 448 is 448 CSS px high, 1176
+        // device pixels over 800 of the desktop's; its width, 716 CSS px
+        // rounded down from 716.8, would say a little less.
+        let density = shown_density((1280, 800), (857, 448), phone(), 1.0);
+        assert!((density - 1176.0 / 800.0).abs() < 1e-9, "{density}");
+    }
+
+    #[test]
+    fn a_zoom_multiplies_it() {
+        let whole = shown_density((1280, 800), (448, 857), phone(), 1.0);
+        let zoomed = shown_density((1280, 800), (448, 857), phone(), 3.0);
+        assert!((zoomed - 3.0 * whole).abs() < 1e-9);
+        // A laptop-sized desktop on the phone has fewer of the display's
+        // pixels than its own until it is zoomed.
+        assert!(whole < 1.0 && zoomed > 2.5, "{whole} {zoomed}");
+    }
+
+    #[test]
+    fn nothing_shown_has_no_density() {
+        assert_eq!(
+            shown_density((0, 800), (448, 857), phone(), 1.0).to_bits(),
+            0
+        );
+        assert_eq!(
+            shown_density((1280, 0), (448, 857), phone(), 1.0).to_bits(),
+            0
+        );
+        assert_eq!(
+            shown_density((1280, 800), (0, 0), phone(), 1.0).to_bits(),
+            0
+        );
+        for zoom in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                shown_density((1280, 800), (448, 857), phone(), zoom).to_bits(),
+                0,
+                "{zoom}"
+            );
+        }
+    }
+
+    proptest! {
+        /// Whatever the sizes, the density is a finite number of 0 or more,
+        /// and a desktop asked for with that many pixels to each of its own
+        /// has, on the side that fills the room, the display's pixels to
+        /// within the one the box's rounding gives.
+        #[test]
+        fn a_desktop_at_its_density_has_the_display_s_pixels(
+            w in 1u32..8_192, h in 1u32..8_192,
+            rw in 1u32..4_000, rh in 1u32..4_000,
+            ratio in 0.5f64..4.0, zoom in 1.0f64..8.0,
+        ) {
+            let ratio = PixelRatio::from_f64(ratio).expect("a display's ratio");
+            let density = shown_density((w, h), (rw, rh), ratio, zoom);
+            prop_assert!(density.is_finite() && density >= 0.0);
+            let (_, _, fw, fh) = letterbox((w, h), (0, 0, rw, rh));
+            let (shown, own) = if fw == rw { (fw, w) } else { (fh, h) };
+            let display = f64::from(ratio.device_extent(f64::from(shown))) * zoom;
+            prop_assert!((density * f64::from(own) - display).abs() < 1e-6 * display.max(1.0));
         }
     }
 }

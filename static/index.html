@@ -2869,10 +2869,13 @@
                    the heading would read the ? into it. -->
               <h4 class="ghead">Desktop size <button type="button" class="help" id="desktopSizeHelpBtn" aria-expanded="false" aria-controls="desktopSizeHelp" aria-label="About Desktop size"><span aria-hidden="true">?</span></button> <span class="scope" data-conn="card">This connection</span></h4>
               <div class="helpPop" id="desktopSizeHelp" hidden>
-                <!-- On a touch screen, where Use full resolution is off, what
-                     a size is there in place of the next two
-                     (docs/design/2026-10-20-phone-step-1.md). -->
-                <p id="touchSizeHelp" hidden>On a touch screen each size is the remote desktop's own pixels, shown whole and scaled to fit this screen. Pinch to zoom in.</p>
+                <!-- On a touch screen, what a size and full resolution are
+                     there, in place of the two after them
+                     (docs/design/2026-10-20-phone-step-1.md, then
+                     docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md). -->
+                <p id="touchSizeHelp" hidden>On a touch screen each size is how big the desktop is, shown whole and scaled to fit this screen. Pinch to zoom in.</p>
+                <p id="touchFullResHelp" hidden>With Use full resolution on, the remote desktop draws everything for this screen's pixels, and again for a zoom once you stop pinching, so its text is sharp however far you zoom in. The picture sharpens about half a second after your fingers lift. With it off, a zoom enlarges the picture, which is softer.</p>
+                <p id="touchFullResCostHelp" hidden>Full resolution means more pixels, and more still while zoomed in. That is more for the remote desktop to draw and send, and for this screen's device to decode. On a slow connection, or where the remote desktop shows everything smaller instead of sharper, off is the better choice.</p>
                 <p id="fullResHelp">On a high-resolution screen each size is how big the desktop looks. With Use full resolution on, the remote desktop gets every pixel of this screen and draws everything at a matching scale, so its text is as sharp as this computer's. With it off, the remote desktop gets the size as it looks, and the browser enlarges the picture, which is softer.</p>
                 <p id="fullResCostHelp">Full resolution means more pixels: four times as many on a screen at 200%. That is more for the remote desktop to draw and send, and for this computer to decode. On a slow connection or an older computer, off can be the better choice. At 100% both are the same.</p>
                 <p>Fit to browser window makes the desktop the size of this window, and changes it when the window changes size.</p>
@@ -4049,7 +4052,7 @@
 
 
   <script type="module">
-    import init, { connect, console_level, Desk, OneCanvas, desktop_pixels, layout_desktop, set_step_sink } from './pkg/rdp_wasm.js';
+    import init, { connect, console_level, Desk, OneCanvas, desktop_pixels, desktop_density, layout_desktop, set_step_sink } from './pkg/rdp_wasm.js';
     // The pure parts of the input layer (scancode table and flags, coordinate
     // clamp, wheel accumulator) live in input.mjs so input.test.mjs can
     // exercise them outside a browser; this file keeps the DOM wiring.
@@ -4075,7 +4078,7 @@
             dropPaste, dropPasteKeys, PASTE_FILES_UNSENDABLE, remoteAhead, watchFirstGesture } from './input.mjs';
     // What the page remembers between visits, and the parsing that guards it.
     import { pageStorage, loadPrefs, savePrefs, normaliseTheme, normaliseLightDark, THEMES, allScreensTabHint, FILE_ARCHIVE_OPTIONS,
-             DISPLAY_CHOICES, DEFAULT_DISPLAY, displaySize,
+             DISPLAY_CHOICES, DEFAULT_DISPLAY, displaySize, densityFor, denseSize,
              loadConnections, saveConnections, updateConnection, withItems, nextConnectionId, recordLive, newEntrySettings, entryFor, targetKey,
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
@@ -4162,8 +4165,10 @@
     // a phone or a tablet. Its styles key on data-touch.
     const onTouchScreen = touchScreen(window);
     document.documentElement.dataset.touch = String(onTouchScreen);
-    /// What Use full resolution says where it does not apply.
-    const TOUCH_DENSITY_HINT = 'Not on a touch screen, where the desktop is shown whole';
+    /// What Use full resolution does on a touch screen, where the desktop is
+    /// shown whole and a pinch enlarges it
+    /// (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md).
+    const TOUCH_DENSITY_HINT = 'Sharper text, also when you zoom in';
 
     const loginEl   = document.getElementById('login');
     const sessionEl = document.getElementById('session');
@@ -4451,7 +4456,7 @@
       const state = connState({
         reconnecting: reconnecting && { attempt: reconnecting.attempt, of: reconnecting.of },
         redirecting: connRedirecting,
-        resizing: sizeAsked ? resizingLine(sizeAsked) : null,
+        resizing: sizeAsked && !sizeAsked.quiet ? resizingLine(sizeAsked) : null,
         quiet: linkQuiet,
       });
       // Busy sweeps the signal; a quiet connection is its own, the four
@@ -9746,9 +9751,46 @@
     // you get the literal reading back, which is what someone choosing a
     // small size on a slow link is asking for.
     function ratioFor() {
-      // On a touch screen a size is asked in the desktop's own pixels and
-      // fitted whole into the window (docs/design/2026-10-20-phone-step-1.md).
+      // On a touch screen the desktop is fitted whole into the window
+      // (docs/design/2026-10-20-phone-step-1.md), and the ratio of its one
+      // desktop is touchDensity's; a layout of two is asked as it is.
       return density && !onTouchScreen ? window.devicePixelRatio : 1;
+    }
+
+    // What the desktop on a touch screen's canvas looks like, `{ width,
+    // height }`, the size its choice names: its store is that at
+    // desktopRatio pixels to each. null where the page does not know (a
+    // size the server chose itself, a computer's desktop).
+    let desktopLooks = null;
+
+    // The density a touch screen asks its desktop at, pixels to each pixel
+    // of `looks`, what it looks like
+    // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md): 1 with
+    // Use full resolution off, the desktop as it always was there; with it
+    // on, the step that gives the desktop a pixel for each of the display's
+    // as it is shown (densityFor, over core's measure, the wasm's
+    // desktop_density). The desktop on screen is measured in its room at
+    // its zoom, and keeps its density unless it is short of pixels or well
+    // past them; another desktop, or none yet, is measured whole in the
+    // window, as it will first be shown.
+    /// Whether two desktops look the same, each `{ width, height }` or null.
+    function sameLooks(a, b) {
+      return Boolean(a && b) && a.width === b.width && a.height === b.height;
+    }
+    /// The desktop that looks `looks` at the density a touch screen asks it
+    /// at now, as desktopFor answers.
+    function denseDesktop(looks) {
+      const ratio = touchDensity(looks);
+      const { width, height, scale } = denseSize(looks, ratio, desktop_pixels);
+      return { width, height, scale, ratio, looks, monitors: null };
+    }
+    function touchDensity(looks) {
+      if (!density) return 1;
+      const same = controller !== null && oneCanvas !== null && sameLooks(desktopLooks, looks);
+      const room = same ? touchStage() : stageViewport();
+      const zoom = same && touchView ? touchView.zoom : 1;
+      const needed = desktop_density(looks.width, looks.height, room.width, room.height, window.devicePixelRatio || 1, zoom);
+      return densityFor(needed, same ? desktopRatio : null, looks);
     }
 
     // What a fitted desktop would fill, in CSS pixels: the whole window,
@@ -9773,15 +9815,23 @@
     // monitors in this window" the size is the layout's desktop, its union,
     // which is the canvas: the wasm's layout_desktop.
     function desktopFor(choice) {
+      // Measured once, so the union and the layout are of the same window.
+      const viewport = stageViewport();
+      // A touch screen's one desktop is what its choice looks like, the
+      // size it always asked for there, with as many pixels to each pixel
+      // of that as it is shown with (touchDensity): `looks` is kept with
+      // the request, since it is what says that a desktop of other pixels
+      // is the same desktop.
+      if (onTouchScreen && choice !== TWO_MONITORS && choice !== ALL_SCREENS) {
+        const whole = displaySize(choice, viewport, 1, desktop_pixels);
+        return denseDesktop({ width: whole.width, height: whole.height });
+      }
       const ratio = ratioFor();
       // The ratio goes to displaySize rather than to the viewport: a fixed
       // choice ignores the viewport entirely, so scaling the viewport scaled
       // Fit and left fixed choices at their literal size -- with a 200%
       // scale factor attached, which is the same pixels with the UI twice
       // as big.
-      //
-      // Measured once, so the union and the layout are of the same window.
-      const viewport = stageViewport();
       const monitors = displayLayout(choice, viewport, ratio, desktop_pixels);
       if (monitors) {
         const { width, height } = layout_desktop(monitors);
@@ -9862,9 +9912,15 @@
         // stage is 28 px taller while Chrome on Android has its part of
         // the window away for a keyboard, and the room is not (heldRoom).
         canvas.style.marginTop = Math.max(0, (stage.height - box.height) / 2) + 'px';
-        const laid = { width: store.width, height: store.height, roomWidth: stage.width, roomHeight: stage.height };
+        // The desktop by what it looks like, where the page knows: the
+        // same desktop asked for with other pixels (touchDensity) is no new
+        // one, and keeps its view.
+        const looks = desktopLooks || store;
+        const laid = { width: looks.width, height: looks.height, roomWidth: stage.width, roomHeight: stage.height };
         const change = layoutChange(touchLaid, laid);
         touchLaid = laid;
+        // What is shown changed, so the density it needs may have.
+        if (change !== null) denseFollow();
         if (change === 'new') {
           touchView = null;
           // Another picture: where the last one was pressed says nothing of it.
@@ -9873,7 +9929,12 @@
           showTouchView(clampView({ zoom: 1, x: 0, y: 0 }, touchBox(), touchRoom()));
         } else if (change === 'room') {
           showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
+        } else if (touchView && (box.width !== touchBoxLaid.width || box.height !== touchBoxLaid.height)) {
+          // The same desktop in a box a pixel other, as other pixels of
+          // it can fit: the view is held to the box it now has.
+          showTouchView(clampView(touchView, touchBox(), touchRoom()));
         }
+        touchBoxLaid = { width: box.width, height: box.height };
       }
     }
 
@@ -10021,7 +10082,8 @@
       // What became of a pick, under its own row: asked for, or kept by
       // the remote desktop (sizeNotes; SC-13). choiceList draws an
       // option's `data-sub` as its row's line.
-      const note = sizeNotes(sizeAsked, sizeKept);
+      // A request of the page's own, a density's, is no pick.
+      const note = sizeNotes(sizeAsked && !sizeAsked.quiet ? sizeAsked : null, sizeKept);
       for (const option of sizeSel.options) {
         if (note && option.value === note.choice) {
           option.dataset.sub = note.text;
@@ -10061,8 +10123,11 @@
       return `Resizing to ${asked.width} × ${asked.height}…`;
     }
 
-    /// Ask for `want`, desktopFor's answer for `choice`.
-    function requestDesktopSize(choice, want) {
+    /// Ask for `want`, desktopFor's answer for `choice`. `quiet`, the
+    /// request is the page's own, a touch screen's density following what
+    /// is shown (denseAsk): it says nothing on the bar or in the list, and
+    /// is waited for DENSE_WAIT_MS.
+    function requestDesktopSize(choice, want, quiet = false) {
       // With several monitors the controls that call this are off and the
       // window is not followed; this is the one place all of them pass.
       if (!controller || sizeLocked(sessionLayout)) return;
@@ -10103,14 +10168,18 @@
         showCanvasBox();
         return;
       }
-      sizeAsked = { choice, width, height, scale, ratio };
+      sizeAsked = { choice, width, height, scale, ratio, looks: want.looks || null, quiet };
       // The wasm holds only the latest request, so one given up before
       // this is not sent now.
       sizeGivenUp = null;
       sizeKept = null;
       // Its row says it is asked for, where the pick was made (SC-13).
       showSizeChoice();
-      sayOnBar(resizingLine(sizeAsked));
+      if (!quiet) sayOnBar(resizingLine(sizeAsked));
+      // A finger's presses wait for the answer, on a touch screen
+      // (holdTouches): sent meanwhile, they would be in the pixels of a
+      // desktop the server may already have left.
+      holdTouches();
       clearTimeout(sizeTimer);
       sizeTimer = setTimeout(() => {
         if (!sizeAsked) return;
@@ -10120,16 +10189,20 @@
         // resize gave it while the request waited goes too (R15): every Fit
         // resize at grd's greeter, which opens no display control, ends
         // here, held by the wasm and never sent there, and its answer, if
-        // one comes, is sizeGivenUp's.
-        pageLog('warn', 'no resize from the server for ' + sizeAsked.width + 'x' + sizeAsked.height);
-        sayOnBar('The server kept ' + sizeChoice, 'notice');
-        sizeGivenUp = sizeAsked;
+        // one comes, is sizeGivenUp's. A density's own request says it in
+        // Logs alone, and is not asked again this login (denseKept).
+        const given = sizeAsked;
+        pageLog(given.quiet ? 'debug' : 'warn', 'no resize from the server for ' + given.width + 'x' + given.height);
+        if (!given.quiet) sayOnBar('The server kept ' + sizeChoice, 'notice');
+        sizeGivenUp = given;
         // And its row says the remote desktop kept its size.
-        sizeKept = sizeAsked;
+        sizeKept = given.quiet ? null : given;
+        if (given.quiet) denseKept = given;
         sizeAsked = null;
         showSizeChoice();
         showCanvasBox();
-      }, RESIZE_WAIT_MS);
+        releaseTouches();
+      }, quiet ? DENSE_WAIT_MS : RESIZE_WAIT_MS);
       try {
         controller.request_desktop_size(width, height, scale);
       } catch (e) {
@@ -10151,13 +10224,18 @@
       // (fitWaitsForKeyboard; the maintainer's recording of 2026-12-07,
       // the remote desktop resized as the keyboard came and again as it
       // went). The window is followed again when the keyboard has gone.
+      // Widths as the desktops look, where the page knows: the same
+      // desktop at another density (touchDensity) is no other width.
       const view = window.visualViewport;
       if (fitWaitsForKeyboard({
         touch: onTouchScreen, editing: takesText(document.activeElement), held: onTouchScreen && roomKept() !== null,
         viewHeight: view ? view.height : undefined, windowHeight: window.innerHeight,
-        width: want.width, widthRunning: debugState.width,
+        width: want.looks ? want.looks.width : want.width,
+        widthRunning: want.looks && desktopLooks ? desktopLooks.width : debugState.width,
       })) return;
-      requestDesktopSize(FIT_TO_WINDOW, want);
+      // The window as it was at another density is the follower's kind of
+      // request, and as quiet.
+      requestDesktopSize(FIT_TO_WINDOW, want, sameLooks(want.looks, desktopLooks));
       // Wrapped rather than passed by reference: a browser's setTimeout
       // must be called with `window` as its receiver, and handing the bare
       // function over makes `timers` the receiver instead, which throws
@@ -10224,6 +10302,11 @@
     // page zoomed out to 90% would be left at whatever size the server gave
     // rather than its Fit (R3 of docs/design/2026-10-02-page-geometry-onto-core.md).
     function applyDisplayScale() {
+      // A touch screen's density is its follower's (denseAsk), which asks
+      // for the desktop running and never for the window: from here a
+      // resize that came with the phone's keyboard up would ask for the
+      // window as the keyboard left it.
+      if (onTouchScreen) return;
       if (!controller || !followsWindow(sizeChoice, sessionLayout)) return;
       const want = desktopFor(FIT_TO_WINDOW);
       if (want.ratio === 1) return;
@@ -10243,8 +10326,16 @@
       const settled = settleResize(asked, width, height, parts, sessionLayout, sessionDesktop && sessionDesktop.parts);
       if (settled.choice !== null) sizeChoice = settled.choice;
       // The density this desktop was asked for is the density it is shown
-      // at. Set before onResize sizes the canvas, which reads it.
-      if (settled.ratio !== null) desktopRatio = settled.ratio;
+      // at. Set before onResize sizes the canvas, which reads it. With it,
+      // what the desktop looks like, a touch screen's: the request's, or
+      // unknown for a size the server chose itself; a size repeated is the
+      // desktop it was.
+      if (settled.ratio !== null) {
+        desktopRatio = settled.ratio;
+        desktopLooks = (asked && asked.looks) || null;
+      } else if (width !== store.width || height !== store.height) {
+        desktopLooks = null;
+      }
       // A settle with nothing to say ('') clears the line a request left,
       // but not a clipboard line (sayClipboard), which is about something
       // else: a layout's settle has nothing to say at every resize served
@@ -10340,13 +10431,12 @@
     function showSoundWhole() {
       soundWholeGroupEl.hidden = winEl.dataset.mode === 'bar' ? !sessionAudio : !audioEl.checked;
     }
-    // Use full resolution does not apply on a touch screen, and says why.
-    if (onTouchScreen) {
-      densityEl.disabled = true;
-      document.getElementById('densityHint').textContent = TOUCH_DENSITY_HINT;
-    }
-    // Desktop size's ? says what a size is there instead.
+    // On a touch screen Use full resolution says what it does there.
+    if (onTouchScreen) document.getElementById('densityHint').textContent = TOUCH_DENSITY_HINT;
+    // And Desktop size's ? what a size and full resolution are there.
     document.getElementById('touchSizeHelp').hidden = !onTouchScreen;
+    document.getElementById('touchFullResHelp').hidden = !onTouchScreen;
+    document.getElementById('touchFullResCostHelp').hidden = !onTouchScreen;
     document.getElementById('fullResHelp').hidden = onTouchScreen;
     document.getElementById('fullResCostHelp').hidden = onTouchScreen;
 
@@ -12089,16 +12179,20 @@
       density = densityEl.checked;
       showCard();
       keepSessionChange({ density });
-      requestDesktopSize(sizeChoice, desktopFor(sizeChoice));
+      // On a touch screen the desktop running with other pixels, never the
+      // window as a keyboard may have it; and the person's own ask is made
+      // whatever a density's own request came to before.
+      denseKept = null;
+      requestDesktopSize(sizeChoice, onTouchScreen && desktopLooks ? denseDesktop(desktopLooks) : desktopFor(sizeChoice));
     }
     /// The density switch on or off: in a session for its layout, as the
-    /// Size control is, and on a touch screen, where it does not apply,
-    /// each saying why.
+    /// Size control is, saying why; its own line otherwise, a touch
+    /// screen's where the page is on one.
     function drawDensityLock() {
-      const why = (cardHeld ? sizeLocked(sessionLayout) : '') || (onTouchScreen ? TOUCH_DENSITY_HINT : '');
+      const why = cardHeld ? sizeLocked(sessionLayout) : '';
       densityEl.disabled = why !== '';
       densityRowEl.classList.toggle('is-off', cardHeld !== null && why !== '');
-      densityHintEl.textContent = why || DENSITY_HINT;
+      densityHintEl.textContent = why || (onTouchScreen ? TOUCH_DENSITY_HINT : DENSITY_HINT);
     }
 
     /// The Size control and the density switch, on or off for this
@@ -14033,6 +14127,9 @@
         heldKeys: desk ? allScreensInput.heldKeys(0) + allScreensInput.heldKeys(1) : heldKeys.size,
         unmapped: Array.from(unmappedCodes),
         lateKeys,
+        // The density the desktop was asked at and what it looks like, a
+        // touch screen's (Statistics' Scale).
+        scale: desktopRatio, looks: desktopLooks,
         // The visual viewport, Statistics' row under the desktop.
         visible: visibleArea(window),
         // The sound's and the pointer's
@@ -14108,6 +14205,11 @@
         sizeSettled(width, height, desktopParts);
         showCanvasBox();
         applyDisplayScale();
+        // A finger's presses held for this answer go once the desktop has
+        // had its moment to settle, and the density is looked at again (a
+        // touch screen's).
+        touchesAfterResize();
+        denseFollow();
         // The server's surfaces are new all the same (core forgets every
         // one at every ResetGraphics), so the decoders and the kept
         // keyframes go as on any other resize, and the next keyframe
@@ -14122,6 +14224,7 @@
       pageLog('info', 'desktop resized to ' + width + 'x' + height);
       // Settle first: it is what sets the density this desktop was asked
       // for, and applyCanvasSize reads it.
+      const before = { width: store.width, height: store.height, looks: desktopLooks };
       sizeSettled(width, height, desktopParts);
       applyCanvasSize(width, height, true);
       debugState.width = width;
@@ -14131,6 +14234,32 @@
       reclaimedSurfaces.clear();
       video.dropAll();  // and every picture waiting to be drawn is the old size
       logWindow();
+      if (gestures) {
+        // A touch screen's desktop come with other pixels, the same
+        // desktop: the remote pointer is put back at the place it was, which
+        // no finger does (a wheel turned next goes to the window under it,
+        // and the server kept the pointer at its pixel, another place now).
+        // It and a finger's presses held for this answer go once the
+        // desktop has had its moment to settle, each at its own place in the
+        // new pixels, and the density is looked at again.
+        samePlace(before, width, height);
+        touchesAfterResize();
+        denseFollow();
+      }
+    }
+    /// The remote pointer's place kept across a resize from `before` to a
+    /// desktop of `width` x `height` that looks the same: its share of the
+    /// desktop, in the new pixels, owed as a move ahead of whatever the
+    /// fingers did meanwhile (releaseTouches). Nothing where the desktop is
+    /// another, or before anything of the pointer's was sent this login.
+    function samePlace(before, width, height) {
+      const same = sameLooks(before.looks, desktopLooks);
+      if (!same || !controller || pointerMeter.x === undefined || !(before.width > 0 && before.height > 0)) return;
+      lastMouse = {
+        x: Math.min(width - 1, Math.floor((lastMouse.x + 0.5) * width / before.width)),
+        y: Math.min(height - 1, Math.floor((lastMouse.y + 0.5) * height / before.height)),
+      };
+      touchPlaceOwed = true;
     }
 
     // Session-state callback driven from the wasm task: 'connected',
@@ -14684,6 +14813,7 @@
       // density -- no connecting at one size and being asked for another a
       // moment later, which is what the picture rebuilding itself was.
       desktopRatio = want.ratio;
+      desktopLooks = want.looks || null;
       // The new session's canvas geometry; Use all screens' is its Desk's.
       freeOneCanvas();
       oneCanvas = windows ? null : new OneCanvas();
@@ -14715,7 +14845,7 @@
       // which renamed a Fit window whose size a fixed choice also has to
       // that choice and stopped it following the window (audit 2026-10-22).
       // A layout is settled by its parts instead (settleResize).
-      sizeGivenUp = want.monitors ? null : { choice, width, height, scale: want.scale, ratio: want.ratio };
+      sizeGivenUp = want.monitors ? null : { choice, width, height, scale: want.scale, ratio: want.ratio, looks: want.looks || null };
       showSizeChoice();
       // Set before connect(): onResize can run before it resolves, and the
       // login's own resize is the first one held to the layout. The layout
@@ -15115,6 +15245,8 @@
       touchFingers.clear();
       touchOnPicture = true;
       touchViewFrom = null;
+      // And what a touch screen's density waited on, or was not answered.
+      forgetDensity();
     }
 
     // ── The clipboard's keys ──────────────────────────────────────────────────
@@ -17021,6 +17153,8 @@
     let touchView = null;
     let touchViewFrom = null;
     let touchLaid = null;
+    /// The box the view was last held to, in CSS px.
+    let touchBoxLaid = { width: 0, height: 0 };
     let touchDrawn = null;
     let touchDrawnLaid = null;
     let touchEvent = null;
@@ -17125,22 +17259,28 @@
       for (const r of wheelRotations(wheelAcc, 'y', -dy * store.height / rect.height, 0, page.height)) pointerSend.wheel(r);
       for (const r of wheelRotations(wheelAcc, 'x', -dx * store.width / rect.width, 0, page.width)) pointerSend.hwheel(r);
     }
-    function touchAct(a) {
+    /// `kept`, the act is one held for a desktop's answer, going now at
+    /// its own place in the desktop's pixels as they now are
+    /// (releaseTouches).
+    function touchAct(a, kept) {
       if (!controller) return;
       // A gesture begun off the picture zooms and pans, and clicks nothing.
-      if (!touchOnPicture && (a.kind === 'point' || a.kind === 'button' || a.kind === 'held')) return;
+      if (!kept && !touchOnPicture && (a.kind === 'point' || a.kind === 'button' || a.kind === 'held')) return;
+      // A move or a button while a desktop asked for has not answered
+      // waits for it (holdTouches).
+      if (!kept && touchHeld && (a.kind === 'point' || a.kind === 'button')) { keepTouch({ act: a, at: touchCoords(a.x, a.y) }); return; }
       const room = touchRoom();
       const inRoom = (p) => [p[0] - room.left, p[1] - room.top];
       if (a.kind === 'point') {
-        const at = touchCoords(a.x, a.y);
+        const at = kept ? kept.at : touchCoords(a.x, a.y);
         if (!at) return;
         flushOneWindow();
         lastMouse = at;
         pointerSend.move(at.x, at.y);
       } else if (a.kind === 'button') {
         const btn = a.button === 'left' ? BUTTON_MAP[0] : BUTTON_MAP[2];
-        const at = touchCoords(a.x, a.y);
-        if (a.down) { if (at) pressButton(btn, at, touchEvent); } else releaseButton(btn, at);
+        const at = kept ? kept.at : touchCoords(a.x, a.y);
+        if (a.down) { if (at) pressButton(btn, at, kept ? kept.event : touchEvent); } else releaseButton(btn, at);
       } else if (a.kind === 'held') {
         // A short buzz says the hold became a right click (Vibration API);
         // a browser that allows none says nothing.
@@ -17155,11 +17295,149 @@
         softFollow = null;
         const { view, rest } = panView(currentTouchView(), a.dx, a.dy, touchBox(), room);
         showTouchView(view);
-        touchScroll(rest.dx, rest.dy);
+        // What the view cannot take scrolls the remote desktop, behind any
+        // press that waits.
+        if (touchHeld) { if (rest.dx || rest.dy) keepTouch({ scroll: rest }); } else touchScroll(rest.dx, rest.dy);
       } else if (a.kind === 'viewEnd') {
         touchViewFrom = null;
         showTouchView(settleView(currentTouchView(), touchBox(), room), true);
+        // The picture is where the fingers left it: its density follows.
+        denseFollow();
       }
+    }
+
+    // ── A touch screen's density follows what is shown ───────────────────────
+    // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md. With Use
+    // full resolution on, the desktop is asked for again, the same desktop
+    // with other pixels, once the picture has stood DENSE_SETTLE_MS where
+    // the fingers left it and needs another density there (touchDensity,
+    // through desktopFor): one request at a time, none while a finger is
+    // down or a button held, and none for a size the server did not answer
+    // this login. The request says nothing on the bar (requestDesktopSize's
+    // `quiet`); the picture is the old one enlarged until the new one comes,
+    // carried into the new store, so nothing but its sharpness changes.
+    const DENSE_SETTLE_MS = 400;
+    /// How long a density's request, and a finger's presses behind any
+    /// request, wait for the resize that answers it: measured 0.4 to 0.8 s
+    /// on the lab's gnome-remote-desktop and Windows 11 (2026-12-08).
+    const DENSE_WAIT_MS = 2000;
+    let denseTimer = 0;
+    /// A look at the density is owed once the fingers are up.
+    let denseOwed = false;
+    /// The size a density asked for that no resize answered, this login:
+    /// not asked for again, or a server that takes no request would be
+    /// asked at every pinch, each holding the fingers' presses its wait.
+    let denseKept = null;
+    function denseFollow() {
+      if (!gestures) return;
+      window.clearTimeout(denseTimer);
+      denseTimer = window.setTimeout(denseAsk, DENSE_SETTLE_MS);
+    }
+    function denseAsk() {
+      denseTimer = 0;
+      denseOwed = false;
+      if (!controller || !oneCanvas || sessionEl.hidden || reconnecting) return;
+      if (sizeLocked(sessionLayout) !== '') return;
+      // One request at a time: its answer, or its wait's end, looks again;
+      // and none while the desktop the last answer brought settles, with a
+      // finger's presses behind it.
+      if (sizeAsked || touchSettling) { denseOwed = true; return; }
+      // Not under a finger: a press down now is in the pixels it was made in.
+      if (touchFingers.size || pressedButtons.size) { denseOwed = true; return; }
+      // The desktop running, with other pixels: never another desktop,
+      // which is a choice's or the window's to ask for (followWindow), so a
+      // desktop whose looks the page does not know is left as it is.
+      if (!desktopLooks) return;
+      const want = denseDesktop(desktopLooks);
+      if (store.width === want.width && store.height === want.height && desktopRatio === want.ratio) return;
+      if (denseKept && denseKept.width === want.width && denseKept.height === want.height) return;
+      pageLog('debug', `density: asking for ${want.width}x${want.height} at ${Math.round(want.ratio * 100)}%`);
+      requestDesktopSize(sizeChoice, want, true);
+    }
+
+    // A finger's moves and buttons while a desktop asked for has not
+    // answered (the same design, The fingers wait): the server changes to
+    // the new desktop at a moment the page cannot see, so a press sent
+    // meanwhile is in one desktop's pixels and may be read in the other's,
+    // at another place by the whole difference of their densities. They are
+    // kept in order with the place each was made at, as a share of the
+    // desktop, and go in the pixels the desktop then has: a moment after
+    // the resize has come (touchesAfterResize), or when the wait for it is
+    // over. A mouse's and a pen's go as they come, as before: this is a
+    // touch screen's, where a tap straight after a pinch is how a zoom is
+    // used.
+    let touchHeld = null;
+    let touchHeldTimer = 0;
+    /// The resize has come, and the desktop is given TOUCH_SETTLE_MS.
+    let touchSettling = false;
+    /// The remote pointer is owed a move to its own place in a desktop come
+    /// with other pixels (samePlace), ahead of what is held.
+    let touchPlaceOwed = false;
+    /// How long a finger's presses wait once a resize has come. A Windows
+    /// server says the new desktop at once, 30 to 60 ms after it is asked,
+    /// and goes on changing to it, and meanwhile drops presses it is sent:
+    /// on Windows 11, as a desktop went from 175 to 350 %, 11 taps of 37
+    /// were never heard by the guest, every one of them sent within 169 ms
+    /// of the resize, where 8 others got through, and none of the 18 sent
+    /// later was lost (the lab, 2026-12-08). Nothing the server sends marks
+    /// the end of it: its first picture of the new desktop came 48 to 230 ms
+    /// after the resize, and taps sent with that picture were among the
+    /// lost. So the wait is a time, over twice the latest loss seen; a
+    /// slower path only adds to it, both ways. gnome-remote-desktop answers
+    /// once it has changed, and lost none.
+    const TOUCH_SETTLE_MS = 400;
+    function holdTouches() {
+      if (!gestures) return;
+      if (!touchHeld) touchHeld = [];
+      touchSettling = false;
+      window.clearTimeout(touchHeldTimer);
+      touchHeldTimer = window.setTimeout(releaseTouches, DENSE_WAIT_MS);
+    }
+    /// A resize has come, asked for or not: a finger's presses wait
+    /// TOUCH_SETTLE_MS from it, those made meanwhile too.
+    function touchesAfterResize() {
+      if (!gestures) return;
+      if (!touchHeld) touchHeld = [];
+      touchSettling = true;
+      window.clearTimeout(touchHeldTimer);
+      touchHeldTimer = window.setTimeout(releaseTouches, TOUCH_SETTLE_MS);
+    }
+    function keepTouch(held) {
+      const at = held.at;
+      touchHeld.push({ ...held, event: touchEvent,
+        share: at && store.width > 0 && store.height > 0 ? { x: (at.x + 0.5) / store.width, y: (at.y + 0.5) / store.height } : null });
+    }
+    function releaseTouches() {
+      window.clearTimeout(touchHeldTimer);
+      const held = touchHeld;
+      const place = touchPlaceOwed;
+      touchHeld = null;
+      touchSettling = false;
+      touchPlaceOwed = false;
+      if (!held || !controller) return;
+      if (place) pointerSend.move(lastMouse.x, lastMouse.y);
+      for (const h of held) {
+        if (h.scroll) { touchScroll(h.scroll.dx, h.scroll.dy); continue; }
+        const at = h.share ? {
+          x: Math.min(store.width - 1, Math.floor(h.share.x * store.width)),
+          y: Math.min(store.height - 1, Math.floor(h.share.y * store.height)),
+        } : undefined;
+        touchAct(h.act, { at, event: h.event });
+      }
+      // A look at the density that waited for this.
+      if (denseOwed && !touchFingers.size) denseFollow();
+    }
+    /// A session's end, a redirect or a new login: what waited is for a
+    /// desktop that is gone, and what was not answered may be asked again.
+    function forgetDensity() {
+      window.clearTimeout(denseTimer);
+      window.clearTimeout(touchHeldTimer);
+      denseTimer = 0;
+      denseOwed = false;
+      denseKept = null;
+      touchHeld = null;
+      touchSettling = false;
+      touchPlaceOwed = false;
     }
     // Every finger's events, the browser's own handling of them cancelled.
     function onTouchPointer(type, e) {
@@ -17184,7 +17462,11 @@
       } else {
         gestures.cancel(e.pointerId);
       }
-      if (type !== 'pointerdown' && type !== 'pointermove') touchFingers.delete(e.pointerId);
+      if (type !== 'pointerdown' && type !== 'pointermove') {
+        touchFingers.delete(e.pointerId);
+        // The fingers are up: a look at the density that waited for them.
+        if (denseOwed && !touchFingers.size) denseFollow();
+      }
     }
     /// The fingers down, and whether the gesture they make began on the
     /// picture.
