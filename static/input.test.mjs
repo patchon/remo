@@ -6375,6 +6375,71 @@ test('shiftCss moves offsets from the visual viewport into the layout one, each 
   eq(input.shiftCss({ right: 8, top: 50 }, plain), { right: 8, top: 50 }, 'no shift: as given');
 });
 
+test("barFloor: on a touch screen the bar's window ends at the row of keys, and where the window will end once a keyboard has gone", () => {
+  // The maintainer's screenshot from the phone, 2026-12-08: the bar on the
+  // bottom edge lay behind the row of keys, which stands at the visual
+  // viewport's bottom. The numbers are yesterday's recording's as the lab
+  // replays it: a window of 857 px, 885 while a keyboard is up (the
+  // browser's own 28), 485 of them showing over the keyboard, a row of 53.
+  const stage = (stageHeight) => ({ stageTop: 0, stageHeight });
+  eq(input.barFloor({ ...stage(857) }), null, "no keyboard: the visual viewport's own bottom");
+  eq(input.barFloor({ rowTop: 804, heldHeight: 857, ...stage(857), editing: true, keyboardUp: false }), 804, "the tap: the row's top");
+  eq(input.barFloor({ rowTop: 432, heldHeight: 857, ...stage(885), editing: true, keyboardUp: true }), 432, 'the keyboard up: the row over it');
+  // The row hidden at the tap that takes the keyboard down, the keyboard
+  // still on screen: where the window ends once it and the browser's 28 px
+  // are back, which is the room as the keyboard found it (heldRoom).
+  eq(input.barFloor({ rowTop: null, heldHeight: 857, ...stage(885), editing: false, keyboardUp: true }), 857, 'going: the held room, not the place over the keyboard');
+  eq(input.barFloor({ rowTop: null, heldHeight: 857, ...stage(885), editing: false, keyboardUp: false }), 857, "gone, the browser's 28 px still away: held");
+  eq(input.barFloor({ rowTop: null, heldHeight: 0, ...stage(857), editing: false, keyboardUp: false }), null, 'nothing held: the viewport');
+  // A field of the page's own has no row: the bar stays over its keyboard,
+  // and through the browser's 28 px before it.
+  eq(input.barFloor({ rowTop: null, heldHeight: 857, ...stage(885), editing: true, keyboardUp: false }), 857, "a field's keyboard on its way: held");
+  eq(input.barFloor({ rowTop: null, heldHeight: 857, ...stage(885), editing: true, keyboardUp: true }), null, "a field's keyboard up: the viewport over it");
+  eq(input.barFloor({ rowTop: null, heldHeight: 857, stageTop: 10, stageHeight: 700, editing: false, keyboardUp: false }), 710, 'never past the stage, from its top');
+  eq(input.barFloor(), null, 'nothing given');
+  eq(input.barFloor({ rowTop: NaN, heldHeight: NaN, ...stage(857) }), null, 'unreadable numbers say nothing');
+});
+
+test('barViewTo ends the window the bar is placed in at a floor, so the bar, its tab and its menus keep over it', () => {
+  const view = { width: 448, height: 485, shift: { x: 0, y: 0 }, inner: { width: 448, height: 885 } };
+  eq(input.barViewTo(view, null), view, 'no floor: the view as it is');
+  eq(input.barViewTo(view, NaN), view);
+  const over = input.barViewTo(view, 432);
+  eq(over, { width: 448, height: 432, shift: { x: 0, y: 0 }, inner: { width: 448, height: 885 } }, 'to the row');
+  // A bar of 46 px on the bottom edge: its bottom offset holds it 8 px
+  // over the floor, in the layout viewport.
+  const spot = input.barPlacement('bottom', 0.5, { width: 400, height: 46 }, over);
+  eq([spot.rect.y, input.shiftCss(spot.css, over).bottom], [378, 461], '8 px over the row: 885 - 461 is 424, its bottom');
+  eq(input.barViewTo(view, 857).height, 857, 'past the visual viewport, where a keyboard on its way out still is');
+  const scrolled = { width: 448, height: 485, shift: { x: 0, y: 40 }, inner: { width: 448, height: 885 } };
+  eq(input.barViewTo(scrolled, 472).height, 432, "from the view's own top");
+  eq(input.barViewTo(scrolled, 20).height, 0, 'never less than nothing');
+});
+
+test('barGlides: the bar glides to its place only when the room it is placed in grew taller or shorter and nothing else changed', () => {
+  const at = { edge: 'bottom', width: 400, height: 46, viewWidth: 448, viewHeight: 857 };
+  eq(input.barGlides(at, { ...at, viewHeight: 432 }), true, 'the keyboard: the room shorter');
+  eq(input.barGlides({ ...at, viewHeight: 432 }, at), true, 'and taller again');
+  eq(input.barGlides(at, at), false, 'the same room: put, as a drop or a new place along the edge is');
+  eq(input.barGlides(null, at), false, 'a first place');
+  eq(input.barGlides(at, null), false);
+  eq(input.barGlides(at, { ...at, viewHeight: 432, edge: 'top' }), false, 'another edge is another shape');
+  eq(input.barGlides(at, { ...at, viewHeight: 432, height: 70 }), false, 'a bar grown by its hint keeps its edge, not its corner');
+  eq(input.barGlides(at, { ...at, viewHeight: 432, width: 380 }), false);
+  eq(input.barGlides(at, { ...at, viewHeight: 432, viewWidth: 857 }), false, 'the phone turned');
+});
+
+test("translateOffset reads a glide's place off the computed translate", () => {
+  // CSS Transforms 2, 5: `none`, or one to three lengths.
+  eq(input.translateOffset('none'), { x: 0, y: 0 });
+  eq(input.translateOffset('0px 53px'), { x: 0, y: 53 });
+  eq(input.translateOffset('12.5px'), { x: 12.5, y: 0 }, 'the second left out is 0');
+  eq(input.translateOffset('-3px 369.25px 0px'), { x: -3, y: 369.25 });
+  eq(input.translateOffset(''), { x: 0, y: 0 });
+  eq(input.translateOffset(undefined), { x: 0, y: 0 }, 'a browser without the property');
+  eq(input.translateOffset('10% 5px'), { x: 0, y: 0 }, 'nothing but lengths in px is read');
+});
+
 test('windowLine says what the page sees of its window and where the bar is, in one line', () => {
   const win = { innerWidth: 956, innerHeight: 440.4, devicePixelRatio: 3, visualViewport: { width: 600.2, height: 276, offsetLeft: 300, offsetTop: 40, scale: 1.59 } };
   eq(input.windowLine(win, { edge: 'top', rect: { x: 199, y: 8, width: 446, height: 54 } }),
@@ -26685,8 +26750,10 @@ pageRun("a standing bar's popovers and session window are held to what shows, a 
   // One height whatever the topic, from the browser's window
   // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 10); since
   // 2026-11-14 the session window floats in the middle, held to what
-  // shows (100dvh) less its margins, and takes no room from the bar's side.
-  eq([/(?:^|;)\s*height:\s*min\(clamp\(396px, 65vh, 684px\), calc\(100dvh - 2 \* var\(--s-6\)\)\)/.test(win), /menu-room/.test(win),
+  // shows less its margins, and takes no room from the bar's side. What
+  // shows is the bar's window (--shows-h, placeBar) since 2026-12-08: the
+  // page's own height (100dvh) is not cut by a phone's keyboard.
+  eq([/(?:^|;)\s*height:\s*min\(clamp\(396px, 65vh, 684px\), calc\(var\(--shows-h, 100dvh\) - 2 \* var\(--s-6\)\)\)/.test(win), /menu-room/.test(win),
       /max-height:\s*min\([^;]*var\(--menu-room, 100vh\)\)/.test(menu)],
      [true, false, true], "the session window one height, from what shows, and every popover within the room on its side");
 });
@@ -30014,6 +30081,183 @@ pageRun("on a touch screen the phone's keyboard asks the remote desktop for noth
   reduced.tab.visualViewport.height = 485;
   reduced.tab.visualViewport.dispatch('resize');
   eq([reduced.el('rdp-canvas').style.transform, moved], ['translate(0px, -129px) scale(1)', 0], 'reduced motion: there at once');
+});
+
+pageRun("on a touch screen the bar keeps over the phone's row of keys, and glides there and back with the keyboard", async (text) => {
+  // The maintainer's screenshot from the phone, 2026-12-08: the bar on the
+  // bottom edge lay behind the row of keys, a sliver of it showing over
+  // them. Both were placed at the visual viewport's bottom, the row in
+  // front. The window is the lab's phone, 448 x 857, 885 while a keyboard is
+  // up (the browser's own 28 px), 485 of them over the keyboard; the row is
+  // 53 px and the bar 400 x 46, 24 px in along its edge.
+  const phone = async (prefs = {}) => {
+    const run = await runPage(text, { touch: true, prefs: { barEdge: 'bottom', ...prefs },
+      visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+    Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
+    const { el } = run;
+    run.stage = (height) => {
+      Object.assign(run.tab, { innerHeight: height });
+      el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height };
+    };
+    run.stage(857);
+    el('softKeys').tagName = 'TEXTAREA';
+    el('softRow').offsetHeight = 53;
+    await oneWindowLive(text, 'Fit to browser window', run);
+    run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+    el('session').rect = { left: 24, top: 803, width: 400, height: 46 };
+    run.tab.dispatch('resize');
+    const view = run.tab.visualViewport;
+    run.said = (height) => { view.height = height; view.dispatch('resize'); run.tab.dispatch('resize'); };
+    run.tap = () => { el('kbdBtn').dispatch('click'); el('softKeys').dispatch('focus'); };
+    // Each thing's glides, and where the browser has it meanwhile: a glide
+    // runs until a run says it is over, and its thing is drawn `off` from
+    // its place, which is what the next glide is told to start from.
+    run.glides = {};
+    run.off = {};
+    run.over = (id) => { for (const made of run.glides[id].made) made.playState = 'finished'; run.off[id] = 'none'; };
+    for (const id of ['session', 'barTab', 'barLine']) {
+      run.glides[id] = Object.assign([], { made: [] });
+      run.off[id] = 'none';
+      el(id).animate = (frames, timing) => {
+        run.glides[id].push([frames.map((f) => f.translate), timing]);
+        const made = { playState: 'running', cancel() { made.playState = 'idle'; } };
+        run.glides[id].made.push(made);
+        return made;
+      };
+    }
+    run.tab.getComputedStyle = (node) => ({ translate: run.off[node.id] });
+    return run;
+  };
+  const waited = (glide) => [glide[0], glide[1].delay > 0 && glide[1].delay <= input.KEYBOARD_COMES_MS, glide[1].fill, glide[1].duration];
+  const run = await phone();
+  const { el } = run;
+  const bar = run.glides.session;
+  eq(barState(el), [false, 'bottom', 'auto', '8px', '24px', 'auto'], 'on the bottom edge, 8 px over the window\'s bottom');
+  eq(bar, [], 'put there: nothing to glide from');
+  // The tap: the row at the window's bottom, the bar's place 8 px over it,
+  // and a wait for the keyboard before it goes there.
+  run.tap();
+  eq([el('softRow').style.top, barState(el)[3]], ['804px', '61px'], 'its place: 8 px over the row');
+  eq(bar.map(waited), [[['0px 53px', '0px 0px'], true, 'backwards', 260]], 'drawn where it was, and waiting for the keyboard');
+  eq(el('session').style['--menu-room'], '734px', 'its menus open into the room over it');
+  // The session window is held to what shows, by the height the page gives
+  // its style: at the page's own height it ran under the keyboard, Done
+  // with it (the lab, 2026-12-08: 837 px tall in a room of 432).
+  eq(el('session').style['--shows-h'], '804px', 'what shows ends at the row');
+  for (const rule of [/#session #sessionWin \{[^}]*height: min\(clamp\(396px, 65vh, 684px\), calc\(var\(--shows-h, 100dvh\) - 2 \* var\(--s-6\)\)\);/,
+    /#session #sessionWin \{ width: calc\(100vw - 2 \* var\(--s-2\)\); height: calc\(100vh - 2 \* var\(--s-6\)\); height: calc\(var\(--shows-h, 100dvh\) - 2 \* var\(--s-6\)\); \}/]) {
+    eq(rule.test(text), true, 'the session window no taller than what shows: ' + rule.source.slice(0, 40));
+  }
+  // The browser's 28 px gone: the row and so the bar's place 28 px lower,
+  // and the bar, drawn 53 px under its place of a moment ago, stays where
+  // it is drawn.
+  run.off.session = '0px 53px';
+  run.stage(885);
+  run.said(885);
+  eq(barState(el)[3], '61px', 'still 8 px over the row');
+  eq(waited(bar.at(-1)), [['0px 25px', '0px 0px'], true, 'backwards', 260], 'from where it is drawn, still waiting');
+  // The keyboard: one glide from where it stood all along to 8 px over the
+  // row over the keyboard, 425 px up, at the keyboard's pace.
+  run.off.session = '0px 25px';
+  run.said(485);
+  eq([el('softRow').style.top, barState(el)[3], el('session').style['--shows-h']], ['432px', '461px', '432px']);
+  eq(bar.at(-1), [['0px 425px', '0px 0px'], input.glideTiming(803, 378)], 'the keyboard there: at once, in one glide');
+  const glides = bar.length;
+  // Placed again for anything else, a glide under way is left to finish.
+  run.off.session = '0px 200px';
+  run.tab.dispatch('resize');
+  eq([bar.length, bar.made.at(-1).playState], [glides, 'running'], 'placed again where it was put: the glide goes on');
+  run.over('session');
+  // The keyboard taken down by the keyboard button: the bar goes at that
+  // tap to where the window will end, in one glide, the keyboard and the
+  // browser's 28 px back moving nothing.
+  el('kbdBtn').dispatch('click');
+  eq([el('softRow').hidden, barState(el)[3]], [true, '36px'], "8 px over the window's bottom as it will be");
+  eq(bar.at(-1), [['0px -425px', '0px 0px'], input.glideTiming(378, 803)], 'in one glide down');
+  run.over('session');
+  run.said(885);
+  eq([barState(el)[3], bar.length], ['36px', glides + 1], 'the keyboard gone: where it is');
+  await waitOut(run, 100);
+  run.stage(857);
+  run.said(857);
+  eq([barState(el)[3], bar.length], ['8px', glides + 1], "the browser's 28 px back: where it is");
+  // A browser that keeps its 28 px away: the bar follows a second later.
+  const kept = await phone();
+  kept.tap();
+  kept.stage(885);
+  kept.said(885);
+  kept.said(485);
+  kept.over('session');
+  kept.el('kbdBtn').dispatch('click');
+  kept.over('session');
+  kept.said(885);
+  await waitOut(kept, 600);
+  eq(barState(kept.el)[3], '36px', 'held for a second');
+  await waitOut(kept, 1000);
+  eq([barState(kept.el)[3], kept.glides.session.at(-1)[0]], ['8px', ['0px -28px', '0px 0px']], "then glided to the taller window's bottom");
+  // With a popover open the bar is put: in a glide it would be the
+  // containing block of the session window, which is fixed inside it.
+  const menu = await phone();
+  menu.tap();
+  menu.stage(885);
+  menu.said(885);
+  menu.said(485);
+  menu.over('session');
+  const before = menu.glides.session.length;
+  menu.el('settingsBtn').dispatch('click');
+  eq(menu.el('sessionWin').classList.contains('open'), true);
+  menu.said(885);
+  eq([menu.el('softRow').hidden, barState(menu.el)[3], menu.glides.session.length], [true, '36px', before],
+    "the phone's own way of closing its keyboard, the session window open: put");
+  // And a popover opened while the bar glides ends the glide.
+  const opened = await phone();
+  opened.tap();
+  opened.said(885);
+  opened.said(485);
+  opened.el('settingsBtn').dispatch('click');
+  eq(opened.glides.session.made.at(-1).playState, 'idle', 'a popover opened: the bar is where it goes');
+  // Tucked, the tab is on the row, and goes with the keyboard as the bar
+  // does; the bar's own glide is the same, unseen.
+  const tucked = await phone({ barHide: true });
+  await waitOut(tucked, 3000);
+  const tab = tucked.el('barTab');
+  eq([barState(tucked.el)[0], tab.hidden, tab.style.top], [true, false, '829px'], "tucked: the tab at the window's bottom");
+  tucked.tap();
+  eq([tab.style.top, tucked.glides.barTab.map(waited)], ['776px', [[['0px 53px', '0px 0px'], true, 'backwards', 260]]], 'on the row, waiting for the keyboard');
+  tucked.off.barTab = '0px 53px';
+  tucked.said(485);
+  eq([tab.style.top, tucked.glides.barTab.at(-1)[0]], ['404px', ['0px 425px', '0px 0px']], 'on the row over the keyboard, in one glide');
+  // The line, where that is what shows.
+  const lined = await phone({ barHide: true, barMark: 'line' });
+  await waitOut(lined, 3000);
+  const line = lined.el('barLine');
+  eq([line.hidden, line.style.top], [false, '855px']);
+  lined.tap();
+  lined.off.barLine = '0px 53px';
+  lined.said(485);
+  eq([line.style.top, lined.glides.barLine.at(-1)[0]], ['430px', ['0px 425px', '0px 0px']], 'the line on the row');
+  // On the top edge the bar stays where it is, and its menus end at the row.
+  const top = await phone({ barEdge: 'top' });
+  top.el('session').rect = { left: 24, top: 8, width: 400, height: 46 };
+  top.tab.dispatch('resize');
+  eq(top.el('session').style['--menu-room'], '787px');
+  top.tap();
+  top.said(485);
+  eq([barState(top.el).slice(1, 4), top.glides.session, top.el('session').style['--menu-room']], [['top', '8px', 'auto'], [], '362px'],
+    'the top edge: nothing moves, and the menus keep over the row');
+  // A session's end forgets the place: the next one's bar is put.
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  eq(el('session').hidden, true);
+  // Reduced motion: put, never glided.
+  const reduced = await phone();
+  reduced.tab.matchMedia = (q) => ({ matches: q === input.TOUCH_QUERY || q === '(prefers-reduced-motion: reduce)' });
+  reduced.tap();
+  reduced.said(485);
+  eq([barState(reduced.el)[3], reduced.glides.session], ['433px', []], 'reduced motion: there at once, 8 px over the row');
+  // A computer's bar is placed in the visual viewport as it is.
+  const desk = await barLive(text, { prefs: { barEdge: 'bottom' } });
+  eq(barState(desk.el)[3], '8px');
 });
 
 pageRun('the desktop bar has Full screen, which locks every key while the document is full screen and leaves it with the session', async (text) => {

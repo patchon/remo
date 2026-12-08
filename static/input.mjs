@@ -2081,6 +2081,40 @@ export function shiftCss(css, view) {
   return out;
 }
 
+/// Where the window the bar is placed in ends on a touch screen while a
+/// phone's keyboard is about, as a fixed element's top, or null for the
+/// visual viewport's own bottom (decided 2026-12-08, the maintainer's
+/// screenshot from the phone: the row of keys stands at the visual
+/// viewport's bottom, where a bar on the bottom edge is placed too, and the
+/// bar lay behind it). While the row shows, its top as placed (`rowTop`,
+/// null while it is hidden): the bar, its tab and its menus keep over the
+/// row. Else, while the room is held for a keyboard (`heldHeight`,
+/// heldRoom's, 0 for nothing held) and none is staying up, the held room's
+/// bottom in the stage (`stageTop`, `stageHeight`): where the window ends
+/// once the keyboard and the browser's own part of the window are back, so
+/// that the bar goes there in one move at the tap that takes the keyboard
+/// down, as the picture does, and not to the place over a keyboard on its
+/// way out and then on. A keyboard stays up while a field that takes text
+/// has the focus (`editing`) and the visual viewport is cut (`keyboardUp`):
+/// a field of the page's own has no row, and the bar keeps over its
+/// keyboard by the visual viewport alone.
+export function barFloor({ rowTop, heldHeight, stageTop, stageHeight, editing, keyboardUp } = {}) {
+  if (typeof rowTop === 'number' && Number.isFinite(rowTop)) return rowTop;
+  if (!Number.isFinite(heldHeight) || heldHeight <= 0 || !Number.isFinite(stageHeight)) return null;
+  if (editing === true && keyboardUp === true) return null;
+  return (Number.isFinite(stageTop) ? stageTop : 0) + shownRoomHeight(stageHeight, heldHeight);
+}
+
+/// `view` (visualView's) ending at `floor` (barFloor's, a fixed element's
+/// top), whatever the visual viewport's own height: everything placed in
+/// the bar's window, the bar, its tab, its line and its menus, is then held
+/// over the floor, and shiftCss turns a bottom offset in it into one from
+/// the layout viewport's bottom. No floor is the view as it is.
+export function barViewTo(view, floor) {
+  if (typeof floor !== 'number' || !Number.isFinite(floor)) return view;
+  return { ...view, height: Math.max(0, floor - view.shift.y) };
+}
+
 /// One line for Copy details and the session window saying what the page
 /// sees of its window, so a screenshot from a phone can be read: the layout
 /// viewport, the visual one with its offset and scale, the pixel ratio, and
@@ -3208,6 +3242,35 @@ const GLIDE_UP = Object.freeze({ duration: 260, easing: 'cubic-bezier(0.1, 0.4, 
 const GLIDE_DOWN = Object.freeze({ duration: 120, easing: 'cubic-bezier(0.4, 0, 0.3, 1)' });
 export function glideTiming(fromY, toY) {
   return toY < fromY ? GLIDE_UP : GLIDE_DOWN;
+}
+
+/// Whether the session bar, with its tab and its line, glides to a new
+/// place or is put there: `before` how it was last laid and `after` how it
+/// is now, each `{ edge, width, height, viewWidth, viewHeight }`, the bar's
+/// edge and size and the window it is placed in (barViewTo's). It glides
+/// when that window grew taller or shorter and nothing else changed, which
+/// is what a phone's keyboard, its row of keys and the browser's own part
+/// of the window do to it. Put, never glided: a first place, another edge
+/// (another shape), a bar of another size (grown by its hint, it keeps its
+/// edge and not its corner), a window of another width (the phone turned),
+/// and a place changed in the same window (a drop, a place chosen), which
+/// the person made.
+export function barGlides(before, after) {
+  if (!before || !after) return false;
+  return before.edge === after.edge && before.width === after.width && before.height === after.height
+    && before.viewWidth === after.viewWidth && before.viewHeight !== after.viewHeight;
+}
+
+/// How far a glide by the `translate` property has an element from its own
+/// place now, `{ x, y }` in CSS px, by its computed `translate` (CSS
+/// Transforms 2, 5: `none`, or one to three lengths, the second 0 where it
+/// is left out): read while a glide runs, so that the next one starts where
+/// the thing is drawn. Anything but lengths in px says it is at its place.
+export function translateOffset(translate) {
+  const parts = typeof translate === 'string' ? translate.trim().split(/\s+/) : [];
+  const px = parts.map((p) => (/^-?\d*\.?\d+(e-?\d+)?px$/.test(p) ? parseFloat(p) : NaN));
+  if (!px.length || px.length > 3 || !px.every(Number.isFinite)) return { x: 0, y: 0 };
+  return { x: px[0], y: px.length > 1 ? px[1] : 0 };
 }
 
 /// The edge an arrow key on the bar's grip moves it to, or null.

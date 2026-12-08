@@ -1619,7 +1619,10 @@
       width: clamp(648px, 56vw, 936px);
       max-width: calc(100vw - 2 * var(--s-2));
       height: min(clamp(396px, 65vh, 684px), calc(100vh - 2 * var(--s-6)));
-      height: min(clamp(396px, 65vh, 684px), calc(100dvh - 2 * var(--s-6)));
+      /* What shows is the bar's window (--shows-h, placeBar), which on a
+         touch screen ends at the phone's keyboard and its row of keys: held
+         to the page's own height, the window ran under both, Done with it. */
+      height: min(clamp(396px, 65vh, 684px), calc(var(--shows-h, 100dvh) - 2 * var(--s-6)));
       max-height: none;
       flex-direction: row;
       padding: 0;
@@ -2463,7 +2466,7 @@
        the phone's own sheets (the design's step 8). */
     @media (max-width: 760px) {
       #islandWrap[data-expanded="true"] { width: 100%; }
-      #session #sessionWin { width: calc(100vw - 2 * var(--s-2)); height: calc(100vh - 2 * var(--s-6)); height: calc(100dvh - 2 * var(--s-6)); }
+      #session #sessionWin { width: calc(100vw - 2 * var(--s-2)); height: calc(100vh - 2 * var(--s-6)); height: calc(var(--shows-h, 100dvh) - 2 * var(--s-6)); }
       #islandWrap[data-expanded="true"] #island { height: calc(100vh - 2 * var(--s-6)); height: calc(100dvh - 2 * var(--s-6)); }
       /* The one window, in either mode: the head, the session's lines and
          the groups' headings left out, Disconnect being the bar's. The
@@ -4059,7 +4062,7 @@
              windowGeometry, tabPlacement, pointerSample, viewportCorner, PLACEMENT_OUTSIDE,
              ONE_SCREEN_ADVICE, sameWindow, zoomed, ZOOM_ADVICE, UNPLACED,
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
-             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, connTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
+             snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, barFloor, barViewTo, barGlides, translateOffset, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, connTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, viewTransform,
              layoutChange, drawnView, glideFrames, glideTiming, glideWait, takesText, fitWaitsForKeyboard,
@@ -5555,9 +5558,20 @@
 
     /// The window the bar is placed in: the visual viewport, with its shift
     /// from the layout viewport (visualView), which a phone with its address
-    /// bar showing, or a pinch, offsets from what is on screen.
+    /// bar showing, or a pinch, offsets from what is on screen. On a touch
+    /// screen it ends at the phone's row of keys while that shows, and where
+    /// the window will end while a keyboard goes (barFloor): the row stands
+    /// at the visual viewport's bottom, and a bar on the bottom edge lay
+    /// behind it (the maintainer's screenshot from the phone, 2026-12-08).
     function barView() {
-      return visualView(window);
+      const view = visualView(window);
+      if (!onTouchScreen) return view;
+      const held = roomKept();
+      const stage = stageEl.getBoundingClientRect();
+      return barViewTo(view, barFloor({
+        rowTop: softRowTop, heldHeight: held ? held.height : 0, stageTop: stage.top, stageHeight: stage.height,
+        editing: takesText(document.activeElement), keyboardUp: keyboardShown(),
+      }));
     }
     /// A rectangle measured in the view, as a fixed element's offsets.
     function inLayout(rect, view) {
@@ -5570,6 +5584,9 @@
     const BAR_MENU_MIN = 280;
     /// Where the bar sits now, `barPlacement`'s answer, while a session shows it.
     let barSpot = null;
+    /// How it was last laid, its edge and size and the window it was placed
+    /// in: what barGlides reads a keyboard's change of the room off.
+    let barLaid = null;
     /// Whether the bar stands, one column, as it is drawn now.
     let barStanding = false;
     /// The bar drawn for `edge`: standing on a side, lying on the top or
@@ -5647,6 +5664,18 @@
         sessionEl.style[side] = side in css ? css[side] + 'px' : 'auto';
       }
       sessionEl.dataset.edge = spot.edge;
+      // A room only taller or shorter is the phone's keyboard's doing, and
+      // the bar glides to its place in it with the row of keys and the
+      // picture (barGlides). Not with a popover open: a thing in a glide
+      // is the containing block of what is fixed inside it (CSS Transforms
+      // 2, 3), which the session window, the Disconnect question and a
+      // touch screen's menus are, so they would leave their places for as
+      // long; those are put with the bar.
+      const laid = { edge: spot.edge, width: size.width, height: size.height, viewWidth: view.width, viewHeight: view.height };
+      const glided = onTouchScreen && barGlides(barLaid, laid);
+      barLaid = laid;
+      const corner = inLayout(spot.rect, view);
+      glidePlaced(sessionEl, { x: corner.x, y: corner.y }, glided && !popovers.some(({ menu }) => menu.classList.contains('open')));
       const up = barMenuUp(spot.edge);
       sessionEl.dataset.menu = barStanding ? 'beside' : up ? 'up' : 'down';
       // The room on the side a menu opens to, in what shows: under or over
@@ -5657,6 +5686,8 @@
       // docs/audit/2026-11-06-release-review/).
       const room = barStanding ? view.height : up ? spot.rect.y : view.height - spot.rect.y - spot.rect.height;
       sessionEl.style.setProperty('--menu-room', Math.max(0, room - 2 * 8) + 'px');
+      // How much shows at all, which the session window is held to.
+      sessionEl.style.setProperty('--shows-h', view.height + 'px');
       // Where a touch screen's menus span the window, under or over the bar.
       sessionEl.style.setProperty('--bar-below', view.shift.y + spot.rect.y + spot.rect.height + 4 + 'px');
       sessionEl.style.setProperty('--bar-above', view.inner.height - view.shift.y - spot.rect.y + 4 + 'px');
@@ -5668,8 +5699,8 @@
       sessionEl.style.setProperty('--bar-menu-width', menuBox.width + 'px');
       barSpot = spot;
       placeMenus();
-      showBarTab();
-      showBarLine();
+      showBarTab(glided);
+      showBarLine(glided);
       placeQuietToast(false);
     }
     /// Each of the bar's menus, opened sideways from a standing bar, level
@@ -5789,7 +5820,7 @@
     /// middle of the bar's stretch. A finger cannot rest where a mouse does,
     /// and a mouse is shown where the bar went. Left where the pointer has it
     /// while it is dragged.
-    function placeTab(edge, at) {
+    function placeTab(edge, at, glided = false) {
       const view = barView();
       const size = barTabSize(prefs.barTabSize);
       const tab = inLayout(barTabPlace(edge, barSpot ? barSpot.rect : null, view, at, size), view);
@@ -5800,15 +5831,20 @@
       Object.assign(barTabEl.style, {
         left: tab.x + 'px', top: tab.y + 'px', width: tab.width + 'px', height: tab.height + 'px',
       });
+      glidePlaced(barTabEl, { x: tab.x, y: tab.y }, glided);
     }
-    function showBarTab() {
+    /// `glided`: placed again for a room the phone's keyboard changed, the
+    /// tab goes there as the bar does (placeBar).
+    function showBarTab(glided = false) {
       const on = barMarkShown(prefs.barMark) === 'tab' && !sessionEl.hidden && !bar.shown() && barSpot !== null && !barDrag;
       barTabEl.hidden = !on;
+      // Hidden, it is nowhere to glide from when it next shows.
+      if (!on) unplace(barTabEl);
       if (!on || tabDrag) return;
       // Its own place only on the edge it was put on: a window in which that
       // edge cannot take the bar moves the bar, and the tab with it.
       const own = prefs.barTabAt !== null && barSpot.edge === normaliseBarEdge(prefs.barEdge);
-      placeTab(barSpot.edge, own ? prefs.barTabAt : null);
+      placeTab(barSpot.edge, own ? prefs.barTabAt : null, glided);
     }
     // The tab is a handle with its arrow the button
     // (docs/design/2026-10-29-hide-the-bar.md, "The tab, smaller, and a
@@ -5899,13 +5935,13 @@
     /// The 2 px line where the tucked bar hides, while Show where it hides
     /// is Line. With a mouse it takes no click, the edge rest bringing the
     /// bar out (docs/design/2026-10-29-hide-the-bar.md).
-    function showBarLine() {
+    function showBarLine(glided = false) {
       // The line, or with None on a touch screen its band undrawn, which a
       // tap still finds: a phone has no pointer to rest on the edge.
       const mark = barMarkShown(prefs.barMark);
       const on = (mark === 'line' || (mark === 'none' && onTouchScreen)) && !sessionEl.hidden && !bar.shown() && barSpot !== null && !barDrag;
       barLineEl.hidden = !on;
-      if (!on) return;
+      if (!on) { unplace(barLineEl); return; }
       barLineEl.dataset.edge = barSpot.edge;
       barLineEl.dataset.mark = mark;
       const view = barView();
@@ -5913,6 +5949,7 @@
       Object.assign(barLineEl.style, {
         left: line.x + 'px', top: line.y + 'px', width: line.width + 'px', height: line.height + 'px',
       });
+      glidePlaced(barLineEl, { x: line.x, y: line.y }, glided);
     }
     window.addEventListener('resize', placeBar);
 
@@ -6533,6 +6570,7 @@
     let softRowTop = null;
     let softRowShownAt = null;
     function placeSoftRow() {
+      const was = softRowTop;
       if (softRowEl.hidden) {
         softRowTop = null;
         softRowShownAt = null;
@@ -6550,20 +6588,25 @@
         }
       }
       if (gestures && oneCanvas) showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
+      // The bar's window ends at the row (barFloor): placed again where the
+      // row's place is another, and so glided with it.
+      if (softRowTop !== was && !sessionEl.hidden) placeBar();
     }
     /// `el` glided between two transforms, the browser's own animation over
     /// the place its style gives it, so that it ends where it is: nothing
     /// under reduced motion or where the browser has no Element.animate
     /// (Web Animations 1, 6.5), and a glide still running on it is ended.
-    /// Composited: a transform alone.
+    /// Composited: a transform alone, or with `property` the translate
+    /// property alone (CSS Transforms 2, 5), which is added to a transform
+    /// the thing has of its own, the bar's while it tucks.
     /// After `wait` ms, standing meanwhile where it is drawn (the first
     /// frame filled backwards over the delay).
     const gliding = new Map();
-    function glide(el, frames, timing, wait = 0) {
+    function glide(el, frames, timing, wait = 0, property = 'transform') {
       const running = gliding.get(el);
       if (running) { gliding.delete(el); running.cancel(); }
       if (!frames || !wantsMotion() || typeof el.animate !== 'function') return;
-      const made = el.animate(frames.map((transform) => ({ transform })),
+      const made = el.animate(frames.map((value) => ({ [property]: value })),
         wait > 0 ? { ...timing, delay: wait, fill: 'backwards' } : timing);
       gliding.set(el, made);
       const over = () => { if (gliding.get(el) === made) gliding.delete(el); };
@@ -6574,6 +6617,31 @@
     function glides(el) {
       const running = gliding.get(el);
       return Boolean(running) && running.playState === 'running';
+    }
+    /// A fixed thing whose style has just put it with its corner at `at`
+    /// (the layout viewport's CSS px), the bar, its tab or its line: glided
+    /// there from where it is drawn when `glided`, by its translate, at the
+    /// keyboard's pace and waiting for a keyboard on its way as the row of
+    /// keys and the picture do; else put there, a glide under way ended.
+    /// Where it was put already nothing is done, so that being placed again
+    /// for another reason leaves a glide to finish.
+    const putAt = new Map();
+    function glidePlaced(el, at, glided) {
+      const before = putAt.get(el);
+      putAt.set(el, at);
+      if (before && Math.abs(before.x - at.x) < 0.5 && Math.abs(before.y - at.y) < 0.5) return;
+      if (!glided || !before) { glide(el, null); return; }
+      // Where it is drawn: mid-glide, as far from its last place as the
+      // browser says.
+      const off = glides(el) && typeof window.getComputedStyle === 'function'
+        ? translateOffset(window.getComputedStyle(el).translate) : { x: 0, y: 0 };
+      const from = { x: before.x + off.x, y: before.y + off.y };
+      glide(el, [`${from.x - at.x}px ${from.y - at.y}px`, '0px 0px'], glideTiming(from.y, at.y), keyboardWait(), 'translate');
+    }
+    /// `el` hidden or its session over: nowhere to glide from, and in no glide.
+    function unplace(el) {
+      putAt.delete(el);
+      glide(el, null);
     }
     /// Whether the visual viewport says a keyboard is up (softKeyboardShown).
     function keyboardShown() {
@@ -6753,6 +6821,9 @@
       barTabEl.hidden = true;
       hideBarTip();
       barSpot = null;
+      // The next session's bar is put where it goes, glided from nowhere.
+      barLaid = null;
+      for (const el of [sessionEl, barTabEl, barLineEl]) unplace(el);
       // The card is never full screen, and the lock goes with it.
       if (document.fullscreenElement === document.documentElement) document.exitFullscreen().catch(() => {});
       fullBtn.hidden = true;
@@ -7596,6 +7667,10 @@
     /// One popover open or closed, every other closed.
     function showMenu(button, menu, open) {
       closeMenus();
+      // The bar still gliding with the phone's keyboard is put where it
+      // goes: in a glide it is the containing block of what is fixed inside
+      // it, and a popover opened then would open out of place (placeBar).
+      if (open) glide(sessionEl, null);
       menu.classList.toggle('open', open);
       button.setAttribute('aria-expanded', open ? 'true' : 'false');
       hideBarTip();
@@ -16958,7 +17033,10 @@
       if (roomHeld && roomHeld.goneAt !== null && !(before && before.goneAt !== null)) {
         window.clearTimeout(roomHeldTimer);
         roomHeldTimer = window.setTimeout(() => {
-          if (!onTouchScreen || !oneCanvas || sessionEl.hidden) return;
+          if (!onTouchScreen || sessionEl.hidden) return;
+          // The bar's window ended where the held room does (barFloor).
+          placeBar();
+          if (!oneCanvas) return;
           showCanvasBox();
           followWindow();
         }, ROOM_HELD_MS + 20);
