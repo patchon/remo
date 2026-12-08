@@ -3105,9 +3105,39 @@ export function panView(view, dx, dy, box, room) {
   return { view: moved, rest: { dx: dx - (moved.x - view.x), dy: dy - (moved.y - view.y) } };
 }
 
-/// A view let go of: under ZOOM_SNAP, whole.
+/// A view let go of: under ZOOM_SNAP, whole. Where it was let go, held to
+/// the room: a picture taller than its room, as a phone's keyboard leaves
+/// it, stays where two fingers moved it. Until 2026-12-08 a view under the
+/// snap was put at its top as well, so what the keyboard covered showed
+/// only for as long as the fingers were down (the maintainer, from the
+/// phone: no way to see what is behind the keyboard).
 export function settleView(view, box, room) {
-  return clampView(view.zoom < ZOOM_SNAP ? { zoom: 1, x: 0, y: 0 } : view, box, room);
+  return clampView(view.zoom < ZOOM_SNAP ? { zoom: 1, x: view.x, y: view.y } : view, box, room);
+}
+/// The view as a phone's keyboard finds it: held to the `room` over the
+/// keys, and where `point`, the place last pressed on the desktop (CSS px
+/// of the picture whole, its `box`), would then stand lower than the room's
+/// middle, moved up until it stands there, or as far as the picture goes.
+/// What is typed goes where the person last pressed, more often than not,
+/// and the picture's top is not where that is. Nothing sideways: a keyboard
+/// takes no width. Without a place, the room alone (clampView).
+/// Whether `point` of the picture (CSS px of it whole) shows in `room` as
+/// `view` has it: what a keyboard on its way may bring over its keys
+/// (viewOverKeys). A place the person has since zoomed or moved away from
+/// is not gone back to as they start to type.
+export function placeShows(view, room, point) {
+  if (!view || !room || !point || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
+  const x = view.x + point.x * view.zoom;
+  const y = view.y + point.y * view.zoom;
+  return x >= 0 && x <= room.width && y >= 0 && y <= room.height;
+}
+export function viewOverKeys(view, box, room, point) {
+  const held = clampView(view, box, room);
+  if (!point || !Number.isFinite(point.y)) return held;
+  const middle = room.height / 2;
+  const stands = held.y + point.y * held.zoom;
+  if (stands <= middle) return held;
+  return clampView({ zoom: held.zoom, x: held.x, y: middle - point.y * held.zoom }, box, room);
 }
 
 /// The canvas's CSS transform for `view`, the box laid out with its top left

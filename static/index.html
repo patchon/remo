@@ -4064,7 +4064,7 @@
              explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
              snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, barFloor, barViewTo, barGlides, translateOffset, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, connTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
-             touchGestures, clampView, pinchView, panView, settleView, viewTransform,
+             touchGestures, clampView, pinchView, panView, settleView, viewOverKeys, placeShows, viewTransform,
              layoutChange, drawnView, glideFrames, glideTiming, glideWait, takesText, fitWaitsForKeyboard,
              heldRoom, shownRoomHeight, ROOM_HELD_MS,
              SOFT_FILLER, softKeyDiff, softKeyItems, softKeyEvents, KEY_CHARS, KEY_COMBOS, comboEvents, typedWords, KEYS_NOT_SENT, KEYS_SIGNING_IN, softKeyNamed, softKeyboardShown,
@@ -6569,13 +6569,26 @@
     /// it was shown, from which the keyboard is waited for (keyboardWait).
     let softRowTop = null;
     let softRowShownAt = null;
+    /// The place the picture is still to be put by (viewOverKeys), or null:
+    /// where the desktop was last pressed, if that shows as the row does
+    /// (shownPressedPlace), from the row's showing until the keyboard is
+    /// there, once a keyboard, and not once the person has moved the
+    /// picture themselves. After that the picture is only held to the room,
+    /// so a keyboard that grows a row of suggestions does not take it back
+    /// from where two fingers left it.
+    let softFollow = null;
     function placeSoftRow() {
       const was = softRowTop;
       if (softRowEl.hidden) {
         softRowTop = null;
         softRowShownAt = null;
+        softFollow = null;
       } else {
-        if (softRowTop === null) softRowShownAt = performance.now();
+        if (softRowTop === null) {
+          softRowShownAt = performance.now();
+          // Asked before the row has a place: the room is still the whole one.
+          softFollow = gestures && oneCanvas ? shownPressedPlace() : null;
+        }
         const vv = window.visualViewport;
         const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
         const top = Math.max(0, bottom - (softRowEl.offsetHeight || 0));
@@ -6587,7 +6600,15 @@
           glide(softRowEl, [`translateY(${drawn - top}px)`, 'translateY(0px)'], glideTiming(drawn, top), keyboardWait());
         }
       }
-      if (gestures && oneCanvas) showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
+      // The desktop's view held to the room over the row, and as the
+      // keyboard comes moved so that the place last pressed shows over the
+      // keys: the picture kept its top there whatever was pressed, and what
+      // was typed into could lie behind the keyboard (the maintainer, from
+      // the phone, 2026-12-08).
+      if (gestures && oneCanvas) {
+        showTouchView(viewOverKeys(currentTouchView(), touchBox(), touchRoom(), softFollow), true);
+        if (keyboardShown()) softFollow = null;
+      }
       // The bar's window ends at the row (barFloor): placed again where the
       // row's place is another, and so glided with it.
       if (softRowTop !== was && !sessionEl.hidden) placeBar();
@@ -9846,6 +9867,9 @@
         touchLaid = laid;
         if (change === 'new') {
           touchView = null;
+          // Another picture: where the last one was pressed says nothing of it.
+          pressedAt = null;
+          softFollow = null;
           showTouchView(clampView({ zoom: 1, x: 0, y: 0 }, touchBox(), touchRoom()));
         } else if (change === 'room') {
           showTouchView(clampView(currentTouchView(), touchBox(), touchRoom()), true);
@@ -14932,6 +14956,10 @@
     const heldKeys = new Map();
     const pressedButtons = new Set();
     let lastMouse = { x: 0, y: 0 };
+    /// Where the desktop was last pressed, each way a share of it, or null
+    /// with nothing pressed on this desktop: what a phone's keyboard keeps
+    /// in sight as it comes (viewOverKeys). A place, never what is there.
+    let pressedAt = null;
     const wheelAcc = { x: 0, y: 0 };
     // The server's lock-key state is unknown after connect, redirect and focus
     // changes; it is resent with the next key or mouse event (which can read it).
@@ -15070,6 +15098,7 @@
     function resetInputState() {
       heldKeys.clear();
       pressedButtons.clear();
+      pressedAt = null;
       wheelAcc.x = 0; wheelAcc.y = 0;
       syncPending = true;
       pasteKeys.clear();
@@ -17050,6 +17079,20 @@
     }
     // The box as showCanvasBox laid it out, before the transform.
     function touchBox() { return { width: parseFloat(canvas.style.width) || 0, height: parseFloat(canvas.style.height) || 0 }; }
+    /// Where the desktop was last pressed, in the picture whole (touchBox's
+    /// CSS px), or null.
+    function pressedPlace() {
+      if (!pressedAt) return null;
+      const box = touchBox();
+      return { x: pressedAt.x * box.width, y: pressedAt.y * box.height };
+    }
+    /// That place if it shows in the room as the view now has it, else
+    /// null: zoomed in on another part, the person is not taken back to
+    /// what they pressed before.
+    function shownPressedPlace() {
+      const place = pressedPlace();
+      return place && placeShows(currentTouchView(), touchRoom(), place) ? place : null;
+    }
     // `glided`, the picture moves there from where it is drawn: a move no
     // finger makes (the keyboard's room, the stage's height, a view let go
     // back to whole). Under a finger it is put there, as the finger is.
@@ -17103,9 +17146,13 @@
         // a browser that allows none says nothing.
         try { if (typeof navigator.vibrate === 'function') navigator.vibrate(15); } catch (_) { /* refused */ }
       } else if (a.kind === 'pinch') {
+        // The person's own move of the picture: a keyboard on its way puts
+        // it nowhere over that (placeSoftRow).
+        softFollow = null;
         if (!touchViewFrom) touchViewFrom = currentTouchView();
         showTouchView(pinchView(touchViewFrom, a.from.map(inRoom), a.to.map(inRoom), touchBox(), room));
       } else if (a.kind === 'pan') {
+        softFollow = null;
         const { view, rest } = panView(currentTouchView(), a.dx, a.dy, touchBox(), room);
         showTouchView(view);
         touchScroll(rest.dx, rest.dy);
@@ -17234,6 +17281,7 @@
       flushOneWindow();
       if (syncPending) syncLocks(e);
       lastMouse = at;
+      pressedAt = store.width > 0 && store.height > 0 ? { x: at.x / store.width, y: at.y / store.height } : null;
       pressedButtons.add(btn);
       pointerSend.button(btn, true, at.x, at.y, e && e.timeStamp);
     }

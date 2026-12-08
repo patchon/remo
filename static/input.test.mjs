@@ -7384,6 +7384,58 @@ test('settleView takes a view lifted just past whole back to whole', () => {
   eq(input.ZOOM_SNAP, 1.1);
 });
 
+test('settleView leaves a view where it was let go: a picture taller than its room stays as two fingers moved it', () => {
+  // The lab, 2026-12-08, after the maintainer found no way to see what the
+  // phone's keyboard covers: the picture, whole, is taller than the room
+  // over the keys (448 x 599 in 448 x 432); two fingers moved it 120 px up,
+  // and let go it went back to its top in a tenth of a second, since a view
+  // under ZOOM_SNAP was put at (0, 0) as well as made whole.
+  const box = { width: 448, height: 599 };
+  const room = { width: 448, height: 432 };
+  eq(input.settleView({ zoom: 1, x: 0, y: -120 }, box, room), { zoom: 1, x: 0, y: -120 }, 'whole and moved: where it is');
+  eq(input.settleView({ zoom: 1.05, x: -10, y: -120 }, box, room), { zoom: 1, x: 0, y: -120 }, 'let go just past whole: whole, where it is');
+  eq(input.settleView({ zoom: 1, x: 0, y: -400 }, box, room), { zoom: 1, x: 0, y: -167 }, 'never past its end');
+  eq(input.settleView({ zoom: 1, x: 0, y: 40 }, box, room), { zoom: 1, x: 0, y: 0 }, 'nor its top');
+});
+
+test("viewOverKeys brings the place last pressed over the phone's keys, and moves the picture no more than that takes", () => {
+  // The picture as it lies whole in a phone's window of 448 x 857, and the
+  // room over the row of keys once the keyboard is up.
+  const box = { width: 448, height: 599 };
+  const room = { width: 448, height: 432 };
+  const whole = { zoom: 1, x: 0, y: 129 };
+  eq(input.viewOverKeys(whole, box, room, null), { zoom: 1, x: 0, y: 0 }, 'nothing pressed: held to the room, its top showing');
+  eq(input.viewOverKeys(whole, box, room), { zoom: 1, x: 0, y: 0 });
+  eq(input.viewOverKeys(whole, box, room, { x: 100, y: 150 }), { zoom: 1, x: 0, y: 0 }, "a place in the room's upper half: nothing more moves");
+  eq(input.viewOverKeys(whole, box, room, { x: 100, y: 216 }), { zoom: 1, x: 0, y: 0 }, 'at its middle');
+  eq(input.viewOverKeys(whole, box, room, { x: 100, y: 299.5 }), { zoom: 1, x: 0, y: -83.5 }, "lower: brought to the room's middle");
+  eq(input.viewOverKeys(whole, box, room, { x: 100, y: 580 }), { zoom: 1, x: 0, y: -167 }, 'as far as the picture goes');
+  // Zoomed in, the place is where the zoom puts it.
+  eq(input.viewOverKeys({ zoom: 2, x: -100, y: -200 }, box, room, { x: 200, y: 350 }), { zoom: 2, x: -100, y: -484 },
+    'at twice the size the place stood 500 px down the room: to its middle');
+  eq(input.viewOverKeys({ zoom: 2, x: -100, y: -200 }, box, room, { x: 200, y: 150 }), { zoom: 2, x: -100, y: -200 }, 'showing already: kept');
+  // A picture no taller than its room lies in its middle whatever was pressed.
+  eq(input.viewOverKeys(whole, box, { width: 448, height: 804 }, { x: 100, y: 580 }), { zoom: 1, x: 0, y: 102.5 });
+  // A place that is no place is none.
+  eq(input.viewOverKeys(whole, box, room, { x: 100, y: NaN }), { zoom: 1, x: 0, y: 0 });
+  eq(input.viewOverKeys(whole, box, room, {}), { zoom: 1, x: 0, y: 0 });
+});
+
+test('placeShows: whether a place of the picture is in the room as the view has it', () => {
+  const room = { width: 448, height: 857 };
+  const whole = { zoom: 1, x: 0, y: 129 };
+  eq(input.placeShows(whole, room, { x: 100, y: 560 }), true, 'whole: every place shows');
+  eq(input.placeShows(whole, room, { x: 0, y: 0 }), true);
+  const zoomed = { zoom: 2, x: -150, y: 0 };
+  eq(input.placeShows(zoomed, room, { x: 100, y: 350 }), true, 'twice the size: 700 px down the room');
+  eq(input.placeShows(zoomed, room, { x: 100, y: 560 }), false, 'below what shows');
+  eq(input.placeShows(zoomed, room, { x: 50, y: 350 }), false, 'left of it');
+  eq(input.placeShows(zoomed, room, { x: 320, y: 350 }), false, 'right of it');
+  eq(input.placeShows({ zoom: 2, x: -150, y: -400 }, room, { x: 100, y: 150 }), false, 'above it');
+  eq([input.placeShows(whole, room, null), input.placeShows(whole, room, { x: 1, y: NaN }), input.placeShows(null, room, { x: 1, y: 1 })],
+    [false, false, false], 'no place, no view: no');
+});
+
 test("fitWaitsForKeyboard: a touch screen's Fit desktop does not follow what a keyboard does to the window", () => {
   // The maintainer's recording from the phone, 2026-12-07, read frame by
   // frame: Chrome on Android shrinks its address bar, at the bottom on that
@@ -30258,6 +30310,155 @@ pageRun("on a touch screen the bar keeps over the phone's row of keys, and glide
   // A computer's bar is placed in the visual viewport as it is.
   const desk = await barLive(text, { prefs: { barEdge: 'bottom' } });
   eq(barState(desk.el)[3], '8px');
+});
+
+pageRun("on a touch screen the place last pressed shows over the phone's keys as the keyboard comes, and the picture stays where two fingers leave it", async (text) => {
+  // The maintainer, from the phone, 2026-12-08: the keyboard covers the
+  // desktop and nothing shows what is behind it. The picture kept its size
+  // and showed its top over the keys, whatever was pressed before, and two
+  // fingers moved it only for as long as they were down (the lab: 120 px
+  // up, and back at its top a tenth of a second after they lifted).
+  const phone = async () => {
+    const run = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
+    Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
+    const { el } = run;
+    el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
+    el('softKeys').tagName = 'TEXTAREA';
+    el('softRow').offsetHeight = 53;
+    await oneWindowLive(text, 'Fit to browser window', run);
+    run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+    const canvas = el('rdp-canvas');
+    const view = run.tab.visualViewport;
+    run.said = (height) => { view.height = height; view.dispatch('resize'); run.tab.dispatch('resize'); };
+    run.glides = [];
+    canvas.animate = (frames, timing) => {
+      run.glides.push([frames.map((f) => f.transform), timing]);
+      return { playState: 'finished', cancel() {} };
+    };
+    run.at = () => canvas.style.transform || '';
+    run.keyboard = (up) => { el('kbdBtn').dispatch('click'); if (up) { el('softKeys').dispatch('focus'); run.said(485); } else run.said(857); };
+    let t = 0;
+    run.finger = (type, id, x, y) => canvas.dispatch(type, {
+      pointerId: id, pointerType: 'touch', isPrimary: id === 1, button: type === 'pointermove' ? -1 : 0,
+      buttons: type === 'pointerup' ? 0 : 1, clientX: x, clientY: y, timeStamp: (t += 20), getModifierState: () => false,
+    });
+    // A tap on the picture where it is drawn, `top` px down the window.
+    run.press = (x, y, top = 129) => {
+      canvas.rect = { left: 0, top, width: 448, height: 599 };
+      t += 1000;
+      run.finger('pointerdown', 1, x, y);
+      run.finger('pointerup', 1, x, y);
+    };
+    eq([canvas.style.width, canvas.style.height, canvas.style.marginTop, run.at()], ['448px', '599px', '129px', ''], 'whole, 129 px down its room');
+    wireOf(run);
+    return run;
+  };
+  const run = await phone();
+  const { el } = run;
+  // A press halfway down the desktop (its pixel 428 of 856), then the
+  // keyboard: the room over the keys is 432 px, and the place stood
+  // 299.5 px down the picture.
+  run.press(112, 429);
+  eq(wireOf(run), [['mouse_move', 160, 428], ['mouse_button', 1, true, 160, 428], ['mouse_button', 1, false, 160, 428]]);
+  run.keyboard(true);
+  eq(run.at(), 'translate(0px, -212.5px) scale(1)', "the place pressed stands in the middle of the room over the keys: 83.5 px of the picture above it");
+  eq(run.glides.at(-1)[0].at(-1), 'translate(0px, -212.5px) scale(1)', 'glided there, with the keyboard');
+  // The keyboard 40 px taller (a row of suggestions): the picture is held
+  // to the room, and not put by the place again, which is once a keyboard.
+  run.said(445);
+  eq(run.at(), 'translate(0px, -212.5px) scale(1)', 'a room only shorter: where it is');
+  run.said(485);
+  // Two fingers dragged up together move the picture, which has more to
+  // show, and scroll nothing; let go, it stays.
+  const pans = run.glides.length;
+  run.finger('pointerdown', 1, 150, 300);
+  run.finger('pointerdown', 2, 300, 300);
+  run.finger('pointermove', 1, 150, 250);
+  run.finger('pointermove', 2, 300, 250);
+  eq(run.at(), 'translate(0px, -262.5px) scale(1)', 'the picture follows the fingers: 50 px up');
+  eq(wireOf(run).filter(([name]) => name !== 'mouse_move'), [], 'and nothing is scrolled on the remote desktop');
+  run.finger('pointerup', 1, 150, 250);
+  run.finger('pointerup', 2, 300, 250);
+  eq([run.at(), run.glides.length], ['translate(0px, -262.5px) scale(1)', pans], 'let go: it stays where it was left');
+  // Past the picture's end the rest scrolls, as ever.
+  run.finger('pointerdown', 1, 150, 300);
+  run.finger('pointerdown', 2, 300, 300);
+  for (const y of [250, 200]) {
+    run.finger('pointermove', 1, 150, y);
+    run.finger('pointermove', 2, 300, y);
+  }
+  eq(run.at(), 'translate(0px, -296px) scale(1)', "to the picture's end, its last row on the keys");
+  eq(wireOf(run).some(([name]) => name === 'mouse_wheel'), true, 'and what is left of the drag scrolls the remote desktop');
+  run.finger('pointerup', 1, 150, 200);
+  run.finger('pointerup', 2, 300, 200);
+  eq(run.at(), 'translate(0px, -296px) scale(1)');
+  // A press while the keyboard is up moves nothing: the finger is there.
+  wireOf(run);
+  run.press(112, 58, -167);
+  eq(wireOf(run).at(-1), ['mouse_button', 1, false, 160, 321], 'the press, three eighths down the desktop');
+  eq(run.at(), 'translate(0px, -296px) scale(1)');
+  // The keyboard down: whole in its room again. And up again: by the place
+  // pressed last, 224.625 px down the picture, which the room's middle
+  // takes 8.625 px of the picture's top for.
+  run.keyboard(false);
+  eq(run.at(), '', 'whole again');
+  run.keyboard(true);
+  eq(run.at(), 'translate(0px, -137.625px) scale(1)', 'the newer place, in the middle of the room');
+  run.keyboard(false);
+  // A place in the room's upper half leaves the top showing, as before.
+  run.press(112, 229);
+  run.keyboard(true);
+  eq(run.at(), 'translate(0px, -129px) scale(1)', 'pressed 100 px down the picture: its top');
+  run.keyboard(false);
+  // Fingers on the picture as the keyboard comes are the person's own
+  // move, and the picture is not put by the place over them.
+  run.press(112, 600);
+  el('kbdBtn').dispatch('click');
+  el('softKeys').dispatch('focus');
+  run.finger('pointerdown', 1, 150, 300);
+  run.finger('pointerdown', 2, 300, 300);
+  run.finger('pointermove', 1, 150, 290);
+  run.finger('pointermove', 2, 300, 290);
+  run.said(485);
+  run.finger('pointerup', 1, 150, 290);
+  run.finger('pointerup', 2, 300, 290);
+  eq(run.at(), 'translate(0px, -129px) scale(1)', 'held to the room alone');
+  run.keyboard(false);
+  // A new desktop is another picture: the place is forgotten with it.
+  run.press(112, 600);
+  run.o.onResize(640, 858, [{ x: 0, y: 0, width: 640, height: 858 }]);
+  run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  run.keyboard(true);
+  eq(run.at(), 'translate(0px, -129px) scale(1)', 'nothing pressed on this desktop: its top');
+  // Zoomed in on another part since, the place pressed no longer shows:
+  // the keyboard takes the person nowhere, the picture only held to its room.
+  const zoomed = await phone();
+  const canvas = zoomed.el('rdp-canvas');
+  zoomed.press(112, 689);
+  const pinch = () => {
+    zoomed.finger('pointerdown', 1, 150, 200);
+    zoomed.finger('pointerdown', 2, 250, 200);
+    zoomed.finger('pointermove', 2, 350, 200);
+    zoomed.finger('pointerup', 2, 350, 200);
+    zoomed.finger('pointerup', 1, 150, 200);
+  };
+  pinch();
+  eq(zoomed.at(), 'translate(-150px, -129px) scale(2)', 'twice the size about the fingers: what was pressed is 1120 px down, below what shows');
+  zoomed.keyboard(true);
+  eq(zoomed.at(), 'translate(-150px, -129px) scale(2)', 'the keyboard: where it is');
+  zoomed.keyboard(false);
+  // A place pressed in the zoomed picture, which shows: brought to the
+  // middle of the room over the keys, at the zoom it has.
+  canvas.rect = { left: -150, top: 0, width: 896, height: 1198 };
+  zoomed.finger('pointerdown', 1, 200, 700);
+  zoomed.finger('pointerup', 1, 200, 700);
+  zoomed.keyboard(true);
+  const moved = /^translate\(-150px, (-?[\d.]+)px\) scale\(2\)$/.exec(zoomed.at());
+  eq(Boolean(moved), true, 'moved up and down alone, the zoom kept: ' + zoomed.at());
+  // The press at 700 of 1198 is the desktop's pixel 500 of 856: 349.9 px
+  // down the picture whole, twice that at this zoom.
+  const stands = 129 + Number(moved[1]) + 2 * (500 / 856) * 599;
+  eq(Math.abs(stands - 216) < 0.01, true, 'the place stands in the middle of the room over the keys: ' + stands);
 });
 
 pageRun('the desktop bar has Full screen, which locks every key while the document is full screen and leaves it with the session', async (text) => {
