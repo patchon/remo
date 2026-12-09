@@ -1,325 +1,420 @@
 # Developing remo
 
-How to build, test, measure and fuzz the tree. The [readme](../readme.md) is
-what remo does and how to deploy it; [architecture.md](architecture.md)
-explains the design and the trade-offs behind it; [test-server.md](test-server.md)
-is the gnome-remote-desktop server the work is checked against; and
-`CLAUDE.md` holds the working rules, with the reasons in `docs/design/` and
-`docs/audit/`.
+This page shows you how to build remo, run its tests, measure its
+performance and fuzz its parsers.
 
-## Crates
-
-- `remo-core`: the RDP protocol library. No I/O, no codec, no rendering;
-  compiles for native and for `wasm32-unknown-unknown`.
-- `remo-wasm`: the browser frontend (`cdylib` + `rlib`, built with
-  wasm-pack).
-- `remo-proxy`: WebSocket-to-TCP relay and static web server; embeds the
-  page and the WASM bundle.
-- `remo-log`: the shared `env_logger` setup for the proxy, which the live
-  checks install too.
-- `remo-spki`: the one checked X.509 `subjectPublicKey` walk, with no
-  dependencies of its own.
-- `remo-tls`: the one check of the RDP server's certificate, for every
-  client: the browser through its `web::Client` (rustls on ring), the live
-  checks through its `native` handshake (rustls on aws-lc-rs), and the proxy
-  takes only its base, the policy it sends the browser.
-- `remo-live`: the checks against a real server (`make live_login`,
-  `make live_clipboard`), with a TCP/TLS transport of their own. A test
-  harness, not a client.
+The [architecture](architecture.md) page explains how the code is put
+together and why, and describes each of the seven crates. The
+[test server guide](test-server.md) covers the gnome-remote-desktop server
+the work is checked against. The working rules are in `CLAUDE.md`, with the
+reasons behind them in `docs/design/` and `docs/audit/`.
 
 ## Prerequisites
 
-The Rust side needs nothing unusual: this tree builds with a distribution
-`cargo`/`rustc` (1.99.0 here), with `rustfmt` and `clippy` installed
-alongside it. No system library is needed. The rest is what actually bites
-on a fresh machine; `make preflight` checks the two that a build needs beyond
-cargo, a clang that targets wasm32 and, on x86_64 Linux, `lld`.
+| Tool | Needed for |
+|---|---|
+| Rust 1.99 or newer, with `rustfmt` and `clippy` | Everything. A distribution's packaged Rust works as well as rustup's. |
+| The `wasm32-unknown-unknown` standard library | remo-client, and `make check_wasm`, which is part of the gate. |
+| [wasm-pack](https://crates.io/crates/wasm-pack) 0.15 | Building remo-client. |
+| A clang that targets wasm32 | ring's C code, which remo-client's TLS compiles for wasm32. |
+| `lld`, on x86_64 Linux | Linking. `.cargo/config.toml` uses it there, which roughly halves an incremental test build. |
+| `node` or `deno` | The page's JavaScript tests (`make test_js`). |
+| Python 3 | The tools' tests (`make test_tools`). |
+| Headless Firefox | Only the browser tests, which are run by hand. |
 
-**wasm-pack** 0.15 builds the browser bundle (`make wasm`, `make serve*`,
-`make install`). `cargo install` puts it in `~/.cargo/bin`, which a
-distribution Rust does not add to `PATH`; the Makefile looks there itself,
-so its targets need no prefix. Only a `wasm-pack` run by hand (the browser
-tests below) needs `~/.cargo/bin` on `PATH`. Install the version the tree is
-built and gated with if you do not have it (the installer script on
-rustwasm.github.io still gives 0.13.1):
+No system library is needed. Without `node` or `deno`, or without Python, the
+gate fails rather than skipping those tests.
 
-```sh
-cargo install wasm-pack --locked --version 0.15.0
+On Fedora 44 or 45:
+
+```bash
+# The compilers, Rust and its wasm32 standard library, and the test runtimes
+$ > sudo dnf install git make gcc gcc-c++ clang lld cargo rustc rustfmt clippy \
+                     rust-std-static-wasm32-unknown-unknown nodejs python3
+
+# wasm-pack, into ~/.cargo/bin
+$ > cargo install --locked wasm-pack --version 0.15.0
+
+# Check the compiler and linker the build needs
+$ > make preflight
 ```
 
-**The `wasm32-unknown-unknown` standard library** is needed for
-`make check_wasm`, which is part of the gate, and for the browser bundle.
-With rustup that is `rustup target add wasm32-unknown-unknown`; with a
-distribution toolchain it is a package —
-`rust-std-static-wasm32-unknown-unknown` on Fedora. Either way,
-`cargo build -p remo-core --target wasm32-unknown-unknown` is the check
-that it is there.
+On a Mac, with [rustup](https://rustup.rs/) and [Homebrew](https://brew.sh/):
 
-**A clang that targets wasm32**, for the browser crate's wasm32 builds
-(`make check_wasm`, `make wasm`, the browser tests): the browser does the RDP
-server's TLS with rustls on ring, and ring has C that is compiled for wasm32.
-Fedora's `clang` targets wasm32 with no setting. Apple's cannot ("No
-available targets are compatible with triple wasm32-unknown-unknown"), so on
-a Mac `brew install llvm`, which is keg-only: the Makefile finds it in
-`/opt/homebrew/opt/llvm/bin` (or `/usr/local/opt/llvm/bin`) and points
-`CC_wasm32_unknown_unknown` at its `clang` for its own wasm32 targets. A
-`cargo` or `wasm-pack` run by hand for wasm32 on a Mac needs
-`CC_wasm32_unknown_unknown=$(brew --prefix llvm)/bin/clang` in the
-environment. `make preflight` reports a clang that cannot do it.
+```bash
+# Rust's wasm32 standard library
+$ > rustup target add wasm32-unknown-unknown
 
-**lld**, on x86_64 Linux only: `.cargo/config.toml` links that target with
-it, which roughly halves an incremental test build (`lld` on Fedora, Debian
-and Ubuntu alike; `make preflight` says when it is missing). macOS keeps
-Apple's linker.
+# A clang that targets wasm32, and the test runtimes
+$ > brew install llvm node python
 
-**A JavaScript runtime** — `node` or `deno`, whichever is installed — runs
-the browser input-helper tests (`make test_js`). Neither fails the gate
-rather than skipping it. gjs is not enough: it lacks the web APIs the tests
-use (`Event`, `crypto`, `structuredClone`, web streams).
+# wasm-pack, into ~/.cargo/bin
+$ > cargo install --locked wasm-pack --version 0.15.0
 
-**Python 3** runs the browser harness's doctests (`make test_tools`): its
-rules and its copies of the page's strings. It also runs the Makefile's own
-recipes that no build runs, each in a scratch copy with stubs for what it
-calls (`tools/makefile_test.py`). Without it the gate fails rather than
-skipping them.
+# Check the compiler and linker the build needs
+$ > make preflight
+```
 
-**Headless Firefox** is needed only for the browser tests, which are opt-in;
-see [Tests](#tests).
+A few things to know about these tools:
+
+- `make preflight` checks the two things a build needs beyond cargo: a clang
+  that targets wasm32 and, on x86_64 Linux, `lld`.
+- `cargo install` puts wasm-pack in `~/.cargo/bin`, which a distribution's
+  Rust does not add to `PATH`. The Makefile looks there itself, so its
+  targets need nothing more. Only a `wasm-pack` you run by hand, such as for
+  the browser tests, needs `~/.cargo/bin` on your `PATH`.
+- Install wasm-pack with `cargo install` as above. The installer script on
+  wasm-pack's website still gives an older version.
+- Apple's own clang cannot target wasm32, which is why a Mac needs
+  Homebrew's llvm. The Makefile finds it in `/opt/homebrew/opt/llvm/bin` or
+  `/usr/local/opt/llvm/bin` and uses it for its own wasm32 builds. A `cargo`
+  or `wasm-pack` you run by hand for wasm32 on a Mac needs
+  `CC_wasm32_unknown_unknown=$(brew --prefix llvm)/bin/clang` in front of it.
+- `cargo build -p remo-core --target wasm32-unknown-unknown` checks that the
+  wasm32 standard library is there.
+- gjs cannot run the JavaScript tests: it lacks the web APIs they use.
 
 ## Building
 
-The browser bundle and the proxy that serves it, in the way that actually works:
+```bash
+# Build remo-client, into static/pkg/
+$ > make wasm
 
-```sh
-make wasm                                # -> static/pkg/rdp_wasm.js, rdp_wasm_bg.wasm
-make proxy                               # -> target/release/remo-proxy
+# Build the proxy, with remo-client built into it, into target/release/remo-proxy
+$ > make proxy
 ```
 
-`make proxy` is not a convenience wrapper. `remo-proxy/build.rs` panics unless
-every file of its `ASSETS` list is in `remo-proxy/assets/` (the page, its
-modules, both workers, the favicon, the third-party notices, the build's
-`version.json` and the two WASM files), and the Makefile is what puts them
-there: it copies them from `static/` and `static/pkg/`, and writes
-`version.json` from git. The build writes them as served under its `OUT_DIR`,
-the page's and the scripts' comment lines blanked, and `remo-proxy/src/lib.rs`
-embeds those copies with `include_bytes!`. A plain `cargo build -p remo-proxy`
-on a clean tree therefore fails. If the copy ever looks wrong, `ls static/pkg`
-after `make wasm` is the first thing to check. `make clean` removes every
-build output, `static/pkg` and `remo-proxy/assets` included.
+> [!IMPORTANT]
+> Always build the proxy through the Makefile. A plain
+> `cargo build -p remo-proxy` fails on a clean tree.
 
-For builds that do not need the real page — lint, tests, benchmarks —
-`REMO_ALLOW_MISSING_ASSETS=1` makes the build script substitute empty
-placeholders in `OUT_DIR`. `make lint` and `make test` set it themselves. Real
-builds never do.
+The proxy's build script (`remo-proxy/build.rs`) stops unless every file it
+embeds is in `remo-proxy/assets/`: the page, its scripts, both workers, the
+images, the third-party notices, the build's `version.json` and remo-client's
+two WebAssembly files. The Makefile puts them there, copying them from
+`static/` and `static/pkg/`, and writes `version.json` from git.
 
-`target/` grows with every toolchain, profile and feature set it has built
-(tens of gigabytes after a few weeks). To rebuild only this tree's crates and
-keep the dependencies, `cargo clean -p remo-core -p remo-wasm -p
-remo-proxy -p remo-tls -p remo-spki -p remo-log -p remo-live`;
-to put the build somewhere else (another disk, or one directory shared by
-several checkouts, which then build one at a time), set `CARGO_TARGET_DIR`.
-The Makefile names its outputs under `target/`, so its build and serve
-targets do not follow it. `make check_timed` shows which step
-of the gate the time goes to.
+- If the copy ever looks wrong, `ls static/pkg` after `make wasm` is the
+  first thing to check.
+- For builds that do not need the real page, such as lint, tests and
+  benchmarks, `REMO_ALLOW_MISSING_ASSETS=1` makes the build script use empty
+  stand-ins. `make lint` and `make test` set it themselves; real builds never
+  do.
+- `make clean` removes every build output, `static/pkg` and
+  `remo-proxy/assets` included.
+
+### Keeping target/ small
+
+`target/` grows with every toolchain, profile and set of features it builds.
+`make check` ends by sweeping away build files that nothing has used for
+three days, with `cargo-sweep` when it is installed. Besides that:
+
+- To rebuild only this project's crates and keep the dependencies:
+
+  ```bash
+  $ > cargo clean -p remo-core -p remo-wasm -p remo-proxy -p remo-tls \
+                  -p remo-spki -p remo-log -p remo-live
+  ```
+
+- To put the build somewhere else, such as another disk, set
+  `CARGO_TARGET_DIR`. The Makefile names its outputs under `target/`, so its
+  build and serve targets do not follow it.
+- `make check_timed` shows which step of the gate the time goes to.
 
 ## A development server
 
-```sh
-make serve RDP_ALLOW=rdp.example:3389
+```bash
+# Build everything and serve it on http://localhost:8081, allowing one RDP server
+$ > make serve RDP_ALLOW=rdp.example:3389
 ```
 
-`make serve_debug` is the same with a debug build of the proxy. Open
-http://localhost:8081 in a browser. The proxy binds loopback by default
-because it is meant to sit behind an auth gateway; `make serve LISTEN=0.0.0.0`
-exposes it on purpose, and `make serve_tls` (HTTPS for other machines) needs an
-explicit `LISTEN=<address>`.
+- `RDP_ALLOW` takes several targets separated by spaces, each passed to the
+  proxy as `--allow`, and `RDP_ALLOW_CIDR` does the same for `--allow-cidr`.
+- `make serve_debug` is the same with a debug build of the proxy.
+- The server listens on loopback by default. `make serve LISTEN=0.0.0.0`
+  opens it to other computers on purpose.
+- `make serve_tls LISTEN=<address>` serves HTTPS on port 9000, with a
+  self-signed certificate `make cert` makes, for browsers on other
+  computers.
+- Every serve target first stops whatever listens on its port.
 
-The proxy flags, the allowlist and the certificate policy are described in
-the [readme](../readme.md#configuration) and, in full, in the
-[proxy reference](proxy.md).
+The proxy's flags, the allowlist and the certificate policy are described in
+the readme's [Configuration](../readme.md#configuration) section, and in full
+in the [proxy reference](proxy.md).
 
 ## Tests
 
-`make check` is the gate, and it is what "done" means for a change. It runs
-`cargo fmt --check`, clippy over every target with `-D warnings`, `cargo doc`
-with `RUSTDOCFLAGS=-D warnings`, the Rust tests, the JavaScript tests, the
-browser harness's doctests and the Makefile's recipe tests, the two
-`wasm32-unknown-unknown` builds, the fuzz crate's lint and tests
-(`make check_fuzz`), and last, once every other step is done, a sweep of
-build artifacts nothing has used for three days (`make sweep`, with
-`cargo-sweep` when it is installed and where a read moves a file's access
-time, which it dates artifacts by):
+### The gate
 
-```sh
-make check
+`make check` is the gate, and it is what "done" means for a change:
+
+```bash
+$ > make check
 ```
 
-Its parts, when you want one of them on its own:
+It runs:
 
-```sh
-make lint                                        # fmt + clippy + doc build
-make test                                        # Rust tests + JS tests + test_tools
-make test_js                                     # every static/*.test.mjs, in node or deno
-make test_tools                                  # the tools' doctests and the Makefile's recipe tests, in python3
-make fmt                                         # apply rustfmt
-make check_wasm                                  # core + wasm crate for wasm32
-REMO_ALLOW_MISSING_ASSETS=1 cargo test --workspace
-cargo test -p remo-core zgfx                  # one filter
+1. `cargo fmt --check`, clippy over every target with `-D warnings`, and
+   `cargo doc` with `RUSTDOCFLAGS=-D warnings`;
+2. the Rust tests, the JavaScript tests, the tools' tests and the Makefile's
+   own recipe tests;
+3. the two `wasm32-unknown-unknown` builds;
+4. the fuzz crate's lint and tests (`make check_fuzz`);
+5. a check that the third-party notices match `Cargo.lock`;
+6. last, once everything else is done, a sweep of build files nothing has
+   used for three days (`make sweep`).
+
+### Running one part
+
+```bash
+# Formatting, clippy and the doc build
+$ > make lint
+
+# The Rust, JavaScript and tools' tests
+$ > make test
+
+# Every static/*.test.mjs, in node or deno
+$ > make test_js
+
+# The tools' tests and the Makefile's recipe tests, in Python
+$ > make test_tools
+
+# Core and the browser crate, built for wasm32
+$ > make check_wasm
+
+# Apply rustfmt
+$ > make fmt
+
+# The Rust tests alone
+$ > REMO_ALLOW_MISSING_ASSETS=1 cargo test --workspace
+
+# Only the tests whose names contain zgfx
+$ > cargo test -p remo-core zgfx
 ```
 
-Two checks need a real RDP server and are not part of the gate:
-`make live_login` logs in with the `RDP_*` variables (`RDP_HOST`,
-`RDP_PORT`, `RDP_USER`, `RDP_PASSWORD`, optionally `RDP_DOMAIN`,
-`RDP_WINDOW_SIZE` and the certificate policy: `RDP_SERVER_PIN`, which a
-gnome-remote-desktop host needs, `RDP_SERVER_CA` or
-`RDP_INSECURE_SERVER_TLS`), and `make live_clipboard` runs core's clipboard
-against gnome-remote-desktop as a test account. Both are ignored tests in
-`remo-live`, which dials through `remo-tls`'s `native` handshake and
-decodes no video. [docs/test-server.md](test-server.md) has the server
-and the variables each one reads.
+### Checks against a real server
+
+Two checks need a real RDP server, so they are not part of the gate. Both
+are ignored tests in `remo-live`, which connects through `remo-tls`'s
+`native` handshake and decodes no video.
+
+```bash
+# Sign in to a real server
+$ > make live_login
+
+# Run core's clipboard against gnome-remote-desktop, as a test account
+$ > make live_clipboard
+```
+
+`make live_login` reads these variables:
+
+| Variable | What it is |
+|---|---|
+| `RDP_HOST`, `RDP_PORT` | The server. |
+| `RDP_USER`, `RDP_PASSWORD` | The credentials. |
+| `RDP_DOMAIN` | The domain, if any. |
+| `RDP_WINDOW_SIZE` | The desktop size to ask for. |
+| `RDP_SERVER_PIN`, `RDP_SERVER_CA` or `RDP_INSECURE_SERVER_TLS` | How to check the server's certificate. A gnome-remote-desktop server needs `RDP_SERVER_PIN`. |
+
+The [test server guide](test-server.md) describes the server and the
+variables each check reads.
 
 ### The test suite
 
-What the page draws, plays and takes as input is held to something that knows
-the answer, on recordings of real servers and live against them
-([docs/design/2026-11-17-the-test-suite.md](design/2026-11-17-the-test-suite.md)).
-None of it is part of the gate, since a recording is the remote screen and
-none is in the tree: recordings live under `recordings/`, which git ignores.
-The replays need podman and Chrome.
+The test suite holds what the page draws, plays and takes as input to
+something that knows the answer, on recordings of real servers and live
+against them. Its design is `docs/design/2026-11-17-the-test-suite.md`.
 
-```sh
-make suite_record                # record a real server's whole session (live_login's variables, SESSION_RECORD_OUT)
-make suite_replay                # every recording replayed to the page as it ships, its canvas held to FreeRDP's picture
-make suite_decoders              # each recording's ClearCodec, Planar and Progressive streams held to FreeRDP's decoders
-make suite_motion                # every picture the page shows while a scene moves, held to FreeRDP's frames
-make suite_lag                   # what the page takes to show each picture, held to the budget
-make suite_view CAPTURE=<file>   # play one recording in your own browser
+None of it is part of the gate, since a recording holds the remote screen
+and none is kept in the repository. Recordings live under `recordings/`,
+which git ignores. The replays need podman and Chrome.
+
+```bash
+# Record a real server's whole session (live_login's variables, and SESSION_RECORD_OUT)
+$ > make suite_record
+
+# Replay every recording to the page as it ships, and compare its picture with FreeRDP's
+$ > make suite_replay
+
+# Compare each recording's ClearCodec, Planar and Progressive streams with FreeRDP's decoders
+$ > make suite_decoders
+
+# Compare every picture the page shows while a scene moves with FreeRDP's frames
+$ > make suite_motion
+
+# Check how long the page takes to show each picture
+$ > make suite_lag
+
+# Play one recording in your own browser
+$ > make suite_view CAPTURE=<file>
 ```
 
-`tools/suite/live.py` is the live half: the page signs in to a real server
-and each press, key, sound, desktop size, clipboard copy and reconnect is held
-to what the guest's own side says.
+`tools/suite/live.py` is the live half: the page signs in to a real server,
+and each click, key, sound, desktop size, clipboard copy and reconnect is
+checked against what the remote computer's own side says.
 
 ### Browser tests
 
-`remo-wasm`'s glue — `WsTransport`, the callbacks into JS, the browser
-clock, the `connect` entry point — cannot be reached from `cargo test`, which
-runs natively, where there is no JS to call into. Those are
-`wasm-bindgen-test` suites that need a real headless browser:
+`remo-wasm`'s browser glue, such as `WsTransport`, the callbacks into
+JavaScript, the browser's clock and the `connect` entry point, cannot be
+reached from `cargo test`, which runs natively with no JavaScript to call
+into. Those tests are `wasm-bindgen-test` suites that need a real headless
+browser:
 
-```sh
-PATH=$HOME/.cargo/bin:$PATH REMO_ALLOW_MISSING_ASSETS=1 \
-    wasm-pack test --headless --firefox remo-wasm
+```bash
+# Run the browser tests in headless Firefox
+$ > PATH=$HOME/.cargo/bin:$PATH REMO_ALLOW_MISSING_ASSETS=1 \
+        wasm-pack test --headless --firefox remo-wasm
 ```
 
 On a Mac, put `CC_wasm32_unknown_unknown=$(brew --prefix llvm)/bin/clang` in
-front as well: the build compiles ring's C for wasm32, and this runs outside
-the Makefile, which would set it (Prerequisites).
+front as well, since the build compiles ring's C code for wasm32 and this
+runs outside the Makefile.
 
-They are the eight `*_browser.rs` suites under `remo-wasm/tests` (cancel,
-canvas, deliver, desk, logger, options, transport, webcrypto). They are deliberately **not** part of
-`make check`, which only compiles them: the gate has to keep working on a
-machine with no browser installed, so run them by hand when you touch what
-they exercise, `remo-wasm/src/{deliver,transport,timer,options,canvas}.rs`
-or the `Desk` class in `lib.rs` (CLAUDE.md, Working rules).
-Use `--firefox`; `--chrome` is not used here, because the bundled chromedriver
-trails the installed Chrome.
-
-Note also that `cargo llvm-cov` cannot instrument wasm32 on this host, so
-these tests raise confidence without moving the coverage number.
+- They are the ten `*_browser.rs` suites under `remo-wasm/tests`: cancel,
+  canvas, deliver, desk, logger, options, text, timer, transport and
+  webcrypto.
+- They are not part of `make check`, which only compiles them, so that the
+  gate keeps working on a computer with no browser. Run them by hand when
+  you change what they cover: `remo-wasm/src/{deliver,transport,timer,options,canvas}.rs`
+  or the `Desk` class in `lib.rs`.
+- Use `--firefox`. `--chrome` does not work here, because wasm-pack's
+  bundled chromedriver lags behind the installed Chrome.
+- `cargo llvm-cov` cannot measure coverage of wasm32 code, so these tests do
+  not move the coverage number.
 
 ## Benchmarks
 
-`criterion`, with the benches under each crate's `benches/`. A change's
-before and after numbers go in its commit message (CLAUDE.md, Working
-rules); run both on the same machine, back to back.
+The benchmarks use `criterion`, with each crate's benchmarks under its
+`benches/` directory:
 
-```sh
-REMO_ALLOW_MISSING_ASSETS=1 cargo bench -p remo-core     # annexb, bitmap, gfx_codecs, input, legacy_bitmap, ntlm, rdpgfx, rle, tpkt, zgfx
-REMO_ALLOW_MISSING_ASSETS=1 cargo bench -p remo-proxy    # relay
-cargo bench -p remo-wasm                                    # avc, transport
+```bash
+# Every benchmark of core: annexb, bitmap, cliprdr, gfx_codecs, input, legacy_bitmap, ntlm, rdpgfx, rle, tpkt, zgfx
+$ > REMO_ALLOW_MISSING_ASSETS=1 cargo bench -p remo-core
 
-cargo bench -p remo-core --bench bitmap                     # one group
-cargo bench -p remo-core --bench bitmap -- 32bpp_1280x800   # one benchmark
-cargo bench -p remo-core --bench tpkt -- --quick            # a fast sanity run
+# The proxy's relay
+$ > REMO_ALLOW_MISSING_ASSETS=1 cargo bench -p remo-proxy
+
+# The browser crate's: avc, transport
+$ > cargo bench -p remo-wasm
+
+# One group of benchmarks
+$ > cargo bench -p remo-core --bench bitmap
+
+# One benchmark
+$ > cargo bench -p remo-core --bench bitmap -- 32bpp_1280x800
+
+# A quick sanity run
+$ > cargo bench -p remo-core --bench tpkt -- --quick
 ```
 
-Criterion stores its own baselines under `target/criterion/`, which is not in
-git: the run just finished is `new/`, the one before it `base/`, so a second
-run reports the change against the first.
+Criterion keeps its own baselines under `target/criterion/`, which is not in
+git: the run just finished is `new/` and the one before it `base/`, so a
+second run reports the change against the first.
 
-The rule for changing anything on a hot path is in `CLAUDE.md`: commit the
-benchmark first, against unchanged code, then the change, with both numbers in
-its commit message. A number produced afterwards has nothing to be compared
-against.
+> [!IMPORTANT]
+> A change on a hot path needs a benchmark run before and after it. Commit
+> the benchmark first, against the unchanged code, then the change, with
+> both numbers in its commit message, and run both on the same computer,
+> one straight after the other. A number measured afterwards has nothing to
+> be compared with.
 
 ## Fuzzing
 
-`cargo-fuzz` targets for the parsers that read the most attacker-controlled
-structure: the ZGFX decompressor, the bitmap RLE decoder, the RDPGFX command
-dispatcher, the CredSSP TSRequest exchange, the X.509 `subjectPublicKey`
-walker, the clipboard handler (`cliprdr`, whose input's first byte picks
-the control-character mode), and since 2026-10-31 every parser of the
-connection sequence and the session (the X.224 confirm, the GCC response,
-the whole login, RDSTLS, fast-path updates, auto-detect, display control
-and a ready session's whole stream), and since 2026-11-21 the graphics
-channel a command at a time and each of its bitmap codecs alone, the H.264
-parameter set's rewrite, the proxy's rule for a target's name, and a session
-with every channel the browser names. They live in `fuzz/`, which is **not** a workspace member, because
-libFuzzer needs a nightly `-Z sanitizer=address` and this tree builds on
-stable. The toolchain is therefore containerised and podman is the only thing
-you need installed. Each target is a thin libFuzzer entry to a driver in
-`fuzz/src/`, which the stable toolchain can compile, so `make check` lints the
-crate and runs its tests (`make check_fuzz`) without podman.
+The fuzz targets feed random input to the parsers that read the most data a
+server or a client controls:
 
-```sh
-make fuzz                        # zgfx, 60 seconds
-make fuzz TARGET=rle TIME=300    # one target, five minutes
-make fuzz_all TIME=300           # every target in turn
-make fuzz FUZZ_MEMORY=8g         # a smaller container (podman's --memory, 16g unless set)
-make fuzz FUZZ_MEMORY_TOTAL=32G FUZZ_CPUS=8   # what every fuzz container shares (a quarter of the memory, half the processors unless set)
-make fuzz_seed                   # rewrite fuzz/seeds/ from the tree's own fixtures
-make fuzz_list                   # what cargo-fuzz sees
-make fuzz_image_rebuild          # rebuild the image after editing fuzz/Containerfile
-make fuzz_clean                  # drop the image and the two named volumes
+- the graphics channel: ZGFX, the command dispatcher, each bitmap codec on
+  its own, a command at a time, and the H.264 parameter set's rewrite;
+- the bitmap RLE decoder;
+- the whole sign-in: the X.224 confirm, the GCC response, CredSSP, RDSTLS
+  and the full login;
+- a session's whole stream: fast-path updates, auto-detect, display control,
+  sound, dynamic channels, the clipboard, and a session with every channel
+  the browser names;
+- the certificate key reader, the proxy's certificate policy message, a
+  server redirection, and the proxy's rule for a target's name.
+
+There are 25 targets, which `make fuzz_list` names.
+
+They live in `fuzz/`, which is not a workspace member, because libFuzzer
+needs nightly Rust's `-Z sanitizer=address` and the rest of the project
+builds on stable. So the fuzzing toolchain runs in a container, and podman is
+all you need installed. Each target is a thin libFuzzer entry to a driver in
+`fuzz/src/`, which stable Rust can compile, so `make check` lints the crate
+and runs its tests (`make check_fuzz`) without podman.
+
+```bash
+# Fuzz zgfx for 60 seconds
+$ > make fuzz
+
+# Fuzz one target for five minutes
+$ > make fuzz TARGET=rle TIME=300
+
+# Fuzz every target in turn
+$ > make fuzz_all TIME=300
+
+# A smaller container (podman's --memory, 16g unless set)
+$ > make fuzz FUZZ_MEMORY=8g
+
+# What all fuzz containers share (a quarter of the memory and half the processors unless set)
+$ > make fuzz FUZZ_MEMORY_TOTAL=32G FUZZ_CPUS=8
+
+# Write fuzz/seeds/ again from the project's own fixtures
+$ > make fuzz_seed
+
+# List the targets
+$ > make fuzz_list
+
+# Rebuild the image after editing fuzz/Containerfile
+$ > make fuzz_image_rebuild
+
+# Remove the image and its two named volumes
+$ > make fuzz_clean
 ```
 
-The image builds itself on first use, a minute or two, mostly the base image
-download. The corpus accumulates on the host in `fuzz/corpus/`, which is
-gitignored; `fuzz/seeds/` is committed and passed as a read-only second
-corpus, so a run never edits it; `fuzz/artifacts/<target>/` is a third, so a
-run replays every crash found so far before it mutates anything. Each
-container runs under podman's `--memory` (`FUZZ_MEMORY`, 16g unless set), so a
-target or a build that allocates without bound ends alone rather than with the
-host; libFuzzer's own 2 GiB `-rss_limit_mb` stands inside it.
+The image builds itself on first use, which takes a minute or two, mostly to
+download the base image.
 
-Every container of fuzz work is started by `tools/fuzz_run.sh`, which is
-`podman run` under one total for all of them: on a computer whose podman is
-local it puts the container in `remo-fuzz.slice` of your systemd user
-manager, held to `FUZZ_MEMORY_TOTAL` with no swap and to `FUZZ_CPUS`
-processors, and marks it the first to go when the whole computer runs short
-(`--oom-score-adj=1000`). Several runs at once, or a script of your own that
-starts many, share that total, so call the script wherever you would call
-`podman run` for fuzz work, for a program you feed a fuzzer's output too. A
-total that cannot be set starts nothing. On a Mac the `podman machine`'s own
-memory is the bound.
+### Where the inputs live
 
-A crash writes its reproducer to `fuzz/artifacts/<target>/`, which **is**
-tracked, because that file is the finding. Shrink it with `cargo fuzz tmin`,
-then fix it in its own commit with the artifact as the regression test,
-which `make check` runs from then on.
+- `fuzz/corpus/` is the corpus each run adds to. It stays on your computer,
+  and git ignores it.
+- `fuzz/seeds/` is committed, and passed as a second, read-only corpus, so a
+  run never changes it.
+- `fuzz/artifacts/<target>/` is passed as a third, so every run first replays
+  every crash found so far.
 
-The fuzz runs are not part of `make check`: the gate has to keep working on a
-machine without podman, and a fuzzer has no natural end. The crate's lint and
-its tests are (`make check_fuzz`): every target's driver under the workspace's
-lint policy, and every tracked crash replayed through its target. Section 4 of
-[docs/audit/inventory.md](audit/inventory.md) specifies sixteen
-cargo-fuzz targets, with the entry point and corpus source for each (two of
-them since gone with the code they named), plus property tests for the page's
-JS helpers. Twenty-five targets exist today, which `make fuzz_list` names and
-`CLAUDE.md`'s Fuzzing section describes: the table's, less the two gone with
-their code, and `cliprdr`, `rdpsnd`, `drdynvc`, `policy_frame`, `redirection`,
-`login`, `x224_confirm`, `gcc_response`, `fastpath`, `session`, `autodetect`,
-`rdpedisp`, `rdstls`, `gfx_ops`, `gfx_clear`, `gfx_planar`, `gfx_progressive`,
-`avc_sps`, `session_all` and `frame_name`, which came after it.
+### Memory limits
 
+- Each container runs under podman's `--memory` (`FUZZ_MEMORY`, 16g unless
+  set), so a target or a build that allocates without limit ends alone,
+  rather than taking the computer with it. libFuzzer's own 2 GiB
+  `-rss_limit_mb` applies inside it.
+- Every container of fuzz work is started by `tools/fuzz_run.sh`, which is
+  `podman run` under one total for all of them. Where podman runs on your
+  own computer, it puts the container in `remo-fuzz.slice` of your systemd
+  user manager, limited to `FUZZ_MEMORY_TOTAL` with no swap and to
+  `FUZZ_CPUS` processors, and marks it the first to go when the whole
+  computer runs short of memory. If that total cannot be set, it starts
+  nothing.
+- Several runs at once, or a script of your own that starts many, share that
+  total, so use the script wherever you would use `podman run` for fuzz
+  work, including for a program you feed a fuzzer's output to.
+- On a Mac, the podman machine's own memory is the limit.
+
+### When a fuzzer finds a crash
+
+A crash writes its reproducer to `fuzz/artifacts/<target>/`, which is
+tracked, because that file is the finding:
+
+1. Shrink it with `cargo fuzz tmin`.
+2. Record it as a finding in `docs/audit/`.
+3. Fix it in a commit of its own, with the reproducer as the regression
+   test, which `make check` runs from then on.
+
+The fuzz runs themselves are not part of `make check`: the gate has to keep
+working on a computer without podman, and a fuzzer has no natural end. The
+crate's lint and tests are part of it (`make check_fuzz`): every target's
+driver under the project's lint rules, and every tracked crash replayed
+through its target.
