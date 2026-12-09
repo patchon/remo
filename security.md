@@ -1,33 +1,46 @@
 # Security policy
 
+This page explains how to report a security problem in remo, which versions
+receive security fixes, and what counts as a vulnerability.
+
 ## Reporting a vulnerability
 
-Please report a vulnerability privately, not in a public issue:
+Please don't report a vulnerability in a public issue. Report it privately
+instead, in either of these ways:
 
-- through GitHub's private vulnerability reporting, the **Report a
-  vulnerability** button under the repository's **Security** tab, or
-- by email to patrik@redlin.se.
+- **On GitHub.** Open the repository's **Security** tab and press
+  **Report a vulnerability**.
+- **By email**, to patrik@redlin.se.
 
-Say what you found, how to reproduce it, and what it lets an attacker do. You
-will get an answer within a week. Once a fix is released, the report can be
-made public, with credit to you if you want it.
+In your report, describe what you found, how to reproduce it, and what it
+would let an attacker do. Every report is read and taken seriously. Once a
+fix has been released, the report can be made public, with credit to you if
+you want it.
 
 ## Supported versions
 
-Only the latest release, and master, get security fixes.
+Security fixes go into the latest release and into `master`. Older releases
+do not receive them.
 
-## What is in scope
+## What counts as a vulnerability
 
-- **remo-proxy**: its checks before it relays anything (the target
-  allowlist, the Origin check, RDP's first bytes, the limits and timeouts),
-  and anything that lets a client reach what the allowlist does not allow.
-- **remo-client**: its parsers of what the RDP server sends, and its check
-  of the server's certificate (the pin, the CA policy, the handshake
-  signature).
-- Anything that lets a password, the clipboard or a session's content reach
-  a log, a stored value or a party other than the browser and the RDP
-  server.
+- **Getting past the proxy's checks.** The proxy checks every connection
+  before it relays anything: the list of servers it may reach, the page's
+  origin, the first bytes of RDP in each direction, and its limits and
+  timeouts. Anything that gets past one of these checks, or that reaches a
+  server the list does not allow, is in scope.
+- **Fooling remo-client.** Anything the RDP server sends that remo-client
+  reads wrongly, and any way around its check of the server's certificate,
+  whether that check uses a pin, a certificate authority or the handshake
+  signature.
+- **Leaking what is private.** Anything that lets a password, the clipboard
+  or what is on the remote screen end up in a log, in stored data, or with
+  anyone other than your browser and the RDP server.
 
-remo-proxy signs in nobody by design: whoever reaches `/ws` can try a sign-in
-to an allowed server. Running it on the internet without a gateway that signs
-users in is not a vulnerability in remo; see the README's Security model.
+## What is not a vulnerability
+
+The proxy does not sign anyone in, by design: whoever can reach it can try to
+sign in to a server it allows. Running it on the internet without a gateway
+in front of it that signs users in is therefore not a vulnerability in remo.
+The README's [Security model](readme.md#security-model) explains why the
+proxy is built this way.
