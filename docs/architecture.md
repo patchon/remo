@@ -278,7 +278,7 @@ It is still the operator's own component, and it must enforce, by itself:
   log line — the allowlist, the origin check and the session ceilings all
   work from the socket's own peer.
 
-`remo-proxy/readme.md` documents each of these as flags. The browser-facing
+`docs/proxy.md` documents each of these as flags. The browser-facing
 HTTPS listener (`--tls-cert`/`--tls-key`) is the proxy's one TLS, a separate
 thing from the browser's TLS to the server, which crosses the proxy as
 records. `axum::serve` cannot drive a TLS stream, so the proxy has its
@@ -517,7 +517,7 @@ and `make preflight` says when it is missing.
 
 - `readme.md` — what remo supports, installing, configuring and deploying it.
 - `docs/development.md` — building, testing, benchmarking, prerequisites.
-- `remo-proxy/readme.md` — every relay flag and the rules behind it.
+- `docs/proxy.md` — every relay flag and the rules behind it.
 - `docs/audit/inventory.md` — the 2026-09 baseline audit: 65 findings, the
   severity rubric, the performance candidates and the coverage tables. Its
   `file:line` column predates the module splits, library extractions and new

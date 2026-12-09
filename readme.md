@@ -520,7 +520,7 @@ flags.
 ### The proxy's flags
 
 `remo-proxy -h` lists them, and `remo-proxy --help` gives the reasons behind
-each; so does the [proxy README](remo-proxy/readme.md). The proxy's own
+each; so does the [proxy reference](docs/proxy.md). The proxy's own
 default address is `127.0.0.1:8081`, for a gateway on the same machine; the
 container and the standalone unit in [Install](#install) listen on
 `0.0.0.0:8443` with HTTPS of their own.
@@ -673,7 +673,7 @@ default.
 - The [step-by-step guide to deploying with Cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md)
   sets up sign-in with Google through Cloudflare Access and a tunnel from
   anywhere, and nginx with basic authentication on your own network.
-- [remo-proxy/readme.md](remo-proxy/readme.md#behind-an-auth-gateway) says
+- The [proxy reference](docs/proxy.md#behind-an-auth-gateway) says
   what any gateway has to do, and which of the proxy's flags go with it
   (`--allowed-origin`, `--trusted-proxy`).
 
@@ -778,7 +778,7 @@ Read on:
   behind it
 - [docs/test-server.md](docs/test-server.md): the gnome-remote-desktop
   server the work is checked against
-- [remo-proxy/readme.md](remo-proxy/readme.md): every proxy flag and the
+- [docs/proxy.md](docs/proxy.md): every proxy flag and the
   reasoning behind each
 - [docs/container.md](docs/container.md): the container image, its
   variables, starting it at boot and building it yourself

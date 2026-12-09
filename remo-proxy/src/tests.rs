@@ -110,7 +110,7 @@ fn the_page_explains_each_close_reason_by_the_proxys_spelling() {
     }
 }
 
-/// Every reason the README's "Use all screens behind a gateway" quotes for
+/// Every reason docs/proxy.md's "Use all screens behind a gateway" quotes for
 /// the page's choice, as `Use all screens (<reason>)` or `(<reason>)`, is
 /// one the page gives, spelled as it spells it (`allScreensUnavailable` in
 /// `static/store.mjs`, `SITE_BLOCKED` in `static/input.mjs`): the section
@@ -121,12 +121,12 @@ fn the_page_explains_each_close_reason_by_the_proxys_spelling() {
 #[test]
 fn the_readme_quotes_the_use_all_screens_reasons_the_page_gives() {
     let readme =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/readme.md")).unwrap();
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/proxy.md")).unwrap();
     let section = readme
         .split("### Use all screens behind a gateway")
         .nth(1)
         .and_then(|rest| rest.split("\n### ").next())
-        .expect("the README's Use all screens behind a gateway");
+        .expect("docs/proxy.md's Use all screens behind a gateway");
     let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
     let page = [
         include_str!("../../static/store.mjs"),
@@ -1728,7 +1728,7 @@ mod connect {
         // The caps are read through their constants everywhere else, so a
         // changed product (cargo-mutants' `*` to `+`, 2026-10-30) moved every
         // test with it and the README alone was wrong. The literals here,
-        // and the README's Options block naming each.
+        // and the Options block of docs/proxy.md naming each.
         assert_eq!(MAX_IDLE_TIMEOUT_SECS, 604_800, "7 days");
         assert_eq!(MAX_KEEPALIVE_INTERVAL_SECS, 3_600, "an hour");
         assert_eq!(MAX_CONNECT_TIMEOUT_SECS, 300, "5 minutes");
@@ -1736,12 +1736,13 @@ mod connect {
         assert_eq!(DEFAULT_CONNECT_TIMEOUT, Duration::from_secs(10));
         assert_eq!(DEFAULT_IDLE_TIMEOUT, Duration::from_secs(600), "10 minutes");
         let readme =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/readme.md")).unwrap();
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/proxy.md"))
+                .unwrap();
         let block = readme
-            .split("### Options")
+            .split("\n## Options")
             .nth(1)
             .and_then(|rest| rest.split("```").nth(1))
-            .expect("the README's Options block");
+            .expect("docs/proxy.md's Options block");
         for number in [
             "604800",
             "3600",
@@ -1761,7 +1762,7 @@ mod connect {
         // CONNECT_TIMEOUT of 30 s (WASM-14), covers the dial and the whole
         // sign-in after it. A --connect-timeout near that leaves the sign-in
         // no time, and one past it only holds the session's slots after the
-        // page has given up; the flag's help and the README's Reaching the
+        // page has given up; the flag's help and docs/proxy.md's Reaching the
         // target say so where the value is chosen.
         use clap::CommandFactory;
         let help = Args::command()
@@ -1771,12 +1772,13 @@ mod connect {
             .map(ToString::to_string)
             .expect("--connect-timeout has a long help");
         let readme =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/readme.md")).unwrap();
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/proxy.md"))
+                .unwrap();
         let reaching = readme
             .split("### Reaching the target")
             .nth(1)
             .and_then(|rest| rest.split("\n### ").next())
-            .expect("the README's Reaching the target");
+            .expect("docs/proxy.md's Reaching the target");
         for (place, text) in [("--help", help.as_str()), ("the README", reaching)] {
             let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
             for says in ["30 seconds", "has given up"] {

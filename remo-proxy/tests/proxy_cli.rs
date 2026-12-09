@@ -36,14 +36,14 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-/// The README's Options block, the text inside its fence.
+/// The proxy reference's Options block, the text inside its fence.
 fn readme_options_block() -> String {
     let readme =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/readme.md")).unwrap();
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/proxy.md")).unwrap();
     let options = readme
-        .split("### Options")
+        .split("\n## Options")
         .nth(1)
-        .expect("the README has an Options block");
+        .expect("docs/proxy.md has an Options block");
     options
         .split("```")
         .nth(1)
@@ -97,7 +97,7 @@ fn a_flag_is_listed_only_by_its_own_entry() {
     assert!(lists_flag(&help, "--insecure-server-tls"), "{help}");
 }
 
-/// Every flag `Args` declares is in `--help` and in the README's Options
+/// Every flag `Args` declares is in `--help` and in the proxy reference's Options
 /// block: derived from clap, not written by hand, since a hand list missed
 /// three flags and the README went without `--log-browser-debug` for two
 /// days with nothing reading it (TEST-001, DOC-010,
@@ -118,7 +118,7 @@ fn help_and_the_readme_list_every_flag() {
         assert!(lists_flag(&stdout, flag), "help lacks {flag}:\n{stdout}");
         assert!(
             lists_flag(&block, flag),
-            "the README's Options block lacks {flag}:\n{block}"
+            "docs/proxy.md's Options block lacks {flag}:\n{block}"
         );
     }
     assert!(
@@ -191,12 +191,12 @@ fn the_trusted_proxy_help_names_both_uses_of_the_forwarded_address() {
 fn the_per_client_help_says_what_a_64_holds_on_a_lan() {
     let help = long_help_of("max-sessions-per-client");
     let readme =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/readme.md")).unwrap();
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/proxy.md")).unwrap();
     let section = readme
         .split("### Concurrent sessions")
         .nth(1)
         .and_then(|rest| rest.split("\n### ").next())
-        .expect("the README's Concurrent sessions");
+        .expect("docs/proxy.md's Concurrent sessions");
     let section = section.split_whitespace().collect::<Vec<_>>().join(" ");
     for (place, text) in [("--help", help.as_str()), ("the README", section.as_str())] {
         for says in [

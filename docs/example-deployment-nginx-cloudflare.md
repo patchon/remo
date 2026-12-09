@@ -4,7 +4,7 @@ This page is a complete, step-by-step guide to setting up remo behind
 Cloudflare and nginx, so that you can reach your desktop from anywhere,
 signed in with your Google account. It is one way of putting remo behind a
 gateway; the proxy's documentation describes
-[what any gateway has to do](../remo-proxy/readme.md#behind-an-auth-gateway).
+[what any gateway has to do](proxy.md#behind-an-auth-gateway).
 
 With this setup, you can reach your desktop in two ways:
 

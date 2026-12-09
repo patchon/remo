@@ -136,7 +136,7 @@ explicit `LISTEN=<address>`.
 
 The proxy flags, the allowlist and the certificate policy are described in
 the [README](../readme.md#configuration) and, in full, in the
-[proxy README](../remo-proxy/readme.md).
+[proxy reference](proxy.md).
 
 ## Tests
 

@@ -44,7 +44,7 @@ wherever the commands below say `127.0.0.1`.
 > This setup is meant for your own network. Before you open it up to the
 > internet, put a gateway in front of it that signs people in and has a
 > proper certificate. The proxy's documentation
-> [shows how to set one up](../remo-proxy/readme.md#behind-an-auth-gateway).
+> [shows how to set one up](proxy.md#behind-an-auth-gateway).
 
 ## 1. Turn on Remote Login
 
