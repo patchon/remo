@@ -22,24 +22,24 @@
 
 ## What is remo
 
-remo lets you use other computers' desktops from a web browser, as long as
-those computers offer remote access over [RDP, the Remote Desktop Protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/5073f4ed-1e93-45e1-b039-6e30c385867c).
+With remo, you can use other computers' desktops from a web browser, as long
+as those computers offer remote access over [rdp, the remote desktop protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/5073f4ed-1e93-45e1-b039-6e30c385867c).
 
-Normally you would need a remote desktop client, such as [Windows' Remote
-Desktop Connection](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/how-to-use-remote-desktop) or [Remmina](https://remmina.org/), and use it to connect straight to the other
+Normally you would need a remote desktop client, such as [windows' remote
+desktop connection](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/how-to-use-remote-desktop) or [remmina](https://remmina.org/), and use it to connect straight to the other
 computer. With remo you will only need a modern browser.
 
-remo is two things:
+The project has two parts:
 
-- **remo-client** (`remo-wasm`). The remote desktop app itself, as a web page.
+- The remote desktop app itself is **remo-client** (`remo-wasm`), a web page.
   Your browser downloads it when you open remo's address and runs it in the tab.
   It is written in Rust and compiled into WebAssembly.
 
-- **remo-proxy** (`remo-proxy`). A small program, written in Rust, that runs
-  on a server, normally the computer you connect to or one beside it. It
-  hands your browser remo-client, then carries remo-client's connection
-  to the remote computer, since a web page is not allowed to make that
-  connection itself.
+- A small program, **remo-proxy** (`remo-proxy`), written in Rust, runs on a
+  server, normally the computer you connect to or one beside it. It hands
+  your browser remo-client, then carries remo-client's connection to the
+  remote computer, since a web page is not allowed to make that connection
+  itself.
 
 <p align="center">
   <img src="docs/images/connection.svg" alt="remo-client runs in
@@ -83,7 +83,7 @@ Before remo-client trusts the remote computer, it checks the computer's
 certificate, its proof of who it is, so it cannot be fooled into talking to
 an impostor. How it checks is set on the proxy: against a certificate
 authority, against a pinned key, or, for a test box, not at all (see
-[choose how the browser checks the RDP server](#choose-how-the-browser-checks-the-rdp-server)).
+[choose how the browser checks the rdp server](#choose-how-the-browser-checks-the-rdp-server)).
 As a second safeguard, remo-client sends your password only
 through a sign-in that is tied to that certificate. If someone in the middle
 posed as the remote computer, your sign-in would name their certificate
@@ -110,77 +110,99 @@ instead of the real one, and the real computer would refuse it.
 
 <img src="docs/images/avatars/end-to-end-encryption.png" width="50" align="right" hspace="2" alt="">
 
-- **Private from end to end.** *The encryption runs from your browser to the
-  remote computer: *[TLS 1.3](https://www.rfc-editor.org/info/rfc9846/)* or
-  *[TLS 1.2](https://www.rfc-editor.org/info/rfc5246/)*, with the
-  post-quantum key exchange *[X25519MLKEM768](https://www.rfc-editor.org/info/rfc10024/)*
-  offered first. Nothing in between can read it.*
+#### Private from end to end
 
-- **Proper sign-in.** *Network Level Authentication: [CredSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/e36b36f6-edf4-4df1-9905-9e53b7d7c7b7), carrying
-  [NTLMv2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c50a85f0-5940-42d8-9e82-ed206902e919), Microsoft's older login protocol, which is what
-  gnome-remote-desktop and Windows outside a domain use for a password
-  sign-in. remo runs it only inside the encrypted connection to the checked
-  server, tied to that server's key, so it cannot be read or relayed along
-  the way. Your password is sent only after the server has proven it
-  already knows it (Kerberos sign-in, which also can be offered by the remote
-  computer, is not yet supported)*.
+The encryption runs from your browser to the remote computer:
+[TLS 1.3](https://www.rfc-editor.org/info/rfc9846/) or
+[TLS 1.2](https://www.rfc-editor.org/info/rfc5246/), with the post-quantum key
+exchange [X25519MLKEM768](https://www.rfc-editor.org/info/rfc10024/) offered
+first. Nothing in between can read it.
 
-- **No passwords stored.** *remo-client never saves your password. Your browser's password
-  manager can however still offer to save it and fill it in automatically.*
+#### Proper sign-in
+
+Network Level Authentication: [CredSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/e36b36f6-edf4-4df1-9905-9e53b7d7c7b7), carrying
+[NTLMv2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c50a85f0-5940-42d8-9e82-ed206902e919), Microsoft's older login protocol, which is what
+gnome-remote-desktop and Windows outside a domain use for a password sign-in.
+It only runs inside the encrypted connection to the checked server, tied to
+that server's key, so it cannot be read or relayed along the way. Your
+password is sent only after the server has proven it already knows it.
+Kerberos sign-in, which the remote computer can also offer, is not supported
+yet.
+
+#### No passwords stored
+
+Your password is never saved by remo-client. Your browser's password manager
+can still offer to save it and fill it in for you.
 
 ### Screen and Video
 
 <img src="docs/images/avatars/multiple-monitors.png" width="50" align="right" hspace="2" alt="">
 
-- **Support multiple monitors**. *You can use multiple monitors in one window,
-  or in Chrome across two screens with a window on each (use all screens).*
+#### Multiple monitors
 
-- **Fits your window.** *The remote desktop follows your window as you resize
-  it, or stays at a size you choose. On high-DPI screens it can use the full
-  resolution, with the remote's scale set to match. On a phone or tablet that
-  follows a pinch too: zoom in, and a remote desktop that takes the scale
-  (Windows, GNOME on Fedora) draws itself again for the pixels you now see.*
+You can use multiple monitors in one window, or, in Chrome, across two
+screens with a window on each (Use all screens).
 
-- **Smooth video.** *The screen arrives as [H.264](https://www.rfc-editor.org/info/rfc6184/)
-  video and is decoded by your browser's own video decoder (WebCodecs), in a
-  background worker in a one-window session. Software decoding by default,
-  hardware as a setting, and back to software on its own if hardware decoding fails*.
+#### Fits your window
 
-- **Works with servers that don’t send video**. *Some servers send each
-  changed part of the screen as a picture instead. remo decodes those itself:
-  ClearCodec, Planar and RemoteFX Progressive in the graphics pipeline, which
-  is what Windows as installed, xrdp and a gnome-remote-desktop without a
-  hardware encoder send, and on the older path interleaved RLE at 15, 16 and
-  24 bits per pixel, planar at 32, and
-  [NSCodec](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/543fd1f1-8074-4122-8944-1017261810ca).*
+The remote desktop follows your window as you resize it, or stays at a size
+you choose. On high-DPI screens it can use the full resolution, with the
+remote's scale set to match. On a phone or tablet that follows a pinch too:
+zoom in, and a remote desktop that takes the scale (Windows, GNOME on Fedora)
+draws itself again for the pixels you now see.
+
+#### Smooth video
+
+The screen arrives as [H.264](https://www.rfc-editor.org/info/rfc6184/) video
+and is decoded by your browser's own video decoder (WebCodecs), in a
+background worker in a one-window session. It decodes in software by default
+and in hardware as a setting, and goes back to software by itself if hardware
+decoding fails.
+
+#### Works with servers that don’t send video
+
+Some servers send each changed part of the screen as a picture instead, and
+remo-client decodes those itself: ClearCodec, Planar and RemoteFX Progressive
+in the graphics pipeline, which is what Windows as installed, xrdp and a
+gnome-remote-desktop without a hardware encoder send, and on the older path
+interleaved RLE at 15, 16 and 24 bits per pixel, planar at 32, and
+[NSCodec](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/543fd1f1-8074-4122-8944-1017261810ca).
 
 ### Clipboard and Files
 
 <img src="docs/images/avatars/clipboard-file-transfer.png" width="50" align="right" hspace="2" alt="">
 
-- **Images both ways.** *Supports **.png**, **.jpg**, **.gif** and **.bmp**,
-  transparency included.*
+#### Images both ways
 
-- **Files both ways.**
-  - **To the remote computer:** *Paste them, or drop them onto its desktop.*
-  - **From the remote computer:** *Save what you copy there, or drag it
-    straight into a folder. Several files can go as one zip or tar file,
-    and large copies (over 256 MiB) are written straight to disk instead of
-    the browser's memory.*
+Images go both ways as **.png**, **.jpg**, **.gif** and **.bmp**,
+transparency included.
 
-- **Copy and paste text both ways.** *Control characters are removed from
-  text that comes from the remote desktop by default, so a paste into a
-  terminal cannot carry a hidden command. Hidden text-direction marks can be
-  removed too. One copy can be up to 2 MiB of text, or 8 or 32 MiB if you
-  raise the connection's **Largest text**.*
+#### Files both ways
 
-- **Your choice.** *You decide whether a connection shares the clipboard,
-  and which way: **both ways**, to the remote only or **from it only**.
-  Sharing can be paused during a session, and in Chrome it syncs without
-  a key press (if you want).*
+- To the remote computer, paste them, or drop them onto its desktop.
+- From the remote computer, save what you copy there, or drag it straight
+  into a folder. Several files can go as one zip or tar file, and large
+  copies (over 256 MiB) are written straight to disk instead of the
+  browser's memory.
 
-- **Privacy.** *Clipboard contents are never logged or stored. remo-client
-  shows only their kind and size, and the names of files.*
+#### Copy and paste text both ways
+
+Control characters are removed from text that comes from the remote desktop
+by default, so a paste into a terminal cannot carry a hidden command. Hidden
+text-direction marks can be removed too. One copy can be up to 2 MiB of
+text, or 8 or 32 MiB if you raise the connection's **Largest text**.
+
+#### Your choice
+
+You decide whether a connection shares the clipboard, and which way:
+**both ways**, to the remote only, or **from it only**. Sharing can be
+paused during a session, and in Chrome it syncs without a key press, if you
+want.
+
+#### Privacy
+
+Clipboard contents are never logged or stored. Only their kind and size, and
+the names of files, are shown.
 
 > [!NOTE]
 > Some of these depend on the browser; [browsers](docs/compatibility.md#browsers) says which.
@@ -189,41 +211,51 @@ instead of the real one, and the real computer would refuse it.
 
 <img src="docs/images/avatars/video-audio.png" width="50" align="right" hspace="2" alt="">
 
-- **Keyboard just works.** *Keys go as the physical keys you press
-  (scancodes), so the remote computer's own keyboard layout applies.*
+#### Keyboard just works
 
-- **Mac shortcuts.** *Command is the remote's **Windows key**, or its
-  **Alt** with **Swap Alt and Meta** on, and **Cmd+C**, **Cmd+X** and
-  **Cmd+V** copy, cut and paste while the clipboard is shared.*
+Keys go as the physical keys you press (scancodes), so the remote computer's
+own keyboard layout applies.
 
-- **§ and < where they belong.** *On a Mac keyboard with a key left of Z,
-  such as a Swedish one, macOS names those two keys the wrong way
-  round. remo corrects it, so the remote desktop gets the key you press
-  (if you want).*
+#### Mac shortcuts
 
-- **No repeated letters on a slow or dropped connection.** *By default each
-  key goes pressed and released at once, so neither a delay nor a
-  connection that drops can make the remote repeat it. Keyboard's Typing
-  setting chooses another way for each connection, such as keys held as
-  you hold them, for games.*
+Command is the remote's **Windows key**, or its **Alt** with
+**Swap Alt and Meta** on, and **Cmd+C**, **Cmd+X** and **Cmd+V** copy, cut
+and paste while the clipboard is shared.
 
-- **Sound just works.** *Turn sound on for a connection and the remote
-  computer's sound plays in your tab, with volume controls in the
-  session bar. It supports [Opus](https://datatracker.ietf.org/doc/html/rfc6716)
-  when your browser can decode it, and as plain
-  [PCM](https://en.wikipedia.org/wiki/Pulse-code_modulation) otherwise.*
+#### § and < where they belong
 
-- **Your camera and microphone in the session.** *Share this computer's
-  camera or microphone in Settings, under Devices, each with a switch of
-  its own, and the remote computer's applications get them as a camera and
-  a microphone of their own, for a call held over there. Each connection
-  remembers its two switches, so the next session starts as you left it,
-  and they are turned on only while an application over there uses them,
-  and for a moment as you turn a switch on.
-  A Windows server also takes other USB devices, such as a development
-  board, that your browser can open with WebUSB. Nothing is shared until
-  you share it, and the session bar shows a mark while anything is
-  ([devices from this computer](docs/protocols.md#devices-from-this-computer)).*
+On a Mac keyboard with a key left of Z, such as a Swedish one, macOS names
+those two keys the wrong way round. If you want, remo-client corrects it, so
+the remote desktop gets the key you press.
+
+#### No repeated letters on a slow or dropped connection
+
+By default each key goes pressed and released at once, so neither a delay
+nor a connection that drops can make the remote repeat it. Keyboard's Typing
+setting chooses another way for each connection, such as keys held as you
+hold them, for games.
+
+#### Sound just works
+
+Turn sound on for a connection, and the remote computer's sound plays in your
+tab, with volume controls in the session bar. It uses
+[Opus](https://datatracker.ietf.org/doc/html/rfc6716) when your browser can
+decode it, and plain [PCM](https://en.wikipedia.org/wiki/Pulse-code_modulation)
+otherwise.
+
+#### Your camera and microphone in the session
+
+- Share this computer's camera or microphone in Settings, under Devices,
+  each with a switch of its own, and the remote computer's applications get
+  them as a camera and a microphone of their own, for a call held over there.
+- Each connection remembers its two switches, so the next session starts as
+  you left it. They are only turned on while an application over there uses
+  them, and for a moment as you turn a switch on.
+- A Windows server also takes other USB devices, such as a development
+  board, that your browser can open with WebUSB.
+- Nothing is shared until you share it, and the session bar shows a mark
+  while anything is
+  ([devices from this computer](docs/protocols.md#devices-from-this-computer)).
 
 ## Compatibility
 
@@ -232,15 +264,15 @@ instead of the real one, and the real computer would refuse it.
 | [gnome-remote-desktop](https://gitlab.gnome.org/GNOME/gnome-remote-desktop) | Tested daily ([grd 51](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/tags/51.0), [Fedora](https://fedoraproject.org/) 45, H.264 through [NVENC](https://developer.nvidia.com/video-codec-sdk)); in the lab, grd 51 on Fedora 45 and grd 46 on [Ubuntu](https://ubuntu.com/) 24.04 without a hardware encoder |
 | [xrdp](https://github.com/neutrinolabs/xrdp) | Tested in the lab: xrdp 0.10.1 with xorgxrdp 0.10.2, [Debian](https://www.debian.org/) 13 |
 | [Windows](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds) | Tested in the lab: Windows 10 22H2, Windows 11 26H2, Windows Server 2016 with its updates, Windows Server 2019 and 2025 |
-| Windows without the May 2018 updates; Windows Server 2012 R2 and Windows 8.1 | [Refused](docs/compatibility.md#windows) |
+| Windows without the May 2018 updates; Windows Server 2012 R2 and Windows 8.1 | [refused](docs/compatibility.md#windows) |
 
-remo decodes every codec these servers send, and in the lab each is held to
-remo's [test suite](docs/design/2026-11-17-the-test-suite.md). xrdp shows its
+Every codec these servers send is decoded, and in the lab each server is
+held to remo's [test suite](docs/design/2026-11-17-the-test-suite.md). xrdp shows its
 own sign-in window, where you type the password; a Windows server sends 30
 pictures a second unless told otherwise.
 
-remo-client is built and tested in **Chrome**, on desktops and on Android, and
-needs a secure origin (`https://` or `http://localhost`). Firefox and Safari
+The browser client is built and tested in **Chrome**, on desktops and on
+Android, and needs a secure origin (`https://` or `http://localhost`). Firefox and Safari
 are best effort. Drive, printer and smart card redirection, RemoteApp, RD
 Gateway and Kerberos sign-in are not supported.
 
@@ -274,7 +306,8 @@ and, if other machines will open remo, [open its port](#open-the-port).
 
 ### Choose how the browser checks the RDP server
 
-remo deals with two certificates.
+There are two certificates involved:
+
 1. One is remo-proxy's own HTTPS certificate, which your browser checks when it opens remo's address; the container and
 the standalone setup below make one for you.
 
@@ -302,7 +335,7 @@ set, else the system's PEM bundle, read again for every session.
 #### Get the server's pin
 
 A pin is the SHA-256 of the server's public key ([RFC 7469](https://datatracker.ietf.org/doc/html/rfc7469)).
-remo-client then accepts the server only with that key, whatever the
+Given a pin, remo-client accepts the server only with that key, whatever the
 certificate's name and dates say, and with a pin given no other key is
 accepted. On the computer that runs gnome-remote-desktop:
 
@@ -353,15 +386,15 @@ $ > podman run -d --name remo --network host -v remo:/var/lib/remo:Z \
       ghcr.io/patchon/remo
 ```
 
-Then open `https://<this machine's name or address>:8443`. remo makes itself
-a self-signed HTTPS certificate at its first start, naming the
+Then open `https://<this machine's name or address>:8443`. At its first
+start, remo makes itself a self-signed HTTPS certificate, naming the
 machine's name and addresses, and keeps it in the `remo` volume; the browser
 asks once whether to trust it. Connect to `<rdp-user>@127.0.0.1`, with the
-user name and password from [the RDP server](#before-you-start-the-rdp-server):
+user name and password from [the rdp server](#before-you-start-the-rdp-server):
 `127.0.0.1` is the server as remo reaches it, and the only one it lets
 through.
 
-[docs/container.md](docs/container.md) has the rest: every variable, starting
+The [container guide](docs/container.md) has the rest: every variable, starting
 remo at boot with a systemd unit the image writes itself, keeping the image
 up to date, your own certificate, and giving `remo-proxy`'s flags directly.
 
@@ -420,8 +453,8 @@ $ > sudo install -m 0755 target/release/remo-proxy /usr/local/bin/remo-proxy
 
 **3. An HTTPS certificate**
 
-remo-client needs a secure origin, so remo-proxy serves HTTPS. A self-signed
-certificate naming this machine:
+The browser client needs a secure origin, so remo-proxy serves HTTPS. A
+self-signed certificate naming this machine:
 
 ```bash
 # A directory for it
@@ -572,8 +605,9 @@ Two parameters in remo's address change remo-client for one visit, for example
 | `?log=<level>` | Also write remo-client's log to the browser console, at `error`, `warn`, `info`, `debug` or `trace`; `off`, or anything else, writes nothing there. Without it the log is read in remo-client's Logs. |
 | `?decoder=<hint>` | Ask the video decoder for `prefer-hardware`, `no-preference` or `prefer-software` for this visit, over the Decoder setting. Another value is named in Logs and ignored. |
 
-remo-client keeps two entries in `localStorage`: `remo.prefs`, this browser's own
-settings, and `remo.connections`, the saved connections with their settings.
+In `localStorage`, remo-client keeps two entries: `remo.prefs`, this browser's
+own settings, and `remo.connections`, the saved connections with their
+settings.
 
 > [!IMPORTANT]
 > It never stores a password or anything from the clipboard, and it sets no
@@ -664,13 +698,13 @@ WebSocket), a sign-out, and the proxy stopped. Run as
 
 ## Deployment
 
-remo signs in nobody, so on the internet it goes behind a gateway: a reverse
-proxy that signs every user in, on every path it serves, `/ws` included,
+The proxy signs nobody in, so on the internet remo goes behind a gateway: a
+reverse proxy that signs every user in, on every path it serves, `/ws` included,
 before anything reaches remo. The gateway then also handles HTTPS
 with a real certificate, and remo listens on loopback behind it, its own
 default.
 
-- The [step-by-step guide to deploying with Cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md)
+- The [step-by-step guide to deploying with cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md)
   sets up sign-in with Google through Cloudflare Access and a tunnel from
   anywhere, and nginx with basic authentication on your own network.
 - The [proxy reference](docs/proxy.md#behind-an-auth-gateway) says
@@ -679,65 +713,97 @@ default.
 
 ## Security model
 
-- **What is protected.** Everything after the RDP server's TLS handshake:
-  the password, every key, the picture, the sound and the clipboard. The web
-  client does the RDP server's X.224 negotiation and TLS handshake itself,
-  over the WebSocket, so the TLS runs from the browser to the server and no
-  hop between them can read it, the proxy, a reverse proxy, Cloudflare and a
-  TLS-inspecting middlebox included. The password is sent only once CredSSP
-  has succeeded, and CredSSP is bound to the server's key, so a hop that
-  ends the TLS itself can neither complete a sign-in nor receive the
-  password. A server that does not ask for CredSSP gets no password, and you
-  sign in on its own logon screen.
-- **How the server is checked.** remo-client checks the server's
-  certificate by a policy the proxy sends it, made from the proxy's flags:
-  the system's trust store plus your own CAs, a pinned key, or, with
-  `--insecure-server-tls`, only that the server holds the key of the
-  certificate it shows ([Choose how the browser checks the RDP
-  server](#choose-how-the-browser-checks-the-rdp-server)). Letting the proxy choose
-  adds no trust in it, since it serves the checking code anyway. Under the
-  insecure policy a hop that ends the TLS still cannot complete a sign-in,
-  but it gets the NTLMv2 response, which it can try to crack offline. The
-  proxy's log and remo-client's Logs say so for every such session.
-- **What is not.** Whoever can change what the browser receives can serve it
-  different code, so the path remo-client takes to the browser must be trusted not to rewrite it.
-  This protects against reading, not against an active attacker on that path.
-  Before TLS starts, the X.224 Connection Request carries the user name in
+### What is protected
+
+Everything after the RDP server's TLS handshake is protected: the password,
+every key, the picture, the sound and the clipboard.
+
+- The browser client does the RDP server's X.224 negotiation and TLS
+  handshake itself, over the WebSocket, so the TLS runs from the browser to
+  the server, and no hop between them can read it: not the proxy, a reverse
+  proxy, Cloudflare, or a TLS-inspecting middlebox.
+- The password is only sent once CredSSP has succeeded, and CredSSP is bound
+  to the server's key, so a hop that ends the TLS itself can neither complete
+  a sign-in nor receive the password.
+- A server that does not ask for CredSSP gets no password, and you sign in
+  on its own logon screen.
+
+### How the server is checked
+
+The browser client checks the server's certificate by a policy the proxy
+sends it, made from the proxy's flags: the system's trust store plus your own
+certificate authorities, a pinned key, or, with `--insecure-server-tls`, only
+that the server holds the key of the certificate it shows (see
+[choose how the browser checks the rdp server](#choose-how-the-browser-checks-the-rdp-server)).
+
+- Letting the proxy choose adds no trust in it, since it serves the checking
+  code anyway.
+- Under the insecure policy, a hop that ends the TLS still cannot complete a
+  sign-in, but it gets the NTLMv2 response, which it can try to crack
+  offline. The proxy's log and remo-client's Logs say so for every such
+  session.
+
+### What is not protected
+
+- Whoever can change what the browser receives can serve it different code,
+  so the path remo-client takes to the browser must be trusted not to
+  rewrite it. This protects against reading, not against an active attacker
+  on that path.
+- Before TLS starts, the X.224 Connection Request carries the user name in
   the clear, in the `mstshash` cookie RDP allows there
   ([MS-RDPBCGR 2.2.1.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/18a27ef9-6f9a-4501-b000-94b1fe3c2c10)),
-  so every hop sees it. Traffic analysis is not
-  covered either: the target in `/ws?target=`, timing and sizes stay
-  visible.
-- **The proxy authenticates nobody.** Whoever reaches `/ws` gets a session to
-  any allowed target with the credential they type. Put it behind a gateway
-  that authenticates every path it serves, `/ws` included.
-- **Server data is untrusted.** Every parser of network bytes returns errors
-  on malformed input, carries property tests, and the important ones are
-  fuzzed. The workspace forbids `unsafe` code outside a few argued blocks in
-  test code and the native test harness.
+  so every hop sees it.
+- Traffic analysis is not covered either: the target in `/ws?target=`, and
+  the timing and sizes of messages, stay visible.
+
+### The proxy authenticates nobody
+
+Whoever reaches `/ws` gets a session to any allowed target, with the
+credentials they type. Put the proxy behind a gateway that authenticates
+every path it serves, `/ws` included.
+
+### Data from the server is untrusted
+
+Every parser of network bytes returns errors on malformed input and carries
+property tests, and the important ones are fuzzed. The workspace forbids
+`unsafe` code outside a few argued blocks in test code and the native test
+harness.
 
 ### What the proxy does
 
 Besides relaying, the proxy is where the checks a browser cannot make itself
-live:
+live.
 
-- **One program.** remo-client, its page, scripts and WebAssembly, is built
-  into the proxy, and served compressed with brotli or gzip.
-- **Refuses by default.** It reaches only the servers you allow, checked
-  after the name is resolved, passes on neither side's first bytes unless
-  they start like RDP, checks which site remo-client came from (the Origin),
-  and listens only on this computer unless told otherwise.
-- **Limits and timeouts.** Ceilings on sessions and connections, timeouts
-  for idle sessions and for reaching the server, and, if you want them, a
-  limit for each client, a cap on a session's whole length and a WebSocket
-  keepalive for networks that drop quiet connections.
-- **Logs who and where, never what.** It logs `client -> target` with byte
-  counts, never what the session carries, and believes `X-Forwarded-For`
-  only from proxies you name.
-- **HTTPS of its own** when nothing in front of it handles TLS.
+#### One program
 
-[docs/architecture.md](docs/architecture.md) explains why the browser needs a
-proxy at all and what it is therefore trusted with.
+The proxy has remo-client, its page, scripts and WebAssembly built into it,
+and serves them compressed with brotli or gzip.
+
+#### It refuses by default
+
+- It reaches only the servers you allow, checked after the name is resolved.
+- It passes on neither side's first bytes unless they start like RDP.
+- It checks which site remo-client came from (the Origin).
+- It listens only on this computer unless told otherwise.
+
+#### Limits and timeouts
+
+It has limits on sessions and connections, and timeouts for idle sessions
+and for reaching the server. If you want them, it also has a limit for each
+client, a cap on a session's whole length, and a WebSocket keepalive for
+networks that drop quiet connections.
+
+#### It logs who and where, never what
+
+It logs `client -> target` with byte counts, never what the session carries,
+and only believes `X-Forwarded-For` from proxies you name.
+
+#### HTTPS of its own
+
+It serves HTTPS itself when nothing in front of it handles TLS.
+
+The [architecture page](docs/architecture.md) explains why the browser needs
+a proxy at all, and what it is therefore trusted with.
 
 ## Development
 <img src="docs/images/avatars/debugging-hacking.png" width="50" align="right" hspace="2" alt="">
@@ -747,13 +813,24 @@ You are more than welcome to contribute to remo.
 To start developing on remo I recommend using [Claude](https://claude.ai),
 but if you want to do development by yourself, the below should get you started:
 
-```sh
-make check                                 # the gate: fmt, clippy, docs, the native and JS tests, the wasm32 builds, the fuzz crate
-make serve RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=   # build and serve on http://localhost:8081
-make serve_debug RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=   # the same with a debug proxy
-make serve_tls LISTEN=0.0.0.0 RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=   # HTTPS on port 9000 for other machines, with a self-signed certificate it makes on first use
-make live_login                            # sign in to a real server: RDP_HOST, RDP_PORT, RDP_USER, RDP_PASSWORD and RDP_SERVER_PIN set (docs/development.md)
-make fuzz TARGET=zgfx TIME=300             # one of the 25 fuzz targets, in podman
+```bash
+# The gate: formatting, clippy, docs, the native and JavaScript tests, the wasm32 builds and the fuzz crate
+$ > make check
+
+# Build and serve on http://localhost:8081, allowing the server on this computer
+$ > make serve RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=
+
+# The same, with a debug build of the proxy
+$ > make serve_debug RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=
+
+# HTTPS on port 9000 for other computers, with a self-signed certificate made on first use
+$ > make serve_tls LISTEN=0.0.0.0 RDP_ALLOW=127.0.0.1:3389 PROXY_FLAGS=--server-pin=sha256//AbC...=
+
+# Sign in to a real server, with RDP_HOST, RDP_PORT, RDP_USER, RDP_PASSWORD and RDP_SERVER_PIN set
+$ > make live_login
+
+# Run one of the 25 fuzz targets for five minutes, in podman
+$ > make fuzz TARGET=zgfx TIME=300
 ```
 
 | Crate | What it is |
@@ -772,34 +849,33 @@ need, besides the build's tools, `rustfmt`, `clippy`, `node` or `deno`, and
 
 Read on:
 
-- [docs/development.md](docs/development.md): building, tests, browser
-  tests, benchmarks and fuzzing in detail
-- [docs/architecture.md](docs/architecture.md): the design and the reasons
-  behind it
-- [docs/testing/readme.md](docs/testing/readme.md): the gnome-remote-desktop
-  server the work is checked against, and the checks that need a real server
-  or browser
-- [docs/proxy.md](docs/proxy.md): every proxy flag and the
-  reasoning behind each
-- [docs/container.md](docs/container.md): the container image, its
-  variables, starting it at boot and building it yourself
-- [docs/protocols.md](docs/protocols.md): every specification, codec,
+- [development guide](docs/development.md): building, tests, browser tests,
+  benchmarks and fuzzing in detail
+- [architecture](docs/architecture.md): the design and the reasons behind it
+- [testing guides](docs/testing/readme.md): the gnome-remote-desktop server
+  the work is checked against, and the checks that need a real server or
+  browser
+- [proxy reference](docs/proxy.md): every proxy flag and the reasoning
+  behind each
+- [container guide](docs/container.md): the container image, its variables,
+  starting it at boot and building it yourself
+- [protocols and formats](docs/protocols.md): every specification, codec,
   sound and clipboard format and TLS parameter
-- [docs/example-deployment-nginx-cloudflare.md](docs/example-deployment-nginx-cloudflare.md):
-  remo behind Cloudflare and nginx
+- [deploying with cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md):
+  a step-by-step guide to remo behind a gateway
 - `docs/design/` and `docs/audit/`: one dated record per design and per audit
-- [security.md](security.md): how to report a vulnerability
+- [security policy](security.md): how to report a vulnerability
 
 ## History and licence
 
-remo began as a fork of [nakagami/rustrdp](https://github.com/nakagami/rustrdp)
+The project began as a fork of [nakagami/rustrdp](https://github.com/nakagami/rustrdp)
 and was called rustrdp until 2026-11-02. The native desktop client it once
 had (`rustrdp-sdl2`) was removed on 2026-10-18.
 
-remo's own work is licensed under the GNU Affero General Public License,
-version 3 or later (AGPL-3.0-or-later), in [LICENSE](LICENSE). The original
+The project's own work is licensed under the GNU Affero General Public License,
+version 3 or later (AGPL-3.0-or-later), in [license](LICENSE). The original
 work it began from was published under the GNU General Public License,
-version 3, in [LICENSE-GPL-3.0](LICENSE-GPL-3.0). Section 13 of the GPL lets
+version 3, in [license-gpl-3.0](LICENSE-GPL-3.0). Section 13 of the GPL lets
 the two be combined and conveyed together: the GPL keeps applying to the
 parts that are the original work's, and the AGPL's section 13, on use over a
 network, applies to the combination as a whole. The original work is
