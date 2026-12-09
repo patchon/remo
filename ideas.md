@@ -3,7 +3,7 @@
 This file keeps ideas that may be worth doing one day, each with what is
 known about it.
 
-- None of them is work anyone has decided to do: that is the [TODO
+- None of them is work anyone has decided to do: that is the [todo
   list](todo.md), which stays short.
 - An idea moves to the TODO list when the maintainer picks it up.
 - The first of them moved here from the TODO list on 2026-11-02, at the
@@ -13,7 +13,7 @@ known about it.
 
 ### Single-target mode
 
-From the "Later" section of [the Island](docs/design/2026-10-26-island.md),
+From the "Later" section of [the island](docs/design/2026-10-26-island.md),
 to be designed on its own: a proxy whose allowlist names exactly one target
 (such as `--allow 127.0.0.1:3389`) tells the page so before connecting, and
 the card asks for the user and password alone, saved connections coming down
@@ -91,7 +91,7 @@ first time.
 ### USB devices a connection remembers
 
 The camera's and the microphone's switches are each connection's since
-2026-12-04 ([A camera, a microphone and USB devices from this
+2026-12-04 ([a camera, a microphone and usb devices from this
 computer](docs/design/2026-12-03-camera-microphone-and-usb.md), 11); a USB
 device is still picked each session. The browser keeps which devices the page
 may open (`navigator.usb.getDevices()`), and the page lists them with Share,
@@ -124,7 +124,7 @@ carried to the server by the kernel's USB/IP.
 
 ### The proxy's leg to the server, timed
 
-The page's own round trip is to the proxy and back ([A round trip of our
+The page's own round trip is to the proxy and back ([a round trip of our
 own](docs/design/2026-11-17-a-round-trip-of-our-own.md)), since the proxy is
 a pipe toward the server and reads nothing; where the proxy does not stand
 beside the server, a stall or a long way on that leg is seen only by a server
@@ -137,7 +137,7 @@ macOS) could go back with the answer to the page's ping; reading it needs
 
 Windows sends FreeRDP its sound as AAC and sends remo PCM at 44.1 kHz, 16
 bits, two channels, about 176 KB a second while anything plays, since remo
-offers PCM and Opus alone and Windows has no Opus (SC-19 of [Server
+offers PCM and Opus alone and Windows has no Opus (SC-19 of [server
 compatibility](docs/audit/2026-11-16-server-compatibility.md), 2026-11-17).
 Offering `WAVE_FORMAT_AAC_MS` (MS-RDPEA 2.2.2.1.1's formats, the tag FreeRDP
 offers) would need the browser's `AudioDecoder` to take AAC, which Chrome and
@@ -152,7 +152,7 @@ person hears.
 A server that sends no H.264 (xrdp, a gnome-remote-desktop with no hardware
 encoder) sends a scrolled page as the whole screen in Progressive tiles 30
 times a second, and core decodes them on the browser's main thread: about 30
-ms a screen of 1280 x 800 after [A screen of tiles in
+ms a screen of 1280 x 800 after [a screen of tiles in
 time](docs/design/2026-11-18-a-screen-of-tiles-in-time.md), of the 33 there
 are, on the machine it was measured on, and more for a larger screen or a
 slower machine. Entropy decoding is the largest part left (5.7 s of the
@@ -170,7 +170,7 @@ one step, measured 22 % faster natively and was not taken (the same design,
 ### Seeds or targets for what six hours of fuzzing did not reach
 
 After the campaign of 2026-11-21 the corpora of all 25 targets ran 80 in 100
-of the lines the targets compile in ([The fuzzing
+of the lines the targets compile in ([the fuzzing
 campaign](docs/audit/2026-11-21-fuzz-campaign.md), What the corpora reach).
 The graphics channel is reached nearly whole; the readers of the server's
 bytes with the most lines not run are the clipboard's image readers
@@ -253,7 +253,7 @@ readme's "Choose how the browser checks the RDP server"). What is known:
   [Kerberos
   guide](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/blob/main/docs/kerberos.md),
   written for FreeIPA), system mode mapping the principal to a local user
-  ([Single sign-on, what is possible and what to
+  ([single sign-on, what is possible and what to
   build](docs/design/2026-10-17-single-sign-on.md), its grd section). Windows
   in a domain prefers Kerberos.
 - In the browser Kerberos replaces NTLMv2 but not the password: a page has no
@@ -289,7 +289,7 @@ readme's "Choose how the browser checks the RDP server"). What is known:
 ### The session in a worker, so that nothing the page does is heard
 
 The maintainer's choice of 2026-11-23, as the proper fix where the paste work
-of that day is the near one ([A paste in
+of that day is the near one ([a paste in
 slices](docs/design/2026-11-23-a-paste-in-slices.md), 11). The problem: the
 session's socket, its TLS, core and the sound's scheduling all run on the
 page's main thread, and the page schedules sound 150 ms ahead (`audioSlot`),
@@ -300,7 +300,7 @@ own hand-over of a pasted text in the paste event (`getData`: 58 ms at 8 MiB,
 167 ms at 32 MiB, which no page can cut into pieces), opening About before
 its text was laid out lazily (about 100 ms), a collection of garbage, and
 core's own long tasks, a screen of Progressive tiles from a server with no
-H.264 above all ([A screen of tiles in
+H.264 above all ([a screen of tiles in
 time](docs/design/2026-11-18-a-screen-of-tiles-in-time.md)). The idea: the
 socket, TLS, core and the wasm's session loop in a worker, and the sound
 played from an AudioWorklet that worker feeds through a port, the page left
@@ -345,8 +345,8 @@ exists once.
 
 ### Slices paced by what the socket still holds
 
-Found 2026-11-24 (SC-36 of [Server
-compatibility](docs/audit/2026-11-16-server-compatibility.md), [A text that
+Found 2026-11-24 (SC-36 of [server
+compatibility](docs/audit/2026-11-16-server-compatibility.md), [a text that
 arrives late](docs/design/2026-11-24-a-text-that-arrives-late.md), 8): the
 session loop hands a pasted text's slices to `WebSocket.send` a task apart,
 so over a slow uplink the whole text is in the browser's socket within a
@@ -385,7 +385,7 @@ built.
 ### A suite check of the phone's keyboard
 
 The picture's moves as a phone's keyboard comes and goes were measured on
-2026-12-07 by a script of that evening ([On a phone, step 3: the on-screen
+2026-12-07 by a script of that evening ([on a phone, step 3: the on-screen
 keyboard](docs/design/2026-10-20-phone-step-3.md), The keyboard moves the
 picture once): Chrome told it is a phone, the recording's steps said to the
 page (the row's tap, the window 28 px taller, the visual viewport cut, and
@@ -401,7 +401,7 @@ the phone's to show.
 
 ### A suite check of a touch screen's density
 
-The desktop asked with the phone's own pixels and with a zoom's ([A zoom of
+The desktop asked with the phone's own pixels and with a zoom's ([a zoom of
 the desktop's own
 pixels](docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md)) was
 measured on 2026-12-08 by a script of that evening, outside the tree: Chrome
@@ -440,7 +440,7 @@ the login screen of testhost's own display.
 
 ### Tell gnome-remote-desktop and PipeWire of the microphone that goes silent
 
-SC-39 of [Server
+SC-39 of [server
 compatibility](docs/audit/2026-11-16-server-compatibility.md) (2026-12-04) is
 theirs between them: gnome-remote-desktop sets `node.suspend-on-idle` on its
 microphone source, and PipeWire leaves a node so set running with no format
