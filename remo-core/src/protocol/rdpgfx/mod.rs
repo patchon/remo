@@ -535,7 +535,7 @@ struct Surface {
     /// surfaces a monitor at every ResetGraphics and sends every picture
     /// into them as H.264, which the frontend decodes and core never puts
     /// here, so a buffer made at CREATE_SURFACE was 34 MB a surface of wasm
-    /// memory at 3880x2192 that nothing read (performance_worklog.md). A
+    /// memory at 3880x2192 that nothing read (docs/audit/2026-10-29-performance-worklog.md). A
     /// read of an empty buffer gives the zeros a fresh surface holds
     /// (`extract_region` leaves rows the source lacks zero); the first write
     /// allocates it whole ([`Surface::pixels_mut`]). The budget counts the

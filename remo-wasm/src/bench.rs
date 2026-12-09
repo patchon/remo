@@ -4,7 +4,7 @@
 //!
 //! Why this and not the session harness: a whole session's wasm main-thread
 //! time per message swings about 20% between runs of one identical build (the
-//! server's frame clock, the GPU, the scheduler; performance_worklog.md), so a
+//! server's frame clock, the GPU, the scheduler; docs/audit/2026-10-29-performance-worklog.md), so a
 //! codegen change of a few percent (a build profile, `+simd128`) is lost in
 //! the spread. Running one function on a fixed buffer under V8, with no server
 //! in the loop, resolves it, the way `tools/crc32_bench.mjs` does for the

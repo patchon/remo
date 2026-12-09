@@ -51,7 +51,7 @@ fn two_surfaces() -> RdpgfxHandler {
 #[test]
 fn first_write_onto_a_fresh_surface_costs_its_buffer_once() {
     // CREATE_SURFACE allocates nothing (an H.264 surface is never written,
-    // performance_worklog.md F5); the first copy onto a fresh mapped surface
+    // docs/audit/2026-10-29-performance-worklog.md, F5); the first copy onto a fresh mapped surface
     // pays for its buffer, frame-sized, and the next copy does not.
     let _serial = rdpgfx_allocs::serial();
     let mut gfx = RdpgfxHandler::new();

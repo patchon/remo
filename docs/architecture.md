@@ -481,7 +481,7 @@ Measuring also says what is not worth changing. `Tpkt::recv` still copies
 every byte it receives three times: it takes 3.9 µs for the largest message
 the protocol allows, so a 100 Mbit/s display stream spends under a tenth of a
 percent of one core there, and restructuring the path every message takes is
-not worth that. The measurements so far are in the [performance worklog](../performance_worklog.md).
+not worth that. The measurements so far are in the [performance worklog](audit/2026-10-29-performance-worklog.md).
 
 ## Guards that live as tests
 
