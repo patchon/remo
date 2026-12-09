@@ -6,9 +6,9 @@ and the checks at a desk with two displays that only a person, or a harness
 driving a real Mac, can run.
 
 What each check looks for comes from its design, under "Checked at the desk":
-[`docs/design/2026-09-25-browser-multi-monitor.md`](../design/2026-09-25-browser-multi-monitor.md),
-[`docs/design/2026-09-28-use-all-screens-window.md`](../design/2026-09-28-use-all-screens-window.md)
-and [`docs/design/2026-09-29-use-all-screens-follow.md`](../design/2026-09-29-use-all-screens-follow.md).
+[Multiple monitors in the browser client](../design/2026-09-25-browser-multi-monitor.md),
+[The tab's screen as an ordinary window in "Use all screens"](../design/2026-09-28-use-all-screens-window.md)
+and [The tab's monitor follows its window in "Use all screens"](../design/2026-09-29-use-all-screens-follow.md).
 The other testing guides are listed in the [testing index](readme.md).
 
 ## How it works
@@ -303,7 +303,7 @@ On the desk above, with the bar:
 
 The window mode is mostly checked by a harness, with nobody at the keyboard,
 then briefly by hand. What it expects, and what each answer changes, is in
-[`docs/design/2026-09-28-use-all-screens-window.md`](../design/2026-09-28-use-all-screens-window.md),
+[The tab's screen as an ordinary window in "Use all screens"](../design/2026-09-28-use-all-screens-window.md),
 under "Checked at the desk".
 
 #### The window
@@ -353,7 +353,7 @@ Meta. Elsewhere it is on by default.
 #### The monitor follows the window
 
 What to look for is in
-[`docs/design/2026-09-29-use-all-screens-follow.md`](../design/2026-09-29-use-all-screens-follow.md),
+[The tab's monitor follows its window in "Use all screens"](../design/2026-09-29-use-all-screens-follow.md),
 under "Checked at the desk".
 
 - A change of the window's size asks the server for the layout the new room

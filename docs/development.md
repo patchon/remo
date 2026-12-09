@@ -225,7 +225,7 @@ reads.
 
 The test suite holds what the page draws, plays and takes as input to
 something that knows the answer, on recordings of real servers and live
-against them. Its design is `docs/design/2026-11-17-the-test-suite.md`.
+against them. Its design is [the test suite](design/2026-11-17-the-test-suite.md).
 
 None of it is part of the gate, since a recording holds the remote screen
 and none is kept in the repository. Recordings live under `recordings/`,

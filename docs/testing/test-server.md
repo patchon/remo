@@ -79,7 +79,7 @@ a test server whose default output is a real speaker plays to it.
 - Its NTLM CHALLENGE flags are `0x60888235`, with no
   `NTLMSSP_NEGOTIATE_VERSION`.
 - It ignores the graphics pipeline's `queueDepth`
-  (`docs/design/2026-09-23-frame-acks.md`).
+  ([Acknowledge an RDPGFX frame when it has been decoded](../design/2026-09-23-frame-acks.md)).
 
 ## Credentials
 
@@ -288,7 +288,7 @@ which rounding the wrong way shows.
 #### The size a session asks for
 
 The size is core's, rounded to the nearest device pixel, with the page's own
-rules on top (`docs/design/2026-10-02-page-geometry-onto-core.md`). With
+rules on top ([One monitor and "Two monitors in this window" onto core's geometry](../design/2026-10-02-page-geometry-onto-core.md)). With
 `?log=debug` the console shows it twice: `[client] login asks for WxH at
 desktop scale N%` at the sign-in (only when there is a scale, so not at a
 ratio of 1), and `[client] requesting a WxH desktop …` for every resize after

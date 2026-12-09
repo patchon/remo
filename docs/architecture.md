@@ -185,7 +185,7 @@ A few things to know before you change it:
   start of every call, before a message is read, by the clock the frontend
   lends (`LoginOptions::clock`). Core sets no timer, so that is where a
   request the server never answered is given up. Its rules are in
-  `docs/design/2026-09-28-clipboard.md`.
+  [Sharing the clipboard](design/2026-09-28-clipboard.md).
 
 Input goes the other way, through `send_key_down` and `send_key_up`,
 `send_key_tap` (a key's press and release in one message),
@@ -269,7 +269,7 @@ was shown. So neither the proxy nor anything between the browser and the
 proxy, such as a firewall that inspects TLS, can read a session. None of them
 can complete a sign-in by ending the inner TLS either, since CredSSP ties the
 sign-in to the key the browser's own handshake saw. The design is
-`docs/design/2026-10-09-browser-tls.md`.
+[The browser does the RDP server's TLS](design/2026-10-09-browser-tls.md).
 
 #### What the proxy is trusted with
 
@@ -481,7 +481,7 @@ Measuring also says what is not worth changing. `Tpkt::recv` still copies
 every byte it receives three times: it takes 3.9 µs for the largest message
 the protocol allows, so a 100 Mbit/s display stream spends under a tenth of a
 percent of one core there, and restructuring the path every message takes is
-not worth that. The measurements so far are in `performance_worklog.md`.
+not worth that. The measurements so far are in the [performance worklog](../performance_worklog.md).
 
 ## Guards that live as tests
 

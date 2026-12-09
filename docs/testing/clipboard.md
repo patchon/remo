@@ -6,7 +6,7 @@ server's own log says.
 
 What each check proves, and the checks at a desk that no script can run, are
 in the clipboard's design,
-[`docs/design/2026-09-28-clipboard.md`](../design/2026-09-28-clipboard.md),
+[Sharing the clipboard](../design/2026-09-28-clipboard.md),
 under "Desk checks". The other testing guides are listed in the
 [testing index](readme.md).
 
@@ -166,7 +166,7 @@ its position off the page.
 ### Images: checks 12 and 13
 
 These run in the terminal check 8 opened, and check what the image design
-(`docs/design/2026-10-17-clipboard-images.md`) asks, under "Desk checks". The
+([Images on the clipboard, for the browser client](../design/2026-10-17-clipboard-images.md)) asks, under "Desk checks". The
 fixture is `/usr/share/icons/hicolor/48x48/apps/fedora-logo-icon.png`, from
 the `fedora-logos` package, on the server, read by the harness on the same
 computer.
