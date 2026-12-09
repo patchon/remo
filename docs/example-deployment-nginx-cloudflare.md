@@ -8,9 +8,9 @@ gateway; the proxy's documentation describes
 
 With this setup, you can reach your desktop in two ways:
 
-- **From anywhere**, through Cloudflare. You sign in with Google before
+- From anywhere, through Cloudflare. You sign in with Google before
   anything reaches your computer, and no port is open on your router.
-- **From your own network**, where the same name goes straight to nginx,
+- From your own network, where the same name goes straight to nginx,
   with basic authentication.
 
 ```mermaid

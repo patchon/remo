@@ -8,15 +8,15 @@ to run it behind a gateway, and what it logs.
 If you are looking for how to install it, see [install](../readme.md#install)
 in the readme or the [container guide](container.md). For a complete setup
 behind a gateway, follow the
-[step-by-step guide to deploying with Cloudflare and nginx](example-deployment-nginx-cloudflare.md).
+[step-by-step guide to deploying with cloudflare and nginx](example-deployment-nginx-cloudflare.md).
 
 ## How the proxy works
 
 The proxy does two jobs:
 
-- It serves the page. remo-client, its scripts and its WebAssembly are
-  built into the proxy's binary, and it serves them to any browser that
-  opens its address.
+- It serves the page. The proxy's binary has remo-client, its scripts and
+  its WebAssembly built into it, and serves them to any browser that opens
+  its address.
 - It relays sessions. The page opens a WebSocket to `/ws` and names the
   remote desktop it wants, and the proxy connects to it and carries the
   session both ways.

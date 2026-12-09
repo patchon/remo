@@ -269,23 +269,23 @@ was shown. So neither the proxy nor anything between the browser and the
 proxy, such as a firewall that inspects TLS, can read a session. None of them
 can complete a sign-in by ending the inner TLS either, since CredSSP ties the
 sign-in to the key the browser's own handshake saw. The design is
-[the browser does the RDP server's TLS](design/2026-10-09-browser-tls.md).
+[the browser does the rdp server's tls](design/2026-10-09-browser-tls.md).
 
 #### What the proxy is trusted with
 
-- **The certificate policy.** `--server-pin`, `--server-ca` and
+- It decides the certificate policy. `--server-pin`, `--server-ca` and
   `--insecure-server-tls` are the proxy's flags. Its first WebSocket message
   is the policy they make, and the browser enforces it inside its own
   handshake, with `remo-tls`'s one check. This adds no trust, since the proxy
   already serves the code that does the checking, but it does mean the proxy
   can no longer enforce the check itself; the browser does.
-- **The first-bytes check.** Past the policy, the proxy relays bytes it cannot
+- It checks the first bytes. Past the policy, the proxy relays bytes it cannot
   read, which would make an allowlist rule a tunnel to every service it
   reaches. So it only opens the pipe for RDP's shape: the browser's first
   message must start `03 00`, a TPKT header (RFC 1006 section 6), and the
   target's first byte must be `0x03`. The [proxy reference](proxy.md#always-give-the-port)
   describes what that leaves open.
-- **The page it serves**, since that is the code that does the checking. An
+- It serves the page, which is the code that does the checking. An
   active attacker on the path who can change what the browser downloads can
   serve code that hands them everything. This design protects against
   reading and logging, not against that.
