@@ -8,9 +8,9 @@ receive security fixes, and what counts as a vulnerability.
 Please don't report a vulnerability in a public issue. Report it privately
 instead, in either of these ways:
 
-- **On GitHub.** Open the repository's **Security** tab and press
-  **Report a vulnerability**.
-- **By email**, to patrik@redlin.se.
+- on GitHub, by opening the repository's **Security** tab and pressing
+  **Report a vulnerability**, or
+- by email, to patrik@redlin.se.
 
 In your report, describe what you found, how to reproduce it, and what it
 would let an attacker do. Every report is read and taken seriously. Once a
@@ -24,18 +24,29 @@ do not receive them.
 
 ## What counts as a vulnerability
 
-- **Getting past the proxy's checks.** The proxy checks every connection
-  before it relays anything: the list of servers it may reach, the page's
-  origin, the first bytes of RDP in each direction, and its limits and
-  timeouts. Anything that gets past one of these checks, or that reaches a
-  server the list does not allow, is in scope.
-- **Fooling remo-client.** Anything the RDP server sends that remo-client
-  reads wrongly, and any way around its check of the server's certificate,
-  whether that check uses a pin, a certificate authority or the handshake
-  signature.
-- **Leaking what is private.** Anything that lets a password, the clipboard
-  or what is on the remote screen end up in a log, in stored data, or with
-  anyone other than your browser and the RDP server.
+### Getting past the proxy's checks
+
+The proxy checks every connection before it relays anything:
+
+- the list of servers it may reach,
+- the page's origin,
+- the first bytes of RDP in each direction, and
+- its limits and timeouts.
+
+Anything that gets past one of these checks, or that reaches a server the
+list does not allow, is in scope.
+
+### Fooling remo-client
+
+Anything the RDP server sends that remo-client reads wrongly is in scope, and
+so is any way around its check of the server's certificate, whether that
+check uses a pin, a certificate authority or the handshake signature.
+
+### Leaking what is private
+
+Anything that lets a password, the clipboard or what is on the remote screen
+end up in a log, in stored data, or with anyone other than your browser and
+the RDP server is in scope.
 
 ## What is not a vulnerability
 
