@@ -170,6 +170,8 @@ gnome-remote-desktop.
 
 ## Browsers
 
+### Supported browsers
+
 | Browser | Support |
 |---|---|
 | Chrome, on desktops and Android | Built and tested |
@@ -177,12 +179,16 @@ gnome-remote-desktop.
 | Firefox and Safari | Best effort: written to the web's specifications, but not tested |
 | Any browser on an iPhone or iPad | Best effort: every browser there, Chrome included, is Safari underneath |
 
+### What your browser needs
+
 Whichever browser you use, remo-client needs:
 
-- **A secure origin.** `https://`, or `http://localhost`.
-- **WebCodecs**, for the video.
-- **WebAssembly's vector instructions (SIMD)**, which Chrome has had since
+- a secure origin, which means `https://` or `http://localhost`,
+- WebCodecs, for the video, and
+- WebAssembly's vector instructions (SIMD), which Chrome has had since
   version 91.
+
+### Features that need Chrome or Edge
 
 A few features rest on Chrome's own APIs, so they only work in Chrome and
 Edge:
