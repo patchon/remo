@@ -1,27 +1,30 @@
+# Example deployment: Cloudflare and nginx
 
-## Example Deployments
+This page is a complete, step-by-step guide to setting up remo behind
+Cloudflare and nginx, so that you can reach your desktop from anywhere,
+signed in with your Google account. It is one way of putting remo behind a
+gateway; the proxy's documentation describes
+[what any gateway has to do](../remo-proxy/readme.md#behind-an-auth-gateway).
 
-### Cloudflare Tunnel and nginx
+With this setup, you can reach your desktop in two ways:
 
-> [!NOTE]
-> Below is a complete example of a deployment for everyday use
-
-* From anywhere the page is reached through Cloudflare, behind a sign-in 
-  with your identity provider (Google, for example), with no port open on the router.
-
-* On the local network the same name goes straight to nginx, with basic authentication.
+- **From anywhere**, through Cloudflare. You sign in with Google before
+  anything reaches your computer, and no port is open on your router.
+- **From your own network**, where the same name goes straight to nginx,
+  with basic authentication.
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
 flowchart TB
     remote(["<b>Browser, anywhere</b>"])
-    lan(["<b>Browser on the local network</b>"])
-    edge["<b>Cloudflare</b><br/>TLS for rdp.example.com<br/>Access: sign-in with<br/>your identity provider"]
+    lan(["<b>Browser on your network</b>"])
+    edge("<b>Cloudflare</b><br/>TLS for rdp.example.com<br/>Access: sign-in with<br/>your identity provider")
 
-    subgraph host["The RDP host"]
-        cfd["<b>cloudflared</b><br/>dials out, so no port is open<br/>checks the Access token"]
-        ngt["<b>nginx</b><br/>127.0.0.1:8091<br/>plain HTTP on loopback"]
-        ngl["<b>nginx</b><br/>0.0.0.0:443, TLS<br/>basic auth, LAN only"]
-        proxy["<b>remo-proxy</b><br/>127.0.0.1:8081"]
+    subgraph host ["The computer you connect to"]
+        cfd("<b>cloudflared</b><br/>dials out, so no port is open<br/>checks the Access token")
+        ngt("<b>nginx</b><br/>127.0.0.1:8091<br/>plain HTTP on loopback")
+        ngl("<b>nginx</b><br/>0.0.0.0:443, TLS<br/>basic auth<br/>your network only")
+        proxy("<b>remo container</b><br/>127.0.0.1:8081")
         grd[("<b>gnome-remote-desktop</b><br/>127.0.0.1:3389")]
     end
 
@@ -33,121 +36,200 @@ flowchart TB
     ngl --> proxy
     proxy -- "TCP" --> grd
 
-    classDef browser fill:#334155,stroke:#0f172a,color:#ffffff
-    classDef cloudflare fill:#f38020,stroke:#b45309,color:#ffffff
-    classDef nginx fill:#15803d,stroke:#14532d,color:#ffffff
-    classDef proxy fill:#0f766e,stroke:#134e4a,color:#ffffff
-    classDef server fill:#1d4ed8,stroke:#1e3a8a,color:#ffffff
-    class remote,lan browser
+    classDef client fill:#e8f1fd,stroke:#5271ff,stroke-width:2px,color:#1f2328
+    classDef cloudflare fill:#fef6e6,stroke:#bf8700,stroke-width:2px,color:#1f2328
+    classDef nginx fill:#f6f8fa,stroke:#59636e,stroke-width:2px,color:#1f2328
+    classDef proxy fill:#fff0e6,stroke:#ff7d06,stroke-width:2px,color:#1f2328
+    classDef server fill:#dafbe1,stroke:#1a7f37,stroke-width:2px,color:#1f2328
+    class remote,lan client
     class edge,cfd cloudflare
     class ngt,ngl nginx
     class proxy proxy
     class grd server
-    style host fill:#64748b14,stroke:#64748b,stroke-width:2px
+    style host fill:none,stroke:#8c959f,stroke-width:1px,stroke-dasharray:6 4,color:#8c959f
+    linkStyle default stroke-width:2px
 ```
 
-| Hop | Listens on | Its job |
+Each part has one job:
+
+| Part | Listens on | Its job |
 |---|---|---|
-| Cloudflare edge and Access | `rdp.example.com:443` | Public TLS. Signs you in before any request reaches the host. |
-| cloudflared | nothing, it dials out | Carries requests down the tunnel. Refuses any without a valid Access token for this application. |
-| nginx, tunnel side | `127.0.0.1:8091` | Pins `Host`, passes the client's address on, limits connections per client |
-| nginx, LAN side | `0.0.0.0:443` | The same, plus TLS, basic authentication and an allowlist of LAN addresses |
-| remo-proxy | `127.0.0.1:8081` | Serves the page. Checks the Origin, the target and RDP's shape, sends the certificate policy, relays. |
-| gnome-remote-desktop | `127.0.0.1:3389` | The RDP server. The browser's TLS ends here. |
+| Cloudflare and Access | `rdp.example.com:443` | The public HTTPS certificate. Signs you in before any request reaches your computer. |
+| cloudflared | nothing, it dials out | Carries requests down the tunnel, and refuses any request without a valid Access token for this application. |
+| nginx, tunnel side | `127.0.0.1:8091` | Fixes the `Host` header, passes on your address, and limits the connections each client may open. |
+| nginx, your network | `0.0.0.0:443` | The same, plus HTTPS, basic authentication and a list of the local addresses it lets in. |
+| remo container | `127.0.0.1:8081` | Serves the page, checks the origin, the target and the first bytes of RDP, tells the browser how to check the server, and relays the session. |
+| gnome-remote-desktop | `127.0.0.1:3389` | The remote desktop. The browser's encryption ends here. |
 
 > [!IMPORTANT]
-Every hop carries the RDP session as the browser's TLS records, which only the RDP server can read.
+> Every part in between carries your session as the browser's encrypted
+> records, which only gnome-remote-desktop can read.
 
-The names and addresses below are examples: replace `rdp.example.com`, the
-ports and `192.168.0.0/24` with your own.
+> [!NOTE]
+> The names and addresses on this page are examples. Replace
+> `rdp.example.com`, the ports and `192.168.0.0/24` with your own.
 
-### 1. gnome-remote-desktop
+You will need:
 
-Run it in system mode, which offers the login screen and then hands the
-connection over to the user's own session:
+- a domain whose DNS is managed by [Cloudflare](https://dash.cloudflare.com/),
+- a Google account, for signing in, and
+- the computer you connect to: an x86_64 computer running GNOME, here
+  Fedora 44 or 45, which comes with podman.
 
-```sh
-sudo grdctl --system rdp enable
-sudo grdctl --system rdp set-credentials <rdp-user> <rdp-password>
-sudo systemctl enable --now gnome-remote-desktop.service
-sudo grdctl --system status                # the certificate it uses
+## 1. Set up gnome-remote-desktop
+
+Run gnome-remote-desktop in system mode. It shows the login screen first, and
+then hands the connection over to your own session:
+
+```bash
+# Turn on Remote Login
+$ > sudo grdctl --system rdp enable
+
+# Set the user name and password that remo asks for
+$ > sudo grdctl --system rdp set-credentials <rdp-user> <rdp-password>
+
+# Start it now and at every boot
+$ > sudo systemctl enable --now gnome-remote-desktop.service
+
+# Show its settings, including the certificate it uses
+$ > sudo grdctl --system status
 ```
 
-The RDP credential is grd's own, not an account on the machine. It takes you
-to the login screen, where you sign in with a real account. grd makes a
-self-signed certificate when it is given none; take its pin as
-[in the README](../readme.md#get-the-servers-pin). Keep port 3389 closed in the
-host's firewall: the proxy reaches it over loopback.
+A few things to know about it:
 
-### 2. remo-proxy
+- The user name and password belong to gnome-remote-desktop, not to an
+  account on the computer. They take you to the login screen, where you sign
+  in with your real account.
+- gnome-remote-desktop makes itself a self-signed certificate. Take its pin
+  as the container guide shows in [Find the server's pin](container.md#2-find-the-servers-pin).
+- Keep port 3389 closed in the computer's firewall. The proxy reaches
+  gnome-remote-desktop on the computer itself.
 
-Install the binary as in [Standalone](../readme.md#standalone), and this unit, with your
-host name in `--allowed-origin` and grd's pin in `--server-pin`:
+## 2. Run remo in a container
+
+This guide runs remo from its container image, started by systemd through a
+Quadlet file, as in the [container guide](container.md). Two things differ
+from that guide:
+
+- The Quadlet file is written by hand rather than by the image, because
+  behind a gateway the proxy needs flags that the image's variables do not
+  cover. The file gives them to the proxy in `Exec=`.
+- It is a system service, in `/etc/containers/systemd/`, like nginx and
+  cloudflared, rather than a service of your own user.
+
+Create the file, with your own name in `--allowed-origin` and your pin in
+place of the example:
 
 ```ini
-# /etc/systemd/system/remo-proxy.service
+# /etc/containers/systemd/remo.container
 [Unit]
-Description=remo-proxy, RDP in the browser
-After=network.target gnome-remote-desktop.service
+Description=remo, RDP in the browser
+After=gnome-remote-desktop.service
+
+[Container]
+ContainerName=remo
+Image=ghcr.io/patchon/remo:latest
+Network=host
+Exec=--listen 127.0.0.1:8081                     \
+     --allow 127.0.0.1:3389                      \
+     --server-pin sha256//AbC...=                \
+     --allowed-origin https://rdp.example.com    \
+     --trusted-proxy 127.0.0.1                   \
+     --max-sessions 4                            \
+     --max-sessions-per-client 3                 \
+     --keepalive-interval 30                     \
+     --idle-timeout 14400
+Environment=RUST_LOG=info
+AutoUpdate=registry
+
+# The proxy needs no privileges and writes nothing.
+NoNewPrivileges=true
+DropCapability=all
+ReadOnly=true
 
 [Service]
-ExecStart=/usr/local/bin/remo-proxy \
-    --listen 127.0.0.1:8081 \
-    --allow 127.0.0.1:3389 \
-    --server-pin sha256//REPLACE-WITH-YOUR-SERVERS-PIN= \
-    --allowed-origin https://rdp.example.com \
-    --trusted-proxy 127.0.0.1 \
-    --max-sessions 4 \
-    --max-sessions-per-client 3 \
-    --keepalive-interval 30 \
-    --idle-timeout 14400
-Environment=RUST_LOG=info
 Restart=on-failure
 RestartSec=5s
-
-# The proxy needs no state, no privileges and no network beyond loopback.
-DynamicUser=yes
-IPAddressDeny=any
-IPAddressAllow=localhost
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
-NoNewPrivileges=yes
-CapabilityBoundingSet=
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectControlGroups=yes
-RestrictNamespaces=yes
-LockPersonality=yes
-MemoryDenyWriteExecute=yes
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
 
 [Install]
 WantedBy=multi-user.target
 ```
 
-The proxy needs no network beyond loopback here, which `IPAddressDeny` and
-`IPAddressAllow` hold it to. The flags that matter for this setup:
+Then start it:
 
-- `--listen 127.0.0.1:8081`: only nginx reaches the proxy.
-- `--allowed-origin https://rdp.example.com`: only the page from your own
-  name may open a session.
-- `--trusted-proxy 127.0.0.1`: believe nginx's `X-Forwarded-For`, so the log
-  names the person and not nginx.
-- `--keepalive-interval 30`: Cloudflare closes a WebSocket that has been
-  silent for about 100 seconds, and a still desktop can be that quiet.
-- `--idle-timeout 14400`: with the keepalive keeping the path open, a session
-  ends after four hours with no data at all.
+```bash
+# Have systemd turn the Quadlet file into a service
+$ > sudo systemctl daemon-reload
 
-### 3. nginx
+# Start remo; from now on it also starts at every boot
+$ > sudo systemctl start remo
 
-One file with both servers. The proxy sends its own Content-Security-Policy,
-`X-Content-Type-Options` and `Cache-Control` headers, so nginx adds only
-HSTS and a referrer policy. Do not add a `Permissions-Policy` that denies
-`fullscreen`, `window-management` or the clipboard: the page uses all three.
+# Follow its log
+$ > journalctl -u remo -f
+
+# Keep the image up to date, checked every day
+$ > sudo systemctl enable --now podman-auto-update.timer
+```
+
+The proxy runs without privileges and on a read-only file system, and only
+programs on the same computer can reach it.
+
+These are the flags that matter for this setup:
+
+| Flag | Why |
+|---|---|
+| `--listen 127.0.0.1:8081` | Only nginx can reach the proxy. |
+| `--allowed-origin https://rdp.example.com` | Only the page from your own name may open a session. |
+| `--trusted-proxy 127.0.0.1` | The proxy believes nginx's `X-Forwarded-For`, so its log names the person and not nginx. |
+| `--keepalive-interval 30` | Cloudflare closes a WebSocket that has been silent for about 100 seconds, and a still desktop can be that quiet. |
+| `--idle-timeout 14400` | With the keepalive keeping the path open, a session ends after four hours with no data at all. |
+
+> [!TIP]
+> To run the proxy without a container, install it as the README shows in
+> [Standalone](../readme.md#standalone), and give it the same flags in its
+> systemd unit.
+
+## 3. Get a certificate for your own network
+
+On your own network, the browser talks to nginx directly, so nginx needs a
+certificate for `rdp.example.com`. Let's Encrypt can issue one through
+Cloudflare's DNS, so no port 80 has to be open.
+
+> [!TIP]
+> If you only want to reach your desktop through Cloudflare, skip this step
+> and leave out the second `server` block in the next one.
+
+First, [create a Cloudflare API token](https://dash.cloudflare.com/profile/api-tokens)
+with the **Edit zone DNS** template, limited to your zone. Then, on the
+computer:
+
+```bash
+# On Fedora, certbot and its Cloudflare plugin
+$ > sudo dnf install certbot python3-certbot-dns-cloudflare
+
+# Store the API token where only root can read it
+$ > sudo mkdir -p /etc/letsencrypt
+$ > sudo install -m 600 /dev/null /etc/letsencrypt/cloudflare.ini
+$ > echo 'dns_cloudflare_api_token = <your-api-token>' | sudo tee /etc/letsencrypt/cloudflare.ini > /dev/null
+
+# Ask Let's Encrypt for the certificate
+$ > sudo certbot certonly --authenticator dns-cloudflare                               \
+                          --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini \
+                          -d rdp.example.com
+```
+
+The [certbot-dns-cloudflare documentation](https://certbot-dns-cloudflare.readthedocs.io/)
+has more on the plugin and its token.
+
+## 4. Set up nginx
+
+One file holds both sides: the tunnel's and your own network's. The proxy
+sends its own `Content-Security-Policy`, `X-Content-Type-Options` and
+`Cache-Control` headers, so nginx only adds HSTS and a referrer policy.
+
+> [!WARNING]
+> Do not add a `Permissions-Policy` that denies `fullscreen`,
+> `window-management` or the clipboard. The page uses all three.
 
 ```nginx
 # /etc/nginx/conf.d/remo.conf
@@ -232,42 +314,124 @@ server {
 }
 ```
 
-```sh
-sudo htpasswd -B -c /etc/nginx/remo.htpasswd <user>   # the LAN side's basic auth
-sudo nginx -t && sudo systemctl reload nginx
+Then create the user for your own network's basic authentication, and load
+the configuration:
+
+```bash
+# On Fedora, htpasswd comes with httpd-tools
+$ > sudo dnf install httpd-tools
+
+# Create the user, and choose a password when asked
+$ > sudo htpasswd -B -c /etc/nginx/remo.htpasswd <user>
+
+# Check the configuration, and load it
+$ > sudo nginx -t && sudo systemctl reload nginx
 ```
 
-The LAN side's certificate can come from Let's Encrypt over Cloudflare's DNS,
-so no port 80 has to be open:
+## 5. Sign in with Google
 
-```sh
-sudo certbot certonly --authenticator dns-cloudflare \
-    --dns-cloudflare-credentials /etc/letsencrypt/cloudflare.ini \
-    -d rdp.example.com
+Cloudflare Access signs you in with an identity provider before any request
+reaches your computer. This step sets up Google as that provider. Cloudflare's
+own guide is [Google as an identity provider](https://developers.cloudflare.com/cloudflare-one/identity/idp-integration/google/).
+
+### 5.1 Find your team name
+
+In the [Cloudflare dashboard](https://dash.cloudflare.com/), open
+**Zero Trust**. The first time, it asks you to choose a team name and a plan;
+the free plan is enough. Your team name is under **Zero Trust** →
+**Settings** → **Team name and domain**, as the first part of
+`<team>.cloudflareaccess.com`.
+
+### 5.2 Create an OAuth client in Google Cloud
+
+1. In the [Google Cloud console](https://console.cloud.google.com/), create a
+   new project, for example `remo`.
+2. Go to **APIs & Services** → **Credentials**, select
+   **Configure consent screen**, then **Get started**.
+3. Fill in the consent screen:
+   - **App name**: for example `remo`.
+   - **User support email** and **Contact information**: your email address.
+   - **Audience**: **External**.
+4. Accept Google's user data policy, select **Continue**, then **Create**.
+5. Select **Create OAuth client**, and choose **Web application** as the
+   application type.
+6. Under **Authorized JavaScript origins**, add
+   `https://<team>.cloudflareaccess.com`.
+7. Under **Authorized redirect URIs**, add
+   `https://<team>.cloudflareaccess.com/cdn-cgi/access/callback`.
+8. Select **Create**, and copy the **Client ID** and the **Client secret**.
+
+> [!NOTE]
+> While the app's publishing status is **Testing**, only the Google accounts
+> listed under **Audience** → **Test users** can sign in. Add your own there,
+> or publish the app. With only the basic sign-in scopes, Google does not
+> need to review it.
+
+### 5.3 Add Google to Cloudflare
+
+1. In the Cloudflare dashboard, go to **Zero Trust** → **Integrations** →
+   **Identity providers**.
+2. Select **Add new identity provider**, then **Google**.
+3. Paste the **Client ID** into **App ID**, and the **Client secret** into
+   **Client secret**.
+4. Select **Save**, then **Test** next to Google to check that you can sign
+   in.
+
+## 6. Protect it with Cloudflare Access
+
+Next, tell Cloudflare that `rdp.example.com` needs a sign-in, and who may
+use it. Cloudflare's own guide is
+[Add a self-hosted public application](https://developers.cloudflare.com/cloudflare-one/applications/configure-apps/self-hosted-public-app/).
+
+1. In the Cloudflare dashboard, go to **Zero Trust** → **Access controls** →
+   **Applications**, and select **Create new application**.
+2. Choose **Self-hosted and private**, then **Add public hostname**, and
+   enter `rdp.example.com`.
+3. Add a policy that allows the email addresses, or the group, that may use
+   it.
+4. Under the identity providers, choose **Google**. If it is the only one,
+   turn on **Apply instant authentication**, so you go straight to Google's
+   sign-in.
+5. Choose a **Session duration**. A working day suits most people, for
+   example 24 hours.
+6. Select **Create**.
+
+Then select **Edit** for the application and, under **Additional settings**,
+copy the **Application Audience (AUD) Tag**. cloudflared needs it, and your
+team name, in the next step.
+
+## 7. Connect it with a Cloudflare Tunnel
+
+A tunnel lets Cloudflare reach your computer without any open port: cloudflared
+on the computer dials out to Cloudflare and carries the requests back. First,
+install cloudflared from
+[Cloudflare's package repository](https://pkg.cloudflare.com/):
+
+```bash
+# Add Cloudflare's repository, and install cloudflared
+$ > curl -fsSL https://pkg.cloudflare.com/cloudflared.repo | sudo tee /etc/yum.repos.d/cloudflared.repo
+$ > sudo dnf install cloudflared
 ```
 
-### 4. Cloudflare Access
+Then create the tunnel:
 
-In the Zero Trust dashboard, under Access, add a **self-hosted application**:
+```bash
+# Allow this computer to manage tunnels for your zone
+$ > cloudflared tunnel login
 
-- **Domain:** `rdp.example.com`
-- **Policy:** Allow, with the email addresses or group that may use it
-- **Identity provider:** yours, for example Google. Turn on instant
-  authentication when there is only one.
-- **Session duration:** a working day suits, for example 24 hours.
+# Create the tunnel; this writes ~/.cloudflared/<TUNNEL-ID>.json
+$ > cloudflared tunnel create remo
 
-Copy the application's **Audience (AUD) tag**, and note your **team name**,
-the first part of `<team>.cloudflareaccess.com`. cloudflared needs both.
+# Point rdp.example.com at the tunnel
+$ > cloudflared tunnel route dns remo rdp.example.com
 
-### 5. Cloudflare Tunnel
-
-```sh
-cloudflared tunnel login                              # authorise this machine for your zone
-cloudflared tunnel create remo                        # writes ~/.cloudflared/<TUNNEL-ID>.json
-cloudflared tunnel route dns remo rdp.example.com     # a proxied CNAME to the tunnel
-sudo mkdir -p /etc/cloudflared
-sudo mv ~/.cloudflared/<TUNNEL-ID>.json /etc/cloudflared/
+# Move the tunnel's credentials where the service can read them
+$ > sudo mkdir -p /etc/cloudflared
+$ > sudo mv ~/.cloudflared/<TUNNEL-ID>.json /etc/cloudflared/
 ```
+
+Create the tunnel's configuration, with your tunnel's ID, team name and
+audience tag:
 
 ```yaml
 # /etc/cloudflared/config.yml
@@ -289,40 +453,71 @@ ingress:
   - service: http_status:404
 ```
 
-```sh
-sudo cloudflared service install
-sudo systemctl enable --now cloudflared
+Then install and start it as a service:
+
+```bash
+# Install cloudflared as a system service
+$ > sudo cloudflared service install
+
+# Start it now and at every boot
+$ > sudo systemctl enable --now cloudflared
 ```
 
-A tunnel managed from the dashboard works the same: give its public hostname
-the service `http://127.0.0.1:8091`, and turn on the Access protection in its
-origin settings.
+Cloudflare's own guide is
+[Create a locally-managed tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/local-management/create-local-tunnel/).
 
-### 6. At home, optionally
+> [!TIP]
+> A tunnel managed from the dashboard works the same way. Give its public
+> hostname the service `http://127.0.0.1:8091`, and turn on Access
+> protection in its origin settings.
 
-Give `rdp.example.com` your host's LAN address in the router's or the local
-resolver's DNS, so that at home the browser goes straight to nginx's port 443
-and does not leave the network. Then turn **Encrypted Client Hello off** in
-the Cloudflare zone (SSL/TLS, Edge Certificates). With it on, Chrome reads
-Cloudflare's ECH keys from the public DNS and offers them to your nginx,
-which cannot read them, and the connection fails with
-`ERR_ECH_FALLBACK_CERTIFICATE_INVALID`.
+You can now open `https://rdp.example.com` from anywhere, sign in with
+Google, and connect to `<rdp-user>@127.0.0.1`.
 
-### Things to know
+## 8. Optional: reach it directly at home
 
-- **A WebSocket cannot follow a sign-in redirect.** When the Access session
-  expires, the page still loads from the browser's history, but Connect fails
-  with `websocket closed before open`. Reloading the page signs you in again.
-  A running session is not cut when the sign-in expires.
-- **gnome-remote-desktop's hand-over is a second connection.** A few seconds
-  after the first sign-in, grd redirects the browser to the user's session,
-  and the page opens a new WebSocket. Both have to pass Access and nginx.
-- **Safari and basic authentication.** Safari sends the cached credential on
-  the WebSocket only once the password is saved in the Keychain. Tick
-  Remember password at the first prompt on the LAN side.
-- **The client's address.** `Cf-Connecting-IP` is set by Cloudflare's edge
-  and cannot be supplied by a client. nginx passes it on as
-  `X-Forwarded-For`, which the proxy believes from `127.0.0.1` alone.
-- **Cloudflare's own browser RDP is a different thing.** It ends the RDP
-  session at Cloudflare, which then sees the desktop and every key. Here
-  Cloudflare carries only TLS records.
+At home, the browser can go straight to nginx and never leave your network:
+
+1. In your router's or local resolver's DNS, point `rdp.example.com` at your
+   computer's local address.
+2. In the Cloudflare dashboard, turn
+   [Encrypted Client Hello](https://developers.cloudflare.com/ssl/edge-certificates/ech/)
+   off for the zone, under **SSL/TLS** → **Edge Certificates**.
+
+> [!NOTE]
+> With Encrypted Client Hello on, Chrome reads Cloudflare's keys for it from
+> the public DNS and offers them to your nginx, which cannot read them. The
+> connection then fails with `ERR_ECH_FALLBACK_CERTIFICATE_INVALID`.
+
+## Things to know
+
+### Reload the page when your sign-in expires
+
+A WebSocket cannot follow a sign-in redirect. When your Access sign-in has
+expired, the page still loads from the browser's history, but Connect fails
+with `websocket closed before open`. Reloading the page signs you in again.
+A running session is not cut when the sign-in expires.
+
+### The hand-over to your session is a second connection
+
+A few seconds after the first sign-in, gnome-remote-desktop redirects the
+browser to your own session, and the page opens a new WebSocket. Both
+connections pass Access and nginx.
+
+### Safari needs the basic authentication password saved
+
+Safari only sends the remembered credential on the WebSocket once the
+password is saved in the Keychain. Tick **Remember password** at the first
+prompt on your own network.
+
+### Your address cannot be faked
+
+Cloudflare's edge sets `Cf-Connecting-IP`, and a client cannot supply it.
+nginx passes it on as `X-Forwarded-For`, which the proxy only believes from
+`127.0.0.1`.
+
+### Cloudflare's own browser RDP is something else
+
+Cloudflare's own browser RDP ends the RDP session at Cloudflare, which then
+sees your desktop and every key you type. In this setup, Cloudflare only
+carries encrypted records it cannot read.

@@ -670,10 +670,9 @@ before anything reaches remo. The gateway then also handles HTTPS
 with a real certificate, and remo listens on loopback behind it, its own
 default.
 
-- [docs/example-deployment-nginx-cloudflare.md](docs/example-deployment-nginx-cloudflare.md)
-  is an example deployment: Cloudflare Access and a tunnel from anywhere,
-  nginx with basic authentication on the local network, and the unit, nginx
-  and cloudflared configuration for each.
+- The [step-by-step guide to deploying with Cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md)
+  sets up sign-in with Google through Cloudflare Access and a tunnel from
+  anywhere, and nginx with basic authentication on your own network.
 - [remo-proxy/readme.md](remo-proxy/readme.md#behind-an-auth-gateway) says
   what any gateway has to do, and which of the proxy's flags go with it
   (`--allowed-origin`, `--trusted-proxy`).
