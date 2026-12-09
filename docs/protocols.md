@@ -3,8 +3,8 @@
 What remo speaks, and how far: the specifications it is built to, the
 graphics codecs it decodes, the sound and clipboard formats it offers, and
 the TLS it negotiates with the remote computer. The
-[README](../readme.md) says what remo is and how to run it; its
-[Compatibility](../readme.md#compatibility) section names the servers and
+[README](../readme.md) says what remo is and how to run it, and
+the [compatibility documentation](compatibility.md) names the servers and
 browsers it works with.
 
 remo is two programs. The web client runs in the browser and speaks RDP

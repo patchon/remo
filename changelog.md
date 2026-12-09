@@ -69,7 +69,8 @@ it and carries its connection to the RDP server.
 - Chrome, on desktops and on Android. Edge runs the same engine. Firefox
   and Safari are best effort: nothing is tested in them.
 
-The README's Compatibility says what each server does differently.
+The [compatibility documentation](docs/compatibility.md) says what each
+server does differently.
 
 ### Known limits
 
@@ -89,7 +90,7 @@ The README's Compatibility says what each server does differently.
   microphone, and a keyboard, a mouse or a disk not at all.
 - On gnome-remote-desktop a shared microphone can be silent for a whole
   recording, the server's own doing; a PipeWire setting on the server
-  removes it (the README's Compatibility).
+  removes it (see the [compatibility documentation](docs/compatibility.md)).
 - Not supported: drive, printer and smart card redirection, RemoteApp, RD
   Gateway and Kerberos sign-in.
 - On a slow downlink, a burst of pictures from gnome-remote-desktop, such as
