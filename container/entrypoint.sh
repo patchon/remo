@@ -61,7 +61,7 @@ target() {
 # The pins, checked: each sha256// and a SHA-256 in base64 (RFC 7469 2.4).
 pins() {
 	local p=${REMO_SERVER_PIN:-} one
-	[ -n "$p" ] || fail "REMO_SERVER_PIN is not set: run the one-line command in docs/container.md on the machine that runs gnome-remote-desktop, and give the pin it prints"
+	[ -n "$p" ] || fail "REMO_SERVER_PIN is not set: run the command in step 2 of docs/container.md on the machine that runs gnome-remote-desktop, and give the pin it prints"
 	IFS=, read -r -a list <<<"$p"
 	for one in "${list[@]}"; do
 		one=${one// /}

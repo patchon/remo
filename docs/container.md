@@ -1,117 +1,225 @@
 # Running remo in a container
 
-The proxy, its page and the browser's client ship as one image,
-`ghcr.io/patchon/remo`, built on Red Hat's Universal Base Image 10. The machine
-that runs it needs a container runtime and nothing else. These steps start from
-a new Fedora 44 or 45 install, Workstation or Server, which comes with podman.
+The whole of remo ships as one container image, `ghcr.io/patchon/remo`: the
+proxy with remo-client built into it, on Red Hat's Universal Base Image 10.
+The machine that runs it needs a container runtime and nothing else.
 
-The minimal setup serves your own network. Putting remo on the internet needs a
-gateway in front of it (TLS with a real certificate, a sign-in): see the
-proxy's README, "Behind an auth gateway". That part is not covered here.
+These steps start from a fresh Fedora 44 or 45 install, Workstation or
+Server, which comes with podman. They assume the container runs on the same
+computer as the remote desktop, which is the usual setup:
 
-## 1. Turn on remote login
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
+flowchart LR
+    browser(["Your browser"])
+    subgraph host ["The computer you connect to"]
+        direction LR
+        remo("remo container")
+        grd("gnome-remote-desktop")
+        volume[("remo volume<br/>HTTPS certificate")]
+    end
+    browser -- "HTTPS · port 8443" --> remo
+    remo -- "127.0.0.1:3389" --> grd
+    remo -.- volume
 
-On the computer you want to reach: Settings → System → Remote Desktop →
-Remote Login. Turn it on and choose a user name and password for remote
-desktop: they are what remo asks for, and you then sign in to your own account
-at the login screen. The computer listens on port 3389.
-
-remo usually runs on that same computer, which is what the commands below
-assume. On another machine, use the computer's address where they say
-`127.0.0.1`.
-
-## 2. Get the server's pin
-
-On the computer that runs remote login:
-
-```sh
-sudo openssl x509 -pubkey -noout -in "$(sudo grdctl --system status 2>/dev/null | sed -n 's/^[[:space:]]*TLS certificate: //p')" \
-  | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | base64 | sed 's|^|sha256//|'
+    classDef client fill:#e8f1fd,stroke:#5271ff,stroke-width:2px,color:#1f2328
+    classDef proxy fill:#fff0e6,stroke:#ff7d06,stroke-width:2px,color:#1f2328
+    classDef server fill:#dafbe1,stroke:#1a7f37,stroke-width:2px,color:#1f2328
+    classDef store fill:#f6f8fa,stroke:#8c959f,stroke-width:1px,color:#1f2328
+    class browser client
+    class remo proxy
+    class grd server
+    class volume store
+    style host fill:none,stroke:#8c959f,stroke-width:1px,stroke-dasharray:6 4,color:#8c959f
+    linkStyle default stroke-width:2px
 ```
 
-It prints one line, `sha256//` and 44 characters. That is the pin: a SHA-256
-of the server's public key (RFC 7469). The browser then accepts the server
-only when it presents that key, so nothing between them can pose as it, and
-remo never needs a restart after a first connection to learn the key. If you
-use Desktop Sharing rather than Remote Login, leave out both `sudo`s and
-`--system`.
+If the container runs on another machine, use the remote desktop's address
+wherever the commands below say `127.0.0.1`.
 
-The pin changes only when the server makes itself a new key. Run the command
-again then, and start remo with the new pin.
+> [!IMPORTANT]
+> This setup is meant for your own network. Before you open it up to the
+> internet, put a gateway in front of it that signs people in and has a
+> proper certificate. The proxy's documentation
+> [shows how to set one up](../remo-proxy/readme.md#behind-an-auth-gateway).
 
-## 3. Start remo
+## 1. Turn on Remote Login
 
-One command, with your pin in place of the example:
+On the computer you want to reach, open **Settings** → **System** →
+**Remote Desktop** → **Remote Login**. Turn it on, and choose a user name and
+password.
 
-```sh
-podman run -d --name remo --network host -v remo:/var/lib/remo:Z \
-  -e REMO_TARGET=127.0.0.1 \
-  -e REMO_SERVER_PIN='sha256//<your pin>' \
-  ghcr.io/patchon/remo
+You'll enter these in the browser when you connect. After that, you sign in
+to your own account at the usual login screen. Remote Login listens on port
+3389.
+
+## 2. Find the server's pin
+
+The pin is a fingerprint of the remote desktop's key. With it, the browser
+accepts only that exact key, so nothing in between can pretend to be your
+computer. On the computer that runs Remote Login:
+
+```bash
+$ > sudo openssl x509 -pubkey -noout -in "$(sudo grdctl --system status 2>/dev/null |
+                                                 sed -n 's/^[[:space:]]*TLS certificate: //p')" |
+         openssl pkey -pubin -outform der |
+         openssl dgst -sha256 -binary     |
+         base64 | sed 's|^|sha256//|'
+
+# Prints sha256// and 44 characters of base64, for example
+sha256//AbC...=
 ```
 
-Then, in a browser on your network, open `https://<this computer's name or
-address>:8443`. remo makes itself a certificate at its first start, so the
-browser asks once whether to trust it (it lasts 825 days, the most Apple's
-browsers accept, and remo makes a new one when it starts within 30 days of
-the end); `podman logs remo` names the file and
-the names it carries. On the page, Connect to is `<user>@127.0.0.1`, with the
-user name and password from step 1: `127.0.0.1` is the server as remo reaches
-it, and the only one it lets through.
+> [!NOTE]
+> Using Desktop Sharing instead of Remote Login? Leave out both `sudo`s and
+> `--system`.
 
-On Fedora Server, open the port first:
+The pin only changes if the server makes itself a new key. If it does, run
+the command again and give the container the new pin.
 
-```sh
-sudo firewall-cmd --permanent --add-port=8443/tcp && sudo firewall-cmd --reload
+## 3. Start the container
+
+Replace the pin in the example with yours:
+
+```bash
+$ > podman run -d --name remo --network host -v remo:/var/lib/remo:Z \
+      -e REMO_TARGET=127.0.0.1                                       \
+      -e REMO_SERVER_PIN='sha256//AbC...='                           \
+      ghcr.io/patchon/remo
 ```
 
-Fedora Workstation's firewall lets it in already.
+Then open `https://<this computer's name or address>:8443` in a browser, and
+connect to `<user>@127.0.0.1` with the user name and password from step 1.
+`127.0.0.1` is how the container reaches the remote desktop, and it's the
+only address it lets you connect to.
 
-## 4. Start it at boot
+The first time it starts, the container makes itself a self-signed HTTPS
+certificate, so your browser asks once whether to trust it. To see the
+certificate's file and the names it covers:
 
-The image writes its own systemd unit (a Quadlet file) from the same settings:
-
-```sh
-mkdir -p ~/.config/containers/systemd
-podman run --rm -e REMO_TARGET=127.0.0.1 -e REMO_SERVER_PIN='sha256//…' \
-  ghcr.io/patchon/remo quadlet > ~/.config/containers/systemd/remo.container
-podman rm -f remo          # the one step 3 started, if it runs
-systemctl --user daemon-reload && systemctl --user start remo
-loginctl enable-linger "$USER"   # start at boot, before anyone logs in
+```bash
+$ > podman logs remo
 ```
 
-The unit asks podman to keep the image up to date: `podman auto-update` pulls
-a newer one and restarts remo, and Fedora's `podman-auto-update.timer` does
-that daily once enabled (`systemctl --user enable --now podman-auto-update.timer`).
+> [!NOTE]
+> The certificate is valid for 825 days, the longest Apple's browsers accept.
+> A new one is made automatically when the container starts within 30 days
+> of it expiring.
+
+## 4. Let other computers reach it
+
+Browsers on other computers reach the container on port 8443. On Fedora
+Server, the firewall blocks that port until you allow it:
+
+```bash
+$ > sudo firewall-cmd --permanent --add-port=8443/tcp && sudo firewall-cmd --reload
+```
+
+> [!TIP]
+> On Fedora Workstation you can skip this step: its firewall already allows
+> the port.
+
+## 5. Start it automatically at boot
+
+The image can write its own systemd unit (a Quadlet file) from the same
+settings you used in step 3:
+
+```bash
+# A directory for your own container units
+$ > mkdir -p ~/.config/containers/systemd
+
+# Have the image write the unit, with your settings from step 3
+$ > podman run --rm -e REMO_TARGET=127.0.0.1           \
+                    -e REMO_SERVER_PIN='sha256//AbC...=' \
+                    ghcr.io/patchon/remo quadlet > ~/.config/containers/systemd/remo.container
+
+# Remove the container from step 3, if it is still running
+$ > podman rm -f remo
+
+# Load the unit and start the container
+$ > systemctl --user daemon-reload && systemctl --user start remo
+
+# Start it at boot, before anyone logs in
+$ > loginctl enable-linger "$USER"
+```
+
+### Keep it up to date
+
+The unit lets podman update the image for you: `podman auto-update` pulls a
+newer image when there is one, and restarts the container. To check for
+updates every day:
+
+```bash
+$ > systemctl --user enable --now podman-auto-update.timer
+```
 
 ## Settings
 
 | Variable | Default | What it is |
 |---|---|---|
-| `REMO_TARGET` | (required) | The RDP server, `host` or `host:port` (3389 by default), an IPv6 address in brackets. The only server remo lets the browser reach. A name is looked up when remo starts and its addresses allowed, so a name on your own network works too; if its address changes, restart remo. |
-| `REMO_SERVER_PIN` | (required) | The server's pin from step 2. Several, separated by commas, while a server changes its key. |
-| `REMO_LISTEN` | `0.0.0.0:8443` | Where remo listens. |
-| `REMO_HOSTNAMES` | this computer's name and addresses | The names the first start's certificate carries, separated by commas, for a name the browser uses that the computer does not know as its own. |
+| `REMO_TARGET` | (required) | The remote desktop, as `host` or `host:port` (port 3389 by default), with an IPv6 address in brackets. It is the only server the browser can reach through the container. A name is looked up when the container starts, so a name on your own network works too; if its address changes, restart the container. |
+| `REMO_SERVER_PIN` | (required) | The server's pin from step 2. While a server changes its key, give both pins, separated by commas. |
+| `REMO_LISTEN` | `0.0.0.0:8443` | The address and port the container listens on. |
+| `REMO_HOSTNAMES` | this computer's name and addresses | The names the HTTPS certificate covers, separated by commas. Set it if your browser reaches the container by a name the computer does not know as its own. |
 
-Your own certificate: put it and its key in the volume as `tls.crt` and
-`tls.key` (`podman volume inspect remo` shows where the volume lives) and
-delete `tls.made-by-remo` there, so remo never replaces them; or delete all
-three to have remo make new ones at its next start.
+### Use your own HTTPS certificate
 
-Flags instead of variables: anything after the image name that starts with
-`-` goes to `remo-proxy` as given, in place of all of the above;
-`podman run --rm ghcr.io/patchon/remo --help` lists them.
+With the container running, copy in your certificate and its key:
 
-## Building the image yourself
+```bash
+# Copy the certificate and its key into the volume
+$ > podman cp my-certificate.crt remo:/var/lib/remo/tls.crt
+$ > podman cp my-certificate.key remo:/var/lib/remo/tls.key
 
-From a clone, `make image` builds the commit the clone is at, tagged
-`ghcr.io/patchon/remo:<commit>` and `:latest`. Every stage is UBI 10, which
-needs no Red Hat account. Without a clone, `podman build -t remo
-https://github.com/patchon/remo.git` works too, the page's About then naming no
-commit. The image is built for x86_64.
+# Stop the container from ever replacing them
+$ > podman exec remo rm -f /var/lib/remo/tls.made-by-remo
 
-## Possible later
+# Restart to use them
+$ > podman restart remo
+```
 
-Reading the pin from a running server, rather than from its certificate file
-on that machine, would let remo fetch it itself; it is an idea for later, not
-built.
+> [!TIP]
+> If you started it at boot (step 5), restart it with
+> `systemctl --user restart remo` instead.
+
+To go back to a self-signed certificate, delete all three files and restart:
+
+```bash
+$ > podman exec remo rm -f /var/lib/remo/tls.crt /var/lib/remo/tls.key /var/lib/remo/tls.made-by-remo
+$ > podman restart remo
+```
+
+### Pass flags to the proxy directly
+
+The variables cover a server you trust by its pin. For anything else, such as
+checking the server against a certificate authority, put `remo-proxy`'s own
+flags after the image name. They replace all of the variables, the HTTPS
+certificate included, so give everything the proxy needs:
+
+```bash
+# List every flag
+$ > podman run --rm ghcr.io/patchon/remo --help
+```
+
+## Build the image yourself
+
+You need `git` and `make` besides podman. The image is built for x86_64.
+
+```bash
+# On Fedora, podman is already there
+$ > sudo dnf install git make
+
+# Fetch the source
+$ > git clone https://github.com/patchon/remo.git && cd remo
+
+# Build the image from the commit you are on
+$ > make image
+```
+
+The build has the same name as the published image, `ghcr.io/patchon/remo`,
+tagged `latest` and with its commit, so step 3 runs it as it stands. No Red
+Hat account is needed.
+
+> [!NOTE]
+> With automatic updates on (step 5), `podman auto-update` replaces your
+> build with the published image.
