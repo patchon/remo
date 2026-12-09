@@ -4,7 +4,7 @@
 A tool that drives a browser or relays a connection writes what it does at
 INFO and what explains it (each DevTools call, each wait, each socket) at
 DEBUG, which its `--verbose` shows. The lines keep the shape the headless loop
-and `docs/test-server.md` read, `<seconds since the start> harness: <text>`,
+and `docs/testing/test-server.md` read, `<seconds since the start> harness: <text>`,
 with the stamp added by a filter and the format a plain format string (the
 review's 3I: standard levels, no formatter of our own). A run's console log,
 where the page's own lines go, gets the same lines at DEBUG and above beside

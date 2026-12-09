@@ -776,8 +776,9 @@ Read on:
   tests, benchmarks and fuzzing in detail
 - [docs/architecture.md](docs/architecture.md): the design and the reasons
   behind it
-- [docs/test-server.md](docs/test-server.md): the gnome-remote-desktop
-  server the work is checked against
+- [docs/testing/readme.md](docs/testing/readme.md): the gnome-remote-desktop
+  server the work is checked against, and the checks that need a real server
+  or browser
 - [docs/proxy.md](docs/proxy.md): every proxy flag and the
   reasoning behind each
 - [docs/container.md](docs/container.md): the container image, its

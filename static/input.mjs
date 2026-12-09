@@ -1316,7 +1316,7 @@ export function surfaceDecoders({
   // drew a frame by way of its display size, which grd's sample aspect ratio
   // makes wider (1.0031 at 2486x1398), stretching each picture and shrinking
   // it back, so every vertical edge smeared over two pixels
-  // (docs/test-server.md). The frame made is a new reference to the same
+  // (docs/testing/test-server.md). The frame made is a new reference to the same
   // picture (WebCodecs 9.4.2, Initialize Frame From Other Frame), and the
   // decoder's is closed. A frame with no display size, or the right one,
   // goes as it came, and so does one that cannot be made, said once.

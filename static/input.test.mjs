@@ -10728,7 +10728,7 @@ test('surfaceDecoders draws a picture it is not keeping as before, such as the k
 test('surfaceDecoders draws a frame whose display size is not its visible size as one with square pixels', () => {
   // grd's SPS declares 1.0031 at 2486x1398: Chrome on Windows drew such a
   // frame by way of its display size, stretched and shrunk back
-  // (docs/test-server.md). The frame drawn is the same picture with its
+  // (docs/testing/test-server.md). The frame drawn is the same picture with its
   // visible size as its display size; the decoder's is closed at once.
   const h = surfaces();
   const key = h.send(0, KEYFRAME, { visibleWidth: 2486, visibleHeight: 1398 });
@@ -18106,7 +18106,7 @@ async function runPage(text, how = {}) {
     // `firefox`; Chromium's and Safari's know no such member.
     readsKeyboardLock: how.firefox === true,
     // The console's level as the wasm read `?log=` (console_level): debug
-    // unless the run says, as the checks of docs/test-server.md ask for.
+    // unless the run says, as the checks of docs/testing/ ask for.
     consoleLevel: how.consoleLevel === undefined ? 'debug' : how.consoleLevel,
     // A ClipboardItem that takes web custom formats (Chromium 104 and later).
     customFormats: how.customFormats === true,

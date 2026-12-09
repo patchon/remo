@@ -5,8 +5,9 @@ performance and fuzz its parsers.
 
 The [architecture](architecture.md) page explains how the code is put
 together and why, and describes each of the seven crates. The
-[test server guide](test-server.md) covers the gnome-remote-desktop server
-the work is checked against. The working rules are in `CLAUDE.md`, with the
+[testing guides](testing/readme.md) cover the gnome-remote-desktop server
+the work is checked against, and the checks that need a real server or
+browser. The working rules are in `CLAUDE.md`, with the
 reasons behind them in `docs/design/` and `docs/audit/`.
 
 ## Prerequisites
@@ -216,8 +217,9 @@ $ > make live_clipboard
 | `RDP_WINDOW_SIZE` | The desktop size to ask for. |
 | `RDP_SERVER_PIN`, `RDP_SERVER_CA` or `RDP_INSECURE_SERVER_TLS` | How to check the server's certificate. A gnome-remote-desktop server needs `RDP_SERVER_PIN`. |
 
-The [test server guide](test-server.md) describes the server and the
-variables each check reads.
+The [test server guide](testing/test-server.md) describes the server, and
+the [clipboard guide](testing/clipboard.md) the variables `live_clipboard`
+reads.
 
 ### The test suite
 

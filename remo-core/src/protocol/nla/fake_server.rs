@@ -41,7 +41,7 @@ pub(crate) fn ts_request(version: u8, token: &[u8], pub_key_auth: &[u8]) -> Vec<
 }
 
 /// NegotiateFlags of the CHALLENGE gnome-remote-desktop sends, as measured
-/// (`docs/test-server.md`): the server this tree is tested against, and one
+/// (`docs/testing/test-server.md`): the server this tree is tested against, and one
 /// that does not set NTLMSSP_NEGOTIATE_VERSION. That is the case the NLMP-MIC
 /// regression needed to show (`docs/audit/2026-09-21-nla-mic-regression.md`)
 /// and the spec's 4.2.4.3 flags, which set it, could not; those stay covered
@@ -290,7 +290,7 @@ mod tests {
 
     #[test]
     fn the_scripted_challenge_carries_the_flags_grd_sends() {
-        // Measured (docs/test-server.md): no NTLMSSP_NEGOTIATE_VERSION, which
+        // Measured (docs/testing/test-server.md): no NTLMSSP_NEGOTIATE_VERSION, which
         // is the case the NLMP-MIC regression needed to show.
         let msg = challenge();
         assert_eq!(flags(&msg, 20), GRD_CHALLENGE_FLAGS);

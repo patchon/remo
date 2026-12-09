@@ -756,7 +756,7 @@ impl Harness {
     }
 
     /// From a first login to the greeter: grd's system daemon redirects about
-    /// 2.5 s after it (docs/test-server.md), and the greeter's clipboard is
+    /// 2.5 s after it (docs/testing/test-server.md), and the greeter's clipboard is
     /// ready once its Monitor Ready came.
     async fn reach_the_greeter(&mut self) -> Result<(), String> {
         let redirects = self.redirects;

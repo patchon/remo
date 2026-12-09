@@ -90,7 +90,7 @@ make serve                                 # build wasm + proxy, stop what liste
 make serve_debug                           # same with debug proxy binary
 make cert                                  # generate a self-signed cert in remo-proxy/certs (SANs = this host's IPs)
 make serve_tls LISTEN=<addr>               # build wasm + proxy + cert, run HTTPS on $(LISTEN):$(TLS_PORT) (default 9000); LISTEN is required
-make live_login                            # log in to a real server (RDP_* env, see docs/test-server.md); not part of check
+make live_login                            # log in to a real server (RDP_* env, see docs/testing/test-server.md); not part of check
 make live_capture                          # record a real server's graphics channel to LIVE_CAPTURE_OUT, a file outside the tree (live_login's variables; Bitmap codecs in the graphics channel); not part of check
 make gfx_oracle [GFX_CAPTURES=<dir>]       # what FreeRDP decodes each recorded ClearCodec, Planar and Progressive stream to, written beside each recording (podman)
 make gfx_replay [GFX_CAPTURES=<dir>]       # core's decoders over the same recordings, in a release build, hash for hash against gfx_oracle's; not part of check
@@ -103,15 +103,15 @@ python3 tools/suite/replay.py lag --profile <files>   # the same, with the page'
 python3 tools/suite/replay.py cost [--cpu-slowdown N] [--server-suite aes-256-gcm] <files>   # each recording at its pace, what the page's main thread spent a second and a picture; with the replay server taking AES-GCM alone, as a Windows server does, the browser's decryption is in it
 make suite_motion [SUITE_RECORDINGS=<files>]   # every recording with no H.264 replayed at its pace, and every picture the page shows while it moves held to FreeRDP's pictures at a frame's end (podman, Chrome); not part of check
 make suite_view CAPTURE=<file>             # play one recording for your own browser, in remo itself
-make live_clipboard                        # the clipboard against grd as the test account (RDP_TEST_* and LIVE_CLIPBOARD_* env, see docs/test-server.md); not part of check
+make live_clipboard                        # the clipboard against grd as the test account (RDP_TEST_* and LIVE_CLIPBOARD_* env, see docs/testing/clipboard.md); not part of check
 make fuzz [TARGET=<t>] [TIME=<s>] [FUZZ_MEMORY=<size>] [FUZZ_MEMORY_TOTAL=<size>] [FUZZ_CPUS=<n>]   # one cargo-fuzz target in a podman container (default zgfx, 60s, 16g), under the total every fuzz container shares (a quarter of the memory, half the processors)
 tools/fuzz_run.sh <podman run arguments>   # podman run for any container of fuzz work, under that total (Fuzzing)
 make fuzz_all [TIME=<s>]                   # every target in turn; does not stop at the first crash
 make fuzz_seed / fuzz_list / fuzz_clean    # regenerate seeds / list targets / drop image and volumes
 make preflight                             # check the wasm32 C compiler and lld before building
 python3 tools/wasm_size.py <bundle> [--compare <old>]   # where the WASM's bytes go, by section, crate and function (its docstring says how to keep the names)
-python3 tools/sharpness.py page <out.html> | analyse <page.html> <shot.png>   # why the picture is soft on one client: a pattern for the remote desktop and a screenshot of it compared (docs/test-server.md)
-python3 tools/perf_session.py --cdp 9222 --adb <serial> --battery --url http://localhost:9000/ --user "$RDP_USER" --out DIR   # the same in a phone's own Chrome, its battery sampled (docs/test-server.md, Measuring on the phone)
+python3 tools/sharpness.py page <out.html> | analyse <page.html> <shot.png>   # why the picture is soft on one client: a pattern for the remote desktop and a screenshot of it compared (docs/testing/measuring.md)
+python3 tools/perf_session.py --cdp 9222 --adb <serial> --battery --url http://localhost:9000/ --user "$RDP_USER" --out DIR   # the same in a phone's own Chrome, its battery sampled (docs/testing/measuring.md, On a phone)
 python3 tools/page_load.py --url before=http://127.0.0.1:<p1>/ --url after=http://127.0.0.1:<p2>/ [--runs 3] [--net none,fast4g,slow4g] [--cpu <slowdown>] [--out DIR]   # what a first visit and a revisit download (the workers' and the service worker's fetches included) and when the card takes input, builds alternated: the benchmark behind a change to what the page loads
 node tools/crc32_bench.mjs [path/to/input.mjs]   # how fast the page's CRC-32 runs, 1 GiB a mebibyte at a time, in MiB/s: the benchmark behind any change to crc32
 make install [INSTALL_ROOT=<dir>]          # preflight + the lock checked (cargo fetch --locked) + wasm + assets + cargo install --locked the proxy
@@ -173,7 +173,7 @@ The browser verifies the RDP server's certificate by the policy the proxy's flag
 - **In the MS-* documents, trust the annotated dumps over the bitmask diagrams**, whose left-to-right drawing is the opposite of bit order. MS-RDPBCGR 2.2.8.1.2 gets two backwards: `eventCode` is the **high** three bits of `eventHeader`, `action` the **low** two of `fpInputHeader`. `INPUT_FLAG_FASTPATH_INPUT2` is `0x0020`, not `0x0008`. Use the "Annotated ..." page's literal bytes as the builder's test fixture, as `rdpedisp.rs` and `fastpath_input.rs` do.
 - **Spike before designing anything that depends on the server honouring a field**: the smallest hack that answers the question, measured, then reverted. A negative result is worth as much (RDPGFX `queueDepth` is ignored by grd; numbers in `todo.md`). Measure off pixels or the proxy's byte counters, not the UI. A design names its open question as an early step and says what happens if the answer is no.
 - **Write the rule before running work measured against it.** A new constraint (a threat model, a gate, a convention) goes into this file first, merged into the section it belongs to, then the work is done against the written text.
-- The test server and the loop for checking a browser change against it are `docs/test-server.md`. `make check` sees neither the page nor the server, so a change to `static/` is not done until that loop has run.
+- The test server and the loop for checking a browser change against it are `docs/testing/test-server.md`, and the other checks against real servers and browsers are the rest of `docs/testing/`. `make check` sees neither the page nor the server, so a change to `static/` is not done until that loop has run.
 
 ### Parallel agents
 

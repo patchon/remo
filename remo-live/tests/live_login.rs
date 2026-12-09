@@ -13,7 +13,7 @@
 //! machine without a server. Run it with `make live_login` and the variables
 //! `LiveConfig` reads (`RDP_HOST`, `RDP_PORT`, `RDP_USER`,
 //! `RDP_PASSWORD`, and `RDP_SERVER_PIN`, `RDP_SERVER_CA` or
-//! `RDP_INSECURE_SERVER_TLS` for the certificate). `docs/test-server.md` has
+//! `RDP_INSECURE_SERVER_TLS` for the certificate). `docs/testing/test-server.md` has
 //! the setup for grd.
 
 use remo_core::client::RdpEvent;
@@ -22,7 +22,7 @@ use remo_live::{connect, LiveConfig};
 use std::time::Duration;
 
 /// How long the whole run may take. grd's first screen takes about 3.6 s
-/// with the handover (`docs/test-server.md`).
+/// with the handover (`docs/testing/test-server.md`).
 const DEADLINE: Duration = Duration::from_secs(30);
 
 /// Redirects followed before the test gives up: grd does exactly one.
@@ -32,7 +32,7 @@ const MAX_REDIRECTS: usize = 3;
 #[ignore = "needs a real RDP server: make live_login"]
 async fn a_real_server_logs_us_in_and_serves_the_desktop() {
     // The proxy's own logger, so `RUST_LOG=debug make live_login` traces the login as
-    // docs/test-server.md says it does: until 2026-11-16 this test installed none, and the
+    // docs/testing/test-server.md says it does: until 2026-11-16 this test installed none, and the
     // variable did nothing.
     remo_log::init();
     let config = LiveConfig::from_env().unwrap_or_else(|e| panic!("the RDP_* variables: {e}"));

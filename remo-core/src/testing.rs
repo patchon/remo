@@ -897,7 +897,7 @@ pub fn display_control_open() -> Vec<u8> {
 /// (MS-RDPEDYC 2.2.3.2) on the channel [`display_control_open`] opened:
 /// `MaxNumMonitors`, `MaxMonitorAreaFactorA` and `MaxMonitorAreaFactorB`.
 /// The test server's are 16 monitors and 2^30 square pixels
-/// (`docs/test-server.md`), which 16, 8192 and 8192 give. After it the
+/// (`docs/testing/test-server.md`), which 16, 8192 and 8192 give. After it the
 /// session can send a layout (`RdpSession::request_monitor_layout`).
 pub fn display_control_caps(max_monitors: u32, area_a: u32, area_b: u32) -> Vec<u8> {
     // DISPLAYCONTROL_HEADER (2.2.1.1): Type CAPS, then a Length that counts

@@ -1701,7 +1701,7 @@ mod tests {
     }
 
     /// What gnome-remote-desktop's display control sends: 16 monitors and
-    /// 2^30 square pixels (`docs/test-server.md`).
+    /// 2^30 square pixels (`docs/testing/test-server.md`).
     fn grd_caps() -> crate::protocol::rdpedisp::DisplayCaps {
         crate::protocol::rdpedisp::DisplayCaps {
             max_monitors: 16,

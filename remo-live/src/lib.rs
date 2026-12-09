@@ -1,7 +1,7 @@
 //! The checks against a real RDP server: `make live_login` and
 //! `make live_clipboard` (`tests/live_login.rs`, `tests/live_clipboard.rs`),
 //! which `make check` compiles and never runs, since the gate works on a
-//! machine without a server (`docs/test-server.md`).
+//! machine without a server (`docs/testing/test-server.md`).
 //!
 //! A native harness, not a client: it reads the `RDP_*` variables
 //! ([`LiveConfig`]), dials with [`connect`] over [`NativeTransport`], and

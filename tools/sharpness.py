@@ -11,7 +11,7 @@ on the client, with the pattern pixel for pixel.
 remote desktop (it draws one pattern pixel per device pixel whatever the
 zoom), take a PNG screenshot on the client with both magenta corners in it,
 and give both files to `analyse`, which reads the pattern back out of the
-page, so it compares against exactly what was shown. docs/test-server.md,
+page, so it compares against exactly what was shown. docs/testing/measuring.md,
 "Sharpness: a screenshot from the client", has the steps.
 
 Each tile isolates one cause:
@@ -258,7 +258,7 @@ def verdict(kept, scaled, text_y, worst):
     elif not across:
         causes.append('resampled horizontally only, with every edge in place: vertical lines are '
                       'lost, horizontal ones kept. A picture stretched and shrunk back, such as one '
-                      'drawn through a non-square display size (docs/test-server.md)')
+                      'drawn through a non-square display size (docs/testing/test-server.md)')
     elif not down:
         causes.append('resampled vertically only, with every edge in place: horizontal lines are '
                       'lost, vertical ones kept')
