@@ -157,8 +157,11 @@ harness's Chrome, against the lab (2026-12-08):
   full resolution already costs a computer's high-resolution display on
   such a server, and the remedy is the same: the connection's switch off,
   which the ? says. Nothing in RDP tells the page that a scale was not
-  taken. **Open, the maintainer's to decide**: whether a touch screen
-  should start with it off.
+  taken. Whether a touch screen should start with it off was the
+  maintainer's to decide, and they decided on 2026-12-09 that it stays on,
+  as a new connection has it everywhere: a sharp picture on every phone is
+  worth more than sparing the servers that ignore the scale, where the ?
+  says to turn it off.
 - **A press on a computer** straight after a Desktop size is chosen on a
   Windows server is sent as it comes, and can be lost the same way. It was
   not looked into: a mouse is not used the way a tap after a pinch is.

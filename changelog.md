@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 (2026-11-22)
+## 0.1.0 (unreleased)
 
 The first release of remo: Remote Desktop in the browser, made of
 remo-client, the app in the browser, and remo-proxy, the program that serves
@@ -25,12 +25,30 @@ it and carries its connection to the RDP server.
 - **The clipboard** both ways, per connection and off by default: text,
   images (PNG, JPEG, GIF, bitmaps) and files, a large copy streamed to disk;
   control characters removed from text that comes from the remote by default.
-- **Sound**, Opus or PCM, with volume and mute on the session bar.
-- **The keyboard** as the keys pressed, Mac shortcuts, AltGr on Windows, four
-  ways to send keys on a slow network; touch gestures, zoom and an on-screen
-  keyboard on a phone.
+  A large paste goes a slice at a time, so sound and typing carry on while it
+  crosses; each connection says its largest text, 2 MiB unless you choose 8
+  or 32. With Sync automatically in Chrome, a copy made while the session is
+  reconnecting is offered once it is back.
+- **Sound**, Opus or PCM, with volume and mute on the session bar, kept whole
+  on a shaky connection: a little later rather than broken up.
+- **Your camera and microphone** shared with the remote computer's
+  applications, from Settings, under Devices, each connection remembering
+  whether it shares them; and to a Windows server other USB devices your
+  browser can open with WebUSB. Nothing is shared until you share it, and
+  the session bar shows a mark while anything is.
+- **The keyboard** as the keys pressed, Mac shortcuts, AltGr on Windows. Each
+  key goes pressed and released at once unless a connection chooses another
+  way, so neither a delay nor a connection that drops can make the remote
+  repeat it.
+- **On a phone or tablet**, touch gestures and zoom, a desktop in the
+  screen's shape, drawn with the screen's own pixels so its text is sharp
+  however far you zoom in, and an on-screen keyboard the picture and the
+  session bar make room for, with a pinch out to see all of the desktop over
+  it.
 - **Reconnects** on its own after a lost connection, back into the same
-  session on gnome-remote-desktop.
+  session on gnome-remote-desktop, also from a tab in the background on a
+  computer; a line at the top of the window says when the connection is
+  unstable.
 - **remo-proxy** refuses by default: an allowlist checked after DNS, RDP's
   first bytes each way, Origin checks, session and connection limits and
   timeouts; it logs who and where, never what. `--version` names its build.
@@ -61,8 +79,14 @@ The README's Compatibility says what each server does differently.
   none from remo: you type it at the server's own sign-in window.
 - A Windows server that asks the client for a Remote Desktop licence is
   refused.
-- Not supported: drive, printer, smart card and USB redirection, the
-  microphone and camera, RemoteApp, RD Gateway and Kerberos sign-in.
+- USB devices go to a Windows server alone, and only those of the classes a
+  browser can open: a webcam or a microphone goes as a camera and a
+  microphone, and a keyboard, a mouse or a disk not at all.
+- On gnome-remote-desktop a shared microphone can be silent for a whole
+  recording, the server's own doing; a PipeWire setting on the server
+  removes it (the README's Compatibility).
+- Not supported: drive, printer and smart card redirection, RemoteApp, RD
+  Gateway and Kerberos sign-in.
 - The container image is built for x86_64.
 
 ### Licence
