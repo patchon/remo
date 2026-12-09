@@ -1,10 +1,13 @@
 # Running remo in a container
 
-The whole of remo ships as one container image, `ghcr.io/patchon/remo`: the
-proxy with remo-client built into it, on Red Hat's Universal Base Image 10.
-The machine that runs it needs a container runtime and nothing else.
+This page shows you how to run remo in a container, from turning on Remote
+Login to starting remo automatically at boot.
 
-These steps start from a fresh Fedora 44 or 45 install, Workstation or
+The whole of remo ships as one container image, `ghcr.io/patchon/remo`. It
+holds the proxy with remo-client built into it, on Red Hat's Universal Base
+Image 10, so the machine that runs it needs nothing but a container runtime.
+
+The steps start from a fresh Fedora 44 or 45 install, Workstation or
 Server, which comes with podman. They assume the container runs on the same
 computer as the remote desktop, which is the usual setup:
 
