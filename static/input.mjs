@@ -3053,17 +3053,24 @@ export function takesText(el) {
 /// 640 x 856 to 884 and back, a keyboard). So while a keyboard is or may be
 /// up, `editing` (a text field has the focus: `takesText`) or the visual
 /// viewport saying one is (`viewHeight` against `windowHeight`,
-/// `softKeyboardShown`), a window whose Fit desktop is as wide as the one
-/// running, `width` against `widthRunning`, is not followed. Nor while the
+/// `softKeyboardShown`), a window as wide as the one a desktop was last
+/// asked for, `width` against `widthAsked`, is not followed. Nor while the
 /// room is still `held` as a keyboard found it (`heldRoom`): the keyboard
 /// just gone, the browser's own part of the window not back yet. A keyboard
 /// never changes a window's width; a phone turned does, and that is
 /// followed, keyboard or not. The page follows the window again when the
 /// keyboard has gone.
-export function fitWaitsForKeyboard({ touch, editing, held, viewHeight, windowHeight, width, widthRunning } = {}) {
+///
+/// The widths are the window's, never the desktop's
+/// (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8): a
+/// touch screen's Fit keeps the window's shape, so the desktop of a window
+/// lower than the smallest desktop is as wide as its height asks, and a
+/// keyboard's 28 px on a phone on its side, 857 x 380, would be a desktop
+/// of 1008 x 480 for one of 1082: another width, and no phone turned.
+export function fitWaitsForKeyboard({ touch, editing, held, viewHeight, windowHeight, width, widthAsked } = {}) {
   if (touch !== true) return false;
   if (editing !== true && held !== true && !softKeyboardShown(viewHeight, windowHeight)) return false;
-  return Number.isFinite(width) && width === widthRunning;
+  return Number.isFinite(width) && width === widthAsked;
 }
 
 /// The most a view zooms the whole desktop, the zoom within which a view
@@ -3076,7 +3083,7 @@ export const ZOOM_LEAST = 0.25;
 /// out whole, is whole in the `room` it shows in. 1 wherever the room holds
 /// the box, which is everywhere but under a phone's keyboard: the box is
 /// fitted into the room as the keyboard found it, and the room over the keys
-/// is shorter (448 x 599 in 448 x 432 on the lab's phone: 0.72). There a
+/// is shorter (448 x 856 in 448 x 432 on the lab's phone: about a half). There a
 /// pinch goes on past whole until all of the desktop shows over the keys
 /// (docs/design/2026-10-20-phone-step-3.md, A pinch past whole; the
 /// maintainer's ask of 2026-12-08). Never under ZOOM_LEAST, whatever the

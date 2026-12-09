@@ -2878,12 +2878,15 @@
                 <p id="touchFullResCostHelp" hidden>Full resolution means more pixels, and more still while zoomed in. That is more for the remote desktop to draw and send, and for this screen's device to decode. On a slow connection, or where the remote desktop shows everything smaller instead of sharper, off is the better choice.</p>
                 <p id="fullResHelp">On a high-resolution screen each size is how big the desktop looks. With Use full resolution on, the remote desktop gets every pixel of this screen and draws everything at a matching scale, so its text is as sharp as this computer's. With it off, the remote desktop gets the size as it looks, and the browser enlarges the picture, which is softer.</p>
                 <p id="fullResCostHelp">Full resolution means more pixels: four times as many on a screen at 200%. That is more for the remote desktop to draw and send, and for this computer to decode. On a slow connection or an older computer, off can be the better choice. At 100% both are the same.</p>
-                <p>Fit to browser window makes the desktop the size of this window, and changes it when the window changes size.</p>
-                <!-- A touch screen's two, where they are offered
-                     (moreSpaceHidden;
+                <!-- Fit on a computer, and on a touch screen, where the
+                     desktop has the screen's shape (choiceSize;
                      docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md,
-                     More space). -->
-                <p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop one and a half times as wide and as tall as this screen, and most space twice. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>
+                     8). -->
+                <p id="fitHelpLine">Fit to browser window makes the desktop the size of this window, and changes it when the window changes size.</p>
+                <p id="touchFitHelpLine" hidden>Fit to browser window gives the desktop the shape of this screen, so it fills the screen. Turn the screen, and the desktop changes with it.</p>
+                <!-- A touch screen's larger one, where it is offered
+                     (moreSpaceHidden; the same design, 7 and 8). -->
+                <p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>
                 <p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two, and the remote desktop gets a monitor for each half.</p>
               </div>
               <div class="boxed">
@@ -9792,6 +9795,17 @@
     // size the server chose itself, a computer's desktop).
     let desktopLooks = null;
 
+    // How wide the window was, in CSS px, when a desktop was last asked
+    // for it: at Connect and at each request made of desktopFor's answer
+    // (its `windowWidth`), never at one for the desktop running with other
+    // pixels (denseDesktop), which measures no window. null before the
+    // first. It is what tells a phone's keyboard from a phone turned
+    // (fitWaitsForKeyboard): a keyboard never changes a window's width,
+    // while the desktop a touch screen's Fit asks for can be another width
+    // for a window only taller, its shape being the window's
+    // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8).
+    let windowAsked = null;
+
     // The density a touch screen asks its desktop at, pixels to each pixel
     // of `looks`, what it looks like
     // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md): 1 with
@@ -9835,9 +9849,10 @@
     }
 
     // The desktop to ask for with `choice`, `{ width, height, scale, ratio,
-    // monitors }`: how many pixels, the scale that keeps them legible, the
-    // ratio they were asked at, and the layout connect() is given, null for
-    // every choice of one desktop. "Fit to browser window" on a high-DPI
+    // monitors, windowWidth }`: how many pixels, the scale that keeps them
+    // legible, the ratio they were asked at, the layout connect() is given,
+    // null for every choice of one desktop, and how wide the window it was
+    // measured in is (windowAsked). "Fit to browser window" on a high-DPI
     // display is the window in *device* pixels, with a scale to match -- ask
     // for the pixels without the scale and the server draws the same UI
     // half the apparent size.
@@ -9855,9 +9870,14 @@
       // of that as it is shown with (touchDensity): `looks` is kept with
       // the request, since it is what says that a desktop of other pixels
       // is the same desktop.
+      //
+      // And there Fit has the window's shape (displaySize's `touch`): the
+      // desktop is shown whole and scaled to fit, so one of the window's
+      // shape fills the screen
+      // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8).
       if (onTouchScreen && choice !== TWO_MONITORS && choice !== ALL_SCREENS) {
-        const whole = displaySize(choice, viewport, 1, desktop_pixels);
-        return denseDesktop({ width: whole.width, height: whole.height });
+        const whole = displaySize(choice, viewport, 1, desktop_pixels, true);
+        return { ...denseDesktop({ width: whole.width, height: whole.height }), windowWidth: viewport.width };
       }
       const ratio = ratioFor();
       // The ratio goes to displaySize rather than to the viewport: a fixed
@@ -9868,10 +9888,10 @@
       const monitors = displayLayout(choice, viewport, ratio, desktop_pixels);
       if (monitors) {
         const { width, height } = layout_desktop(monitors);
-        return { width, height, scale: monitors[0].scale, ratio, monitors };
+        return { width, height, scale: monitors[0].scale, ratio, monitors, windowWidth: viewport.width };
       }
       const { width, height, scale } = displaySize(choice, viewport, ratio, desktop_pixels);
-      return { width, height, scale, ratio, monitors: null };
+      return { width, height, scale, ratio, monitors: null, windowWidth: viewport.width };
     }
 
     // The ratio the desktop now on screen was asked at, the devicePixelRatio
@@ -10170,6 +10190,9 @@
       // window is not followed; this is the one place all of them pass.
       if (!controller || sizeLocked(sessionLayout)) return;
       const { width, height, scale, ratio } = want;
+      // The window this desktop was measured in, where it was measured in
+      // one (windowAsked), whether or not anything is sent for it.
+      if (Number.isFinite(want.windowWidth)) windowAsked = want.windowWidth;
       if (debugState.width === width && debugState.height === height
           && desktopRatio === ratio) {
         // Already there. Asking again would be a request that can never be
@@ -10256,22 +10279,23 @@
       // Only while that is the choice: picking a fixed size is how you say
       // the desktop should stop following the window.
       if (!controller || !followsWindow(sizeChoice, sessionLayout)) return;
-      // The window by the choice running: Fit, or Fit with more space.
-      const want = desktopFor(sizeChoice);
       // A keyboard's change of a phone's window is not followed: the
       // browser's address bar shrunk while it is up, or the page resized for it
       // (fitWaitsForKeyboard; the maintainer's recording of 2026-12-07,
       // the remote desktop resized as the keyboard came and again as it
       // went). The window is followed again when the keyboard has gone.
-      // Widths as the desktops look, where the page knows: the same
-      // desktop at another density (touchDensity) is no other width.
+      // Told by the window's own width against the window a desktop was
+      // last asked for (windowAsked), never by the desktops' widths: a
+      // touch screen's Fit has the window's shape, so a window only taller
+      // can be a desktop of another width.
       const view = window.visualViewport;
       if (fitWaitsForKeyboard({
         touch: onTouchScreen, editing: takesText(document.activeElement), held: onTouchScreen && roomKept() !== null,
         viewHeight: view ? view.height : undefined, windowHeight: window.innerHeight,
-        width: want.looks ? want.looks.width : want.width,
-        widthRunning: want.looks && desktopLooks ? desktopLooks.width : debugState.width,
+        width: stageViewport().width, widthAsked: windowAsked,
       })) return;
+      // The window by the choice running: Fit, or Fit with more space.
+      const want = desktopFor(sizeChoice);
       // The window as it was at another density is the follower's kind of
       // request, and as quiet.
       requestDesktopSize(sizeChoice, want, sameLooks(want.looks, desktopLooks));
@@ -10483,6 +10507,9 @@
     document.getElementById('touchFullResCostHelp').hidden = !onTouchScreen;
     document.getElementById('fullResHelp').hidden = onTouchScreen;
     document.getElementById('fullResCostHelp').hidden = onTouchScreen;
+    // And what Fit to browser window is there: the screen's shape.
+    document.getElementById('fitHelpLine').hidden = onTouchScreen;
+    document.getElementById('touchFitHelpLine').hidden = !onTouchScreen;
 
     // ── The clipboard's settings ──────────────────────────────────────────────
     // Per connection, beside audio and density, since whether to trust a
@@ -14864,6 +14891,9 @@
       // moment later, which is what the picture rebuilding itself was.
       desktopRatio = want.ratio;
       desktopLooks = want.looks || null;
+      // And the window this login's desktop was measured in (windowAsked);
+      // none for Use all screens, whose layout is its windows'.
+      windowAsked = Number.isFinite(want.windowWidth) ? want.windowWidth : null;
       // The new session's canvas geometry; Use all screens' is its Desk's.
       freeOneCanvas();
       oneCanvas = windows ? null : new OneCanvas();

@@ -386,29 +386,35 @@ export function allScreensTabHint(mac) {
 /// Not a fixed size: take the browser window instead.
 export const FIT_TO_WINDOW = 'Fit to browser window';
 
-/// The window's shape with more of the desktop on it: one and a half times
-/// the window a side, and twice (`fitTimes`). A touch screen's choices
-/// (`moreSpaceHidden`), where a desktop is shown whole and scaled to fit,
-/// so a larger one is more on the screen with everything smaller, and a
-/// pinch zooms in (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md,
-/// More space; the maintainer's ask of 2026-12-08). A build from before
-/// them reads a connection stored with one as `DEFAULT_DISPLAY`, as it
-/// reads any choice it does not offer.
+/// The window's shape with more of the desktop on it: twice the window a
+/// side (`fitTimes`). A touch screen's choice (`moreSpaceHidden`), where a
+/// desktop is shown whole and scaled to fit, so a larger one is more on the
+/// screen with everything smaller, and a pinch zooms in
+/// (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 7 and 8;
+/// the maintainer's ask of 2026-12-08, and their choice of one larger
+/// choice the day after). A build from before it reads a connection stored
+/// with it as `DEFAULT_DISPLAY`, as it reads any choice it does not offer.
 export const FIT_MORE_SPACE = 'Fit to browser window, more space';
-export const FIT_MOST_SPACE = 'Fit to browser window, most space';
+
+/// A choice offered once under a name that went, by the choice that asks
+/// for the same desktop now (`normaliseDisplay`). For the one day both were
+/// offered, 2026-12-08 on testhost's deployment, more space was one and a
+/// half times the window and `Fit to browser window, most space` twice;
+/// twice is what stayed, as more space, so a connection stored with most
+/// space keeps the desktop it asked for.
+const DISPLAY_RENAMED = new Map([['Fit to browser window, most space', FIT_MORE_SPACE]]);
 
 /// How many times the window, a side, the desktop `choice` asks for is: 1
-/// for Fit, more for the two with more space, and `null` for a choice that
-/// is not the window's. What makes a choice follow the window
-/// (`followsWindow`) is that this is a number.
+/// for Fit, 2 for Fit with more space, and `null` for a choice that is not
+/// the window's. What makes a choice follow the window (`followsWindow`) is
+/// that this is a number.
 export function fitTimes(choice) {
   if (choice === FIT_TO_WINDOW) return 1;
-  if (choice === FIT_MORE_SPACE) return 1.5;
-  if (choice === FIT_MOST_SPACE) return 2;
+  if (choice === FIT_MORE_SPACE) return 2;
   return null;
 }
 
-/// Whether Desktop size leaves a Fit with more space out: everywhere but on
+/// Whether Desktop size leaves Fit with more space out: everywhere but on
 /// a touch screen (`touch`), since a computer shows a desktop at its own
 /// size and one larger than its window only scrolls there, unless it is
 /// the choice made (`chosen`), so the list never shows nothing chosen.
@@ -442,14 +448,17 @@ export const DEFAULT_DISPLAY = '1280 × 800';
 export const FIXED_CHOICES = ['1024 × 768', DEFAULT_DISPLAY, '1440 × 900', '1920 × 1080'];
 
 /// What the Display control offers, in the order it offers it: the fixed
-/// sizes, then those that are not a size: Fit and its two with more space,
+/// sizes, then those that are not a size: Fit and Fit with more space,
 /// which are the window's, then `TWO_MONITORS` and after it `ALL_SCREENS`.
-export const DISPLAY_CHOICES = [...FIXED_CHOICES, FIT_TO_WINDOW, FIT_MORE_SPACE, FIT_MOST_SPACE, TWO_MONITORS, ALL_SCREENS];
+export const DISPLAY_CHOICES = [...FIXED_CHOICES, FIT_TO_WINDOW, FIT_MORE_SPACE, TWO_MONITORS, ALL_SCREENS];
 
 /// A stored choice, or `DEFAULT_DISPLAY` for anything this build does not
 /// offer: a hand-edited value, or a size an older version of the list had.
+/// A choice whose name went is the one that asks for its desktop now
+/// (`DISPLAY_RENAMED`).
 export function normaliseDisplay(value) {
-  return DISPLAY_CHOICES.indexOf(value) === -1 ? DEFAULT_DISPLAY : value;
+  const choice = DISPLAY_RENAMED.get(value) ?? value;
+  return DISPLAY_CHOICES.indexOf(choice) === -1 ? DEFAULT_DISPLAY : choice;
 }
 
 /// The size any other choice falls back to.
@@ -491,7 +500,9 @@ export function displayChoiceFor(width, height) {
 /// `desktop_pixels` (a fake in the tests).
 ///
 /// A fixed choice is the pair it names, and `FIT_TO_WINDOW` the viewport,
-/// both in CSS px. A fixed choice names an *apparent* size, the way macOS's
+/// both in CSS px. `touch`, the screen is a touch screen, where a desktop
+/// is shown whole and scaled to fit: there Fit keeps the window's shape
+/// (`choiceSize`), and only `true` says so. A fixed choice names an *apparent* size, the way macOS's
 /// "Looks like 1920 x 1080" does: on a display with two pixels per point it
 /// is asked for at twice that, with a scale factor to match, so it reads the
 /// same and is drawn sharp, and `ratio` of 1 gives the literal reading
@@ -510,8 +521,8 @@ export function displayChoiceFor(width, height) {
 /// `TWO_MONITORS` has no branch here: it is a layout (`displayLayout`), and
 /// its desktop is the wasm's `layout_desktop` of it, so it falls back as any
 /// choice that is not a size does.
-export function displaySize(choice, viewport, ratio, pixels) {
-  const css = choiceSize(choice, viewport);
+export function displaySize(choice, viewport, ratio, pixels, touch) {
+  const css = choiceSize(choice, viewport, touch === true);
   const device = pixels(css.width, css.height, ratio);
   return { ...policy(device), scale: device.scale };
 }
@@ -598,21 +609,26 @@ export function denseSize(looks, ratio, pixels) {
 }
 
 /// The CSS size `choice` names: a fixed choice's pair, Fit's `viewport`,
-/// that viewport as many times over as a Fit with more space asks
+/// that viewport as many times over as Fit with more space asks
 /// (`fitTimes`), or the default size for anything unreadable.
 ///
-/// A Fit with more space keeps the window's shape, which is what it is
-/// for: where its times of the window are under the smallest desktop on a
-/// side, it is as many times the window as that side asks, both ways, so a
-/// narrow phone's is still the phone's shape. Fit itself is the window as
-/// it is, each side held to the floor by `policy`, as it always was. In
-/// whole CSS px, which is what core is asked about.
-function choiceSize(choice, viewport) {
+/// Fit with more space keeps the window's shape, which is what it is for:
+/// where its times of the window are under the smallest desktop on a side,
+/// it is as many times the window as that side asks, both ways, so a
+/// narrow phone's is still the phone's shape. So does Fit itself on a touch
+/// screen (`shaped`), where a desktop is shown whole and scaled to fit: a
+/// phone's window of 448 x 857 has 640 x 1224, which fills it, where the
+/// floor's width with the window's height, 640 x 856, left black over and
+/// under the picture (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md,
+/// 8). A computer's Fit is the window as it is, each side held to the floor
+/// by `policy`, as it always was: a desktop larger than its window only
+/// scrolls there. In whole CSS px, which is what core is asked about.
+function choiceSize(choice, viewport, shaped = false) {
   const times = fitTimes(choice);
   if (times !== null) {
     const stage = measuredViewport(viewport);
     if (!stage) return DEFAULT_SIZE;
-    if (times === 1) return stage;
+    if (times === 1 && !shaped) return stage;
     const by = Math.max(times, MIN.width / stage.width, MIN.height / stage.height);
     return { width: Math.round(stage.width * by), height: Math.round(stage.height * by) };
   }
@@ -947,8 +963,8 @@ export function standingWrite({ line, now, shown, clipboard }) {
   return null;
 }
 
-/// Whether the desktop follows the browser window: `FIT_TO_WINDOW` or one
-/// of its two with more space chosen (`fitTimes`), in a session whose size
+/// Whether the desktop follows the browser window: `FIT_TO_WINDOW` or
+/// `FIT_MORE_SPACE` chosen (`fitTimes`), in a session whose size
 /// the page may change. Following is a one-monitor request after every
 /// drag, and the canvas the resize handler stretches to the window would
 /// stay stretched with no request to answer it.

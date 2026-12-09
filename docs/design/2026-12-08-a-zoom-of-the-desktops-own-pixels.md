@@ -234,5 +234,96 @@ or half the size is of use there, and what the larger desktop costs it.
 Most space on Windows, and xrdp with either. **Open, the maintainer's to
 decide**
 once tried: whether Fit itself should have a phone's shape, so that it
-fills the screen as these do (`ideas.md`), and whether both choices stay.
+fills the screen as these do, and whether both choices stay. Both were
+decided the next day: section 8.
+
+## 8. One larger choice, and Fit in the window's shape (2026-12-09)
+
+The maintainer tried both choices on the phone for a day and asked whether
+both are needed. What each asks for, by the page's own rule:
+
+| Window | Choice | Desktop | Shown at | Fills the window |
+|---|---|---|---|---|
+| A phone upright, 448 x 857 | Fit | 640 x 856 | 70 % | 70 % |
+| | more space | 672 x 1286 | 67 % | all of it |
+| | most space | 896 x 1714 | 50 % | all of it |
+| A tablet upright, 820 x 1106 | Fit | 820 x 1106 | 100 % | all of it |
+| | more space | 1230 x 1658 | 67 % | all of it |
+| | most space | 1640 x 2212 | 50 % | all of it |
+
+On a phone more space was Fit with the screen filled and little else: a
+twentieth wider, everything on it within three points of the size it has
+under Fit. What it gave was the window's shape, which is what Fit itself was
+missing there (section 7's open question). Only most space was more of the
+desktop.
+
+**Decided** (the maintainer's yes to the proposal, 2026-12-09):
+
+- **On a touch screen Fit to browser window keeps the window's shape.**
+  A desktop is shown whole and scaled to fit there, so where the smallest
+  desktop, 640 x 480, is larger than the window on a side, the desktop is as
+  many times the window as that side asks, both ways: 640 x 1224 in a
+  window of 448 x 857, at the size everything had under Fit before, and the
+  screen filled. It is section 7's rule for the larger choices at one time
+  the window (`choiceSize`, by `displaySize`'s `touch`, which the page's
+  `desktopFor` gives it). A window no smaller than the smallest desktop, a
+  tablet's, has the desktop it always had. A computer's Fit is as it was,
+  each side held to the floor: a desktop larger than a computer's window
+  only scrolls there.
+- **One larger choice, Fit to browser window, more space, at twice the
+  window a side** (`FIT_MORE_SPACE`, `fitTimes`): what most space was. One
+  and a half times is gone. What a tablet loses is the step between: a
+  small pinch in from half size shows as much, and sharp, since the density
+  follows the zoom (section 1).
+- **A connection stored with that day's choices keeps what it asked for**
+  (`normaliseDisplay`): `Fit to browser window, most space` reads as more
+  space, the same desktop under the name that stays. One stored with more
+  space while that was one and a half times now gets twice, the choice's
+  meaning having changed under it; both were offered for one day, on
+  testhost's deployment alone.
+- **The phone's keyboard is told by the window's width, never the
+  desktop's.** Until now a window's Fit desktop was as wide as the window
+  asked, whatever its height, so `fitWaitsForKeyboard` compared the width of
+  the desktop Fit would ask for with the one running. With the window's
+  shape kept, a window lower than the smallest desktop, a phone on its side
+  at 857 x 380, has a desktop as wide as its height asks, 1082 x 480, and
+  the 28 px Chrome gives the window while a keyboard is up (section 3 of
+  `docs/design/2026-10-20-phone-step-3.md`) would make it 1008 x 480: a
+  desktop of another width, asked for as the keyboard came and again as it
+  went, which is the fault of 2026-12-07 over again. So the page keeps the
+  width of the window a desktop was last asked for (`windowAsked`, set where
+  a request for the window is made and at Connect, never by the same
+  desktop asked at another density) and holds the window now to that. A
+  keyboard never changes a window's width; a phone turned does, and is
+  followed.
+
+What this changes of what was measured before: a phone's Fit picture is the
+whole screen, 448 x 857, where it was 448 x 599, so the least a view zooms
+with the keyboard up (`wholeZoom`, `docs/design/2026-10-20-phone-step-3.md`,
+A pinch past whole) is the room over the keys by the screen's height, about
+a half on the lab's phone where it was 0.72. The rules are as they were.
+And 640 x 1224 at the 350 % a zoom to twice asks for is 9.6 million pixels,
+past the 4K budget (section 2), so a zoom to twice asks for 300 % there.
+
+Measured the same day, with the page as a phone of 448 x 857 CSS px at a
+ratio of 2.625 on the lab's guests (nothing on the phone itself):
+
+- gnome-remote-desktop on Fedora: Fit asked for 1120 x 2142 at 175 %,
+  looking 640 x 1224, and was given it; the picture 448 x 856, half a pixel
+  down the screen; a tap landed within 2 of the guest's pixels of its place.
+  The keyboard up and down asked for nothing, and the picture came back to
+  where it was. Turned to 857 x 380, the page asked for 2164 x 960 at 200 %,
+  looking 1082 x 480, the picture 856 x 380; the keyboard there, its window
+  28 px taller, asked for nothing either, where the rule by the desktops'
+  widths asks for one (the page test of the turned phone fails so, shown
+  before the rule was believed). A pinch past whole with the keyboard up
+  stopped with all of the desktop over the keys, 226 x 432, and asked the
+  server for nothing.
+- Windows 11: the same desktops at the same scales, the turned phone and its
+  keyboard as on GNOME, every tap within 2 pixels.
+
+Taps on a view made smaller than whole land 2 to 4 of the guest's pixels
+from their places, as on 2026-12-08 with Fit at 640 x 856: there one of the
+display's pixels is nearly two of the desktop's, which the experiment's
+bound, made for a whole view, does not allow for.
 

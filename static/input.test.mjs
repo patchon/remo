@@ -7573,8 +7573,11 @@ test("fitWaitsForKeyboard: a touch screen's Fit desktop does not follow what a k
   // the window 28 CSS px taller, and gives it back as the keyboard goes. Fit to browser window followed both, so the remote
   // desktop was resized twice a keyboard, 640 x 958 to 986 and back, and
   // each answer laid the picture out anew. A keyboard never changes the
-  // window's width; a phone turned does.
-  const phone = { touch: true, editing: false, viewHeight: 885, windowHeight: 885, width: 640, widthRunning: 640 };
+  // window's width; a phone turned does. The widths are the window's own,
+  // now and when a desktop was last asked for, never the desktop's: with
+  // the window's shape kept, a low window's desktop is as wide as its
+  // height asks (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8).
+  const phone = { touch: true, editing: false, viewHeight: 885, windowHeight: 885, width: 448, widthAsked: 448 };
   eq(input.fitWaitsForKeyboard(phone), false, 'no keyboard: the window is followed');
   eq(input.fitWaitsForKeyboard({ ...phone, editing: true }), true, 'a text field has the focus: its keyboard is up, coming or going');
   eq(input.fitWaitsForKeyboard({ ...phone, viewHeight: 485 }), true, 'the visual viewport says a keyboard is up');
@@ -7584,8 +7587,12 @@ test("fitWaitsForKeyboard: a touch screen's Fit desktop does not follow what a k
   eq(input.fitWaitsForKeyboard({ ...phone, held: true }), true, 'the room held for a keyboard that has just gone');
   eq(input.fitWaitsForKeyboard({ ...phone, held: 'yes' }), false, 'only true is held');
   // Turned, or a split screen dragged: the width is another, and that is followed.
-  eq(input.fitWaitsForKeyboard({ ...phone, editing: true, viewHeight: 485, width: 986 }), false, 'another width is no keyboard');
-  eq(input.fitWaitsForKeyboard({ ...phone, editing: true, widthRunning: undefined }), false, 'no desktop running yet');
+  eq(input.fitWaitsForKeyboard({ ...phone, editing: true, viewHeight: 485, width: 885 }), false, 'another width is no keyboard');
+  for (const none of [undefined, null]) {
+    eq(input.fitWaitsForKeyboard({ ...phone, editing: true, widthAsked: none }), false, 'no desktop asked for a window yet');
+  }
+  // The name the rule had while it went by the desktop's width says nothing.
+  eq(input.fitWaitsForKeyboard({ ...phone, editing: true, widthAsked: undefined, widthRunning: 448 }), false);
   // A computer's window is its desktop, text field or not.
   for (const touch of [false, undefined, 'true', 1]) {
     eq(input.fitWaitsForKeyboard({ ...phone, touch, editing: true, viewHeight: 485 }), false, String(touch));
@@ -19306,17 +19313,26 @@ pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size
   eq([phone.el('density').disabled, phone.el('densityHint').textContent],
      [false, 'Sharper text, also when you zoom in'], 'the switch applies there, and its line says what it does');
   eq(text.includes('<p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two'), true, 'its own paragraph');
-  // And Fit with more space, a touch screen's two
-  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, More
-  // space), which a computer is not offered.
+  // And Fit with more space, a touch screen's own
+  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 7 and
+  // 8), which a computer is not offered: one larger choice, the
+  // maintainer's of 2026-12-09, where two were offered for a day.
   eq(phone.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
-     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space', 'Fit to browser window, most space'],
+     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space'],
      'the sizes, Fit and Fit with more space');
   eq(desk.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value).filter((v) => /more space|most space/.test(v)), [],
      'a computer: no Fit with more space');
-  eq([phone.el('moreSpaceHelpLine').hidden, desk.el('moreSpaceHelpLine').hidden], [false, true], 'and the ? says what they are where they are offered');
-  eq(text.includes('<p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop one and a half times as wide and as tall as this screen, and most space twice. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>'),
+  eq([phone.el('moreSpaceHelpLine').hidden, desk.el('moreSpaceHelpLine').hidden], [false, true], 'and the ? says what it is where it is offered');
+  eq(text.includes('<p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>'),
      true, 'in the page\'s words');
+  eq(/most space/.test(text), false, 'the choice that went is named nowhere on the page');
+  // What Fit is, a computer's line or a touch screen's, where the desktop
+  // has the screen's shape (the same design, 8).
+  const fitHelp = (run) => ['fitHelpLine', 'touchFitHelpLine'].map((id) => run.el(id).hidden);
+  eq([fitHelp(desk), fitHelp(phone)], [[false, true], [true, false]], "the ? on Fit: a computer's off a touch screen, the phone's on one");
+  eq([text.includes('<p id="fitHelpLine">Fit to browser window makes the desktop the size of this window, and changes it when the window changes size.</p>'),
+      text.includes('<p id="touchFitHelpLine" hidden>Fit to browser window gives the desktop the shape of this screen, so it fills the screen. Turn the screen, and the desktop changes with it.</p>')],
+     [true, true], 'each in the page\'s words');
   // A connection saved with it keeps it, shown and chosen, until another
   // choice is made.
   const saved = open(await runPage(text, { touch: true, screenDetails: false, connections: [savedEntry({ display: TWO_MONITORS })], lastUsed: 1 }));
@@ -30158,50 +30174,59 @@ pageRun('on a touch screen with Use full resolution off the desktop is asked at 
      'Use full resolution applies, off here, its row saying what it does');
 });
 
-pageRun("on a touch screen Fit with more space is this screen's shape with more of the desktop on it, in a session too, and follows a phone turned", async (text) => {
-  // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, More
-  // space, the maintainer's ask of 2026-12-08: a larger desktop to try on
-  // the phone. A window of 448 x 857 CSS px: Fit is 640 x 856 there, shown
-  // 448 x 599; more space is 672 x 1286, the window's own shape, which
-  // fills it.
+pageRun("on a touch screen Fit has this screen's shape and Fit with more space twice the window of desktop on it, in a session too, and each follows a phone turned", async (text) => {
+  // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 7 and 8:
+  // the maintainer's ask of 2026-12-08 for a larger desktop to try on the
+  // phone, and their choice of 2026-12-09. A window of 448 x 857 CSS px:
+  // Fit is 640 x 1224 there, the window's own shape, so it fills the
+  // screen, where the floor's width with the window's height, 640 x 856,
+  // was shown 448 x 599 with black over and under it; more space is
+  // 896 x 1714, twice the window.
   const run = await runPage(text, { touch: true, card: { density: true }, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
   Object.assign(run.tab, { innerWidth: 448, innerHeight: 857, devicePixelRatio: 2.625 });
   run.el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
-  await oneWindowLive(text, 'Fit to browser window, more space', run);
+  await oneWindowLive(text, 'Fit to browser window', run);
   const { el } = run;
   const canvas = el('rdp-canvas');
   const answer = (width, height) => run.o.onResize(width, height, [{ x: 0, y: 0, width, height }]);
   const looks = () => run.tab.remoStatistics().find((g) => g.title === 'Display').rows.map((r) => r.key + '=' + r.value)[1];
   const asked = () => run.controller.sizes.splice(0);
-  // One and a half times the window a side, with the pixels the phone
-  // shows it with: 2.625 of the display's to each 1.5 of the desktop's,
-  // 1.75 to one.
-  eq([run.o.width, run.o.height, run.o.scale], [1176, 2250, 175], 'at Connect: what looks 672 x 1286, at 175 %');
-  answer(1176, 2250);
+  // With the pixels the phone shows it with: 2.625 of the display's to each
+  // 640 / 448 of the desktop's, 1.8375 to one, which the step of 175 % is
+  // within a twentieth of.
+  eq([run.o.width, run.o.height, run.o.scale], [1120, 2142, 175], 'at Connect: what looks 640 x 1224, at 175 %');
+  answer(1120, 2142);
   await waitOut(run, 400);
-  eq(looks(), 'Scale=175 %, looks like 672 × 1286', "Statistics' Display says it");
-  eq([canvas.width, canvas.height, parseFloat(canvas.style.height)], [1176, 2250, 857], 'shown whole, as tall as the window: it fills the screen');
-  eq(448 - parseFloat(canvas.style.width) <= 1, true, 'and as wide, to within the pixel its whole and even sides leave: ' + canvas.style.width);
+  eq(looks(), 'Scale=175 %, looks like 640 × 1224', "Statistics' Display says it");
+  eq([canvas.width, canvas.height, canvas.style.width], [1120, 2142, '448px'], 'shown whole, as wide as the window: it fills the screen');
+  eq(857 - parseFloat(canvas.style.height) <= 1, true, 'and as tall, to within the pixel its whole sides leave: ' + canvas.style.height);
   eq(asked(), [], 'nothing more asked');
-  // The list in a session offers the two, and a pick asks for it and is
-  // the connection's.
+  // The list in a session offers the one with more space, and a pick asks
+  // for it and is the connection's.
   el('settingsBtn').dispatch('click');
   eq(el('sizeChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
-     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space', 'Fit to browser window, most space']);
-  eq(el('sizeSelect').value, 'Fit to browser window, more space', 'the one running');
-  choose(el, 'sizeSelect', 'Fit to browser window, most space');
-  const most = asked();
-  eq([most.length, storedEntries(run)[0].display], [1, 'Fit to browser window, most space'], 'asked for, and kept with the connection');
-  answer(most[0][0], most[0][1]);
+     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space']);
+  eq(el('sizeSelect').value, 'Fit to browser window', 'the one running');
+  choose(el, 'sizeSelect', 'Fit to browser window, more space');
+  // Twice the window a side is shown at half its size: 1.3125 of the
+  // display's pixels to one, the step of 125 %. Those are the pixels Fit
+  // had at 175 %, 1120 x 2142, with everything on them drawn smaller.
+  const more = asked();
+  eq([more, storedEntries(run)[0].display], [[[1120, 2142, 125]], 'Fit to browser window, more space'], 'asked for, and kept with the connection');
+  answer(1120, 2142);
   await waitOut(run, 400);
-  eq([looks().replace(/^Scale=\d+ %, /, ''), el('sizeSelect').value], ['looks like 896 × 1714', 'Fit to browser window, most space'],
+  eq([looks(), el('sizeSelect').value], ['Scale=125 %, looks like 896 × 1714', 'Fit to browser window, more space'],
      'twice the window a side, and the list names it once the remote desktop has it');
+  eq([parseFloat(canvas.style.width), 857 - parseFloat(canvas.style.height) <= 1], [448, true], 'and it fills the screen as Fit does');
   asked();
   // The phone turned: the window's other shape, twice over, since the
   // choice is the window's as Fit is.
-  Object.assign(run.tab, { innerWidth: 857, innerHeight: 448 });
+  const window = (width, height) => {
+    Object.assign(run.tab, { innerWidth: width, innerHeight: height });
+    el('canvasWrapper').rect = { left: 0, top: 0, width, height };
+  };
+  window(857, 448);
   Object.assign(run.tab.visualViewport, { width: 857, height: 448 });
-  el('canvasWrapper').rect = { left: 0, top: 0, width: 857, height: 448 };
   run.tab.dispatch('resize');
   await waitOut(run, 300);
   const turned = asked();
@@ -30209,25 +30234,53 @@ pageRun("on a touch screen Fit with more space is this screen's shape with more 
   answer(turned[0][0], turned[0][1]);
   await waitOut(run, 400);
   eq(looks().replace(/^Scale=\d+ %, /, ''), 'looks like 1714 × 896');
-  // The phone's keyboard asks for nothing, as with Fit: the window only
-  // taller is the same desktop across.
+  // And Fit there: a window lower than the smallest desktop, whose shape
+  // it keeps, so the desktop is as wide as its height asks.
+  choose(el, 'sizeSelect', 'Fit to browser window');
+  const low = asked();
+  eq(low.length, 1, 'Fit on the phone on its side is asked for');
+  answer(low[0][0], low[0][1]);
+  await waitOut(run, 400);
+  eq([looks().replace(/^Scale=\d+ %, /, ''), el('sizeSelect').value], ['looks like 918 × 480', 'Fit to browser window'], "the floor's height, and the window's shape across");
   asked();
-  run.tab.innerHeight = 476;
+  // The phone's keyboard asks for nothing there. Chrome's 28 px make the
+  // window 857 x 476, whose Fit desktop would be 864 x 480, another width:
+  // which is why the keyboard is told by the window's own width, the same
+  // as when the desktop was asked for, and never by the desktop's.
+  el('softKeys').tagName = 'TEXTAREA';
+  el('kbdBtn').dispatch('click');
+  el('softKeys').dispatch('focus');
+  window(857, 476);
+  run.tab.visualViewport.height = 200;
+  run.tab.visualViewport.dispatch('resize');
+  run.tab.dispatch('resize');
+  await waitOut(run, 1000);
+  eq(asked(), [], 'the keyboard up, the window only taller: nothing asked');
+  el('softKeys').dispatch('blur');
+  window(857, 448);
+  run.tab.visualViewport.height = 448;
+  run.tab.visualViewport.dispatch('resize');
+  run.tab.dispatch('resize');
+  await waitOut(run, 2000);
+  eq(asked(), [], 'and down again: nothing asked');
+  // Turned back with no keyboard, the window is another width: followed.
+  window(448, 857);
+  Object.assign(run.tab.visualViewport, { width: 448, height: 857 });
   run.tab.dispatch('resize');
   await waitOut(run, 300);
-  eq(asked().filter((s) => s[0] !== turned[0][0]), [], 'a window only taller asks for no other desktop');
+  eq(asked(), [[1120, 2142, 175]], 'upright again: its own shape asked for');
 
-  // A computer is not offered them, but runs one a connection has: the
-  // window one and a half times over, which scrolls there, and the picture
-  // is never stretched to the window while a resize is followed.
+  // A computer is not offered more space, but runs it where a connection
+  // has it: the window twice over, which scrolls there, and the picture is
+  // never stretched to the window while a resize is followed.
   const desk = await runPage(text, { connections: [savedEntry({ display: 'Fit to browser window, more space' })], lastUsed: 1 });
   Object.assign(desk.tab, { innerWidth: 1000, innerHeight: 700 });
   const shown = desk.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value);
-  eq([shown.includes('Fit to browser window, more space'), shown.includes('Fit to browser window, most space'), desk.el('moreSpaceHelpLine').hidden],
-     [true, false, false], 'the one chosen shows, with its line in the ?');
+  eq([shown.includes('Fit to browser window, more space'), desk.el('moreSpaceHelpLine').hidden],
+     [true, false], 'the one chosen shows, with its line in the ?');
   await oneWindowLive(text, 'Fit to browser window, more space', desk);
-  const stage = [desk.o.width / 1.5, desk.o.height / 1.5];
-  eq([Number.isInteger(stage[0]), Number.isInteger(stage[1]), desk.o.width > 1000], [true, true, true], 'one and a half times the stage: ' + [desk.o.width, desk.o.height]);
+  const stage = [desk.o.width / 2, desk.o.height / 2];
+  eq([Number.isInteger(stage[0]), Number.isInteger(stage[1]), desk.o.width > 1000], [true, true, true], 'twice the stage: ' + [desk.o.width, desk.o.height]);
   const deskCanvas = desk.el('rdp-canvas');
   desk.o.onResize(desk.o.width, desk.o.height, [{ x: 0, y: 0, width: desk.o.width, height: desk.o.height }]);
   desk.tab.innerWidth = 1100;
@@ -30236,17 +30289,29 @@ pageRun("on a touch screen Fit with more space is this screen's shape with more 
   eq(deskCanvas.style.width === '1100px', false, 'not stretched to the stage: ' + deskCanvas.style.width);
   desk.clock.now += 300;
   desk.tab.runTimers();
-  eq(desk.controller.sizes.map((s) => s[0]), [desk.o.width / 1000 * 1100], 'and the window as it now is, one and a half times over, is asked for');
-  eq(desk.o.width / 1000 * 1100, 1100 * 1.5 * desk.tab.devicePixelRatio, "in the display's pixels");
+  eq(desk.controller.sizes.map((s) => s[0]), [desk.o.width / 1000 * 1100], 'and the window as it now is, twice over, is asked for');
+  eq(desk.o.width / 1000 * 1100, 1100 * 2 * desk.tab.devicePixelRatio, "in the display's pixels");
+  // A computer's Fit is its window as it is, each side held to the floor:
+  // a desktop larger than its window only scrolls there.
+  const narrow = await runPage(text);
+  Object.assign(narrow.tab, { innerWidth: 448, innerHeight: 857, devicePixelRatio: 1 });
+  await oneWindowLive(text, 'Fit to browser window', narrow);
+  eq([narrow.o.width, narrow.o.height], [640, 856], "a computer's narrow window: no shape kept");
+
+  // A connection stored with most space, the day it was offered, has more
+  // space, which is the desktop it asked for: twice the window.
+  const old = await runPage(text, { touch: true, connections: [savedEntry({ display: 'Fit to browser window, most space' })], lastUsed: 1 });
+  eq(old.el('display').value, 'Fit to browser window, more space', 'read as the choice that stayed');
 });
 
 pageRun("on a touch screen Use full resolution asks for the desktop with this screen's pixels, and with a zoom's once the fingers have stopped", async (text) => {
   // docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, the
   // maintainer's ask of 2026-12-08: a zoom that zooms the desktop and not
-  // the picture. The same desktop, 640 x 856 as it looks, with as many
-  // pixels to each of those as the phone shows it with: a window of
-  // 448 x 857 CSS px at a ratio of 2.625 shows it 1176 device pixels wide,
-  // 1.8375 to one, which the step of 175 % is within a twentieth of.
+  // the picture. The same desktop, 640 x 1224 as it looks (a phone's Fit,
+  // the window's shape: the same design, 8), with as many pixels to each
+  // of those as the phone shows it with: a window of 448 x 857 CSS px at a
+  // ratio of 2.625 shows it 1176 device pixels wide, 1.8375 to one, which
+  // the step of 175 % is within a twentieth of.
   const phone = async () => {
     const run = await runPage(text, { touch: true, card: { density: true }, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
     Object.assign(run.tab, { innerWidth: 448, innerHeight: 857, devicePixelRatio: 2.625 });
@@ -30282,37 +30347,40 @@ pageRun("on a touch screen Use full resolution asks for the desktop with this sc
   const run = await phone();
   const { el } = run;
   const canvas = el('rdp-canvas');
-  eq([run.o.width, run.o.height, run.o.scale], [1120, 1498, 175], 'at Connect: what looks 640 x 856, at 175 %');
-  run.answer(1120, 1498);
+  eq([run.o.width, run.o.height, run.o.scale], [1120, 2142, 175], 'at Connect: what looks 640 x 1224, at 175 %');
+  run.answer(1120, 2142);
   await run.settled();
-  eq(run.box(), [1120, 1498, '448px', '599px', ''], 'shown whole, as wide as the window, as at 100 %');
-  eq(run.scale(), 'Scale=175 %, looks like 640 × 856', "Statistics' Display says it");
-  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  eq(run.box(), [1120, 2142, '448px', '856px', ''], 'shown whole, as wide as the window, as at 100 %');
+  eq(run.scale(), 'Scale=175 %, looks like 640 × 1224', "Statistics' Display says it");
+  // The box as a browser has it: half a pixel down the window, which the
+  // desktop's whole sides leave it short of.
+  canvas.rect = { left: 0, top: 0.5, width: 448, height: 856 };
   const said = el('sessionStatus').textContent;
   const asked = () => run.controller.sizes.splice(0);
   asked();
   wireOf(run);
   // A pinch to twice the size: the picture's own, at once, as before.
   run.pinch(350);
-  eq([run.box()[4], wireOf(run), asked()], ['translate(-150px, -271px) scale(2)', [['mouse_move', 374, 677]], []],
+  eq([run.box()[4], wireOf(run), asked()], ['translate(-150px, -399.5px) scale(2)', [['mouse_move', 374, 999]], []],
      'zoomed about the fingers, the pointer where the first landed, nothing asked while they move');
   // And once it has stood 400 ms where they left it, the desktop is asked
-  // with the pixels the zoom shows: 3.675 of the display's to one, the step
-  // of 350 %, and no more pixels than a 4K screen has.
+  // with the pixels the zoom shows: 3.675 of the display's to one, which
+  // is the step of 350 %, but 640 x 1224 at 350 % is 9.6 million pixels and
+  // a 4K screen has 8.3, so the step under it, 300 %.
   await waitOut(run, 399);
   eq(asked(), [], 'not before the picture has settled');
   await waitOut(run, 1);
-  eq(asked(), [[2240, 2996, 350]], 'the same desktop with the pixels of the zoom');
+  eq(asked(), [[1920, 3672, 300]], 'the same desktop with the pixels of the zoom, within a 4K screen');
   eq([el('sessionStatus').textContent, el('sizeChoices').children.some((r) => /Asking the remote desktop/.test(r.dataset.sub || ''))], [said, false],
      'said nowhere: not on the bar, not on the list of sizes');
   // A tap meanwhile waits for the answer: the server changes to the new
   // desktop at a moment the page cannot see, and a press sent now could be
   // read in either desktop's pixels. The box as a browser has it zoomed.
-  canvas.rect = { left: -150, top: -142, width: 896, height: 1198 };
+  canvas.rect = { left: -150, top: -399, width: 896, height: 1712 };
   run.tap(100, 375);
   eq(wireOf(run), [], 'a tap while the request waits sends nothing yet');
-  run.answer(2240, 2996);
-  eq(run.box(), [2240, 2996, '448px', '599px', 'translate(-150px, -271px) scale(2)'], 'the new pixels in the same box, the zoom and its place kept');
+  run.answer(1920, 3672);
+  eq(run.box(), [1920, 3672, '448px', '856px', 'translate(-150px, -399.5px) scale(2)'], 'the new pixels in the same box, the zoom and its place kept');
   // And then 400 ms more: a Windows server says the resize at once and
   // goes on changing to it, and drops presses it is sent meanwhile (11 taps
   // of 37 in the lab, the latest sent 169 ms after the resize, 2026-12-08).
@@ -30322,13 +30390,13 @@ pageRun("on a touch screen Use full resolution asks for the desktop with this sc
   await waitOut(run, 399);
   eq(wireOf(run), [], 'nor a tap made meanwhile, for 400 ms');
   await waitOut(run, 1);
-  eq(wireOf(run), [['mouse_move', 749, 1355],
-    ['mouse_move', 625, 1293], ['mouse_button', 1, true, 625, 1293], ['mouse_button', 1, false, 625, 1293],
-    ['mouse_move', 874, 1854], ['mouse_button', 1, true, 874, 1854], ['mouse_button', 1, false, 874, 1854]],
+  eq(wireOf(run), [['mouse_move', 642, 1713],
+    ['mouse_move', 535, 1660], ['mouse_button', 1, true, 535, 1660], ['mouse_button', 1, false, 535, 1660],
+    ['mouse_move', 749, 2142], ['mouse_button', 1, true, 749, 2142], ['mouse_button', 1, false, 749, 2142]],
      'then the pointer put back at its place in the new pixels, and each tap at its own, in order');
   run.tap(200, 600);
   eq(wireOf(run).length, 3, 'and from then a tap goes at once');
-  eq(run.scale(), 'Scale=350 %, looks like 640 × 856');
+  eq(run.scale(), 'Scale=300 %, looks like 640 × 1224');
   await waitOut(run, 1000);
   eq(asked(), [], 'there: nothing more asked');
   // The phone's keyboard asks for nothing at a density either: the window
@@ -30354,28 +30422,28 @@ pageRun("on a touch screen Use full resolution asks for the desktop with this sc
   // Pinched back to whole: fewer pixels are asked for only once the desktop
   // has a quarter more a side than is shown, as here.
   wireOf(run);
-  canvas.rect = { left: -150, top: -142, width: 896, height: 1198 };
+  canvas.rect = { left: -150, top: -399, width: 896, height: 1712 };
   run.pinch(180);
   eq(/scale/.test(run.box()[4]), false, 'whole again');
   await waitOut(run, 400);
-  eq(asked(), [[1120, 1498, 175]], 'back to the pixels the whole desktop is shown with');
-  run.answer(1120, 1498);
-  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  eq(asked(), [[1120, 2142, 175]], 'back to the pixels the whole desktop is shown with');
+  run.answer(1120, 2142);
+  canvas.rect = { left: 0, top: 0.5, width: 448, height: 856 };
   await run.settled();
   wireOf(run);
   run.tap(224, 300);
-  eq(wireOf(run), [['mouse_move', 560, 426], ['mouse_button', 1, true, 560, 426], ['mouse_button', 1, false, 560, 426]],
+  eq(wireOf(run), [['mouse_move', 560, 749], ['mouse_button', 1, true, 560, 749], ['mouse_button', 1, false, 560, 749]],
      'whole again, a tap at its pixel there');
   await waitOut(run, 1000);
-  eq([run.box().slice(0, 4), asked()], [[1120, 1498, '448px', '599px'], []]);
+  eq([run.box().slice(0, 4), asked()], [[1120, 2142, '448px', '856px'], []]);
   // Use full resolution turned off in the session: the desktop as it
   // looks, at 100 %, the person's own request and said as one.
   el('settingsBtn').dispatch('click');
   eq([el('density').checked, el('density').disabled], [true, false], "the session window's switch: on, and the person's to turn");
   el('density').checked = false;
   el('density').dispatch('change');
-  eq([asked(), /^Resizing to /.test(el('sessionStatus').textContent)], [[[640, 856, 100]], true], 'off: the desktop in its own pixels, said on the bar');
-  run.answer(640, 856);
+  eq([asked(), /^Resizing to /.test(el('sessionStatus').textContent)], [[[640, 1224, 100]], true], 'off: the desktop in its own pixels, said on the bar');
+  run.answer(640, 1224);
   await run.settled();
   run.pinch(350);
   await waitOut(run, 3000);
@@ -30385,24 +30453,24 @@ pageRun("on a touch screen Use full resolution asks for the desktop with this sc
   // seconds in the pixels the desktop still has, nothing is said, and the
   // same density is not asked for again this login.
   const deaf = await phone();
-  deaf.answer(1120, 1498);
+  deaf.answer(1120, 2142);
   await deaf.settled();
   const dc = deaf.el('rdp-canvas');
-  dc.rect = { left: 0, top: 129, width: 448, height: 599 };
+  dc.rect = { left: 0, top: 0.5, width: 448, height: 856 };
   const heard = deaf.el('sessionStatus').textContent;
   deaf.pinch(350);
   await waitOut(deaf, 400);
-  eq(deaf.controller.sizes.splice(0), [[2240, 2996, 350]]);
-  dc.rect = { left: -150, top: -142, width: 896, height: 1198 };
+  eq(deaf.controller.sizes.splice(0), [[1920, 3672, 300]]);
+  dc.rect = { left: -150, top: -399, width: 896, height: 1712 };
   wireOf(deaf);
   deaf.tap(100, 375);
   eq(wireOf(deaf), [], 'held');
   await waitOut(deaf, 1999);
   eq(wireOf(deaf), [], 'for two seconds');
   await waitOut(deaf, 1);
-  eq(wireOf(deaf), [['mouse_move', 312, 646], ['mouse_button', 1, true, 312, 646], ['mouse_button', 1, false, 312, 646]],
+  eq(wireOf(deaf), [['mouse_move', 312, 968], ['mouse_button', 1, true, 312, 968], ['mouse_button', 1, false, 312, 968]],
      'then sent where it was made, in the pixels the desktop kept');
-  eq([deaf.box(), deaf.el('sessionStatus').textContent], [[1120, 1498, '448px', '599px', 'translate(-150px, -271px) scale(2)'], heard],
+  eq([deaf.box(), deaf.el('sessionStatus').textContent], [[1120, 2142, '448px', '856px', 'translate(-150px, -399.5px) scale(2)'], heard],
      'the picture as it was, zoomed, and nothing said');
   deaf.pinch(360);
   await waitOut(deaf, 3000);
@@ -30424,17 +30492,21 @@ pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize a
   // is a computer's window, whose desktop is its stage; a phone's desktop
   // is shown whole inside it. Measured in Chrome with the page as a phone
   // on the lab's GNOME guest: a picture of 448 x 599 drawn 448 x 857 for
-  // 300 ms, as the keyboard came and again as it went.
+  // 300 ms, as the keyboard came and again as it went. Since 2026-12-09 a
+  // phone's Fit desktop has the window's shape, 640 x 1224 there
+  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8), so
+  // its picture is the stage's size to within a pixel; the picture of a
+  // window turned, before its desktop comes, is what a stretch would show.
   const run = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
   Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
   const { el } = run;
   el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
   await oneWindowLive(text, 'Fit to browser window', run);
-  eq([run.o.width, run.o.height], [640, 856], "the window's size at 100%, no narrower than the page asks for");
+  eq([run.o.width, run.o.height], [640, 1224], "the window's shape at 100%, no narrower than the page asks for");
   const canvas = el('rdp-canvas');
-  run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  run.o.onResize(640, 1224, [{ x: 0, y: 0, width: 640, height: 1224 }]);
   const box = () => [canvas.style.width, canvas.style.height];
-  eq(box(), ['448px', '599px'], 'the whole desktop, as wide as the stage');
+  eq(box(), ['448px', '856px'], 'the whole desktop, as wide as the stage, a pixel short of its height');
   const view = run.tab.visualViewport;
   const asked = run.controller.sizes.length;
   for (const [height, what] of [[500, 'the keyboard up'], [857, 'the keyboard down again']]) {
@@ -30445,9 +30517,9 @@ pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize a
     view.height = height;
     view.dispatch('resize');
     run.tab.dispatch('resize');
-    eq(box(), ['448px', '599px'], what + ': as fitted, at once');
+    eq(box(), ['448px', '856px'], what + ': as fitted, at once');
     await waitOut(run, 300);
-    eq([box(), run.controller.sizes.length], [['448px', '599px'], asked], what + ': and once the window is followed, nothing asked');
+    eq([box(), run.controller.sizes.length], [['448px', '856px'], asked], what + ': and once the window is followed, nothing asked');
   }
   // Turned, the window is another: the picture is fitted whole into it,
   // never stretched over it, while its size is asked for.
@@ -30455,9 +30527,9 @@ pageRun("on a touch screen the phone's keyboard, which Chrome says as a resize a
   Object.assign(view, { width: 857, height: 448 });
   el('canvasWrapper').rect = { left: 0, top: 0, width: 857, height: 448 };
   run.tab.dispatch('resize');
-  eq(box(), ['334px', '448px'], 'turned: whole in the new stage while the request waits');
+  eq(box(), ['234px', '448px'], 'turned: whole in the new stage while the request waits, not stretched over its 857 px');
   await waitOut(run, 300);
-  eq(run.controller.sizes.slice(asked), [[856, 480, 100]], "turned: the new window's size asked for");
+  eq(run.controller.sizes.slice(asked), [[918, 480, 100]], "turned: the new window's shape asked for, as high as the smallest desktop");
 });
 
 pageRun("on a touch screen the phone's keyboard asks the remote desktop for nothing, and the picture glides to the room over it and stays there", async (text) => {
@@ -30470,7 +30542,14 @@ pageRun("on a touch screen the phone's keyboard asks the remote desktop for noth
   // so behind the keyboard, 350 ms after it had gone up over it. The
   // keyboard going did the same the other way. Five jumps coming and three
   // going, two of them the remote desktop changing size.
-  const phone = async ({ row = 0 } = {}) => {
+  //
+  // Since 2026-12-09 a phone's Fit desktop has the window's shape
+  // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8), so
+  // its picture is the window's size and stands at the top of the room
+  // over the keyboard as it is. What the keyboard asks of the server is
+  // held with Fit; the picture's own move with a desktop that is not the
+  // window's, 1024 x 768, whose picture stands in the middle of its room.
+  const phone = async ({ row = 0, choice = 'Fit to browser window', size = [640, 1224] } = {}) => {
     const run = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
     Object.assign(run.tab, { innerWidth: 448, innerHeight: 857 });
     const { el } = run;
@@ -30485,8 +30564,9 @@ pageRun("on a touch screen the phone's keyboard asks the remote desktop for noth
     el('softKeys').tagName = 'TEXTAREA';
     // The row of keys' own height, where a run gives it one.
     if (row) el('softRow').offsetHeight = row;
-    await oneWindowLive(text, 'Fit to browser window', run);
-    run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+    await oneWindowLive(text, choice, run);
+    run.answer = (width, height) => run.o.onResize(width, height, [{ x: 0, y: 0, width, height }]);
+    run.answer(size[0], size[1]);
     const canvas = el('rdp-canvas');
     const view = run.tab.visualViewport;
     run.said = (height) => { view.height = height; view.dispatch('resize'); run.tab.dispatch('resize'); };
@@ -30499,44 +30579,46 @@ pageRun("on a touch screen the phone's keyboard asks the remote desktop for noth
     run.tap = () => { el('kbdBtn').dispatch('click'); el('softKeys').dispatch('focus'); };
     return run;
   };
-  const UP = [['translate(0px, 0px) scale(1)', 'translate(0px, -129px) scale(1)'], input.glideTiming(129, 0)];
-  const DOWN = [['translate(0px, -129px) scale(1)', 'translate(0px, 0px) scale(1)'], input.glideTiming(0, 129)];
+
+  // Fit: the picture as tall as the window, to within the pixel the
+  // desktop's whole sides leave it short, half of it over and half under.
+  const NUDGE_UP = [['translate(0px, 0px) scale(1)', 'translate(0px, -0.5px) scale(1)'], input.glideTiming(0.5, 0)];
+  const NUDGE_DOWN = [['translate(0px, -0.5px) scale(1)', 'translate(0px, 0px) scale(1)'], input.glideTiming(0, 0.5)];
   const run = await phone();
   const { el } = run;
-  eq(run.shown(), ['448px', '599px', '129px', ''], 'whole, in the middle of its room: 129 px down');
+  eq(run.shown(), ['448px', '856px', '0.5px', ''], "whole: the window's size");
   const asked = run.controller.sizes.length;
   // The tap, the browser's 28 px gone, then the keyboard.
   run.tap();
   run.stage(885);
   run.said(885);
-  eq([run.shown(), run.glides], [['448px', '599px', '129px', ''], []], "the 28 px are no room: the picture stays where it is");
+  eq([run.shown(), run.glides], [['448px', '856px', '0.5px', ''], []], "the 28 px are no room: the picture stays where it is");
   run.said(485);
-  eq(run.shown(), ['448px', '599px', '129px', 'translate(0px, -129px) scale(1)'], 'at the top of the room over the keyboard');
-  eq(run.glides, [UP], 'in one glide, at the pace a keyboard comes');
+  eq(run.shown(), ['448px', '856px', '0.5px', 'translate(0px, -0.5px) scale(1)'], 'its top at the top of the room over the keyboard, where it all but was');
+  eq(run.glides, [NUDGE_UP], 'by the half pixel it stood under it');
   await waitOut(run, 400);
-  eq([run.shown(), run.controller.sizes.length], [['448px', '599px', '129px', 'translate(0px, -129px) scale(1)'], asked],
-    'the window followed, the keyboard up: nothing asked, and the picture stays over the keyboard');
+  eq([run.shown(), run.controller.sizes.length], [['448px', '856px', '0.5px', 'translate(0px, -0.5px) scale(1)'], asked],
+    'the window followed, the keyboard up: nothing asked, and the picture stays');
   // The keyboard taken down, then the browser's 28 px back.
   el('kbdBtn').dispatch('click');
-  eq(run.shown(), ['448px', '599px', '129px', ''], 'whole in its room again, at the tap');
-  eq(run.glides, [UP, DOWN], 'in one glide down');
+  eq([run.shown(), run.glides], [['448px', '856px', '0.5px', ''], [NUDGE_UP, NUDGE_DOWN]], 'whole in its room again, at the tap');
   run.said(885);
   await waitOut(run, 100);
   run.stage(857);
   run.said(857);
-  eq(run.glides, [UP, DOWN], 'and the 28 px back move nothing');
+  eq(run.glides, [NUDGE_UP, NUDGE_DOWN], 'and the 28 px back move nothing');
   await waitOut(run, 1500);
-  eq([run.shown(), run.glides, run.controller.sizes.length], [['448px', '599px', '129px', ''], [UP, DOWN], asked],
+  eq([run.shown(), run.glides, run.controller.sizes.length], [['448px', '856px', '0.5px', ''], [NUDGE_UP, NUDGE_DOWN], asked],
     'the window followed again: the desktop is the one it has, and nothing is let go of late');
   // A new desktop while the keyboard is up is shown in the room over it,
   // not behind the keyboard, and is put there: nothing to glide from.
   run.tap();
   run.said(485);
   eq(run.glides.length, 3);
-  run.o.onResize(640, 700, [{ x: 0, y: 0, width: 640, height: 700 }]);
+  run.answer(640, 700);
   eq(run.shown(), ['448px', '490px', '183.5px', 'translate(0px, -183.5px) scale(1)'], 'a new desktop: at the top of the room over the keyboard');
   eq(run.glides.length, 3, 'put there');
-  run.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  run.answer(640, 1224);
   // Turned while the keyboard is up, the width is another: that is followed.
   const turned = run.controller.sizes.length;
   Object.assign(run.tab, { innerWidth: 857, innerHeight: 448 });
@@ -30545,7 +30627,7 @@ pageRun("on a touch screen the phone's keyboard asks the remote desktop for noth
   run.tab.visualViewport.dispatch('resize');
   run.tab.dispatch('resize');
   await waitOut(run, 400);
-  eq(run.controller.sizes.slice(turned), [[856, 480, 100]], 'turned: asked for, keyboard or not');
+  eq(run.controller.sizes.slice(turned), [[918, 480, 100]], 'turned: asked for, keyboard or not');
   // A browser that keeps its 28 px away once the keyboard has gone: the
   // room is the taller stage a second later, glided to, and the desktop
   // the window's.
@@ -30558,30 +30640,58 @@ pageRun("on a touch screen the phone's keyboard asks the remote desktop for noth
   kept.el('kbdBtn').dispatch('click');
   kept.said(885);
   await waitOut(kept, 600);
-  eq([kept.shown(), kept.glides, kept.controller.sizes.length], [['448px', '599px', '129px', ''], [UP, DOWN], keptAsked], 'held for a second');
+  eq([kept.shown(), kept.glides, kept.controller.sizes.length], [['448px', '856px', '0.5px', ''], [NUDGE_UP, NUDGE_DOWN], keptAsked], 'held for a second');
   await waitOut(kept, 1000);
-  eq(kept.shown(), ['448px', '599px', '143px', ''], 'then the stage is the room');
-  eq(kept.glides, [UP, DOWN, [['translate(0px, -14px) scale(1)', 'translate(0px, 0px) scale(1)'], input.glideTiming(129, 143)]], 'glided to');
+  eq(kept.shown(), ['448px', '856px', '14.5px', ''], 'then the stage is the room');
+  eq(kept.glides, [NUDGE_UP, NUDGE_DOWN, [['translate(0px, -14px) scale(1)', 'translate(0px, 0px) scale(1)'], input.glideTiming(0.5, 14.5)]], 'glided to');
   eq(kept.controller.sizes.length, keptAsked, 'the window is followed from then, at its own pause');
   await waitOut(kept, 400);
-  eq(kept.controller.sizes.slice(keptAsked), [[640, 884, 100]], 'and the desktop follows the window');
+  eq(kept.controller.sizes.slice(keptAsked), [[640, 1264, 100]], 'and the desktop follows the window, in its shape');
+
+  // A desktop that is not the window's, 1024 x 768: its picture is
+  // 448 x 336, 260.5 px down its room, and the room over the keyboard holds
+  // it whole, 74.5 px down that. It glides there as the keyboard comes and
+  // back as it goes, once each.
+  const fixed = { choice: '1024 × 768', size: [1024, 768] };
+  const UP = [['translate(0px, 0px) scale(1)', 'translate(0px, -186px) scale(1)'], input.glideTiming(260.5, 74.5)];
+  const DOWN = [['translate(0px, -186px) scale(1)', 'translate(0px, 0px) scale(1)'], input.glideTiming(74.5, 260.5)];
+  const wide = await phone(fixed);
+  eq(wide.shown(), ['448px', '336px', '260.5px', ''], 'whole, in the middle of its room: 260.5 px down');
+  wide.tap();
+  wide.stage(885);
+  wide.said(885);
+  eq([wide.shown(), wide.glides], [['448px', '336px', '260.5px', ''], []], "the 28 px are no room: the picture stays where it is");
+  wide.said(485);
+  eq(wide.shown(), ['448px', '336px', '260.5px', 'translate(0px, -186px) scale(1)'], 'in the middle of the room over the keyboard');
+  eq(wide.glides, [UP], 'in one glide, at the pace a keyboard comes');
+  await waitOut(wide, 400);
+  eq(wide.shown(), ['448px', '336px', '260.5px', 'translate(0px, -186px) scale(1)'], 'and it stays over the keyboard');
+  wide.el('kbdBtn').dispatch('click');
+  eq(wide.shown(), ['448px', '336px', '260.5px', ''], 'whole in its room again, at the tap');
+  eq(wide.glides, [UP, DOWN], 'in one glide down');
+  wide.said(885);
+  await waitOut(wide, 100);
+  wide.stage(857);
+  wide.said(857);
+  await waitOut(wide, 1500);
+  eq([wide.shown(), wide.glides], [['448px', '336px', '260.5px', ''], [UP, DOWN]], 'and the 28 px back move nothing');
   // The row of keys has a height: at the tap it stands at the window's
   // bottom and the room over it is shorter, so the picture has a new place
   // 26.5 px up, and waits for the keyboard before it sets off. The
   // browser's 28 px gone move the row and so the place, 14 px, still
   // waited; the keyboard there, it goes at once, from where it stood.
-  const rowed = await phone({ row: 53 });
+  const rowed = await phone({ row: 53, ...fixed });
   rowed.tap();
   const waited = (glide) => [glide[0], glide[1].delay > 0 && glide[1].delay <= input.KEYBOARD_COMES_MS, glide[1].fill, glide[1].duration];
-  eq(rowed.shown(), ['448px', '599px', '129px', 'translate(0px, -26.5px) scale(1)']);
+  eq(rowed.shown(), ['448px', '336px', '260.5px', 'translate(0px, -26.5px) scale(1)']);
   eq(rowed.glides.map(waited), [[['translate(0px, 0px) scale(1)', 'translate(0px, -26.5px) scale(1)'], true, 'backwards', 260]],
     'at the tap: a place over the row, and a wait for the keyboard before it goes there');
   rowed.stage(885);
   rowed.said(885);
-  eq(rowed.shown(), ['448px', '599px', '129px', 'translate(0px, -12.5px) scale(1)'], 'the row 28 px lower');
+  eq(rowed.shown(), ['448px', '336px', '260.5px', 'translate(0px, -12.5px) scale(1)'], 'the row 28 px lower');
   eq(waited(rowed.glides.at(-1)).slice(1, 3), [true, 'backwards'], 'still waited');
   rowed.said(485);
-  eq(rowed.shown(), ['448px', '599px', '129px', 'translate(0px, -129px) scale(1)'], 'over the keyboard');
+  eq(rowed.shown(), ['448px', '336px', '260.5px', 'translate(0px, -212.5px) scale(1)'], 'over the keyboard and its row, in the middle of the room they leave');
   eq([rowed.glides.at(-1)[1].delay, rowed.glides.at(-1)[1].fill], [undefined, undefined], 'the keyboard there: at once');
   // Reduced motion: placed, never glided.
   const reduced = await runPage(text, { touch: true, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
@@ -30589,15 +30699,15 @@ pageRun("on a touch screen the phone's keyboard asks the remote desktop for noth
   reduced.tab.matchMedia = (q) => ({ matches: q === input.TOUCH_QUERY || q === '(prefers-reduced-motion: reduce)' });
   reduced.el('canvasWrapper').rect = { left: 0, top: 0, width: 448, height: 857 };
   reduced.el('softKeys').tagName = 'TEXTAREA';
-  await oneWindowLive(text, 'Fit to browser window', reduced);
-  reduced.o.onResize(640, 856, [{ x: 0, y: 0, width: 640, height: 856 }]);
+  await oneWindowLive(text, '1024 × 768', reduced);
+  reduced.o.onResize(1024, 768, [{ x: 0, y: 0, width: 1024, height: 768 }]);
   let moved = 0;
   reduced.el('rdp-canvas').animate = () => { moved += 1; return { playState: 'finished', cancel() {} }; };
   reduced.el('kbdBtn').dispatch('click');
   reduced.el('softKeys').dispatch('focus');
   reduced.tab.visualViewport.height = 485;
   reduced.tab.visualViewport.dispatch('resize');
-  eq([reduced.el('rdp-canvas').style.transform, moved], ['translate(0px, -129px) scale(1)', 0], 'reduced motion: there at once');
+  eq([reduced.el('rdp-canvas').style.transform, moved], ['translate(0px, -186px) scale(1)', 0], 'reduced motion: there at once');
 });
 
 pageRun("on a touch screen the bar keeps over the phone's row of keys, and glides there and back with the keyboard", async (text) => {
@@ -30935,9 +31045,11 @@ pageRun("on a touch screen the place last pressed shows over the phone's keys as
 pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard is up, until all of the desktop shows over the keys", async (text) => {
   // docs/design/2026-10-20-phone-step-3.md, A pinch past whole (the
   // maintainer's ask of 2026-12-08, to see the whole desktop while typing).
-  // The picture, whole, is 448 x 599, fitted into the room as the keyboard
-  // found it; the room over the keys is 448 x 432, which holds all of it at
-  // 432 / 599 of that size, 0.72.
+  // The picture, whole, is 448 x 856, a phone's Fit desktop in the window's
+  // shape (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8),
+  // fitted into the room as the keyboard found it, half a pixel down it;
+  // the room over the keys is 448 x 432, which holds all of it at 432 / 856
+  // of that size, a little over half.
   const run = await runPage(text, { touch: true, card: { density: true }, visualViewport: { width: 448, height: 857, offsetLeft: 0, offsetTop: 0, scale: 1 } });
   Object.assign(run.tab, { innerWidth: 448, innerHeight: 857, devicePixelRatio: 2.625 });
   const { el } = run;
@@ -30945,7 +31057,7 @@ pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard
   el('softKeys').tagName = 'TEXTAREA';
   el('softRow').offsetHeight = 53;
   await oneWindowLive(text, 'Fit to browser window', run);
-  run.o.onResize(1120, 1498, [{ x: 0, y: 0, width: 1120, height: 1498 }]);
+  run.o.onResize(1120, 2142, [{ x: 0, y: 0, width: 1120, height: 2142 }]);
   await waitOut(run, 400);
   const canvas = el('rdp-canvas');
   const view = run.tab.visualViewport;
@@ -30973,10 +31085,10 @@ pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard
     finger('pointerup', 1, 124, 200);
   };
   const asked = () => run.controller.sizes.splice(0);
-  eq([canvas.style.width, canvas.style.height, canvas.style.marginTop, at()], ['448px', '599px', '129px', ''], 'whole, 129 px down its room');
+  eq([canvas.style.width, canvas.style.height, canvas.style.marginTop, at()], ['448px', '856px', '0.5px', ''], 'whole, as tall as its room to within a pixel');
   asked();
   // With no keyboard the room holds the picture, and whole is the least.
-  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  canvas.rect = { left: 0, top: 0.5, width: 448, height: 856 };
   // Asked for less it gives a little under the fingers, and is whole again
   // once they lift, glided: a pinch that stops dead reads as one not heard.
   t += 2000;
@@ -30984,60 +31096,61 @@ pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard
   finger('pointerdown', 2, 324, 200);
   finger('pointermove', 2, 174, 200);
   const give = input.bandZoom(0.25, 1);
-  eq(at(), `translate(${(448 - 448 * give) / 2}px, ${(857 - 599 * give) / 2 - 129}px) scale(${give})`, 'pinched together with no keyboard: a little smaller under the fingers');
+  eq(at(), `translate(${(448 - 448 * give) / 2}px, ${(857 - 856 * give) / 2 - 0.5}px) scale(${give})`, 'pinched together with no keyboard: a little smaller under the fingers');
   finger('pointerup', 2, 174, 200);
   finger('pointerup', 1, 124, 200);
   eq([at(), glides.at(-1)[0].at(-1)], ['', 'translate(0px, 0px) scale(1)'], 'let go: whole, as ever, glided back');
   // The keyboard up: the picture keeps its size, its top over the keys.
   keyboard(true);
-  eq(at(), 'translate(0px, -129px) scale(1)', 'the keyboard shrinks nothing');
+  eq(at(), 'translate(0px, -0.5px) scale(1)', 'the keyboard shrinks nothing');
   // Pinched together to a quarter of the distance: as far as all of it in
   // the room over the keys, centred across, and it stays there let go.
-  const least = 432 / 599;
+  const least = 432 / 856;
   const aside = (448 - 448 * least) / 2;
-  canvas.rect = { left: 0, top: 0, width: 448, height: 599 };
+  canvas.rect = { left: 0, top: 0, width: 448, height: 856 };
   t += 2000;
   finger('pointerdown', 1, 124, 200);
   finger('pointerdown', 2, 324, 200);
   finger('pointermove', 2, 304, 200);
-  eq(at(), `translate(${(448 - 448 * 0.9) / 2}px, -129px) scale(0.9)`, 'under the fingers: nine tenths, centred across, its top where it was');
+  eq(at(), `translate(${(448 - 448 * 0.9) / 2}px, -0.5px) scale(0.9)`, 'under the fingers: nine tenths, centred across, its top where it was');
   finger('pointermove', 2, 174, 200);
   const band = input.bandZoom(0.25, least);
-  eq(at(), `translate(${(448 - 448 * band) / 2}px, ${(432 - 599 * band) / 2 - 129}px) scale(${band})`, 'asked for less than all of it: a little smaller, under the fingers');
+  eq(at(), `translate(${(448 - 448 * band) / 2}px, ${(432 - 856 * band) / 2 - 0.5}px) scale(${band})`, 'asked for less than all of it: a little smaller, under the fingers');
   finger('pointerup', 2, 174, 200);
   finger('pointerup', 1, 124, 200);
-  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'let go: all of the desktop over the keys, and no smaller');
-  eq(glides.at(-1)[0].at(-1), `translate(${aside}px, -129px) scale(${least})`, 'glided back to it');
+  eq(at(), `translate(${aside}px, -0.5px) scale(${least})`, 'let go: all of the desktop over the keys, and no smaller');
+  eq(glides.at(-1)[0].at(-1), `translate(${aside}px, -0.5px) scale(${least})`, 'glided back to it');
   // The desktop's pixels follow a zoom in, never a view under whole, which
   // lasts only as long as the keyboard: nothing is asked of the server.
   await waitOut(run, 400);
   eq(asked(), [], 'no density asked for a picture made smaller');
   // A tap on it lands on the pixel under the finger: 230, 220 of a picture
-  // 323 x 432 that lies 62.5 px in, in a desktop of 1120 x 1498, by the
-  // display's pixel the finger is on (core's rule: 167.5 CSS px in is the
-  // display's pixel 439 of the picture's 848).
+  // 226 x 432 that lies 111 px in, in a desktop of 1120 x 2142, by the
+  // display's pixel the finger is on (core's rule: 119.05 CSS px in is the
+  // display's pixel 312 of the picture's 593, and 220 down its pixel 577 of
+  // 1134).
   canvas.rect = { left: aside, top: 0, width: 448 * least, height: 432 };
   wireOf(run);
   t += 2000;
   finger('pointerdown', 1, 230, 220);
   finger('pointerup', 1, 230, 220);
-  eq(wireOf(run), [['mouse_move', 579, 762], ['mouse_button', 1, true, 579, 762], ['mouse_button', 1, false, 579, 762]]);
+  eq(wireOf(run), [['mouse_move', 589, 1089], ['mouse_button', 1, true, 589, 1089], ['mouse_button', 1, false, 589, 1089]]);
   // The keyboard a row taller, and back: still all of it, in the room it has.
-  const less = 392 / 599;
+  const less = 392 / 856;
   said(445);
-  eq(at(), `translate(${(448 - 448 * less) / 2}px, -129px) scale(${less})`, 'a shorter room: all of it there');
+  eq(at(), `translate(${(448 - 448 * less) / 2}px, -0.5px) scale(${less})`, 'a shorter room: all of it there');
   said(485);
-  eq(at(), `translate(${aside}px, -129px) scale(${least})`, 'and in the taller one');
+  eq(at(), `translate(${aside}px, -0.5px) scale(${least})`, 'and in the taller one');
   // The keyboard gone: the room holds the picture again, and it is whole,
   // glided there with the keyboard.
   keyboard(false);
   eq(at(), '', 'whole again');
-  eq(glides.at(-1)[0], [`translate(${aside}px, -129px) scale(${least})`, 'translate(0px, 0px) scale(1)'], 'glided from all of it to whole');
+  eq(glides.at(-1)[0], [`translate(${aside}px, -0.5px) scale(${least})`, 'translate(0px, 0px) scale(1)'], 'glided from all of it to whole');
   // A view let go a little under whole is whole; one let go further stays.
   // (The keyboard comes with the place tapped above brought over its keys,
   // so the picture's place down its height is not the top's here.)
   keyboard(true);
-  canvas.rect = { left: 0, top: 0, width: 448, height: 599 };
+  canvas.rect = { left: 0, top: 0, width: 448, height: 856 };
   const across = () => {
     const m = /^translate\((-?[\d.]+)px, -?[\d.]+px\) scale\(([\d.]+)\)$/.exec(at());
     return m ? [Number(m[1]), Number(m[2])] : at();
@@ -31059,25 +31172,25 @@ pageRun("on a touch screen a pinch goes on past whole while the phone's keyboard
   sw.checked = true;
   sw.dispatch('change');
   eq(storedPrefs(run).pinchSmaller, true, "kept as this browser's");
-  canvas.rect = { left: 0, top: 129, width: 448, height: 599 };
+  canvas.rect = { left: 0, top: 0.5, width: 448, height: 856 };
   pinch(244);
-  eq(at(), `translate(${(448 - 448 * 0.6) / 2}px, ${(857 - 599 * 0.6) / 2 - 129}px) scale(0.6)`, "let go at 0.6 with no keyboard: there, in the room's middle");
+  eq(at(), `translate(${(448 - 448 * 0.6) / 2}px, ${(857 - 856 * 0.6) / 2 - 0.5}px) scale(0.6)`, "let go at 0.6 with no keyboard: there, in the room's middle");
   // Under half it gives, and goes back to half.
   t += 2000;
   finger('pointerdown', 1, 124, 200);
   finger('pointerdown', 2, 324, 200);
   finger('pointermove', 2, 224, 200);
   const under = input.bandZoom(0.3, 0.5);
-  eq(at(), `translate(${(448 - 448 * under) / 2}px, ${(857 - 599 * under) / 2 - 129}px) scale(${under})`, 'asked for 0.3: a little under half');
+  eq(at(), `translate(${(448 - 448 * under) / 2}px, ${(857 - 856 * under) / 2 - 0.5}px) scale(${under})`, 'asked for 0.3: a little under half');
   finger('pointerup', 2, 224, 200);
   finger('pointerup', 1, 124, 200);
-  eq(at(), `translate(112px, ${(857 - 599 * 0.5) / 2 - 129}px) scale(0.5)`, 'let go: half, and no smaller');
+  eq(at(), `translate(112px, ${(857 - 856 * 0.5) / 2 - 0.5}px) scale(0.5)`, 'let go: half, and no smaller');
   // The keyboard comes and goes: the view keeps its size, in the middle of
   // the room it has.
   keyboard(true);
-  eq(at(), `translate(112px, ${(432 - 599 * 0.5) / 2 - 129}px) scale(0.5)`, 'over the keys: as small, in that room');
+  eq(at(), `translate(112px, ${(432 - 856 * 0.5) / 2 - 0.5}px) scale(0.5)`, 'over the keys: as small, in that room');
   keyboard(false);
-  eq(at(), `translate(112px, ${(857 - 599 * 0.5) / 2 - 129}px) scale(0.5)`, 'and back');
+  eq(at(), `translate(112px, ${(857 - 856 * 0.5) / 2 - 0.5}px) scale(0.5)`, 'and back');
   await waitOut(run, 400);
   eq(asked(), [], 'the server asked for nothing');
   // Turned off, a view under whole is whole again.
