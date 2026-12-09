@@ -53,5 +53,5 @@ the RDP server is in scope.
 The proxy does not sign anyone in, by design: whoever can reach it can try to
 sign in to a server it allows. Running it on the internet without a gateway
 in front of it that signs users in is therefore not a vulnerability in remo.
-The README's [Security model](readme.md#security-model) explains why the
+The readme's [Security model](readme.md#security-model) explains why the
 proxy is built this way.

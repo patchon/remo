@@ -1,6 +1,6 @@
 # Developing remo
 
-How to build, test, measure and fuzz the tree. The [README](../readme.md) is
+How to build, test, measure and fuzz the tree. The [readme](../readme.md) is
 what remo does and how to deploy it; [architecture.md](architecture.md)
 explains the design and the trade-offs behind it; [test-server.md](test-server.md)
 is the gnome-remote-desktop server the work is checked against; and
@@ -135,7 +135,7 @@ exposes it on purpose, and `make serve_tls` (HTTPS for other machines) needs an
 explicit `LISTEN=<address>`.
 
 The proxy flags, the allowlist and the certificate policy are described in
-the [README](../readme.md#configuration) and, in full, in the
+the [readme](../readme.md#configuration) and, in full, in the
 [proxy reference](proxy.md).
 
 ## Tests

@@ -103,4 +103,4 @@ server does differently.
 
 remo's own work is AGPL-3.0-or-later; the original work it began from,
 rustrdp by Hajime Nakagami, is GPL-3.0, which keeps applying to its parts.
-See the README's History and licence.
+See the readme's History and licence.

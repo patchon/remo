@@ -185,7 +185,7 @@ These are the flags that matter for this setup:
 | `--idle-timeout 14400` | With the keepalive keeping the path open, a session ends after four hours with no data at all. |
 
 > [!TIP]
-> To run the proxy without a container, install it as the README shows in
+> To run the proxy without a container, install it as the readme shows in
 > [Standalone](../readme.md#standalone), and give it the same flags in its
 > systemd unit.
 
