@@ -6,9 +6,9 @@ and the checks at a desk with two displays that only a person, or a harness
 driving a real Mac, can run.
 
 What each check looks for comes from its design, under "Checked at the desk":
-[Multiple monitors in the browser client](../design/2026-09-25-browser-multi-monitor.md),
-[The tab's screen as an ordinary window in "Use all screens"](../design/2026-09-28-use-all-screens-window.md)
-and [The tab's monitor follows its window in "Use all screens"](../design/2026-09-29-use-all-screens-follow.md).
+[multiple monitors in the browser client](../design/2026-09-25-browser-multi-monitor.md),
+[the tab's screen as an ordinary window in "Use all screens"](../design/2026-09-28-use-all-screens-window.md)
+and [the tab's monitor follows its window in "Use all screens"](../design/2026-09-29-use-all-screens-follow.md).
 The other testing guides are listed in the [testing index](readme.md).
 
 ## How it works
@@ -38,7 +38,7 @@ screens. The windows themselves are checked at a desk with two displays.
 
 ## The headless check, on the server
 
-On the build and proxy of [Checking a browser change](test-server.md#checking-a-browser-change):
+On the build and proxy of [checking a browser change](test-server.md#checking-a-browser-change):
 
 ```bash
 # Ask for Use all screens, and expect the page to refuse it
@@ -303,7 +303,7 @@ On the desk above, with the bar:
 
 The window mode is mostly checked by a harness, with nobody at the keyboard,
 then briefly by hand. What it expects, and what each answer changes, is in
-[The tab's screen as an ordinary window in "Use all screens"](../design/2026-09-28-use-all-screens-window.md),
+[the tab's screen as an ordinary window in "Use all screens"](../design/2026-09-28-use-all-screens-window.md),
 under "Checked at the desk".
 
 #### The window
@@ -353,7 +353,7 @@ Meta. Elsewhere it is on by default.
 #### The monitor follows the window
 
 What to look for is in
-[The tab's monitor follows its window in "Use all screens"](../design/2026-09-29-use-all-screens-follow.md),
+[the tab's monitor follows its window in "Use all screens"](../design/2026-09-29-use-all-screens-follow.md),
 under "Checked at the desk".
 
 - A change of the window's size asks the server for the layout the new room
@@ -436,6 +436,6 @@ On the build with the change in it:
    input.
 2. The permission, the layout and the pictures once in Edge.
 3. On the server, the headless checks: the plain harness run of
-   [Checking a browser change](test-server.md#checking-a-browser-change)
+   [checking a browser change](test-server.md#checking-a-browser-change)
    exiting with 0, its "Two monitors in this window" check, and the refusal
    check above.

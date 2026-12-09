@@ -5,7 +5,7 @@ remo-client to your browser and carries its connection to the remote
 desktop. It describes every check the proxy makes, every flag it takes, how
 to run it behind a gateway, and what it logs.
 
-If you are looking for how to install it, see [Install](../readme.md#install)
+If you are looking for how to install it, see [install](../readme.md#install)
 in the readme or the [container guide](container.md). For a complete setup
 behind a gateway, follow the
 [step-by-step guide to deploying with Cloudflare and nginx](example-deployment-nginx-cloudflare.md).
@@ -269,8 +269,8 @@ is not needed behind one.
   not get in the way.
 - A `Permissions-Policy` that denies `fullscreen`, `window-management` or the
   clipboard switches parts of the page off. See
-  [Use all screens behind a gateway](#use-all-screens-behind-a-gateway) and
-  [The clipboard](#the-clipboard).
+  [use all screens behind a gateway](#use-all-screens-behind-a-gateway) and
+  [the clipboard](#the-clipboard).
 - A `Content-Security-Policy` the gateway adds is enforced together with the
   page's own. One that does not allow the page's inline script and style
   hashes, `'self'` and `'wasm-unsafe-eval'`, such as a common
@@ -501,7 +501,7 @@ gnome-remote-desktop's.
   certificate's name and dates are not looked at. The server still has to
   prove that it holds the key, with a signature in the handshake checked
   against its certificate, which has to be one the browser can read (see
-  [Servers that are always refused](#servers-that-are-always-refused)).
+  [servers that are always refused](#servers-that-are-always-refused)).
 - With a pin given, no other certificate is accepted, so it cannot be
   combined with the other two flags.
 - A pinned target that presents another key is refused inside the browser's
@@ -785,7 +785,7 @@ a session that ends before the relay starts.
 - A browser that took the close frame has 5 seconds to answer with its own.
   Anything it sends before that is read and dropped, never relayed, counted
   or logged. Then the proxy lets the connection go, or at once after a
-  message it could not read (see [How a session ends](#how-a-session-ends)).
+  message it could not read (see [how a session ends](#how-a-session-ends)).
 - This is the closing handshake RFC 6455 asks for (sections 5.5.1 and 7.1.1),
   and it is what lets the close reach the page. A connection let go of with
   bytes unread ends in a reset, which can erase the close before the page
@@ -996,7 +996,7 @@ that noticed says what the target was doing.
 - `target is not RDP` is a target whose first byte is not a TPKT's. Nothing
   of it reaches the page.
 - Those two come from the first-bytes check in
-  [Always give the port](#always-give-the-port), with a `warn` line naming
+  [always give the port](#always-give-the-port), with a `warn` line naming
   the session and the side, never the bytes.
 - A text or ping message is none of these: the proxy ignores it and says so
   at `trace`. The exceptions are three texts of the page's own, each only
@@ -1012,7 +1012,7 @@ that noticed says what the target was doing.
   policy the proxy would send, not about a handshake, which the proxy does
   not see. A certificate the browser refuses ends the session from the
   browser's side, and the page says why (see
-  [Where a refusal shows](#where-a-refusal-shows)).
+  [where a refusal shows](#where-a-refusal-shows)).
 
 #### When the browser ends a session, or loses it
 
@@ -1173,7 +1173,7 @@ changes for it:
   server), and its log lines give sizes, never bytes. A test holds it to
   that.
 - The WebSocket library under the proxy would be the exception, so the
-  proxy limits what that library may log (see [Logging](#logging)).
+  proxy limits what that library may log (see [logging](#logging)).
 
 #### How the page reaches this computer's clipboard
 
@@ -1222,7 +1222,7 @@ writes the keys make, unless the `<iframe>` passes them on with
 ## Logging
 
 The proxy logs to standard error, at the level `RUST_LOG` sets (`info` by
-default). The readme's [Logging](../readme.md#logging) section describes the
+default). The readme's [logging](../readme.md#logging) section describes the
 format and how to filter it.
 
 ```bash

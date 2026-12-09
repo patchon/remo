@@ -83,7 +83,7 @@ Before remo-client trusts the remote computer, it checks the computer's
 certificate, its proof of who it is, so it cannot be fooled into talking to
 an impostor. How it checks is set on the proxy: against a certificate
 authority, against a pinned key, or, for a test box, not at all (see
-[Choose how the browser checks the RDP server](#choose-how-the-browser-checks-the-rdp-server)).
+[choose how the browser checks the RDP server](#choose-how-the-browser-checks-the-rdp-server)).
 As a second safeguard, remo-client sends your password only
 through a sign-in that is tied to that certificate. If someone in the middle
 posed as the remote computer, your sign-in would name their certificate
@@ -183,7 +183,7 @@ instead of the real one, and the real computer would refuse it.
   shows only their kind and size, and the names of files.*
 
 > [!NOTE]
-> Some of these depend on the browser; [Browsers](docs/compatibility.md#browsers) says which.
+> Some of these depend on the browser; [browsers](docs/compatibility.md#browsers) says which.
 
 ### Keyboard, Mouse and Sound
 
@@ -223,7 +223,7 @@ instead of the real one, and the real computer would refuse it.
   A Windows server also takes other USB devices, such as a development
   board, that your browser can open with WebUSB. Nothing is shared until
   you share it, and the session bar shows a mark while anything is
-  ([Devices from this computer](docs/protocols.md#devices-from-this-computer)).*
+  ([devices from this computer](docs/protocols.md#devices-from-this-computer)).*
 
 ## Compatibility
 
@@ -267,7 +267,7 @@ but a container runtime.
 
 If you put remo on the internet, put a gateway in front of it, a reverse
 proxy that signs users in before anything reaches remo, since remo itself
-doesn't sign anybody in; see [Deployment](#deployment) for an example setup.
+doesn't sign anybody in; see [deployment](#deployment) for an example setup.
 
 No matter how you run it, you will need to do the [next step](#choose-how-the-browser-checks-the-rdp-server),
 and, if other machines will open remo, [open its port](#open-the-port).
@@ -522,7 +522,7 @@ flags.
 `remo-proxy -h` lists them, and `remo-proxy --help` gives the reasons behind
 each; so does the [proxy reference](docs/proxy.md). The proxy's own
 default address is `127.0.0.1:8081`, for a gateway on the same machine; the
-container and the standalone unit in [Install](#install) listen on
+container and the standalone unit in [install](#install) listen on
 `0.0.0.0:8443` with HTTPS of their own.
 
 | Flag | Default | Description |

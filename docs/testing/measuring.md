@@ -214,6 +214,6 @@ says what each tile of the pattern isolates, and `--self-test` checks the
 analyser on each cause, simulated.
 
 It has found two causes so far, both described in
-[What the server does](test-server.md#what-the-server-does): Chrome on
+[what the server does](test-server.md#what-the-server-does): Chrome on
 Windows resampling every picture sideways, since fixed, and the server
 sending colour at half resolution.

@@ -99,7 +99,7 @@ below is offered.
 |---|---|
 | [PCM](https://en.wikipedia.org/wiki/Pulse-code_modulation) | Always offered when Play remote audio is on, over [`rdpsnd` and `AUDIO_PLAYBACK_DVC`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpea/40527932-258d-4664-bf5a-e569222e23ed) |
 | [Opus](https://datatracker.ietf.org/doc/html/rfc6716) | Also offered when the browser's [`AudioDecoder`](https://www.w3.org/TR/webcodecs/#audiodecoder-interface) can decode it |
-| Microphone | PCM, 16 bits, one or two channels, 8000 to 48000 Hz, over [`AUDIO_INPUT`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/): see [Devices from this computer](#devices-from-this-computer) |
+| Microphone | PCM, 16 bits, one or two channels, 8000 to 48000 Hz, over [`AUDIO_INPUT`](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/): see [devices from this computer](#devices-from-this-computer) |
 
 - The server picks the format from those offered.
 - A Windows server only sets sound up for a client that answers the start of

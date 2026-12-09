@@ -151,5 +151,5 @@ server does differently.
 The project's own work is AGPL-3.0-or-later. The original work it began
 from, rustrdp by Hajime Nakagami, is GPL-3.0, which keeps applying to its
 parts.
-The readme's [History and licence](readme.md#history-and-licence) section
+The readme's [history and licence](readme.md#history-and-licence) section
 says more.

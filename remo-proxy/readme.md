@@ -15,7 +15,7 @@ Where to read on:
 
 - The [proxy reference](../docs/proxy.md) describes every check and every
   flag, how to run the proxy behind a gateway, and what it logs.
-- The readme's [Install](../readme.md#install) section and the
+- The readme's [install](../readme.md#install) section and the
   [container guide](../docs/container.md) show how to set it up.
 - The [development guide](../docs/development.md) covers building and
   testing it.

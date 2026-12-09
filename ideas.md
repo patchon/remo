@@ -13,7 +13,7 @@ known about it.
 
 ### Single-target mode
 
-From the "Later" section of [The Island](docs/design/2026-10-26-island.md),
+From the "Later" section of [the Island](docs/design/2026-10-26-island.md),
 to be designed on its own: a proxy whose allowlist names exactly one target
 (such as `--allow 127.0.0.1:3389`) tells the page so before connecting, and
 the card asks for the user and password alone, saved connections coming down

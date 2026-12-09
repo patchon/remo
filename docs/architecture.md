@@ -185,7 +185,7 @@ A few things to know before you change it:
   start of every call, before a message is read, by the clock the frontend
   lends (`LoginOptions::clock`). Core sets no timer, so that is where a
   request the server never answered is given up. Its rules are in
-  [Sharing the clipboard](design/2026-09-28-clipboard.md).
+  [sharing the clipboard](design/2026-09-28-clipboard.md).
 
 Input goes the other way, through `send_key_down` and `send_key_up`,
 `send_key_tap` (a key's press and release in one message),
@@ -269,7 +269,7 @@ was shown. So neither the proxy nor anything between the browser and the
 proxy, such as a firewall that inspects TLS, can read a session. None of them
 can complete a sign-in by ending the inner TLS either, since CredSSP ties the
 sign-in to the key the browser's own handshake saw. The design is
-[The browser does the RDP server's TLS](design/2026-10-09-browser-tls.md).
+[the browser does the RDP server's TLS](design/2026-10-09-browser-tls.md).
 
 #### What the proxy is trusted with
 

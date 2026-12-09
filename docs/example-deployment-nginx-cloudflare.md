@@ -101,7 +101,7 @@ A few things to know about it:
   account on the computer. They take you to the login screen, where you sign
   in with your real account.
 - gnome-remote-desktop makes itself a self-signed certificate. Take its pin
-  as the container guide shows in [Find the server's pin](container.md#2-find-the-servers-pin).
+  as the container guide shows in [find the server's pin](container.md#2-find-the-servers-pin).
 - Keep port 3389 closed in the computer's firewall. The proxy reaches
   gnome-remote-desktop on the computer itself.
 
@@ -186,7 +186,7 @@ These are the flags that matter for this setup:
 
 > [!TIP]
 > To run the proxy without a container, install it as the readme shows in
-> [Standalone](../readme.md#standalone), and give it the same flags in its
+> [standalone](../readme.md#standalone), and give it the same flags in its
 > systemd unit.
 
 ## 3. Get a certificate for your own network
