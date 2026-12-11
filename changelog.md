@@ -28,7 +28,8 @@ it and carries its connection to the RDP server.
   A large paste goes a slice at a time, so sound and typing carry on while it
   crosses; each connection says its largest text, 2 MiB unless you choose 8
   or 32. With Sync automatically in Chrome, a copy made while the session is
-  reconnecting is offered once it is back.
+  reconnecting is offered once it is back, and a copy it has already sent to
+  the remote desktop is not sent again when you paste it there.
 - **Sound**, Opus or PCM, with volume and mute on the session bar, kept whole
   on a shaky connection: a little later rather than broken up. Where it
   still runs dry, it fades out and back in rather than stopping hard, and

@@ -27,7 +27,8 @@ use super::pdu::{
 };
 use super::png::png_size;
 use super::text::{
-    clean_remote_text, decode_unicode_text, encode_unicode_text, normalise, ClipboardTextPieces,
+    clean_remote_text, decode_unicode_text, encode_unicode_text, normalise, ClipboardTextOffered,
+    ClipboardTextPieces,
 };
 use super::{
     cliprdr_text_message_len, ClipboardControls, ClipboardDirection, ClipboardEvent,
@@ -208,7 +209,7 @@ enum Fetch {
 /// wire, or the image's PNG and pixels, from which the CF_DIB is built when
 /// it is asked for.
 enum Held {
-    Text(ClipboardBytes),
+    Text(ClipboardTextOffered),
     Image(ClipboardImageOffer),
     Files(ClipboardFileOffer),
 }
@@ -306,6 +307,19 @@ pub(crate) struct CliprdrHandler {
     /// early read ([`Answered::early`], the workaround for
     /// gnome-remote-desktop's four seconds).
     input_since_offer: bool,
+    /// Whether the server has asked for that offer's data since its Format
+    /// List, a request answered with it: gnome-remote-desktop asks for an
+    /// offered text or image within milliseconds of its answer to the list
+    /// and a Windows server only at the paste, so a paste of the offer held
+    /// that comes between the answer and the request waits for the request
+    /// (docs/design/2026-12-11-an-offer-sent-once.md).
+    offer_asked: bool,
+    /// Whether the server may hold no copy of that offer though it is still
+    /// the remote clipboard's: its answer went after the server had most
+    /// likely stopped waiting for it, as the frontend judged it
+    /// ([`Self::answer_late`]), so the same text offered again is a new
+    /// offer, whose list has the server read it anew.
+    offer_lost: bool,
     delivered: Option<Delivered>,
     fetch: Fetch,
     /// The chain open on the channel answers no request: it began in the
@@ -373,6 +387,8 @@ impl CliprdrHandler {
             intent: Intent::None,
             offer: None,
             input_since_offer: false,
+            offer_asked: false,
+            offer_lost: false,
             delivered: None,
             fetch: Fetch::Idle,
             stray: false,
@@ -876,7 +892,7 @@ impl CliprdrHandler {
         if outcome == ClipboardOffer::Sent {
             self.send_offer(
                 text_offer_formats(),
-                Held::Text(text.into_bytes()),
+                Held::Text(ClipboardTextOffered::new(text.into_bytes())),
                 now,
                 &mut out,
             );
@@ -947,7 +963,7 @@ impl CliprdrHandler {
         if outcome == ClipboardOffer::Sent {
             self.send_offer(
                 text_offer_formats(),
-                Held::Text(encode_unicode_text("")),
+                Held::Text(ClipboardTextOffered::new(encode_unicode_text(""))),
                 now,
                 &mut out,
             );
@@ -975,6 +991,8 @@ impl CliprdrHandler {
         self.offer_sent = now;
         self.offer = Some(held);
         self.input_since_offer = false;
+        self.offer_asked = false;
+        self.offer_lost = false;
         // The remote's files are no longer its clipboard's once ours is.
         self.drop_remote_files(out);
         // grd fetches an offer at once and sends no list for it, so this is
@@ -1027,6 +1045,43 @@ impl CliprdrHandler {
     /// The largest text that crosses either way, in bytes on the wire.
     pub(crate) fn text_limit(&self) -> usize {
         self.text_limit
+    }
+
+    /// The text the offer held holds, if it is a text's: what a frontend
+    /// compares a text it takes in pieces with as they come
+    /// ([`ClipboardTextPieces::compare_with`];
+    /// docs/design/2026-12-11-an-offer-sent-once.md).
+    pub(crate) fn text_offered(&self) -> Option<ClipboardTextOffered> {
+        match &self.offer {
+            Some(Held::Text(text)) => Some(text.clone()),
+            _ => None,
+        }
+    }
+
+    /// Whether an offer's Format List still awaits the server's answer.
+    /// Lists are answered in order, so while one does, the latest does.
+    pub(crate) fn awaits_answer(&self) -> bool {
+        self.offers_awaiting > 0
+    }
+
+    /// Whether the server has asked for the offer held since it was offered
+    /// (`offer_asked`); false with none held.
+    pub(crate) fn offer_asked(&self) -> bool {
+        self.offer.is_some() && self.offer_asked
+    }
+
+    /// The answer to the offer held went after the server had most likely
+    /// stopped waiting for it (`offer_lost`): the same offer made again is
+    /// sent anew. Nothing is sent now, and the offer still answers the
+    /// server's requests.
+    pub(crate) fn answer_late(&mut self) {
+        if self.offer.is_some() && !self.offer_lost {
+            self.offer_lost = true;
+            log::debug!(
+                "[cliprdr] the offer's answer went late: the server may hold no copy, so the \
+                 offer made again is sent anew"
+            );
+        }
     }
 
     /// The control-character mode changed mid-session: the next text
@@ -1607,7 +1662,7 @@ impl CliprdrHandler {
     /// FAIL with no data.
     fn on_data_request(&mut self, format_id: u32, out: &mut Output) {
         let answer = match (&self.offer, format_id) {
-            (Some(Held::Text(text)), CF_UNICODETEXT) => Some(text.clone()),
+            (Some(Held::Text(text)), CF_UNICODETEXT) => Some(text.to_bytes()),
             (Some(Held::Files(files)), FILE_LIST_ID) => Some(ClipboardBytes::from(files.packed())),
             (Some(Held::Image(image)), PNG_MIME_ID | PNG_ID) => Some(image.png.clone()),
             // The file the image was pasted from, under its own names
@@ -1646,6 +1701,9 @@ impl CliprdrHandler {
         // data. Not a file list's, which is a list of names and sizes and
         // whose files go by ranges of their own.
         let held = answer.is_some() && matches!(self.offer, Some(Held::Text(_) | Held::Image(_)));
+        if answer.is_some() {
+            self.offer_asked = true;
+        }
         out.send(&Pdu::FormatDataResponse(answer), self.long_names);
         if held {
             out.answer = Some(Answered {
@@ -2075,12 +2133,23 @@ impl CliprdrHandler {
         if self.is_echo(same, now) {
             return ClipboardOffer::AlreadyThere;
         }
+        // The text the remote clipboard has from us already, for pieces the
+        // frontend compared as they came, a paste that may find it there:
+        // listed again, gnome-remote-desktop would drop its copy and ask for
+        // the text anew (docs/design/2026-12-11-an-offer-sent-once.md). Not
+        // once its answer went late, the server then perhaps holding none.
+        if let Some(Held::Text(held)) = &self.offer {
+            if !self.offer_lost && text.still_offered(held) {
+                return ClipboardOffer::StillOffered;
+            }
+        }
         ClipboardOffer::Sent
     }
 
     /// What an offer of `image` comes to: the text's order, the cap the
-    /// image's, and the echo rule by the digest of its PNG against a
-    /// delivered PNG's, or of its pixels against a delivered DIB's.
+    /// image's, the echo rule by the digest of its PNG against a delivered
+    /// PNG's, or of its pixels against a delivered DIB's, and the image the
+    /// offer still holds still offered.
     fn image_offer_outcome(
         &self,
         image: &ClipboardImageOffer,
@@ -2111,6 +2180,15 @@ impl CliprdrHandler {
         };
         if self.is_echo(echo, now) {
             return ClipboardOffer::AlreadyThere;
+        }
+        // The text's rule (docs/design/2026-12-11-an-offer-sent-once.md),
+        // for an offer the frontend marked as made again: the same picture,
+        // its sizes first, then its PNG, its pixels and the file it was
+        // pasted from.
+        if let Some(Held::Image(held)) = &self.offer {
+            if image.again && !self.offer_lost && held.same_picture(image) {
+                return ClipboardOffer::StillOffered;
+            }
         }
         ClipboardOffer::Sent
     }
@@ -2257,6 +2335,17 @@ mod tests {
 
     fn text(t: &str) -> ClipboardText {
         ClipboardText::from(t.to_string())
+    }
+
+    /// `s` offered again by a paste that may find the remote clipboard
+    /// holding it from us already: pieces compared with the text held as
+    /// they come, as the browser offers a paste in Chrome's automatic mode
+    /// (docs/design/2026-12-11-an-offer-sent-once.md).
+    fn again(h: &mut CliprdrHandler, s: &str, now: Option<Duration>) -> (ClipboardOffer, Output) {
+        let mut pieces = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
+        pieces.compare_with(h.text_offered());
+        pieces.push(s);
+        h.offer_pieces(pieces, now)
     }
 
     fn remote_text(out: &Output) -> Option<String> {
@@ -4773,6 +4862,259 @@ mod tests {
         // One character less fits: DEFAULT_CLIPBOARD_TEXT_BYTES exactly.
         let fits = "a".repeat(DEFAULT_CLIPBOARD_TEXT_BYTES / 2 - 1);
         assert_eq!(h.offer(&text(&fits), at(0)).0, ClipboardOffer::Sent);
+    }
+
+    // ── an offer still held (docs/design/2026-12-11-an-offer-sent-once.md) ──
+
+    /// The text core holds, offered again by a paste that compared it with
+    /// the text held, is still offered: no Format List goes, since
+    /// gnome-remote-desktop drops the copy it holds and asks for it again at
+    /// every list of ours (`grd-clipboard-rdp.c`; measured 2026-12-11 in the
+    /// maintainer's session on testhost, a text of 165 KiB uploaded twice,
+    /// 55 s apart), and nothing changes: the server's requests are answered
+    /// from it, the answer to its list is still its own, and a request after
+    /// a key is still one after a key. The same text handed over whole,
+    /// never compared, is a new offer, as a copy made here is.
+    #[test]
+    fn the_text_held_offered_again_is_still_offered() {
+        crate::test_log::install();
+        let mut h = both();
+        assert_eq!(h.offer(&text("hello world"), at(0)).0, ClipboardOffer::Sent);
+        h.on_input(at(1));
+        for back in ["hello world", "hello world\0and what follows"] {
+            let (outcome, out) = again(&mut h, back, at(2));
+            assert_eq!(outcome, ClipboardOffer::StillOffered, "{back:?}");
+            assert!(out.messages.is_empty() && out.events.is_empty());
+        }
+        assert!(crate::test_log::records().iter().any(|(l, m)| {
+            *l == Level::Debug && m == "[cliprdr] offer of 24 bytes not sent: StillOffered"
+        }));
+        // One list awaits its answer, and it is the offer's.
+        assert_eq!(
+            h.on_message(OK.to_vec(), at(3)).events,
+            [ClipboardEvent::OfferAnswered { ok: true }]
+        );
+        assert!(h.on_message(OK.to_vec(), at(4)).events.is_empty());
+        let out = h.on_message(RDPECLIP_4_4_1.to_vec(), at(5));
+        assert_eq!(sent(&out), [RDPECLIP_4_4_2.to_vec()]);
+        assert_eq!(
+            out.answer.map(|a| a.early),
+            Some(false),
+            "the key since the offer still counts"
+        );
+        // The same text with other line ends is the same on the wire.
+        let mut h = both();
+        h.offer(&text("a\nb"), at(0));
+        assert_eq!(
+            again(&mut h, "a\r\nb", at(1)).0,
+            ClipboardOffer::StillOffered
+        );
+        // Another text is a new offer, and so is the first one after it.
+        assert_eq!(h.offer(&text("a b"), at(2)).0, ClipboardOffer::Sent);
+        assert_eq!(again(&mut h, "a\nb", at(3)).0, ClipboardOffer::Sent);
+        // Handed over whole, the text held is a new offer: its list goes.
+        let (outcome, out) = h.offer(&text("a\nb"), at(4));
+        assert_eq!(outcome, ClipboardOffer::Sent, "never compared");
+        assert_eq!(sent(&out).last(), Some(&LONG_OFFER.to_vec()));
+    }
+
+    /// A list of the server's that crossed the offer leaves it held, so the
+    /// offer is still offered after it as before.
+    #[test]
+    fn a_crossed_list_leaves_the_offer_still_offered() {
+        let mut h = both();
+        h.offer(&text("mine"), at(0));
+        assert_eq!(again(&mut h, "mine", at(1)).0, ClipboardOffer::StillOffered);
+        assert!(
+            h.on_message(list(&[13]), at(2)).events.is_empty(),
+            "crossed"
+        );
+        assert_eq!(again(&mut h, "mine", at(3)).0, ClipboardOffer::StillOffered);
+        assert_eq!(sent(&h.on_message(request(13), at(4))), [response("mine")]);
+    }
+
+    /// Whatever takes the offer away makes the next offer of the same text a
+    /// new one, its list sent: a newer list of the server's, a direction that
+    /// no longer sends and back, a list the server failed, a restarted server
+    /// clipboard, a clear, and an offer of anything else; and an answer the
+    /// frontend found went late, after which the server may hold no copy of
+    /// the offer held, though it is still the remote clipboard's.
+    #[test]
+    fn what_takes_the_offer_away_makes_the_same_text_a_new_offer() {
+        type Step = fn(&mut CliprdrHandler);
+        let steps: [(&str, Step); 8] = [
+            ("a newer list", |h| {
+                h.on_message(OK.to_vec(), at(1));
+                h.on_message(list(&[13]), at(2));
+            }),
+            ("paused and back", |h| {
+                h.set_direction(ClipboardDirection::Paused);
+                h.set_direction(ClipboardDirection::Both);
+            }),
+            ("only to this computer and back", |h| {
+                h.set_direction(ClipboardDirection::ToLocal);
+                h.set_direction(ClipboardDirection::Both);
+            }),
+            ("a failed list", |h| {
+                h.on_message(FAIL.to_vec(), at(1));
+            }),
+            ("a second Monitor Ready", |h| {
+                h.on_message(RDPECLIP_4_1_2.to_vec(), at(1));
+                h.on_message(OK.to_vec(), at(2));
+            }),
+            ("a clear", |h| {
+                assert_eq!(h.clear(at(1)).0, ClipboardOffer::Sent);
+            }),
+            ("another text", |h| {
+                assert_eq!(h.offer(&text("other"), at(1)).0, ClipboardOffer::Sent);
+            }),
+            ("an answer that went late", |h| {
+                h.on_message(OK.to_vec(), at(1));
+                h.on_message(request(13), at(2));
+                h.answer_late();
+            }),
+        ];
+        for (what, step) in steps {
+            let mut h = both();
+            assert_eq!(h.offer(&text("mine"), at(0)).0, ClipboardOffer::Sent);
+            assert_eq!(
+                again(&mut h, "mine", at(0)).0,
+                ClipboardOffer::StillOffered,
+                "before {what}"
+            );
+            step(&mut h);
+            let (outcome, out) = again(&mut h, "mine", at(10_000));
+            assert_eq!(outcome, ClipboardOffer::Sent, "after {what}");
+            assert_eq!(sent(&out).last(), Some(&LONG_OFFER.to_vec()), "{what}");
+            // And the offer sent anew is the one held, still offered after it.
+            assert_eq!(
+                again(&mut h, "mine", at(10_001)).0,
+                ClipboardOffer::StillOffered,
+                "{what}"
+            );
+        }
+
+        // The answer to an older offer's list says nothing of the newer one,
+        // which stays held, so it is still offered.
+        let mut h = both();
+        h.offer(&text("first"), at(0));
+        h.offer(&text("second"), at(1));
+        h.on_message(FAIL.to_vec(), at(2));
+        assert_eq!(
+            again(&mut h, "second", at(3)).0,
+            ClipboardOffer::StillOffered
+        );
+
+        // Files are offered as they come, the same ones again included.
+        let mut h = ready_files(ClipboardDirection::Both);
+        assert_eq!(h.offer(&text("mine"), at(0)).0, ClipboardOffer::Sent);
+        for ms in [1, 2] {
+            let (outcome, _) = h.offer_files(offer_of(spec_files()), at(ms));
+            assert_eq!(outcome, ClipboardOffer::Sent);
+        }
+        assert_eq!(again(&mut h, "mine", at(3)).0, ClipboardOffer::Sent);
+    }
+
+    /// A text taken in pieces was compared with the offer held as they came
+    /// (`ClipboardTextPieces::compare_with`), so the offer does not walk it
+    /// again; compared with an offer that is no longer held, it is a new
+    /// offer, whatever its bytes, since nothing then says it is the text the
+    /// remote clipboard has.
+    #[test]
+    fn pieces_compared_with_the_offer_held_are_still_offered() {
+        let mut h = both();
+        assert_eq!(h.text_offered().map(|t| t.wire_len()), None);
+        assert_eq!(
+            h.offer(&text("a\nb and more"), at(0)).0,
+            ClipboardOffer::Sent
+        );
+        assert_eq!(h.text_offered().map(|t| t.wire_len()), Some(28));
+        let mut pieces = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
+        pieces.compare_with(h.text_offered());
+        pieces.push("a\r");
+        pieces.push("\nb and more");
+        assert_eq!(
+            h.offer_pieces(pieces, at(1)).0,
+            ClipboardOffer::StillOffered
+        );
+
+        let mut stale = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
+        stale.compare_with(h.text_offered());
+        stale.push("a\nb and more");
+        assert_eq!(h.offer(&text("other"), at(2)).0, ClipboardOffer::Sent);
+        assert_eq!(
+            h.offer(&text("a\nb and more"), at(3)).0,
+            ClipboardOffer::Sent
+        );
+        assert_eq!(
+            h.offer_pieces(stale, at(4)).0,
+            ClipboardOffer::Sent,
+            "compared with an offer no longer held"
+        );
+        // An image offer holds no text to compare with.
+        let mut h = imaging();
+        h.offer_image(image_offer(&png(1, 1, &[]), 1, 1), at(0));
+        assert!(h.text_offered().is_none());
+    }
+
+    /// An image is held to the same rule as a text: the picture core holds,
+    /// offered again by a paste that marked it so
+    /// (`ClipboardImageOffer::offered_again`), its PNG, pixels and pasted
+    /// file the same, is still offered, and any other is a new offer; so is
+    /// the same picture not marked, as a copy made here is, and the same
+    /// picture after its answer went late.
+    #[test]
+    fn the_image_held_offered_again_is_still_offered() {
+        let mut h = imaging();
+        let offer = image_offer(&png(2, 2, &[1, 2, 3]), 2, 2);
+        assert_eq!(h.offer_image(offer.clone(), at(0)).0, ClipboardOffer::Sent);
+        let (outcome, out) = h.offer_image(offer.clone().offered_again(), at(1));
+        assert_eq!(outcome, ClipboardOffer::StillOffered);
+        assert!(out.messages.is_empty() && out.events.is_empty());
+        assert_eq!(
+            sent(&h.on_message(request(GRD_PNG), at(2))),
+            [data(&png(2, 2, &[1, 2, 3]))]
+        );
+
+        let other_png = image_offer(&png(2, 2, &[1, 2, 4]), 2, 2).offered_again();
+        assert_eq!(h.offer_image(other_png, at(3)).0, ClipboardOffer::Sent);
+        assert_eq!(
+            h.offer_image(offer.clone().offered_again(), at(4)).0,
+            ClipboardOffer::Sent
+        );
+        let other_pixels = ClipboardImageOffer::new(png(2, 2, &[1, 2, 3]), 2, 2, vec![9; 16])
+            .unwrap()
+            .offered_again();
+        assert_eq!(h.offer_image(other_pixels, at(5)).0, ClipboardOffer::Sent);
+        let jpeg = offer
+            .clone()
+            .with_original(EncodedFormat::Jpeg, vec![0xFF, 0xD8, 0xFF]);
+        assert_eq!(h.offer_image(jpeg.clone(), at(6)).0, ClipboardOffer::Sent);
+        assert_eq!(
+            h.offer_image(jpeg.clone().offered_again(), at(7)).0,
+            ClipboardOffer::StillOffered
+        );
+        assert_eq!(
+            h.offer_image(jpeg.clone(), at(8)).0,
+            ClipboardOffer::Sent,
+            "not marked: a copy made here"
+        );
+        h.answer_late();
+        assert_eq!(
+            h.offer_image(jpeg.offered_again(), at(9)).0,
+            ClipboardOffer::Sent,
+            "its answer went late"
+        );
+        assert_eq!(
+            h.offer_image(offer.clone().offered_again(), at(10)).0,
+            ClipboardOffer::Sent
+        );
+        // A text between them is a new offer, and the image after it too.
+        assert_eq!(h.offer(&text("mine"), at(11)).0, ClipboardOffer::Sent);
+        assert_eq!(
+            h.offer_image(offer.offered_again(), at(12)).0,
+            ClipboardOffer::Sent
+        );
     }
 
     // ── clearing (docs/design/2026-10-24-file-transfer-settings.md, 4) ──

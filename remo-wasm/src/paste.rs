@@ -18,7 +18,7 @@
 //! with a text of its own; the page's string is [`JsText`](crate::input::JsText),
 //! held in a browser (`tests/text_browser.rs`).
 
-use remo_core::{ClipboardTextPieces, CLIPBOARD_SLICE_BYTES};
+use remo_core::{ClipboardTextOffered, ClipboardTextPieces, CLIPBOARD_SLICE_BYTES};
 use std::future::Future;
 
 /// How many UTF-16 units of the page's string one piece is: 256 KiB on the
@@ -63,11 +63,20 @@ pub fn piece_end(text: &impl PastedText, from: u32) -> u32 {
 /// ends before any of the text is read. `wanted` is asked after each
 /// breath, and a text no longer wanted, a newer offer having come, is given
 /// up with `None`.
+///
+/// `offered` answers the text core holds offered to the remote desktop, as
+/// the session loop last said it (`Link::text_offered`), and is asked once,
+/// after the first breath and before the first piece is read: each piece is
+/// compared with it as it is written (`ClipboardTextPieces::compare_with`),
+/// so that core finds a paste of the text it holds offered to be that offer
+/// with no pass over the whole in the task that offers it, and sends
+/// nothing (docs/design/2026-12-11-an-offer-sent-once.md).
 pub async fn prepare<T, B, F>(
     text: &T,
     cap: usize,
     breath: B,
     wanted: impl Fn() -> bool,
+    offered: impl FnOnce() -> Option<ClipboardTextOffered>,
 ) -> Option<ClipboardTextPieces>
 where
     T: PastedText,
@@ -76,11 +85,15 @@ where
 {
     let units = text.units();
     let mut pieces = ClipboardTextPieces::new(cap, units as usize);
+    let mut offered = Some(offered);
     let mut at = 0;
     while at < units {
         breath().await;
         if !wanted() {
             return None;
+        }
+        if let Some(offered) = offered.take() {
+            pieces.compare_with(offered());
         }
         let end = piece_end(text, at);
         pieces.push(&text.text(at, end));
@@ -95,7 +108,7 @@ mod tests {
     use super::*;
     use remo_core::testing::block_on;
     use remo_core::unicode_text_len;
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     /// A text held as the page holds one.
     struct Units(Vec<u16>);
@@ -142,7 +155,8 @@ mod tests {
             breaths.set(breaths.get() + 1);
             std::future::ready(())
         };
-        let pieces = block_on(prepare(&units, CAP, breath, || true)).expect("wanted throughout");
+        let pieces =
+            block_on(prepare(&units, CAP, breath, || true, || None)).expect("wanted throughout");
         assert_eq!(breaths.get(), units.units().div_ceil(PIECE_UNITS));
         assert_eq!(pieces.wire_len(), unicode_text_len(&text));
         assert!(pieces == ClipboardTextPieces::whole(&text, CAP));
@@ -158,7 +172,14 @@ mod tests {
         let units = Units::of(&text);
         assert_eq!(piece_end(&units, 0), PIECE_UNITS - 1);
         assert_eq!(piece_end(&units, PIECE_UNITS - 1), units.units());
-        let pieces = block_on(prepare(&units, CAP, || std::future::ready(()), || true)).unwrap();
+        let pieces = block_on(prepare(
+            &units,
+            CAP,
+            || std::future::ready(()),
+            || true,
+            || None,
+        ))
+        .unwrap();
         assert!(pieces == ClipboardTextPieces::whole(&text, CAP));
         // A high surrogate with no partner at a piece's end goes on to the
         // next piece, where it is U+FFFD as it is anywhere.
@@ -166,7 +187,14 @@ mod tests {
         lone.extend([0xD83E, 0x62]);
         let lone = Units(lone);
         assert_eq!(piece_end(&lone, 0), PIECE_UNITS - 1);
-        let pieces = block_on(prepare(&lone, CAP, || std::future::ready(()), || true)).unwrap();
+        let pieces = block_on(prepare(
+            &lone,
+            CAP,
+            || std::future::ready(()),
+            || true,
+            || None,
+        ))
+        .unwrap();
         let mut whole = "a".repeat(PIECE_UNITS as usize - 1);
         whole.push_str("\u{FFFD}b");
         assert!(pieces == ClipboardTextPieces::whole(&whole, CAP));
@@ -192,7 +220,7 @@ mod tests {
             breaths.set(breaths.get() + 1);
             std::future::ready(())
         };
-        let none = block_on(prepare(&units, CAP, breath, || breaths.get() < 2));
+        let none = block_on(prepare(&units, CAP, breath, || breaths.get() < 2, || None));
         assert!(none.is_none());
         assert_eq!(breaths.get(), 2);
     }
@@ -205,8 +233,78 @@ mod tests {
             CAP,
             || std::future::ready(()),
             || true,
+            || None,
         ))
         .unwrap();
         assert_eq!(pieces.wire_len(), 2);
+    }
+
+    /// A text that tells when it is read.
+    struct Watched<'a> {
+        units: Units,
+        seen: &'a RefCell<Vec<&'static str>>,
+    }
+
+    impl PastedText for Watched<'_> {
+        fn units(&self) -> u32 {
+            self.units.units()
+        }
+        fn unit(&self, at: u32) -> u16 {
+            self.units.unit(at)
+        }
+        fn text(&self, from: u32, to: u32) -> String {
+            self.seen.borrow_mut().push("read");
+            self.units.text(from, to)
+        }
+    }
+
+    /// The text core holds offered is asked for once, after the first
+    /// breath and before any of the text is read, so that each piece is
+    /// compared with it as it is written (docs/design/2026-12-11-an-offer-sent-once.md);
+    /// a text given up at its first breath asks for nothing.
+    #[test]
+    fn the_text_offered_is_asked_for_once_before_the_first_piece() {
+        let seen = RefCell::new(Vec::new());
+        let text = "y".repeat(2 * PIECE_UNITS as usize + 5);
+        let watched = Watched {
+            units: Units::of(&text),
+            seen: &seen,
+        };
+        let pieces = block_on(prepare(
+            &watched,
+            CAP,
+            || {
+                seen.borrow_mut().push("breath");
+                std::future::ready(())
+            },
+            || true,
+            || {
+                seen.borrow_mut().push("offered");
+                None
+            },
+        ))
+        .expect("wanted throughout");
+        assert_eq!(
+            *seen.borrow(),
+            ["breath", "offered", "read", "breath", "read", "breath", "read"]
+        );
+        assert!(pieces == ClipboardTextPieces::whole(&text, CAP));
+
+        seen.borrow_mut().clear();
+        let none = block_on(prepare(
+            &watched,
+            CAP,
+            || {
+                seen.borrow_mut().push("breath");
+                std::future::ready(())
+            },
+            || false,
+            || {
+                seen.borrow_mut().push("offered");
+                None
+            },
+        ));
+        assert!(none.is_none());
+        assert_eq!(*seen.borrow(), ["breath"]);
     }
 }

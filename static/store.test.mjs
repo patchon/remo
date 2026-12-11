@@ -2691,9 +2691,9 @@ test('nothing in Screens warns', () => {
 function clipboardState(over) {
   return Object.assign({
     channel: true, auto: false, direction: 'both', controls: 'strip', limit: 8,
-    offersSent: 3, offersAlreadyThere: 1, offersRefused: 0,
+    offersSent: 3, offersAlreadyThere: 1, offersAlreadyOffered: 2, offersRefused: 0,
     textsIn: 4, textsNotCopied: 1, bytesIn: 2048, bytesOut: 9890,
-    imagesIn: 2, imagesOut: 1, imagesAlreadyThere: 0, imagesRefused: 1, imagesNotCopied: 1,
+    imagesIn: 2, imagesOut: 1, imagesAlreadyThere: 0, imagesAlreadyOffered: 1, imagesRefused: 1, imagesNotCopied: 1,
     imageBytesIn: 3 * 1024 * 1024, imageBytesOut: 312 * 1024,
     writes: { made: 3, held: 1, dropped: 1, failed: 0, images: { made: 1, held: 0, dropped: 1, failed: 0 } },
   }, over || {});
@@ -2716,9 +2716,9 @@ test('a session that shares the clipboard adds its section after Input, before S
 test('Clipboard reads the channel, the modes, the offers, the texts, the bytes and the writes', () => {
   eq(rowsOf(statisticsGroups(liveState({ clipboard: clipboardState() })), 'Clipboard'), [
     'Channel=open', 'Mode=keys', 'Direction=both ways', 'Control characters=strip', 'Largest text=8 MiB',
-    'Offers=3 sent, 1 already there, 0 refused', 'Texts in=4, 1 not copied',
+    'Offers=3 sent, 1 already there, 2 already offered, 0 refused', 'Texts in=4, 1 not copied',
     'In / out=2.0 KiB / 9.7 KiB', 'Writes=3 made, 1 held, 1 dropped, 0 failed',
-    'Images=2 in, 1 out, 0 already there, 1 refused, 1 not copied', 'Image in / out=3.0 MiB / 312.0 KiB',
+    'Images=2 in, 1 out, 0 already there, 1 already offered, 1 refused, 1 not copied', 'Image in / out=3.0 MiB / 312.0 KiB',
     'Image writes=1 made, 0 held, 1 dropped, 0 failed',
   ]);
   const other = statisticsGroups(liveState({ clipboard: clipboardState({ auto: true, direction: 'to-local', controls: 'keep' }) }));
@@ -2790,9 +2790,10 @@ test("Clipboard's channel row says what the session has, never what it asked for
 
 test('Clipboard says what it does not know, and warns only of a write the browser refused', () => {
   eq(rowsOf(statisticsGroups(liveState({ clipboard: {} })), 'Clipboard'), [
-    'Channel=—', 'Mode=—', 'Direction=—', 'Control characters=—', 'Largest text=—', 'Offers=— sent, — already there, — refused',
+    'Channel=—', 'Mode=—', 'Direction=—', 'Control characters=—', 'Largest text=—',
+    'Offers=— sent, — already there, — already offered, — refused',
     'Texts in=—, — not copied', 'In / out=— / —', 'Writes=— made, — held, — dropped, — failed',
-    'Images=— in, — out, — already there, — refused, — not copied', 'Image in / out=— / —',
+    'Images=— in, — out, — already there, — already offered, — refused, — not copied', 'Image in / out=— / —',
     'Image writes=— made, — held, — dropped, — failed',
   ]);
   const rows = (writes) => statisticsGroups(liveState({ clipboard: clipboardState({ writes }) }))
@@ -2810,9 +2811,10 @@ test('Clipboard never shows a text it is handed, in any field', () => {
   const MARKER = 'clip-marker-åäö';
   const hostile = {
     channel: MARKER, auto: MARKER, direction: MARKER, controls: MARKER, text: MARKER, lastText: MARKER,
-    offersSent: MARKER, offersAlreadyThere: MARKER, offersRefused: MARKER,
+    offersSent: MARKER, offersAlreadyThere: MARKER, offersAlreadyOffered: MARKER, offersRefused: MARKER,
     textsIn: MARKER, textsNotCopied: MARKER, bytesIn: MARKER, bytesOut: MARKER,
-    imagesIn: MARKER, imagesOut: MARKER, imagesAlreadyThere: MARKER, imagesRefused: MARKER, imagesNotCopied: MARKER,
+    imagesIn: MARKER, imagesOut: MARKER, imagesAlreadyThere: MARKER, imagesAlreadyOffered: MARKER, imagesRefused: MARKER,
+    imagesNotCopied: MARKER,
     imageBytesIn: MARKER, imageBytesOut: MARKER, png: MARKER, rgba: MARKER,
     writes: { made: MARKER, held: MARKER, dropped: MARKER, failed: MARKER, text: MARKER,
       images: { made: MARKER, held: MARKER, dropped: MARKER, failed: MARKER, image: MARKER } },
@@ -2843,14 +2845,18 @@ test("clipboardTally counts what onClipboard reports, and keeps no text", () => 
   const measure = (text) => 7 * text.length;
   const tally = store.clipboardTally({ measure });
   eq(tally.counts(), {
-    offersSent: 0, offersAlreadyThere: 0, offersRefused: 0, textsIn: 0, textsNotCopied: 0, bytesIn: 0, bytesOut: 0,
-    imagesIn: 0, imagesOut: 0, imagesAlreadyThere: 0, imagesRefused: 0, imagesNotCopied: 0, imageBytesIn: 0, imageBytesOut: 0,
+    offersSent: 0, offersAlreadyThere: 0, offersAlreadyOffered: 0, offersRefused: 0, textsIn: 0, textsNotCopied: 0,
+    bytesIn: 0, bytesOut: 0, imagesIn: 0, imagesOut: 0, imagesAlreadyThere: 0, imagesAlreadyOffered: 0, imagesRefused: 0,
+    imagesNotCopied: 0, imageBytesIn: 0, imageBytesOut: 0,
   });
   const MARKER = 'tally-marker-😀';
   for (const ev of [
     { kind: 'offer', outcome: 'sent', bytes: 12 },
     { kind: 'offer', outcome: 'sent', bytes: 30 },
     { kind: 'offer', outcome: 'already-there', bytes: 12 },
+    // The text the remote clipboard holds already, offered again: nothing
+    // sent, and nothing refused (docs/design/2026-12-11-an-offer-sent-once.md).
+    { kind: 'offer', outcome: 'still-offered', bytes: 30, leaving: false, answered: true },
     { kind: 'offer', outcome: 'not-ready', bytes: 0 },
     { kind: 'offer', outcome: 'too-large', bytes: 2_000_000 },
     { kind: 'text', text: MARKER },
@@ -2861,10 +2867,11 @@ test("clipboardTally counts what onClipboard reports, and keeps no text", () => 
   ]) tally.event(ev);
   const counts = tally.counts();
   eq(counts, {
-    offersSent: 2, offersAlreadyThere: 1, offersRefused: 2, textsIn: 2, textsNotCopied: 1,
+    offersSent: 2, offersAlreadyThere: 1, offersAlreadyOffered: 1, offersRefused: 2, textsIn: 2, textsNotCopied: 1,
     // What the measure it was handed says, and no size of its own.
     bytesIn: measure(MARKER) + measure('ab'), bytesOut: 42,
-    imagesIn: 0, imagesOut: 0, imagesAlreadyThere: 0, imagesRefused: 0, imagesNotCopied: 0, imageBytesIn: 0, imageBytesOut: 0,
+    imagesIn: 0, imagesOut: 0, imagesAlreadyThere: 0, imagesAlreadyOffered: 0, imagesRefused: 0, imagesNotCopied: 0,
+    imageBytesIn: 0, imageBytesOut: 0,
   });
   if (JSON.stringify(counts).includes(MARKER)) throw new Error('kept the text');
   tally.clear();
@@ -2881,6 +2888,7 @@ test('clipboardTally counts images apart from texts, by the sizes the wasm repor
     { kind: 'image', format: 'rgba', bytes: 8, width: 2, height: 1, rgba: MARKER },
     { kind: 'offer', outcome: 'sent', bytes: 48, image: true },
     { kind: 'offer', outcome: 'already-there', bytes: 48, image: true },
+    { kind: 'offer', outcome: 'still-offered', bytes: 48, image: true, leaving: true, answered: true },
     { kind: 'offer', outcome: 'too-large', bytes: 40_000_000, image: true },
     { kind: 'offer', outcome: 'empty', bytes: 0, image: true },
     { kind: 'not-copied', reason: 'unsupported', bytes: 0 },
@@ -2888,9 +2896,9 @@ test('clipboardTally counts images apart from texts, by the sizes the wasm repor
   ]) tally.event(ev);
   const counts = tally.counts();
   eq([counts.imagesIn, counts.imageBytesIn, counts.imagesOut, counts.imageBytesOut, counts.imagesAlreadyThere,
-    counts.imagesRefused, counts.imagesNotCopied], [2, 12, 1, 48, 1, 2, 1]);
-  eq([counts.textsIn, counts.offersSent, counts.bytesOut, counts.offersRefused, counts.textsNotCopied, counts.bytesIn],
-    [0, 1, 6, 0, 0, 0], 'no image counted as a text');
+    counts.imagesAlreadyOffered, counts.imagesRefused, counts.imagesNotCopied], [2, 12, 1, 48, 1, 1, 2, 1]);
+  eq([counts.textsIn, counts.offersSent, counts.bytesOut, counts.offersAlreadyOffered, counts.offersRefused,
+    counts.textsNotCopied, counts.bytesIn], [0, 1, 6, 0, 0, 0, 0], 'no image counted as a text');
   if (JSON.stringify(counts).includes('109')) throw new Error('kept a byte of an image: ' + JSON.stringify(counts));
 });
 

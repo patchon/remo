@@ -533,7 +533,10 @@ pub enum ClipboardReport {
     NotCopied(NotCopied),
     /// What became of a text, an image or files the page offered, or of a
     /// clear: `{ kind: 'offer', outcome, bytes, image, files, clear }`,
-    /// which the page's status line and overlay count, each kind apart.
+    /// which the page's status line and overlay count, each kind apart; for
+    /// an offer core found to be the one the remote clipboard holds already
+    /// (`still-offered`), `leaving`, `answered` and `asked` besides
+    /// ([`HeldOffer`]).
     Offer {
         /// Core's answer to the offer; a refusal is one of these, never an
         /// error.
@@ -551,6 +554,10 @@ pub enum ClipboardReport {
         /// empty text (docs/design/2026-10-24-file-transfer-settings.md, 4),
         /// whose `bytes` is 0.
         clear: bool,
+        /// Where the answer to the offer made already stands, `Some` exactly
+        /// when `outcome` is `StillOffered`: nothing was sent, and the page
+        /// lets a paste's keys go by this.
+        held: Option<HeldOffer>,
     },
     /// A remote copy's files, in a session that shares the clipboard
     /// (docs/design/2026-10-22-files-through-the-clipboard.md, 10): `{
@@ -688,6 +695,55 @@ pub enum ClipboardReport {
         /// The range's length, `None` for a size.
         len: Option<u32>,
     },
+}
+
+/// Where the answer to an offer stands when the page offers it again and
+/// core finds it to be the one the remote clipboard holds already
+/// (`ClipboardOffer::StillOffered`, docs/design/2026-12-11-an-offer-sent-once.md):
+/// nothing was sent, so a paste's keys wait for what they would have waited
+/// for had the offer been made now, and for no more. gnome-remote-desktop
+/// drops what it fetched of a copy at every Format List a client sends
+/// (`grd-clipboard-rdp.c`, read in 51.0), so the same text offered again
+/// crossed the network again, and its paste waited for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeldOffer {
+    /// A clipboard message is still leaving, as the page hears it, between
+    /// its `leaving` and its `left`: slices of the answer wait, or its last
+    /// chunk is held and keeps the keys (the workaround for
+    /// gnome-remote-desktop's four seconds,
+    /// docs/design/2026-11-24-a-text-that-arrives-late.md). Its `left`
+    /// follows.
+    pub leaving: bool,
+    /// The server has answered the offer's Format List (MS-RDPECLIP
+    /// 2.2.3.2); until it has, the page waits for its `offer-answered` as
+    /// after an offer sent.
+    pub answered: bool,
+    /// The server has asked for the offer's data since its list went
+    /// (`RdpSession::clipboard_offer_asked`). gnome-remote-desktop asks
+    /// within milliseconds of its answer to the list and a Windows server
+    /// only at the paste, so with the list answered and nothing asked the
+    /// page waits for the request as after an offer sent's answer, and
+    /// once it comes (`leaving`), for the text to have left.
+    pub asked: bool,
+}
+
+/// An offer's outcome as the page reads it, the one spelling of each:
+/// `onClipboard`'s `{ kind: 'offer', outcome }`.
+#[must_use]
+pub fn offer_outcome(outcome: &ClipboardOffer) -> &'static str {
+    match outcome {
+        ClipboardOffer::Sent => "sent",
+        ClipboardOffer::AlreadyThere => "already-there",
+        ClipboardOffer::StillOffered => "still-offered",
+        ClipboardOffer::Empty => "empty",
+        ClipboardOffer::NotReady => "not-ready",
+        ClipboardOffer::TooLarge { .. } => "too-large",
+        ClipboardOffer::NotShared => "not-shared",
+        ClipboardOffer::NoChannel => "no-channel",
+        // `#[non_exhaustive]`: an outcome this build does not know, which
+        // the page counts as refused and names no further.
+        _ => "unknown",
+    }
 }
 
 /// The keys of `onClipboard`'s object and their values, but a text's
@@ -858,27 +914,27 @@ pub fn clipboard_fields(report: &ClipboardReport) -> Vec<(&'static str, JsScalar
             image,
             files,
             clear,
+            held,
         } => {
-            let outcome = match outcome {
-                ClipboardOffer::Sent => "sent",
-                ClipboardOffer::AlreadyThere => "already-there",
-                ClipboardOffer::Empty => "empty",
-                ClipboardOffer::NotReady => "not-ready",
-                ClipboardOffer::TooLarge { .. } => "too-large",
-                ClipboardOffer::NotShared => "not-shared",
-                ClipboardOffer::NoChannel => "no-channel",
-                // `#[non_exhaustive]`: an outcome this build does not know,
-                // which the page counts as refused and names no further.
-                _ => "unknown",
-            };
-            vec![
+            let mut fields = vec![
                 ("kind", JsScalar::Text("offer")),
-                ("outcome", JsScalar::Text(outcome)),
+                ("outcome", JsScalar::Text(offer_outcome(outcome))),
                 ("bytes", byte_count(*bytes)),
                 ("image", JsScalar::Bool(*image)),
                 ("files", JsScalar::Bool(*files)),
                 ("clear", JsScalar::Bool(*clear)),
-            ]
+            ];
+            if let Some(HeldOffer {
+                leaving,
+                answered,
+                asked,
+            }) = held
+            {
+                fields.push(("leaving", JsScalar::Bool(*leaving)));
+                fields.push(("answered", JsScalar::Bool(*answered)));
+                fields.push(("asked", JsScalar::Bool(*asked)));
+            }
+            fields
         }
     }
 }
@@ -1107,8 +1163,8 @@ pub fn audio_codec_str(codec: AudioCodec) -> &'static str {
 mod tests {
     use super::{
         audio_args, audio_codec_str, bitmap_args, clip_fields, clipboard_fields, h264_fields,
-        kept_field, outgoing, part_fields, picture_read_fields, picture_step_fields,
-        redirect_route, resize_parts, ClipboardReport, JsScalar, Outgoing, TaskEnd,
+        kept_field, offer_outcome, outgoing, part_fields, picture_read_fields, picture_step_fields,
+        redirect_route, resize_parts, ClipboardReport, HeldOffer, JsScalar, Outgoing, TaskEnd,
     };
     use super::{EndKind, EndStatus, SERVER_ENDED_REASON, SERVER_FAILED_REASON};
     use crate::socket::{WsClose, CLOSED_BEFORE_OPEN, ERROR_BEFORE_OPEN};
@@ -1357,6 +1413,7 @@ mod tests {
                     image,
                     files: false,
                     clear: false,
+                    held: None,
                 }),
                 [
                     ("kind", JsScalar::Text("offer")),
@@ -1384,6 +1441,66 @@ mod tests {
                 ("files", JsScalar::Bool(false)),
                 ("clear", JsScalar::Bool(false)),
             ]
+        );
+    }
+
+    /// An offer core found to be the one the remote clipboard holds already
+    /// (docs/design/2026-12-11-an-offer-sent-once.md) is spelled
+    /// `still-offered` and says where that offer's answer stands, `leaving`,
+    /// `answered` and `asked`, which the page lets a paste's keys go by. No
+    /// other outcome carries the three keys.
+    #[test]
+    fn an_offer_still_offered_says_where_its_answer_stands() {
+        for (leaving, answered, asked) in [
+            (false, true, true),
+            (false, true, false),
+            (true, true, true),
+            (false, false, false),
+        ] {
+            for image in [false, true] {
+                assert_eq!(
+                    clipboard_fields(&ClipboardReport::Offer {
+                        outcome: ClipboardOffer::StillOffered,
+                        bytes: 66_002,
+                        image,
+                        files: false,
+                        clear: false,
+                        held: Some(HeldOffer {
+                            leaving,
+                            answered,
+                            asked,
+                        }),
+                    }),
+                    [
+                        ("kind", JsScalar::Text("offer")),
+                        ("outcome", JsScalar::Text("still-offered")),
+                        ("bytes", JsScalar::Number(66_002.0)),
+                        ("image", JsScalar::Bool(image)),
+                        ("files", JsScalar::Bool(false)),
+                        ("clear", JsScalar::Bool(false)),
+                        ("leaving", JsScalar::Bool(leaving)),
+                        ("answered", JsScalar::Bool(answered)),
+                        ("asked", JsScalar::Bool(asked)),
+                    ]
+                );
+            }
+        }
+        assert_eq!(
+            offer_outcome(&ClipboardOffer::StillOffered),
+            "still-offered"
+        );
+        assert_eq!(
+            clipboard_fields(&ClipboardReport::Offer {
+                outcome: ClipboardOffer::Sent,
+                bytes: 4,
+                image: false,
+                files: false,
+                clear: false,
+                held: None,
+            })
+            .len(),
+            6,
+            "a sent offer says nothing of an answer"
         );
     }
 
@@ -1420,6 +1537,7 @@ mod tests {
                     image: false,
                     files: false,
                     clear: true,
+                    held: None,
                 }),
                 [
                     ("kind", JsScalar::Text("offer")),
@@ -1554,6 +1672,7 @@ mod tests {
             (ClipboardOffer::NotShared, "not-shared"),
             (ClipboardOffer::NoChannel, "no-channel"),
         ] {
+            assert_eq!(offer_outcome(&outcome), spelled);
             assert_eq!(
                 clipboard_fields(&ClipboardReport::Offer {
                     outcome,
@@ -1561,6 +1680,7 @@ mod tests {
                     image: false,
                     files: false,
                     clear: false,
+                    held: None,
                 }),
                 [
                     ("kind", JsScalar::Text("offer")),
@@ -1708,6 +1828,7 @@ mod tests {
                 image: false,
                 files: true,
                 clear: false,
+                held: None,
             })[4],
             ("files", JsScalar::Bool(true))
         );

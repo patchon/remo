@@ -12,6 +12,7 @@ use super::{ClipboardControls, ClipboardText};
 use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::fmt;
+use std::rc::Rc;
 
 /// The outgoing rule: `text` goes up to its first U+0000, with every LF not
 /// already after a CR made CR-LF, as UTF-16. [`encode_unicode_text`] writes
@@ -157,6 +158,17 @@ pub struct ClipboardTextPieces {
     /// Whether a U+0000 has come: the text ends there.
     ended: bool,
     cap: usize,
+    /// What the pieces are compared with as they come, once
+    /// [`compare_with`](Self::compare_with) has been called.
+    compared: Option<Compared>,
+}
+
+/// The text an offer held when a frontend began handing a text over, and
+/// whether every piece so far was that text's, unit for unit.
+#[derive(Clone)]
+struct Compared {
+    offered: Option<ClipboardTextOffered>,
+    same: bool,
 }
 
 impl ClipboardTextPieces {
@@ -173,6 +185,7 @@ impl ClipboardTextPieces {
             after_cr: false,
             ended: false,
             cap,
+            compared: None,
         }
     }
 
@@ -204,12 +217,24 @@ impl ClipboardTextPieces {
             .saturating_add(piece.len().saturating_sub(lf_after_cr));
         if self.over() {
             self.bytes = Vec::new();
+            if let Some(compared) = &mut self.compared {
+                compared.same = false;
+            }
         } else {
             // Its units and the closing NUL: with the room `new` was told
             // of, nothing is allocated here.
             self.bytes
                 .reserve(units.saturating_mul(2).saturating_add(2));
+            let start = self.bytes.len();
             encode_onto(piece, self.after_cr, &mut self.bytes);
+            // Compared as it was written, so that no pass over the whole
+            // text is left for the offer.
+            if let Some(compared) = &mut self.compared {
+                compared.same = compared.same
+                    && compared.offered.as_ref().is_some_and(|offered| {
+                        offered.text_units().get(start..self.bytes.len()) == self.bytes.get(start..)
+                    });
+            }
         }
         if let Some(&last) = piece.as_bytes().last() {
             self.after_cr = last == b'\r';
@@ -264,6 +289,44 @@ impl ClipboardTextPieces {
         self.bytes.extend_from_slice(&[0, 0]);
         ClipboardBytes::from(self.bytes)
     }
+
+    /// Compare the pieces with `offered`, the text the session's offer
+    /// holds ([`RdpSession::clipboard_text_offered`](crate::RdpSession::clipboard_text_offered)),
+    /// `None` for none, each as it comes: called before the first piece, so
+    /// that an offer of the same text is known as
+    /// [`ClipboardOffer::StillOffered`](super::ClipboardOffer::StillOffered)
+    /// without a pass over the whole text in the turn that offers it
+    /// (docs/design/2026-12-11-an-offer-sent-once.md). Called later, it
+    /// compares what has come so far at once.
+    ///
+    /// Comparing is the frontend's to ask for, and only pieces compared can
+    /// be still offered: a frontend compares a paste that may find the
+    /// remote clipboard holding its text from us already (the browser's in
+    /// Chrome's automatic mode, after the offer made as the text was
+    /// copied), and every other offer it makes, a copy made here above all,
+    /// makes the remote clipboard ours anew. The pieces are that text only
+    /// while it is still the one held: an offer that replaced it since,
+    /// even of the same text, makes them a new offer.
+    pub fn compare_with(&mut self, offered: Option<ClipboardTextOffered>) {
+        let same = !self.over()
+            && offered
+                .as_ref()
+                .is_some_and(|o| o.text_units().get(..self.bytes.len()) == Some(&self.bytes[..]));
+        self.compared = Some(Compared { offered, same });
+    }
+
+    /// Whether the text is the one `held` holds, on the wire unit for unit,
+    /// by the comparison made as the pieces came against that very text
+    /// ([`compare_with`](Self::compare_with)). Pieces never compared are a
+    /// new offer whatever they hold.
+    pub(crate) fn still_offered(&self, held: &ClipboardTextOffered) -> bool {
+        !self.over()
+            && held.text_units().len() == self.bytes.len()
+            && self
+                .compared
+                .as_ref()
+                .is_some_and(|c| c.same && c.offered.as_ref().is_some_and(|o| o.is(held)))
+    }
 }
 
 /// Equal when they hold the same text so far, whatever cap each was made
@@ -287,6 +350,56 @@ impl fmt::Debug for ClipboardTextPieces {
         write!(
             f,
             "ClipboardTextPieces({} bytes on the wire)",
+            self.wire_len()
+        )
+    }
+}
+
+/// The text an offer of this client's holds, as CF_UNICODETEXT goes on the
+/// wire: the one copy core keeps to answer the server's requests, shared
+/// with whatever compares a newer text with it
+/// ([`ClipboardTextPieces::compare_with`]), never copied for that
+/// (docs/design/2026-12-11-an-offer-sent-once.md).
+///
+/// It holds the text, so its `Debug` prints its size on the wire and nothing
+/// of it, and nothing outside core reads what it holds.
+#[derive(Clone)]
+pub struct ClipboardTextOffered(Rc<ClipboardBytes>);
+
+impl ClipboardTextOffered {
+    pub(crate) fn new(bytes: ClipboardBytes) -> Self {
+        ClipboardTextOffered(Rc::new(bytes))
+    }
+
+    /// Its size as CF_UNICODETEXT carries it, its closing NUL counted.
+    pub fn wire_len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The text as the server's request gets it: a copy for the answer,
+    /// which leaves in the channel's own messages.
+    pub(crate) fn to_bytes(&self) -> ClipboardBytes {
+        ClipboardBytes::clone(&self.0)
+    }
+
+    /// Its units as UTF-16LE, without the closing NUL: what
+    /// [`ClipboardTextPieces`] keeps of a text.
+    fn text_units(&self) -> &[u8] {
+        let bytes = self.0.as_slice();
+        bytes.get(..bytes.len().saturating_sub(2)).unwrap_or(bytes)
+    }
+
+    /// Whether the two are the one offer's text, not merely the same bytes.
+    fn is(&self, other: &ClipboardTextOffered) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl fmt::Debug for ClipboardTextOffered {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "ClipboardTextOffered({} bytes on the wire)",
             self.wire_len()
         )
     }
@@ -553,6 +666,103 @@ mod tests {
     fn pieces_reserve_no_more_than_the_cap() {
         let pieces = ClipboardTextPieces::new(64, usize::MAX);
         assert!(pieces.bytes.capacity() >= 64 && pieces.bytes.capacity() < 4096);
+    }
+
+    // ── an offer core still holds (docs/design/2026-12-11-an-offer-sent-once.md) ──
+
+    /// `text`, cut at `cuts` where a character begins, as pieces compared
+    /// with `offered` as they come.
+    fn compared_pieces(
+        text: &str,
+        cuts: &[prop::sample::Index],
+        offered: Option<ClipboardTextOffered>,
+    ) -> ClipboardTextPieces {
+        let mut at: Vec<usize> = cuts
+            .iter()
+            .map(|i| i.index(text.len() + 1))
+            .filter(|&i| text.is_char_boundary(i))
+            .collect();
+        at.sort_unstable();
+        let mut pieces = ClipboardTextPieces::new(1 << 20, 0);
+        pieces.compare_with(offered);
+        let mut from = 0;
+        for to in at.into_iter().chain([text.len()]) {
+            pieces.push(&text[from..to]);
+            from = to;
+        }
+        pieces
+    }
+
+    proptest! {
+        /// A text compared as it came is the one core holds exactly when the
+        /// two are the same on the wire, however it was cut; a text compared
+        /// with another holding, the same bytes or not, never is, since what
+        /// it was compared with is not what is held; and a text never
+        /// compared never is, whatever it holds.
+        #[test]
+        fn pieces_are_the_offer_held_only_when_the_wire_is(
+            text in any_outgoing_text(),
+            other in any_outgoing_text(),
+            cuts in prop::collection::vec(any::<prop::sample::Index>(), 0..6),
+        ) {
+            let held = ClipboardTextOffered::new(encode_unicode_text(&text));
+            let twin = ClipboardTextOffered::new(encode_unicode_text(&text));
+            let other_same = encode_unicode_text(&other) == encode_unicode_text(&text);
+            for (candidate, same) in [(&text, true), (&other, other_same)] {
+                let pieces = compared_pieces(candidate, &cuts, Some(held.clone()));
+                prop_assert_eq!(pieces.still_offered(&held), same);
+                prop_assert!(!pieces.still_offered(&twin), "compared with another holding");
+                let whole = ClipboardTextPieces::whole(candidate, 1 << 20);
+                prop_assert!(!whole.still_offered(&held), "never compared: a new offer");
+                // Compared with nothing, core holding no text when they began.
+                let unheld = compared_pieces(candidate, &cuts, None);
+                prop_assert!(!unheld.still_offered(&held));
+                // The comparison is no part of the text.
+                prop_assert_eq!(&pieces, &whole);
+            }
+        }
+    }
+
+    /// A text that runs past the one held, one that stops short of it, and
+    /// one past its cap are none of them that text, wherever the pieces are
+    /// cut.
+    #[test]
+    fn a_text_longer_or_shorter_than_the_one_held_is_not_it() {
+        let held = ClipboardTextOffered::new(encode_unicode_text("a held text"));
+        let longer = compared_pieces("a held text and more", &[], Some(held.clone()));
+        assert!(!longer.still_offered(&held));
+        let mut shorter = ClipboardTextPieces::new(1 << 20, 0);
+        shorter.compare_with(Some(held.clone()));
+        shorter.push("a held");
+        assert!(!shorter.still_offered(&held), "the start of it");
+        shorter.push(" text");
+        assert!(shorter.still_offered(&held), "and once it is all in, it");
+        let mut over = ClipboardTextPieces::new(8, 0);
+        over.compare_with(Some(held.clone()));
+        over.push("a held text");
+        assert!(over.over());
+        assert!(!over.still_offered(&held), "past its cap it holds no text");
+        // The same text after a U+0000 is the text up to it.
+        let ended = compared_pieces("a held text\0and what follows", &[], Some(held.clone()));
+        assert!(ended.still_offered(&held));
+    }
+
+    /// What core holds is the text, so it prints its size on the wire and
+    /// nothing of it.
+    #[test]
+    fn an_offer_held_prints_its_size_and_never_the_text() {
+        let held = ClipboardTextOffered::new(encode_unicode_text("hunter2"));
+        let printed = format!("{held:?}");
+        assert_eq!(printed, "ClipboardTextOffered(16 bytes on the wire)");
+        for form in crate::testing::marker_forms("hunter2") {
+            assert!(!printed.contains(&form), "{printed}");
+        }
+        assert_eq!(held.wire_len(), 16);
+        let mut pieces = ClipboardTextPieces::new(1 << 20, 0);
+        pieces.compare_with(Some(held));
+        pieces.push("hunter2");
+        let printed = format!("{pieces:?}");
+        assert_eq!(printed, "ClipboardTextPieces(16 bytes on the wire)");
     }
     use crate::testing::RDPECLIP_4_4_2;
     use proptest::prelude::*;

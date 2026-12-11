@@ -6730,7 +6730,10 @@ function listKind(e) {
 ///   remote clipboard empty. A text is measured here and not kept.
 /// - The wasm's `{ kind: 'offer', outcome }`, which settles the offers in
 ///   the order they went (one input queue): sent, its content is what the
-///   remote clipboard holds, from this computer, and it is owed an answer.
+///   remote clipboard holds, from this computer, and it is owed an answer;
+///   still offered, the remote clipboard holds it already, from the offer
+///   made before, which stays what is known and owed, nothing having been
+///   sent (docs/design/2026-12-11-an-offer-sent-once.md).
 /// - The wasm's `{ kind: 'offer-answered', ok }`, the server's Format List
 ///   Response (MS-RDPECLIP 2.2.3.2), which carries no id: core reports only
 ///   the answer that settles its latest offer, and forgets the answers owed
@@ -6984,11 +6987,12 @@ const NO_CLIPBOARD = 'clipboard: the remote desktop offers no clipboard for this
 /// 'offer', outcome, bytes, image }` and `{ kind: 'not-copied', reason,
 /// bytes }`), given `max`, the text cap, and `imageMax`, the image cap: an
 /// outcome and a size, never a character of the text or a byte of the
-/// image. `null` for what went as it should (sent, already there, a remote
-/// text), for an empty offer, for one the direction did not let go, which
-/// the page does not make, for a remote image (`{ kind: 'image' }`), which
-/// is written, held or dropped after it comes and is said by what became of
-/// it (`remoteImageText`, R2-11 in docs/audit/2026-11-06-release-review/),
+/// image. `null` for what went as it should (sent, already there, still
+/// offered, a remote text), for an empty offer, for one the direction did
+/// not let go, which the page does not make, for a remote image (`{ kind:
+/// 'image' }`), which is written, held or dropped after it comes and is
+/// said by what became of it (`remoteImageText`, R2-11 in
+/// docs/audit/2026-11-06-release-review/),
 /// and for anything it does not know. A copy too large carries no kind, so
 /// one past the image cap is named against that cap, which it is over
 /// whichever it was. Sizes are formatBytes's, the page's one spelling of a
@@ -7075,7 +7079,9 @@ export function remoteImageText(event, held = false) {
 /// - `key(keys)`: any other key. It waits behind a hold, and goes at once
 ///   otherwise. Pointer events do not wait.
 /// - `paste(text)`, from the paste event: a text within the cap is offered,
-///   then the held keys go, unless `offer` answers `true`, below. Over the
+///   then the held keys go, unless `offer` answers that the wasm takes the
+///   text in pieces, below: `true`, or `{ seq }`, the offer's place in the
+///   page's record of the remote clipboard (`remoteClip`). Over the
 ///   cap neither the offer nor V goes, and
 ///   V's keyup sends nothing: the user asked for this computer's text, and
 ///   the remote's would be a surprise. A second paste chord waiting behind
@@ -7093,7 +7099,8 @@ export function remoteImageText(event, held = false) {
 ///   `waitMs`. Decoded in time, `offerImage(image)` offers it and the keys
 ///   go, but for an image whose PNG is past one slice (`PASTE_SLICE_BYTES`),
 ///   whose keys wait for what the wasm says of it as a text's taken in
-///   pieces do (`clipboard`, below): gnome-remote-desktop asks for an
+///   pieces do (`clipboard`, below), `offerImage` answering its `{ seq }`
+///   as `offer` does: gnome-remote-desktop asks for an
 ///   offered image's PNG as it is offered, and keys that reach the
 ///   application before the image has crossed paste nothing; refused (over the cap, unreadable, or a decode that threw),
 ///   `refusedImage(refusal)` hears why and V is kept back as for a text
@@ -7106,16 +7113,31 @@ export function remoteImageText(event, held = false) {
 ///   said why (a folder, more than a copy may hold, a list the wasm built no
 ///   offer of), and then V is kept back as for a text over the cap (R2-09 in
 ///   docs/audit/2026-11-06-release-review/).
-/// - `clipboard(event)`, every clipboard report of the wasm's, for a text
-///   `offer` answered `true` for: one the wasm takes in pieces, a task
-///   each, whose offer is therefore not on the queue when `paste` returns,
-///   and whose answer to the server's request leaves in slices
+/// - `clipboard(event, settled)`, every clipboard report of the wasm's,
+///   with what it settled in the page's record (`remoteClip`'s `settled`),
+///   for a text the wasm takes in pieces, a task each, whose offer is
+///   therefore not on the queue when `paste` returns, and whose answer to
+///   the server's request leaves in slices
 ///   (docs/design/2026-11-23-a-paste-in-slices.md, 12 and 13); and for an
 ///   image past one slice, whose answer leaves in slices too. The keys
-///   wait for what became of it. Not sent, they go, as after any offer
-///   that was not, but for one too large by core's measure, which keeps V
-///   back as the page's own refusal does (the page says it where it says
-///   every outcome). Sent, they wait for the server's answer to its list
+///   wait for what became of it. An offer's outcome that `settled` gives
+///   another place than this offer's is another offer's, automatic mode's
+///   given up for this one or settled after the hold began, and is not
+///   this one's; with no place known on either side every outcome is. This
+///   offer given up for a newer one (`given-up`) hands the keys to the
+///   newer offer, whose outcome comes next and is followed as this one's
+///   would have been. Not sent, they go, as after any offer that was not,
+///   but for one too large by core's measure, which keeps V back as the
+///   page's own refusal does (the page says it where it says every
+///   outcome), and one the remote
+///   clipboard holds already (`still-offered`,
+///   docs/design/2026-12-11-an-offer-sent-once.md), for which nothing was
+///   sent and the keys go by where the answer to the offer made before
+///   stands: still leaving (`leaving`), once the last slice has gone; the
+///   server's answer to its list come (`answered`) and its data asked for
+///   since (`asked`), at once; answered and not yet asked for, as after an
+///   offer sent's answer, since gnome-remote-desktop asks within
+///   milliseconds of its answer; else as after an offer sent. Sent, they wait for the server's answer to its list
 ///   (`offer-answered`) and then `askedMs` for the server to ask for the
 ///   text; a server that asks (`leaving`) gets the keys once the last
 ///   slice has gone (`left`), so that the paste follows the text whatever
@@ -7186,6 +7208,14 @@ export function pasteHold({
       else for (const k of q.keys) pass(k);
     }
   }
+  // The keys wait for what the wasm says of the offer `taken` answered for:
+  // its place in the page's record (`{ seq }`), by which its own outcome is
+  // told from another offer's, or nothing known, every outcome then its own.
+  function cross(h, taken) {
+    const seq = taken !== null && typeof taken === 'object' && Number.isInteger(taken.seq) ? taken.seq : null;
+    h.crossing = { sent: false, asked: false, seq };
+    wait(h, leftMs);
+  }
   return {
     chord(keys) {
       const fresh = keys.filter((k) => !(k.down && k.repeat));
@@ -7219,16 +7249,14 @@ export function pasteHold({
           // Past one slice its answer leaves in slices, and the keys follow
           // it as they follow a text taken in pieces.
           let large = false;
+          let taken;
           try {
-            offerImage(d);
+            taken = offerImage(d);
             large = !!d.png && d.png.length > PASTE_SLICE_BYTES;
           } finally {
             if (!large) letGo();
           }
-          if (large) {
-            h.crossing = { sent: false, asked: false };
-            wait(h, leftMs);
-          }
+          if (large) cross(h, taken);
           return;
         }
         if (refusedImage) refusedImage(d && d.ok === false ? d : { ok: false, reason: 'unreadable' });
@@ -7261,27 +7289,59 @@ export function pasteHold({
         refuseHeld();
         return;
       }
+      let taken = false;
       let pieces = false;
       try {
-        pieces = offer(text) === true;
+        taken = offer(text);
+        pieces = taken === true || (taken !== null && typeof taken === 'object');
       } finally {
         if (!pieces) letGo();
       }
-      if (!pieces) return;
       // Taken in pieces: the keys wait for what the wasm says of it.
-      const h = hold;
-      h.crossing = { sent: false, asked: false };
-      wait(h, leftMs);
+      if (pieces) cross(hold, taken);
     },
-    clipboard(event) {
+    clipboard(event, settled) {
       const h = hold;
       if (!h || !h.crossing || !event) return;
       // The text or image whose crossing the keys wait for.
       const text = h.crossing;
       if (event.kind === 'offer') {
+        // Another offer's outcome: automatic mode's, given up for this one
+        // or settled after the hold began. Taken for this one's, a given-up
+        // let the keys go before this text was even offered.
+        if (text.seq !== null && settled && Number.isInteger(settled.seq) && settled.seq !== text.seq) return;
         if (event.outcome === 'sent') text.sent = true;
-        else if (event.outcome === 'too-large') refuseHeld();
-        else letGo();
+        else if (event.outcome === 'still-offered') {
+          // Nothing was sent: the remote clipboard holds this already, from
+          // the offer made before, and the keys go by where that offer's
+          // answer stands (docs/design/2026-12-11-an-offer-sent-once.md):
+          // still leaving, once it has left; the server's answer to its list
+          // come and its data asked for, at once; answered and not yet asked
+          // for, as after an offer sent's answer, `askedMs` for the server to
+          // ask, since gnome-remote-desktop asks within milliseconds of its
+          // answer and keys sent in between went ahead of the text; that
+          // answer still to come, as after an offer sent.
+          text.sent = true;
+          if (event.leaving === true) {
+            text.asked = true;
+            wait(h, leftMs);
+          } else if (event.answered === true && event.asked === true) {
+            letGo();
+          } else if (event.answered === true) {
+            wait(h, askedMs);
+          }
+        } else if (event.outcome === 'too-large') refuseHeld();
+        else if (event.outcome === 'given-up') {
+          // This offer given up for a newer one made while its text was
+          // read in pieces: most often automatic mode's offer of the same
+          // copy, whose read came in after the paste event. The keys follow
+          // the newer offer, whose outcome comes next, as they would have
+          // followed this one; let go here, they went ahead of any list of
+          // the text, and the remote desktop pasted what it held before
+          // (found by the review of 2026-12-11).
+          text.seq = null;
+          wait(h, leftMs);
+        } else letGo();
         return;
       }
       // Before the offer went, what leaves is something older.

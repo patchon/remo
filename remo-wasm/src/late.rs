@@ -39,6 +39,15 @@
 //! behind the last slice says the text has reached the proxy, which stands
 //! beside the server.
 //!
+//! A chunk sent late behind the keys with no new request having come
+//! ([`Step::SendEndLate`]) may have reached a server that had stopped
+//! waiting for it, which then holds no copy of the text though the remote
+//! clipboard is still ours: the session loop tells core so
+//! (`remo_core::RdpSession::clipboard_answer_late`), and a paste of the same
+//! text is then a new offer whose list has the server read it anew, rather
+//! than one still offered whose keys would overtake a text the server has
+//! to ask for again (docs/design/2026-12-11-an-offer-sent-once.md).
+//!
 //! Pure, with the time and the proxy's answers handed in, so it is tested
 //! without a browser; the session loop does what each [`Step`] says.
 
@@ -131,6 +140,11 @@ pub enum Step {
     Ping,
     /// Send the chunk.
     SendEnd,
+    /// Send the chunk, late behind the paste's keys with no new request of
+    /// the server's having come: the server may have stopped waiting for
+    /// it and hold no copy, so core is told the answer went late
+    /// (`remo_core::RdpSession::clipboard_answer_late`).
+    SendEndLate,
     /// Ask the proxy for a round trip; the page hears the text has left by
     /// the state this comes with.
     PingBehindTheKeys,
@@ -197,11 +211,12 @@ impl End {
         }
     }
 
-    /// The last call's sleep is over.
+    /// The last call's sleep is over, and no new request of the server's
+    /// has sent the chunk: it goes late.
     #[must_use]
     pub fn slept(self) -> (End, Step) {
         match self {
-            End::LastCall => (End::None, Step::SendEnd),
+            End::LastCall => (End::None, Step::SendEndLate),
             other => (other, Step::Wait),
         }
     }
@@ -332,7 +347,7 @@ mod tests {
             end.answered(path(7, 5_300, 20), behind_a_key(1_000), ms(5_320)),
             (End::LastCall, Step::Wait)
         );
-        assert_eq!(end.slept(), (End::None, Step::SendEnd));
+        assert_eq!(end.slept(), (End::None, Step::SendEndLate));
     }
 
     /// Late for a request that came before any key, gnome-remote-desktop's

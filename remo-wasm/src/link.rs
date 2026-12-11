@@ -5,7 +5,9 @@
 //! connection checked the server under, which decides whether a redirected
 //! login may sign in over RDSTLS (docs/design/2026-10-21-rejoin-after-a-drop.md,
 //! D3 and D4), and the current socket, which the page's notes to the proxy
-//! go on (docs/design/2026-10-21-end-reports.md).
+//! go on (docs/design/2026-10-21-end-reports.md), and the text core holds
+//! offered, which a large pasted text is compared with as it is read
+//! (docs/design/2026-12-11-an-offer-sent-once.md).
 //!
 //! One value, cloned into each holder, on the wasm main thread where the
 //! page's calls and the task take turns, so `RefCell`s behind an `Rc` are
@@ -16,6 +18,7 @@ use crate::probe::PathProbe;
 use crate::socket::{send_note, NoteKind, NoteOutbound, WsClose};
 use remo_core::bitmap::{BitmapCodecs, Painted};
 use remo_core::protocol::autodetect::{Heartbeat, NetworkCharacteristics, NetworkSeen};
+use remo_core::ClipboardTextOffered;
 use remo_tls::PolicyKind;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -79,6 +82,14 @@ struct LinkState {
     /// text's last chunk (`late.rs`, the workaround for
     /// gnome-remote-desktop's four seconds).
     answer_waker: RefCell<Option<Waker>>,
+    /// The text core holds offered to the remote desktop, as the session
+    /// loop last said it (`SessionHost::text_offered`): what a large text
+    /// read in pieces is compared with as it is read (`paste::prepare`,
+    /// docs/design/2026-12-11-an-offer-sent-once.md). The person's
+    /// clipboard: kept no longer than the session holds it, the loop saying
+    /// none at a redirect and at the session's end, and printed by its size
+    /// alone.
+    text_offered: RefCell<Option<ClipboardTextOffered>>,
 }
 
 impl Link {
@@ -94,6 +105,19 @@ impl Link {
     #[must_use]
     pub fn rejoin_token(&self) -> Option<Vec<u8>> {
         self.0.rejoin_token.borrow().clone()
+    }
+
+    /// Record the text core holds offered, or none, as
+    /// `SessionHost::text_offered` is told it.
+    pub fn set_text_offered(&self, offered: Option<ClipboardTextOffered>) {
+        *self.0.text_offered.borrow_mut() = offered;
+    }
+
+    /// The text core holds offered, as the session loop last said it: a
+    /// handle to core's own, which core knows its offer by.
+    #[must_use]
+    pub fn text_offered(&self) -> Option<ClipboardTextOffered> {
+        self.0.text_offered.borrow().clone()
     }
 
     /// Record what the session has heard of the network, as

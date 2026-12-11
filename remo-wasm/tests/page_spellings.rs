@@ -122,6 +122,50 @@ fn the_page_knows_an_image_past_one_slice_by_cores_slice() {
     assert_eq!(bytes, remo_core::CLIPBOARD_SLICE_BYTES);
 }
 
+/// A paste of the text the remote clipboard holds offered already sends
+/// nothing, and the page lets its keys go by where that offer's answer
+/// stands, `{ kind: 'offer', outcome: 'still-offered', leaving, answered,
+/// asked }`
+/// (docs/design/2026-12-11-an-offer-sent-once.md): the spelling and the keys
+/// are taken from the wasm's one place, so that a rewording on either side
+/// fails here, where a paste's keys would go while its text still crosses,
+/// and Statistics would count the paste as refused.
+#[test]
+fn the_page_reads_an_offer_still_offered_by_its_words() {
+    use remo_core::ClipboardOffer;
+    use remo_wasm::events::{clipboard_fields, offer_outcome, ClipboardReport, HeldOffer};
+    let spelled = offer_outcome(&ClipboardOffer::StillOffered);
+    let read = format!("event.outcome === '{spelled}'");
+    assert!(PAGE.contains(&read), "pasteHold reads {spelled:?}");
+    let store = include_str!("../../static/store.mjs");
+    assert!(
+        store.contains(&format!("ev.outcome === '{spelled}'")),
+        "clipboardTally counts {spelled:?}"
+    );
+    let fields = clipboard_fields(&ClipboardReport::Offer {
+        outcome: ClipboardOffer::StillOffered,
+        bytes: 0,
+        image: false,
+        files: false,
+        clear: false,
+        held: Some(HeldOffer {
+            leaving: true,
+            answered: true,
+            asked: true,
+        }),
+    });
+    for key in ["leaving", "answered", "asked"] {
+        assert!(
+            fields.iter().any(|(said, _)| *said == key),
+            "the wasm says {key:?}"
+        );
+        assert!(
+            PAGE.contains(&format!("event.{key} === true")),
+            "pasteHold reads {key:?}"
+        );
+    }
+}
+
 /// The page knows a panic by the line the panic hook writes, at `error`
 /// under the wasm's own source in its step sink (`wasmPanicked` in
 /// `static/input.mjs`): all it hears of one, after which it ends the

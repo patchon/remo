@@ -2603,7 +2603,7 @@ test('pasteHold: what was leaving before the offer went is not the text', () => 
 });
 
 test('pasteHold: an offer in pieces that was not sent lets the keys go, and one too large keeps V back', () => {
-  for (const outcome of ['already-there', 'not-shared', 'not-ready', 'no-channel', 'empty', 'given-up']) {
+  for (const outcome of ['already-there', 'not-shared', 'not-ready', 'no-channel', 'empty']) {
     const h = holdingLarge();
     h.hold.clipboard({ kind: 'offer', outcome, bytes: 4_000_000 });
     eq(h.take(), KEYS_GONE, outcome);
@@ -2673,6 +2673,185 @@ test('pasteHold: a text queued whole hears nothing of the reports, and none is n
   eq(h.take(), []);
 });
 
+// The text the remote clipboard holds already, offered again: by a paste
+// after automatic mode offered the copy as the page got the focus, or by a
+// second paste (docs/design/2026-12-11-an-offer-sent-once.md). Core sends
+// nothing, since gnome-remote-desktop drops what it fetched of a copy at
+// every list and fetched the text again, and says `still-offered`, with
+// where the answer to the offer made before stands; the keys go by that.
+
+/// What the wasm says of a text offered again that the remote clipboard
+/// holds already: whether its answer is still leaving, whether the server
+/// answered its list, and whether it has asked for its data since.
+function stillOffered(leaving, answered, asked = answered) {
+  return { kind: 'offer', outcome: 'still-offered', bytes: 4_000_000, leaving, answered, asked };
+}
+
+test('pasteHold: a text the remote clipboard holds already lets the keys go at once when nothing of it leaves', () => {
+  const h = holdingLarge();
+  h.hold.clipboard(stillOffered(false, true));
+  eq(h.take(), KEYS_GONE, 'nothing was sent: the server has the text, or asks for it at the paste');
+  h.hold.clipboard({ kind: 'leaving' });
+  h.hold.clipboard({ kind: 'left' });
+  h.clock.tick(input.PASTE_LEFT_MS);
+  eq(h.take(), [], 'what leaves after it holds nothing');
+});
+
+test('pasteHold: a text the remote clipboard holds already, its answer still leaving, holds the keys until it has left', () => {
+  const h = holdingLarge();
+  h.hold.clipboard(stillOffered(true, true));
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'the text the paste is of is still on its way');
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE, 'the chord follows the text');
+  // And for no longer than PASTE_LEFT_MS from what the wasm said.
+  const slow = holdingLarge();
+  slow.clock.tick(input.PASTE_LEFT_MS - 1);
+  slow.hold.clipboard(stillOffered(true, true));
+  slow.clock.tick(input.PASTE_LEFT_MS - 1);
+  eq(slow.take(), []);
+  slow.clock.tick(1);
+  eq(slow.take(), KEYS_GONE);
+});
+
+test('pasteHold: a text the remote clipboard holds already, its list answered and its data not yet asked for, waits for the request', () => {
+  // gnome-remote-desktop asks for an offered text within milliseconds of its
+  // answer to the list (5 to 6 ms on the lab): a paste in between found
+  // nothing leaving, let its keys go ahead of the text, and on an upload
+  // slower than the server's 4 s the application pasted nothing.
+  const h = holdingLarge();
+  h.hold.clipboard(stillOffered(false, true, false));
+  eq(h.take(), [], 'the server is yet to ask for it');
+  h.hold.clipboard({ kind: 'leaving' });
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'it asked: the keys wait for the text');
+  h.hold.clipboard({ kind: 'left' });
+  eq(h.take(), KEYS_GONE, 'the chord follows the text');
+  // A server that asks only at the paste, as Windows does, gets them a
+  // moment later.
+  const windows = holdingLarge();
+  windows.hold.clipboard(stillOffered(false, true, false));
+  windows.clock.tick(input.PASTE_ASKED_MS - 1);
+  eq(windows.take(), []);
+  windows.clock.tick(1);
+  eq(windows.take(), KEYS_GONE);
+  // Asked for already, nothing is awaited.
+  const asked = holdingLarge();
+  asked.hold.clipboard(stillOffered(false, true, true));
+  eq(asked.take(), KEYS_GONE);
+});
+
+test('pasteHold: a text the remote clipboard holds already, its list not yet answered, waits as after an offer sent', () => {
+  const h = holdingLarge();
+  h.hold.clipboard(stillOffered(false, false));
+  eq(h.take(), [], 'the server may yet ask for it');
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  h.clock.tick(input.PASTE_ASKED_MS - 1);
+  eq(h.take(), []);
+  h.clock.tick(1);
+  eq(h.take(), KEYS_GONE, 'a server that does not ask gets them a moment after its answer');
+  const asks = holdingLarge();
+  asks.hold.clipboard(stillOffered(false, false));
+  asks.hold.clipboard({ kind: 'offer-answered', ok: true });
+  asks.hold.clipboard({ kind: 'leaving' });
+  asks.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(asks.take(), [], 'one that asks gets them once the text has left');
+  asks.hold.clipboard({ kind: 'left' });
+  eq(asks.take(), KEYS_GONE);
+  const refused = holdingLarge();
+  refused.hold.clipboard(stillOffered(false, false));
+  refused.hold.clipboard({ kind: 'offer-answered', ok: false });
+  eq(refused.take(), KEYS_GONE, 'and a list refused lets them go');
+});
+
+// Whose outcome a report is: the paste's own offer is known by its place in
+// the page's record of the remote clipboard (remoteClip's `seq`), which
+// `offer` answers for a text taken in pieces and `clipboard` hears with
+// each report (`settled`). Before, any offer's outcome was taken for the
+// paste's.
+
+test("pasteHold: the paste's own offer given up for a newer one hands the keys to the newer offer", () => {
+  // Automatic mode's read of the same copy came in after the paste event,
+  // and its offer gave the paste's up while that was still read in pieces
+  // (the review of 2026-12-11). Let go at the given-up, the keys went ahead
+  // of any list of the text, and the remote desktop pasted what it held
+  // before.
+  const h = holding({ offer: (text) => { h.log.push(['offer', text]); return { seq: 1 }; } });
+  h.hold.chord(CMD_V);
+  h.hold.paste('a large text');
+  eq(h.take(), [['offer', 'a large text']]);
+  h.hold.clipboard({ kind: 'offer', outcome: 'given-up', bytes: 0 }, { seq: 1, sent: false });
+  eq(h.take(), [], 'given up: the keys wait');
+  // The newer offer's outcome, at a place of its own, is followed as the
+  // paste's own would have been: sent, answered, asked for, left.
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 }, { seq: 2, sent: true });
+  h.hold.clipboard({ kind: 'offer-answered', ok: true }, { seq: 2, ok: true });
+  h.hold.clipboard({ kind: 'leaving' }, null);
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], 'the newer text leaving');
+  h.hold.clipboard({ kind: 'left' }, null);
+  eq(h.take(), KEYS_GONE);
+
+  // With no place known, a given-up waits for the outcome after it too.
+  const unknown = holdingLarge();
+  unknown.hold.clipboard({ kind: 'offer', outcome: 'given-up', bytes: 0 });
+  eq(unknown.take(), [], 'given up: the keys wait');
+  unknown.hold.clipboard({ kind: 'offer', outcome: 'empty', bytes: 0 });
+  eq(unknown.take(), KEYS_GONE, 'and go with the next outcome');
+  // Nothing after it: the keys go at the bound of every wait.
+  const silent = holdingLarge();
+  silent.hold.clipboard({ kind: 'offer', outcome: 'given-up', bytes: 0 });
+  silent.clock.tick(input.PASTE_LEFT_MS - 1);
+  eq(silent.take(), []);
+  silent.clock.tick(1);
+  eq(silent.take(), KEYS_GONE);
+});
+
+test("pasteHold: an outcome of another offer's is not the paste's, which is known by its place in the record", () => {
+  // Automatic mode offered the copy as the page got the focus, and the paste
+  // came while that text was still being read in pieces: given up for the
+  // paste's, its outcome comes first. Taken for the paste's, it let the keys
+  // go before the paste's text had even been offered.
+  const h = holding({ offer: (text) => { h.log.push(['offer', text]); return { seq: 2 }; } });
+  h.hold.chord(CMD_V);
+  h.hold.paste('a large text');
+  eq(h.take(), [['offer', 'a large text']]);
+  h.hold.clipboard({ kind: 'offer', outcome: 'given-up', bytes: 0 }, { seq: 1, sent: false });
+  eq(h.take(), [], "automatic mode's offer, given up");
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 }, { seq: 2, sent: true });
+  h.hold.clipboard({ kind: 'offer-answered', ok: true }, { seq: 2, ok: true });
+  h.hold.clipboard({ kind: 'leaving' }, null);
+  h.clock.tick(input.PASTE_ASKED_MS + 1);
+  eq(h.take(), [], "the paste's own offer, sent: the keys wait for its text");
+  h.hold.clipboard({ kind: 'left' }, null);
+  eq(h.take(), KEYS_GONE);
+
+  // Queued ahead of the paste's and settled after the hold began: its text
+  // leaving is not the paste's, nor is its being sent.
+  const ahead = holding({ offer: (text) => { ahead.log.push(['offer', text]); return { seq: 4 }; } });
+  ahead.hold.chord(CMD_V);
+  ahead.hold.paste('a large text');
+  ahead.take();
+  ahead.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4_000_000 }, { seq: 3, sent: true });
+  ahead.hold.clipboard({ kind: 'offer-answered', ok: true }, { seq: 3, ok: true });
+  ahead.hold.clipboard({ kind: 'leaving' }, null);
+  ahead.hold.clipboard({ kind: 'left' }, null);
+  eq(ahead.take(), [], "the earlier offer's text left: not the paste's");
+  ahead.hold.clipboard(stillOffered(false, true), { seq: 4, sent: false });
+  eq(ahead.take(), KEYS_GONE, "the paste's own: the remote clipboard holds its text already");
+});
+
+test('pasteHold: a report that names no offer is heard as before', () => {
+  // A record that settled nothing, or a caller that hands none: the report
+  // is taken for the paste's, as every report was.
+  const h = holding({ offer: (text) => { h.log.push(['offer', text]); return { seq: 2 }; } });
+  h.hold.chord(CMD_V);
+  h.hold.paste('a large text');
+  h.take();
+  h.hold.clipboard({ kind: 'offer', outcome: 'not-shared', bytes: 4_000_000 });
+  eq(h.take(), KEYS_GONE);
+});
+
 test('clipboardOfferSize: a text the wasm takes in pieces is neither counted for line breaks nor measured', () => {
   // docs/design/2026-11-23-a-paste-in-slices.md, 12: core measures it as
   // its pieces come, and the page hears a refusal.
@@ -2709,6 +2888,25 @@ test("remoteClip: a large text of this computer's is sized by the offer's own re
   eq([two.known, two.settled], [null, { seq: 1, sent: false }]);
   two = input.remoteClip(two, { kind: 'offer', outcome: 'sent', bytes: 12 });
   eq([two.known.chars, two.settled], [5, { seq: 2, sent: true }]);
+});
+
+test('remoteClip: a text the remote clipboard holds already, offered again, settles its place and changes nothing', () => {
+  // docs/design/2026-12-11-an-offer-sent-once.md: nothing was sent, and
+  // the remote clipboard holds the offer made before, still owed its answer.
+  let r = input.remoteClip(undefined, { kind: 'offering', text: 'héllo' });
+  r = input.remoteClip(r, { kind: 'offer', outcome: 'sent', bytes: 12 });
+  const known = r.known;
+  r = input.remoteClip(r, { kind: 'offering', text: 'héllo' });
+  r = input.remoteClip(r, { kind: 'offer', outcome: 'still-offered', bytes: 12, leaving: false, answered: false });
+  eq([r.known, r.settled, r.queue, r.owed.map((o) => o.seq)], [known, { seq: 2, sent: false }, [], [1]]);
+  eq(input.clipboardSummary(r), '5 characters of text from this computer');
+  r = input.remoteClip(r, { kind: 'offer-answered', ok: true });
+  eq([r.known, r.settled], [known, { seq: 1, ok: true }], 'the answer is the offer made before');
+  // Nothing to say on the bar: the paste went as it should.
+  for (const image of [false, true]) {
+    eq(input.clipboardEventText({ kind: 'offer', outcome: 'still-offered', bytes: 12, image, leaving: false, answered: true },
+      1024 * 1024, 32 * 1024 * 1024), null);
+  }
 });
 
 test('pasteHold: an auto-repeat of the chord is not sent, and a second press waits behind the first', () => {
@@ -5160,6 +5358,35 @@ testAsync('pasteHold: a pasted image past one slice holds the keys until it has 
   small.hold.pasteImage(Promise.resolve({ ...DECODED_LARGE, png: new Uint8Array(input.PASTE_SLICE_BYTES) }));
   await settle();
   eq(small.take(), [['offer image', 300, 200], ...KEYS_GONE]);
+});
+
+testAsync('pasteHold: a picture the remote clipboard holds already lets the keys go by where its answer stands', async () => {
+  // docs/design/2026-12-11-an-offer-sent-once.md: offered again, the same
+  // picture sends nothing, as a text does. `offerImage` answers the offer's
+  // place in the record, and another offer's outcome is not the paste's.
+  const pasted = (leaving, answered, asked = answered) => ({
+    kind: 'offer', outcome: 'still-offered', bytes: 64001, image: true, leaving, answered, asked,
+  });
+  const run = async (reports) => {
+    const h = holding({
+      offerImage: (image) => { h.log.push(['offer image', image.width, image.height]); return { seq: 7 }; },
+      refusedImage: () => {},
+    });
+    h.hold.chord(CMD_V);
+    h.hold.pasteImage(Promise.resolve(DECODED_LARGE));
+    await settle();
+    eq(h.take(), [['offer image', 300, 200]]);
+    for (const [event, settled] of reports) h.hold.clipboard(event, settled);
+    return h;
+  };
+  let h = await run([[{ kind: 'offer', outcome: 'sent', bytes: 64001, image: true }, { seq: 6, sent: true }]]);
+  eq(h.take(), [], 'an earlier offer, settled after the paste began');
+  h.hold.clipboard(pasted(false, true), { seq: 7, sent: false });
+  eq(h.take(), KEYS_GONE, 'nothing of it leaves: the keys go');
+  h = await run([[pasted(true, true), { seq: 7, sent: false }]]);
+  eq(h.take(), [], 'its answer still leaves');
+  h.hold.clipboard({ kind: 'left' }, null);
+  eq(h.take(), KEYS_GONE);
 });
 
 testAsync('pasteHold: a decode past 2 s is dropped, the keys having gone at the wait', async () => {
@@ -33112,7 +33339,7 @@ pageRun('clipboard, run: a login that got no clipboard channel shows none, in th
   run.o.onClipboard({ kind: 'channel', open: false });
   eq(barClipboard(el).slice(0, 4), ['No clipboard', input.CLIPBOARD_REFUSED_TITLE, 'both', true]);
   // Nothing of the report is a status line or a count.
-  eq([el('sessionStatus').textContent, overlayText(run).includes('Offers0 sent, 0 already there, 0 refused')], ['', true]);
+  eq([el('sessionStatus').textContent, overlayText(run).includes('Offers0 sent, 0 already there, 0 already offered, 0 refused')], ['', true]);
 });
 
 pageRun("clipboard, run: the session menu's Direction is a list of choices and Control characters two switches, each changing the session", async (text) => {
@@ -36774,7 +37001,7 @@ pageRun('clipboard, run: one window, an image paste over the cap is not offered,
   eq(wireOf(run), [CTRL_DOWN], 'neither the offer nor V');
   eq(run.el('sessionStatus').textContent, 'An image of 32.0 MiB is over the 32.0 MiB limit. Not pasted.');
   const overlay = overlayText(run);
-  eq(overlay.slice(overlay.indexOf('Images'), overlay.indexOf('Image in')), 'Images0 in, 0 out, 0 already there, 1 refused, 0 not copied');
+  eq(overlay.slice(overlay.indexOf('Images'), overlay.indexOf('Image in')), 'Images0 in, 0 out, 0 already there, 0 already offered, 1 refused, 0 not copied');
 });
 
 pageRun('clipboard, run: one window, a remote image is written as image/png under activation, pixels through a canvas', async (text) => {
@@ -36807,7 +37034,7 @@ pageRun('clipboard, run: one window, a remote image is written as image/png unde
   await flush();
   eq(run.written.length, 5, 'written at the key');
   const overlay = overlayText(run);
-  eq(overlay.slice(overlay.indexOf('Images'), overlay.indexOf('Image in')), 'Images5 in, 0 out, 0 already there, 0 refused, 0 not copied');
+  eq(overlay.slice(overlay.indexOf('Images'), overlay.indexOf('Image in')), 'Images5 in, 0 out, 0 already there, 0 already offered, 0 refused, 0 not copied');
   eq(overlay.slice(overlay.indexOf('Image writes'), overlay.indexOf('This browser')), 'Image writes5 made, 1 held, 0 dropped, 0 failed');
 });
 
@@ -37138,7 +37365,21 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   auto.localItems = [{ types: ['text/uri-list'], getType: async () => new FakeBlob(['file:///a']) }];
   auto.tab.navigator.clipboard.dispatch('clipboardchange');
   await flush();
-  eq(ctrlV(auto, 'copied here'), [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here'], V_TAP, CTRL_UP_]], 'a copy here since');
+  // While automatic mode reads, a paste goes as one that may find the remote
+  // clipboard holding its text from us already (`again`), which core sends
+  // nothing for when it holds that very offer, and sends otherwise, as here
+  // (docs/design/2026-12-11-an-offer-sent-once.md).
+  eq(ctrlV(auto, 'copied here'), [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here', true], V_TAP, CTRL_UP_]], 'a copy here since');
+  // An image pasted then goes so too.
+  keyOn(auto, 'keydown', 'ControlLeft', { ctrlKey: true });
+  keyOn(auto, 'keydown', 'KeyV', { ctrlKey: true });
+  pasteImageOn(auto, new Uint8Array([0x89, 0x50, 0x4e]));
+  await flush();
+  keyOn(auto, 'keyup', 'KeyV', { ctrlKey: true });
+  keyOn(auto, 'keyup', 'ControlLeft');
+  eq(plainWire(wireOf(auto)),
+     [CTRL_DOWN, ['share_clipboard_image', [0x89, 0x50, 0x4e], 2, 1, [7, 7, 7, 7, 7, 7, 7, 7], undefined, undefined, true], V_TAP, CTRL_UP_],
+     'an image pasted while automatic mode reads');
   // A key-driven session left still starts over, as it cannot know.
   remoteFilesCopied(both, [{ path: ['b.txt'], size: 3 }]);
   both.doc.focused = false;
@@ -37183,9 +37424,9 @@ pageRun('clipboard, run: the status line and Statistics name outcomes and sizes,
   const overlay = overlayText(run);
   const group = overlay.slice(overlay.indexOf('Clipboard'));
   eq(group, 'Clipboard' + ['Channelopen', 'Modekeys', 'Directionboth ways', 'Control charactersstrip', 'Largest text2 MiB',
-    'Offers1 sent, 1 already there, 4 refused', 'Texts in1, 1 not copied',
+    'Offers1 sent, 1 already there, 0 already offered, 4 refused', 'Texts in1, 1 not copied',
     `In / out${input.formatBytes(coreSize(MARKER))} / 30 B`, 'Writes1 made, 0 held, 0 dropped, 0 failed',
-    'Images0 in, 0 out, 0 already there, 0 refused, 0 not copied', 'Image in / out0 B / 0 B',
+    'Images0 in, 0 out, 0 already there, 0 already offered, 0 refused, 0 not copied', 'Image in / out0 B / 0 B',
     'Image writes0 made, 0 held, 0 dropped, 0 failed',
     // What automatic mode did with the copies it heard of: none, in a
     // key-driven session whose browser says nothing of a copy.
@@ -38459,7 +38700,7 @@ pageRun('clipboard, run: automatic mode holds a text it read to the bound before
   const overlay = overlayText(run);
   // The fake controller reports no offer back, so the one counted is the
   // page's own refusal.
-  if (!overlay.includes('Offers0 sent, 0 already there, 1 refused')) throw new Error('the refusal was not counted: ' + overlay);
+  if (!overlay.includes('Offers0 sent, 0 already there, 0 already offered, 1 refused')) throw new Error('the refusal was not counted: ' + overlay);
 });
 
 pageRun("clipboard, run: automatic mode writes with no gesture only while the permission reads granted, in one window and in Use all screens' guards", async (text) => {
@@ -38643,6 +38884,46 @@ const PAGE_GUARD = "index.html calls the wasm's connect() only through connectAt
 const SELECT_GUARD = 'index.html has no native dropdown: every <select> is hidden, drawn as choices or switches';
 const FORM_GUARD = 'index.html has no form that can navigate: every <form> says method="dialog" and names no action';
 const PASTE_GUARD = 'index.html names no key to paste with on the remote desktop: the clipboard box has no paste line';
+
+/// What a paste's offer needs of the page's wiring, which no page run sees
+/// (the review of 2026-12-11, its third page finding): onClipboard hands the
+/// paste's hold what each report settled in the record, by which the hold
+/// tells its own offer's outcome from another's; shareClipboardText and
+/// shareClipboardImage answer the offer's place in it; and a paste, not a
+/// copy automatic mode heard, goes as one that may find the remote
+/// clipboard holding its text from us already, while automatic mode reads
+/// (docs/design/2026-12-11-an-offer-sent-once.md). Answers what is missing.
+function offerWiring(html) {
+  const code = withoutStrings(pageCode(html));
+  const missing = [];
+  const onClipboard = functionBody(code, 'onClipboard');
+  const settled = onClipboard.match(/\bconst\s+([\w$]+)\s*=\s*remoteClipSeen\(\s*([\w$]+)\s*\)/);
+  if (!settled || !new RegExp('\\bpasteKeys\\.clipboard\\(\\s*' + settled[2] + '\\s*,\\s*' + settled[1] + '\\s*\\)').test(onClipboard)) {
+    missing.push('onClipboard hands the paste hold what the report settled (const settled = remoteClipSeen(event); pasteKeys.clipboard(event, settled))');
+  }
+  for (const name of ['shareClipboardText', 'shareClipboardImage']) {
+    const body = functionBody(code, name);
+    const offering = body.match(/\bconst\s+([\w$]+)\s*=\s*remoteClipSeen\(/);
+    if (!offering || !new RegExp('\\{\\s*seq:\\s*' + offering[1] + '\\.seq\\s*\\}').test(body)) {
+      missing.push(`${name} answers its offer's place in the record ({ seq: offering.seq })`);
+    }
+  }
+  const keys = functionBody(code, 'newPasteKeys');
+  if (!/\boffer:\s*\(\s*([\w$]+)\s*\)\s*=>\s*shareClipboardText\(\s*\1\s*,\s*autoReading\(\)\s*\)/.test(keys)) {
+    missing.push('a paste offers its text as one that may be offered already while automatic mode reads (offer: (text) => shareClipboardText(text, autoReading()))');
+  }
+  if (!/\bofferImage:\s*\(\s*([\w$]+)\s*\)\s*=>\s*shareClipboardImage\(\s*\1\s*,\s*autoReading\(\)\s*\)/.test(keys)) {
+    missing.push('a paste offers its image the same way (offerImage: (image) => shareClipboardImage(image, autoReading()))');
+  }
+  // A copy automatic mode heard is a copy made here, always sent.
+  for (const name of ['autoClipboardOffer', 'autoClipboardItems']) {
+    if (/\bshareClipboard(?:Text|Image)\([^()]*,/.test(functionBody(code, name))) {
+      missing.push(`${name} offers a copy it heard as new, never as one offered already`);
+    }
+  }
+  return missing;
+}
+const OFFER_WIRING_GUARD = "index.html hands a paste's hold its offer's place and marks a paste made while automatic mode reads";
 const MARKER_GUARD = "the bar's speaker and clipboard button send the person only to places the page has";
 
 /// Every tag in `html` that could send a form's fields somewhere: a
@@ -38803,6 +39084,22 @@ else {
   test(SELECT_GUARD, () => eq(visibleSelects(page.text), []));
   test(FORM_GUARD, () => eq(navigatingForms(page.text), []));
   test(PASTE_GUARD, () => eq(pasteLineIn(page.text), false));
+  test(OFFER_WIRING_GUARD, () => {
+    eq(offerWiring(page.text), []);
+    // Each line it holds, undone, is caught.
+    for (const [from, to] of [
+      ['pasteKeys.clipboard(event, settled);', 'pasteKeys.clipboard(event);'],
+      ['return pieces && offering ? { seq: offering.seq } : false;', 'return pieces;'],
+      ['return offering ? { seq: offering.seq } : undefined;', 'return undefined;'],
+      ['offer: (text) => shareClipboardText(text, autoReading()),', 'offer: shareClipboardText,'],
+      ['offerImage: (image) => shareClipboardImage(image, autoReading()),', 'offerImage: shareClipboardImage,'],
+      ['      shareClipboardText(text);\n    }', '      shareClipboardText(text, true);\n    }'],
+      ['        shareClipboardImage(decoded);', '        shareClipboardImage(decoded, true);'],
+    ]) {
+      eq(page.text.includes(from), true, 'the page has ' + from);
+      eq(offerWiring(page.text.replace(from, to)).length, 1, 'caught: ' + to);
+    }
+  });
   test(MARKER_GUARD, () => eq(markerPlaces(page.text), []));
   test(POLICY_GUARD, () => eq(policyBreaches(page.text), []));
   test(WIRING_GUARD, () => eq(wiringGuard(page.text), null));

@@ -333,6 +333,7 @@ import json
 import math
 import os
 import queue
+import re
 import shlex
 import shutil
 import socket
@@ -1704,6 +1705,94 @@ def paste_faults(sent, got, held_ms, budget_ms):
     return faults
 
 
+def offer_counts(row):
+    """Statistics' Clipboard `Offers` row as counts: the offers `sent`, None
+    where the row says none, and those `already_offered`, 0 where the row
+    has no such part, as a build before 2026-12-11 has not.
+
+    >>> offer_counts('2 sent, 0 already there, 1 already offered, 0 refused')
+    {'sent': 2, 'already_offered': 1}
+    >>> offer_counts('2 sent, 0 already there, 0 refused')
+    {'sent': 2, 'already_offered': 0}
+    >>> offer_counts('')
+    {'sent': None, 'already_offered': 0}
+    """
+    parts = {}
+    for part in (row or '').split(','):
+        count, _, what = part.strip().partition(' ')
+        if count.isdigit():
+            parts[what] = int(count)
+    return {'sent': parts.get('sent'), 'already_offered': parts.get('already offered', 0)}
+
+
+def bytes_of(text):
+    """A count of bytes as the page's formatBytes writes it, back in bytes
+    (to its tenth of a unit), or None.
+
+    >>> bytes_of('5.2 MiB, 12.0 KiB/s')
+    5452595
+    >>> bytes_of('512 B')
+    512
+    >>> bytes_of('—') is None
+    True
+    """
+    m = re.match(r'\s*([0-9]+(?:\.[0-9])?) (B|KiB|MiB|GiB)\b', text or '')
+    if not m:
+        return None
+    return int(float(m.group(1)) * {'B': 1, 'KiB': 1 << 10, 'MiB': 1 << 20, 'GiB': 1 << 30}[m.group(2)])
+
+
+def paste_auto_faults(counts, uploaded, text_bytes):
+    """What is wrong with a paste of a copy Sync automatically has offered
+    already (docs/design/2026-12-11-an-offer-sent-once.md): `counts` is
+    offer_counts' answer, and `uploaded` what the page sent from the copy to
+    the paste's end, in which the text's `text_bytes` have to cross once:
+    gnome-remote-desktop fetches the text as the offer comes and a Windows
+    server at the paste, so it is not told by when it crosses, only by how
+    often.
+
+    >>> paste_auto_faults({'sent': 1, 'already_offered': 1}, 5240000, 5200000)
+    []
+    >>> for f in paste_auto_faults({'sent': 2, 'already_offered': 0}, 10500000, 5200000): print(f)
+    Statistics counts 2 offers sent and 0 already offered, where Sync automatically offers the copy once and the paste's own offer sends nothing
+    10500000 bytes went up from the copy to the paste's end, 2.0 times the text's 5200000: the text crossed twice
+    >>> paste_auto_faults({'sent': 1, 'already_offered': 1}, None, 5200000)
+    ["the page's Sent total could not be read"]
+    """
+    faults = []
+    if counts.get('sent') != 1 or counts.get('already_offered') != 1:
+        faults.append(f"Statistics counts {counts.get('sent')} offers sent and {counts.get('already_offered')} "
+                      "already offered, where Sync automatically offers the copy once and the paste's own "
+                      'offer sends nothing')
+    if uploaded is None:
+        faults.append("the page's Sent total could not be read")
+    elif uploaded > text_bytes * 1.5:
+        faults.append(f'{uploaded} bytes went up from the copy to the paste\'s end, {uploaded / text_bytes:.1f} '
+                      f"times the text's {text_bytes}: the text crossed twice")
+    return faults
+
+
+def statistics_row(page, group, key):
+    """One row of the page's Statistics, as it reads now, or ''."""
+    state = page.evaluate(br.CLIPBOARD_STATE_JS) or {}
+    return ((state.get('groups') or {}).get(group) or {}).get(key) or ''
+
+
+def sent_settled(page, quiet_s=2.0, most_s=60.0):
+    """Waits until the page's Sent total has not moved for `quiet_s`, at
+    most `most_s`; the total then, in bytes, or None."""
+    last, since = None, time.monotonic()
+    deadline = time.monotonic() + most_s
+    while time.monotonic() < deadline:
+        now = bytes_of(statistics_row(page, 'Network', 'Sent'))
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since >= quiet_s:
+            break
+        time.sleep(0.25)
+    return last
+
+
 def sound_check(args, out):
     """The `sound` check: the report, with `passed`."""
     os.makedirs(out, mode=0o700, exist_ok=True)
@@ -1720,7 +1809,8 @@ def sound_check(args, out):
         taps = SOUND_TAP_JS + ';' + OUTPUT_TAP_JS
         if pasting:
             live.open('sound-paste', audio=True, before_load=taps + ';' + LONG_TASK_TAP_JS, clipboard='both',
-                      clipboard_limit=largest_text_for(args.paste_bytes), up_kbit=args.up_kbit, down_kbit=args.down_kbit)
+                      clipboard_limit=largest_text_for(args.paste_bytes), up_kbit=args.up_kbit, down_kbit=args.down_kbit,
+                      clipboard_auto=args.paste_auto)
         elif stalling:
             # The ten seconds' tone, through the relay's stalls.
             live.open('sound-paste', audio=True, before_load=taps, stalls=True, down_kbit=args.down_kbit)
@@ -1743,8 +1833,19 @@ def sound_check(args, out):
         if args.cpu_slowdown != 1:
             page.call('Emulation.setCPUThrottlingRate', {'rate': args.cpu_slowdown})
         text = text_of_wire_bytes(args.paste_bytes, args.paste_ascii) if pasting else ''
+        # What the page had sent before the copy, for how often the text crossed.
+        sent_start = bytes_of(statistics_row(page, 'Network', 'Sent')) if pasting and args.paste_auto else None
         if pasting:
             br.local_clipboard(page, text)
+        if pasting and args.paste_auto:
+            # Sync automatically offers the copy as it is made, with no key; the check waits for
+            # that offer to have gone and its text to have crossed, so that what goes up while the
+            # paste crosses is the paste's alone (docs/design/2026-12-11-an-offer-sent-once.md).
+            if not wait_until(lambda: (offer_counts(statistics_row(page, 'Clipboard', 'Offers'))['sent'] or 0) >= 1,
+                              10.0):
+                raise RuntimeError('Sync automatically did not offer the copy within 10 s')
+            sent_settled(page)
+            note('Sync automatically offered the copy, and its text crossed')
         # A connection never heard begins muted: the speaker on the bar is opened and its Mute
         # pressed, as a person would, unless the check is to be shown a fault.
         page.evaluate("document.getElementById('audioMarker').click()")
@@ -1786,11 +1887,13 @@ def sound_check(args, out):
                 page.call('Profiler.enable')
                 page.call('Profiler.setSamplingInterval', {'interval': 1000})
                 page.call('Profiler.start')
+            sent_before = bytes_of(statistics_row(page, 'Network', 'Sent')) if args.paste_auto else None
             since = page.evaluate('performance.now()')
             began = time.monotonic()
             br.press_chord(page, ['Control'], 'KeyV', ['paste'])
             came = stage.wait_for(lambda said: any(e.get('what') == 'pasted' for e in said), PASTE_WITHIN_S)
             crossed = round(time.monotonic() - began, 2)
+            sent_after = bytes_of(statistics_row(page, 'Network', 'Sent')) if args.paste_auto else None
             until = page.evaluate('performance.now()')
             if args.profile:
                 time.sleep(0.5)
@@ -1878,6 +1981,14 @@ def sound_check(args, out):
                     'longer than gnome-remote-desktop waits'))),
             }
             report['faults'] += paste_faults(text, got, held, args.task_budget_ms)
+            if args.paste_auto:
+                counts = offer_counts(statistics_row(page, 'Clipboard', 'Offers'))
+                sent_end = sent_settled(page)
+                during = sent_after - sent_before if None not in (sent_after, sent_before) else None
+                uploaded = sent_end - sent_start if None not in (sent_end, sent_start) else None
+                report['paste'].update({'auto': True, 'offers': counts, 'uploaded_during_paste': during,
+                                        'uploaded_in_all': uploaded})
+                report['faults'] += paste_auto_faults(counts, uploaded, text_wire_bytes(text))
             # Last, the session window's Largest text: what the connection was given at Connect
             # is what the session shows, and another size chosen there reaches core.
             chose = largest_text_for(args.paste_bytes)
@@ -3812,6 +3923,12 @@ def main():
                           'it and the proxy: 10000 makes a text of 5200000 bytes take 4.2 s, longer than '
                           'gnome-remote-desktop waits for one, which the paste has to survive '
                           '(docs/design/2026-11-24-a-text-that-arrives-late.md)')
+    snd.add_argument('--paste-auto', action='store_true',
+                     help="with --paste-bytes, the connection's Sync automatically on: the copy is offered as it "
+                          "is made, and the paste's own offer has to send nothing, Statistics counting it already "
+                          'offered and the text crossing once from the copy to the paste\'s end '
+                          '(docs/design/2026-12-11-an-offer-sent-once.md); a text of 1000000 bytes or more, since '
+                          "the page's Sent total is read to a tenth of a MiB")
     snd.add_argument('--paste-ascii', action='store_true',
                      help="with --paste-bytes, paste ASCII alone: for a server whose own side hands a guest every "
                           'other character as a \\u escape (gnome-remote-desktop on FreeRDP 3.32.2 or later, '
@@ -3852,6 +3969,8 @@ def main():
     for name in ('RDP_HOST', 'RDP_USER', 'RDP_PASSWORD', 'RDP_SERVER_PIN'):
         if not os.environ.get(name):
             ap.error(f'{name} is not set (the sign-in is the RDP_* variables\')')
+    if getattr(args, 'paste_auto', False) and args.paste_bytes < 1_000_000:
+        ap.error("--paste-auto needs --paste-bytes of 1000000 or more: the page's Sent total is read to a tenth of a MiB")
     out = args.out or os.path.join(ROOT, 'recordings', 'runs', time.strftime('%Y%m%d-%H%M%S'))
     where = os.path.join(out, f'live-{args.server or "server"}-{args.what}')
     if args.what == 'sound':
@@ -3872,6 +3991,10 @@ def main():
                         '{held_ms} ms at most (its task: the browser {browser_ms} ms, the page\'s handlers '
                         '{handlers_ms} ms, {get_data_ms} ms of it in getData, what they queued {queued_ms} ms)'
                         ).format(**report['paste'])
+            if report['paste'].get('auto'):
+                summary += ('; Sync automatically on: offers {offers}, {uploaded_in_all} bytes went up from the copy '
+                            "to the paste's end, {uploaded_during_paste} of them while the paste crossed"
+                            ).format(**report['paste'])
     elif args.what == 'latency':
         report = latency_check(args, where)
         summary = '{} keys and presses, shown after {} ms at the median, {} at 95 in 100 (keys {}, presses {}), {} at most; {} faults'.format(

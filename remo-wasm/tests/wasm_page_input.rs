@@ -212,7 +212,7 @@ fn send(controller: &RdpController, event: &InputEvent) {
                     ClipboardImageOffer::new(png.clone(), *width, *height, rgba.clone()) == *offer
                 })
                 .expect("an offer the strategy built");
-            controller.share_clipboard_image(png, width, height, rgba, None, None)
+            controller.share_clipboard_image(png, width, height, rgba, None, None, None)
         }
         // What `set_clipboard_direction` queues once it has read the
         // page's string, which a native test cannot hand it.

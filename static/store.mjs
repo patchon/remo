@@ -2768,13 +2768,14 @@ function clipboardRows(c) {
     row('Control characters', CLIPBOARD_CONTROLS.includes(c.controls) ? c.controls : '—'),
     row('Largest text', CLIPBOARD_LIMITS.includes(c.limit) ? `${c.limit} MiB` : '—'),
     row('Offers', `${count(c.offersSent)} sent, ${count(c.offersAlreadyThere)} already there,`
-      + ` ${count(c.offersRefused)} refused`),
+      + ` ${count(c.offersAlreadyOffered)} already offered, ${count(c.offersRefused)} refused`),
     row('Texts in', `${count(c.textsIn)}, ${count(c.textsNotCopied)} not copied`),
     row('In / out', `${formatBytes(c.bytesIn)} / ${formatBytes(c.bytesOut)}`),
     row('Writes', `${count(w.made)} made, ${count(w.held)} held, ${count(w.dropped)} dropped,`
       + ` ${count(w.failed)} failed`, w.failed > 0),
     row('Images', `${count(c.imagesIn)} in, ${count(c.imagesOut)} out, ${count(c.imagesAlreadyThere)} already there,`
-      + ` ${count(c.imagesRefused)} refused, ${count(c.imagesNotCopied)} not copied`),
+      + ` ${count(c.imagesAlreadyOffered)} already offered, ${count(c.imagesRefused)} refused,`
+      + ` ${count(c.imagesNotCopied)} not copied`),
     row('Image in / out', `${formatBytes(c.imageBytesIn)} / ${formatBytes(c.imageBytesOut)}`),
     row('Image writes', `${count(wi.made)} made, ${count(wi.held)} held, ${count(wi.dropped)} dropped,`
       + ` ${count(wi.failed)} failed`, wi.failed > 0),
@@ -2816,7 +2817,10 @@ function autoStepsRows(a) {
 /// which it reports as an offer too large. Images are counted apart from
 /// texts, by the size the wasm reports with them, and never by a byte of
 /// them; a copy not made is a text's but `unsupported`, which only an image
-/// can be (docs/design/2026-10-17-clipboard-images.md, D7).
+/// can be (docs/design/2026-10-17-clipboard-images.md, D7). An offer the
+/// remote clipboard holds already (`still-offered`) is counted as already
+/// offered, neither sent nor refused, since nothing went and the paste is
+/// served by the offer made before (docs/design/2026-12-11-an-offer-sent-once.md).
 /// `event(ev)` counts one, `counts()` answers them for `statisticsGroups`, and
 /// `clear()` starts a new session from nothing. It keeps no text. A
 /// delivered one carries no size, so it is sized by `measure`, the wasm's
@@ -2826,8 +2830,9 @@ function autoStepsRows(a) {
 /// counted with no bytes, since a count must never stop the text's write.
 export function clipboardTally({ measure } = {}) {
   const zero = () => ({
-    offersSent: 0, offersAlreadyThere: 0, offersRefused: 0, textsIn: 0, textsNotCopied: 0, bytesIn: 0, bytesOut: 0,
-    imagesIn: 0, imagesOut: 0, imagesAlreadyThere: 0, imagesRefused: 0, imagesNotCopied: 0, imageBytesIn: 0, imageBytesOut: 0,
+    offersSent: 0, offersAlreadyThere: 0, offersAlreadyOffered: 0, offersRefused: 0, textsIn: 0, textsNotCopied: 0,
+    bytesIn: 0, bytesOut: 0, imagesIn: 0, imagesOut: 0, imagesAlreadyThere: 0, imagesAlreadyOffered: 0, imagesRefused: 0,
+    imagesNotCopied: 0, imageBytesIn: 0, imageBytesOut: 0,
   });
   let c = zero();
   const size = (b) => (Number.isFinite(b) && b > 0 ? b : 0);
@@ -2848,6 +2853,8 @@ export function clipboardTally({ measure } = {}) {
           c.imageBytesOut += size(ev.bytes);
         } else if (ev.outcome === 'already-there') {
           c.imagesAlreadyThere++;
+        } else if (ev.outcome === 'still-offered') {
+          c.imagesAlreadyOffered++;
         } else {
           c.imagesRefused++;
         }
@@ -2862,6 +2869,8 @@ export function clipboardTally({ measure } = {}) {
           c.bytesOut += size(ev.bytes);
         } else if (ev.outcome === 'already-there') {
           c.offersAlreadyThere++;
+        } else if (ev.outcome === 'still-offered') {
+          c.offersAlreadyOffered++;
         } else if (ev.outcome !== 'given-up') {
           // A large text given up for a newer offer was refused by nothing:
           // the newer one is counted by its own outcome.

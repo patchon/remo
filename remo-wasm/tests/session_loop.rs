@@ -38,17 +38,20 @@ use remo_core::testing::{
 };
 use remo_core::{
     unicode_text_len, ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardImage,
-    ClipboardOffer, ClipboardText, Clock, Credentials, DisplayScale, H264NalEvent, LoginOptions,
-    MonitorArea, NotCopied, PointerEvent, RedirectBudget, CLIPBOARD_SLICE_BYTES,
+    ClipboardOffer, ClipboardText, ClipboardTextOffered, Clock, Credentials, DisplayScale,
+    H264NalEvent, LoginOptions, MonitorArea, NotCopied, PointerEvent, RedirectBudget,
+    CLIPBOARD_SLICE_BYTES,
 };
 use remo_core::{PictureStep, Readback};
 use remo_tls::PolicyKind;
 use remo_wasm::desk::{Desk, DeskRequest, DisplayRequest, Rect};
-use remo_wasm::events::{audio_args, bitmap_args, ClipboardReport};
+use remo_wasm::events::{audio_args, bitmap_args, ClipboardReport, HeldOffer};
 use remo_wasm::events::{EndKind, EndStatus};
 use remo_wasm::input::{input_channel, InputEvent};
 use remo_wasm::late::{PathSeen, END_SETTLE};
+use remo_wasm::link::Link;
 use remo_wasm::login::{LoginRequest, MonitorRequest, SessionLogin};
+use remo_wasm::paste::{prepare, PastedText, PIECE_UNITS};
 use remo_wasm::session::{run, SessionHost};
 use remo_wasm::socket::WsClose;
 use remo_wasm::RdpController;
@@ -144,6 +147,12 @@ struct Page {
     sleeps: Rc<RefCell<Vec<Duration>>>,
     /// How many of those sleeps are over.
     slept: Rc<Cell<usize>>,
+    /// The text the loop last said core holds offered
+    /// (`SessionHost::text_offered`).
+    offered: Rc<RefCell<Option<ClipboardTextOffered>>>,
+    /// The controller's link, which that is handed to as the browser's
+    /// host hands it, once a test gives the page one.
+    link: Rc<RefCell<Option<Link>>>,
 }
 
 impl Page {
@@ -367,6 +376,13 @@ impl SessionHost for Page {
             seen.results,
             seen.rtt_requests,
         ));
+    }
+
+    fn text_offered(&self, offered: Option<ClipboardTextOffered>) {
+        if let Some(link) = self.link.borrow().as_ref() {
+            link.set_text_offered(offered.clone());
+        }
+        *self.offered.borrow_mut() = offered;
     }
 }
 
@@ -3858,6 +3874,7 @@ fn sharing_session(r: LoginRequest) -> Sharing<impl std::future::Future<Output =
     let (server, transport) = clipboard_leg(&[]);
     let page = Page::default();
     let (controller, input_rx) = input_channel();
+    *page.link.borrow_mut() = Some(controller.link());
     let (login_tx, _login_rx) = futures_channel::oneshot::channel();
     let mut task = Box::pin(run(
         transport,
@@ -4068,6 +4085,7 @@ fn offered(outcome: ClipboardOffer, text: &str) -> ClipboardReport {
         image: false,
         files: false,
         clear: false,
+        held: None,
     }
 }
 
@@ -4080,6 +4098,7 @@ fn cleared(outcome: ClipboardOffer) -> ClipboardReport {
         image: false,
         files: false,
         clear: true,
+        held: None,
     }
 }
 
@@ -4383,6 +4402,16 @@ fn a_text_that_arrived_in_time_has_its_last_chunk_sent_at_once() {
     assert_eq!(t.s.page.clipboard().last(), Some(&ClipboardReport::Left));
     assert!(t.s.page.sleeps.borrow().is_empty());
     assert_eq!(t.s.page.pings.borrow().len(), 2, "no ping behind any keys");
+
+    // In time, the server holds the text: a paste of it again is still
+    // offered (docs/design/2026-12-11-an-offer-sent-once.md).
+    t.s.controller.share_clipboard_text_again(&t.text);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(
+        t.s.page.clipboard().last(),
+        Some(&still_offered(&t.text, false, false, true))
+    );
+    assert_eq!(text_lists(&t.s, t.before), 0);
 }
 
 /// Late, 4.2 s after a request that came as the text was offered:
@@ -4478,6 +4507,440 @@ fn a_late_text_asked_for_behind_a_key_gets_its_last_chunk_after_the_settle() {
         "the text whole"
     );
     assert_eq!(leaving_and_left(&t.s.page), (1, 1));
+
+    // Sent late with no new request: gnome-remote-desktop may hold no copy,
+    // though the remote clipboard is still ours. A paste of the same text
+    // is a new offer, whose list has the server read it anew, where one
+    // still offered would let the paste's keys overtake a text the server
+    // has to ask for again (docs/design/2026-12-11-an-offer-sent-once.md).
+    let after = t.s.server.sent().len();
+    t.s.controller.share_clipboard_text_again(&t.text);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(
+        t.s.page.clipboard().last(),
+        Some(&offered(ClipboardOffer::Sent, &t.text))
+    );
+    assert_eq!(text_lists(&t.s, after), 1);
+}
+
+// ---- an offer sent once (docs/design/2026-12-11-an-offer-sent-once.md) ----
+// The text the remote clipboard holds offered again, by a paste after Sync
+// automatically offered it as the page got the focus, or by a second paste
+// there, sends nothing: gnome-remote-desktop drops what it fetched of a copy
+// at every Format List a client sends (`grd-clipboard-rdp.c`, read in 51.0),
+// so the second list had the text cross the network again, and the paste's
+// keys wait for it. The page marks such a paste (`again`); a copy made here
+// is always sent.
+
+/// What `onClipboard` is told of a text offered again that the remote
+/// clipboard holds already, with where its answer stands.
+fn still_offered(text: &str, leaving: bool, answered: bool, asked: bool) -> ClipboardReport {
+    ClipboardReport::Offer {
+        outcome: ClipboardOffer::StillOffered,
+        bytes: unicode_text_len(text),
+        image: false,
+        files: false,
+        clear: false,
+        held: Some(HeldOffer {
+            leaving,
+            answered,
+            asked,
+        }),
+    }
+}
+
+/// How many Format Lists offering a text the client sent since `before`.
+fn text_lists<F>(s: &Sharing<F>, before: usize) -> usize {
+    cliprdr_sent(&s.server.sent()[before..])
+        .into_iter()
+        .filter(|(_, message)| message == &OFFER_LIST)
+        .count()
+}
+
+/// The text offered again sends no second list, before the server's answer
+/// to the first and after it, and the page hears `still-offered` with where
+/// the answer stands; the server's request is answered with the text, once.
+#[test]
+fn the_text_offered_again_sends_nothing_and_says_where_its_answer_stands() {
+    let mut s = sharing_session(shared_both_ways());
+    let text = "pasted\nåäö";
+    let before = s.server.sent().len();
+    s.controller.share_clipboard_text(text);
+    assert!(poll_once(&mut s.task).is_pending());
+    s.controller.share_clipboard_text_again(text);
+    assert!(poll_once(&mut s.task).is_pending());
+    s.server
+        .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    assert!(poll_once(&mut s.task).is_pending());
+    s.controller.share_clipboard_text_again(text);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(text_lists(&s, before), 1, "one list");
+    assert_eq!(
+        s.page.clipboard(),
+        [
+            open(),
+            started(),
+            offered(ClipboardOffer::Sent, text),
+            still_offered(text, false, false, false),
+            ClipboardReport::OfferAnswered { ok: true },
+            still_offered(text, false, true, false),
+        ]
+    );
+
+    let answer_at = s.server.sent().len();
+    s.server.push(&request_for_text());
+    assert!(poll_once(&mut s.task).is_pending());
+    assert!(
+        crossed(&s, answer_at) == whole_answer(text),
+        "the text, as before"
+    );
+    // Asked for now: a paste of it again has nothing to wait for.
+    s.controller.share_clipboard_text_again(text);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&still_offered(text, false, true, true))
+    );
+    assert_eq!(text_lists(&s, before), 1, "still one list");
+
+    // The same text copied here again is a new offer, whatever core holds:
+    // the server may hold a copy of its own it never announced.
+    s.controller.share_clipboard_text(text);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&offered(ClipboardOffer::Sent, text))
+    );
+    assert_eq!(text_lists(&s, before), 2, "a second list");
+}
+
+/// The text offered again while its answer still leaves a slice a breath:
+/// nothing goes ahead of the slices, which an offer of another text sends
+/// whole and at once before its list, and the page hears `still-offered`
+/// with `leaving`, so that it holds the paste's keys until `left`. The
+/// answer crosses once.
+#[test]
+fn the_text_offered_again_while_its_answer_leaves_is_said_leaving() {
+    let mut s = sharing_session(shared_both_ways());
+    s.page.breaths.set(Some(0));
+    let text = lines_of(5 * CLIPBOARD_SLICE_BYTES);
+    s.controller.share_clipboard_text(&text);
+    assert!(poll_once(&mut s.task).is_pending());
+    s.server
+        .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    assert!(poll_once(&mut s.task).is_pending());
+    let before = s.server.sent().len();
+    let sends = s.server.sends();
+    s.server.push(&request_for_text());
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(leaving_and_left(&s.page), (1, 0));
+    s.page.breaths.set(Some(1));
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(s.server.sends(), sends + 1, "one slice gone");
+
+    s.controller.share_clipboard_text_again(&text);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        s.server.sends(),
+        sends + 1,
+        "nothing sent ahead of the slices"
+    );
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&still_offered(&text, true, true, true))
+    );
+
+    s.page.breaths.set(None);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(leaving_and_left(&s.page), (1, 1));
+    assert!(
+        crossed(&s, before) == whole_answer(&text),
+        "the text whole, and once"
+    );
+    assert_eq!(text_lists(&s, before), 0);
+}
+
+/// THE WORKAROUND FOR GNOME-REMOTE-DESKTOP'S FOUR SECONDS, with Sync
+/// automatically: the text it offered as the page got the focus arrived
+/// late, its last chunk kept for a request that came before any key. The
+/// person's paste offers the same text again: nothing is sent, the kept
+/// chunk stays, and the page hears `still-offered` with nothing leaving, so
+/// the paste's keys go at once; the application's request then has the
+/// chunk complete the answer, and the text crosses once. Offered again as a
+/// new list, the kept chunk went ahead of it and the text was fetched and
+/// crossed again.
+#[test]
+fn a_late_text_offered_again_lets_its_keys_go_and_the_paste_completes_it() {
+    let mut t = text_gone();
+    // gnome-remote-desktop answers the list as it asks for the text.
+    t.s.server
+        .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    t.s.page.now.set(Duration::from_millis(5_200));
+    t.s.page
+        .proxy_answers(Duration::from_millis(1_100), Duration::from_millis(20));
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(
+        leaving_and_left(&t.s.page),
+        (1, 1),
+        "found late, its chunk kept"
+    );
+
+    let sends = t.s.server.sends();
+    t.s.controller.share_clipboard_text_again(&t.text);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(t.s.server.sends(), sends, "nothing sent");
+    assert_eq!(
+        t.s.page.clipboard().last(),
+        Some(&still_offered(&t.text, false, true, true))
+    );
+
+    // The paste's key, then the application's request: the chunk alone.
+    t.s.controller.key_down(0, 0x2F);
+    assert!(poll_once(&mut t.s.task).is_pending());
+    let sends = t.s.server.sends();
+    t.s.server.push(&request_for_text());
+    assert!(poll_once(&mut t.s.task).is_pending());
+    assert_eq!(t.s.server.sends(), sends + 1, "the chunk alone");
+    assert!(
+        crossed(&t.s, t.before) == whole_answer(&t.text),
+        "the text whole, and once"
+    );
+    assert_eq!(text_lists(&t.s, t.before), 0);
+}
+
+/// The loop tells the page's host the text core holds offered, which a
+/// large text read in pieces is compared with as it is read (`paste.rs`),
+/// and that none is once a copy on the remote desktop took it away, once an
+/// image replaced it, at a redirect before the old session goes, and at the
+/// session's end: the person's clipboard is held no longer than the session
+/// holds it.
+#[test]
+fn the_loop_tells_the_host_the_text_core_holds_offered_and_forgets_it() {
+    let (first, transport) = clipboard_leg(&[]);
+    let page = Page::default();
+    let (controller, input_rx) = input_channel();
+    *page.link.borrow_mut() = Some(controller.link());
+    let (login_tx, _login_rx) = futures_channel::oneshot::channel();
+    let mut task = Box::pin(run(
+        transport,
+        PROXY_URL.into(),
+        shared_both_ways().session_login().expect("no layout"),
+        input_rx,
+        login_tx,
+        page.clone(),
+    ));
+    assert!(poll_once(&mut task).is_pending(), "logged in and idle");
+    cliprdr_init(&first, &mut task);
+    let held = || {
+        page.offered
+            .borrow()
+            .as_ref()
+            .map(ClipboardTextOffered::wire_len)
+    };
+    let linked = || controller.link().text_offered().map(|o| o.wire_len());
+    let mine = Some(unicode_text_len("mine"));
+    assert_eq!(held(), None);
+
+    controller.share_clipboard_text("mine");
+    assert!(poll_once(&mut task).is_pending());
+    assert_eq!(held(), mine);
+    assert_eq!(linked(), mine, "handed to the controller's link");
+    // A copy on the remote desktop takes the offer away, once the server
+    // has answered the offer's list: one that crossed it would not.
+    first.push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    first.push(&format_list(&[1, 13]));
+    assert!(poll_once(&mut task).is_pending());
+    assert_eq!(held(), None);
+    assert_eq!(linked(), None);
+    controller.share_clipboard_text("mine");
+    assert!(poll_once(&mut task).is_pending());
+    assert_eq!(held(), mine);
+    // An image is no text.
+    controller.share_clipboard_image(png(2, 2, b""), 2, 2, vec![0; 16], None, None, None);
+    assert!(poll_once(&mut task).is_pending());
+    assert_eq!(held(), None);
+    controller.share_clipboard_text("mine");
+    assert!(poll_once(&mut task).is_pending());
+    assert_eq!(held(), mine);
+
+    // A redirect: forgotten while the next login is still under way.
+    let (second, next) = leg_waiting_for_fontmap(&Script::with_clipboard(true));
+    page.queue(next);
+    first.push(&same_credentials_redirect());
+    assert!(
+        poll_once(&mut task).is_pending(),
+        "the redirect's login waits"
+    );
+    assert_eq!(held(), None);
+    assert_eq!(linked(), None);
+    second.push(&fontmap_and(&[]));
+    assert!(poll_once(&mut task).is_pending(), "logged in again");
+    cliprdr_init(&second, &mut task);
+    controller.share_clipboard_text("mine");
+    assert!(poll_once(&mut task).is_pending());
+    assert_eq!(held(), mine);
+
+    second.hang_up();
+    assert!(poll_once(&mut task).is_ready(), "the session's end");
+    assert_eq!(held(), None);
+    assert_eq!(linked(), None);
+}
+
+/// A text held as the page holds one, read a range at a time.
+struct Units(Vec<u16>);
+
+impl PastedText for Units {
+    fn units(&self) -> u32 {
+        self.0.len() as u32
+    }
+    fn unit(&self, at: u32) -> u16 {
+        self.0.get(at as usize).copied().unwrap_or(0)
+    }
+    fn text(&self, from: u32, to: u32) -> String {
+        String::from_utf16_lossy(&self.0[from as usize..to as usize])
+    }
+}
+
+/// A large text the page hands over is read a piece a task and compared, as
+/// each piece is read, with the text core holds offered, which the
+/// controller's link has from the loop: the same text is `still-offered`
+/// with no pass over the whole when it is offered, and a text of the same
+/// length that differs is sent. Pieces compared with an offer core no longer
+/// holds are sent, even when it now holds the same text again, under an
+/// offer of its own; and pieces never compared, a copy made here, are sent
+/// whatever they hold.
+#[test]
+fn a_large_text_read_in_pieces_is_compared_with_the_text_offered() {
+    let mut s = sharing_session(shared_both_ways());
+    let text = lines_of(3 * PIECE_UNITS as usize * 2);
+    assert!(text.encode_utf16().count() > 2 * PIECE_UNITS as usize);
+    s.controller.share_clipboard_text(&text);
+    assert!(poll_once(&mut s.task).is_pending());
+    let before = s.server.sent().len();
+
+    let held = Some(unicode_text_len(&text));
+    let read = |text: &str, compared: Option<Option<ClipboardTextOffered>>| {
+        let taken = s.controller.begin_pieces();
+        assert_eq!(
+            taken.offered().map(|o| o.wire_len()),
+            held,
+            "the text offered, from the link"
+        );
+        let units = Units(text.encode_utf16().collect());
+        let pieces = block_on(prepare(
+            &units,
+            remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
+            || std::future::ready(()),
+            || taken.wanted(),
+            || compared.unwrap_or_else(|| taken.offered()),
+        ))
+        .expect("wanted throughout");
+        taken.queue(pieces);
+    };
+    read(&text, None);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&still_offered(&text, false, false, false))
+    );
+    assert_eq!(text_lists(&s, before), 0);
+
+    let other = text.replacen("000000", "000001", 1);
+    assert_eq!(unicode_text_len(&other), unicode_text_len(&text));
+    read(&other, None);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&offered(ClipboardOffer::Sent, &other))
+    );
+    assert_eq!(text_lists(&s, before), 1);
+
+    // The text copied here twice: core holds it under the second offer, and
+    // pieces compared with the first are sent.
+    s.controller.share_clipboard_text(&text);
+    assert!(poll_once(&mut s.task).is_pending());
+    let stale = s.controller.link().text_offered();
+    assert_eq!(stale.as_ref().map(ClipboardTextOffered::wire_len), held);
+    s.controller.share_clipboard_text(&text);
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(text_lists(&s, before), 3);
+    read(&text, Some(stale));
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&offered(ClipboardOffer::Sent, &text)),
+        "compared with an offer no longer held"
+    );
+    assert_eq!(text_lists(&s, before), 4);
+    // Compared with nothing, as the page reads a copy made here: sent.
+    read(&text, Some(None));
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&offered(ClipboardOffer::Sent, &text))
+    );
+    assert_eq!(text_lists(&s, before), 5);
+}
+
+/// An image is held to the text's rule: the picture core holds, offered
+/// again by the paste event in Chrome's automatic mode (`again`), is
+/// `still-offered` and sends nothing; the same picture copied here again is
+/// a new offer, and its list goes.
+#[test]
+fn an_image_offered_again_by_a_paste_sends_nothing_and_one_copied_again_is_sent() {
+    let mut s = sharing_session(shared_both_ways());
+    let picture = png(2, 1, b"pasted");
+    let pixels = vec![1, 2, 3, 4, 5, 6, 7, 8];
+    let share = |again| {
+        s.controller.share_clipboard_image(
+            picture.clone(),
+            2,
+            1,
+            pixels.clone(),
+            None,
+            None,
+            again,
+        );
+    };
+    let before = s.server.sent().len();
+    let report = |outcome, held| ClipboardReport::Offer {
+        outcome,
+        bytes: picture.len().max(124 + 8),
+        image: true,
+        files: false,
+        clear: false,
+        held,
+    };
+    share(None);
+    assert!(poll_once(&mut s.task).is_pending());
+    share(Some(true));
+    assert!(poll_once(&mut s.task).is_pending());
+    let image_lists = |s: &Sharing<_>| {
+        cliprdr_sent(&s.server.sent()[before..])
+            .into_iter()
+            .filter(|(_, message)| message == &IMAGE_OFFER_LIST)
+            .count()
+    };
+    assert_eq!(image_lists(&s), 1, "one list");
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&report(
+            ClipboardOffer::StillOffered,
+            Some(HeldOffer {
+                leaving: false,
+                answered: false,
+                asked: false,
+            })
+        ))
+    );
+    share(Some(false));
+    assert!(poll_once(&mut s.task).is_pending());
+    assert_eq!(image_lists(&s), 2, "copied again: a second list");
+    assert_eq!(
+        s.page.clipboard().last(),
+        Some(&report(ClipboardOffer::Sent, None))
+    );
 }
 
 /// Every login of a session that shares the clipboard asks core for slices,
@@ -5635,6 +6098,7 @@ fn an_image_offer_queued_before_a_key_goes_out_before_it_and_is_served() {
         vec![1, 2, 3, 4, 5, 6, 7, 8],
         None,
         None,
+        None,
     );
     s.controller.key_down(0, 0x2F);
     assert!(poll_once(&mut s.task).is_pending());
@@ -5663,6 +6127,7 @@ fn an_image_offer_queued_before_a_key_goes_out_before_it_and_is_served() {
                 image: true,
                 files: false,
                 clear: false,
+                held: None,
             }
         ]
     );
@@ -5703,7 +6168,7 @@ fn an_image_offer_of_the_wrong_length_is_reported_empty_and_sends_nothing() {
     let mut s = sharing_session(shared_both_ways());
     let before = s.server.sent().len();
     s.controller
-        .share_clipboard_image(png(2, 2, b""), 2, 2, vec![0; 15], None, None);
+        .share_clipboard_image(png(2, 2, b""), 2, 2, vec![0; 15], None, None, None);
     assert!(poll_once(&mut s.task).is_pending());
     assert_eq!(cliprdr_sent(&s.server.sent()[before..]), []);
     assert_eq!(
@@ -5717,6 +6182,7 @@ fn an_image_offer_of_the_wrong_length_is_reported_empty_and_sends_nothing() {
                 image: true,
                 files: false,
                 clear: false,
+                held: None,
             }
         ]
     );
@@ -5739,7 +6205,7 @@ fn no_log_record_carries_an_images_bytes_either_way() {
     let mut s = sharing_session(shared_both_ways());
 
     s.controller
-        .share_clipboard_image(picture.clone(), 5, 1, pixels.clone(), None, None);
+        .share_clipboard_image(picture.clone(), 5, 1, pixels.clone(), None, None, None);
     assert!(poll_once(&mut s.task).is_pending());
     s.server
         .push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));

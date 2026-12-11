@@ -70,7 +70,7 @@ pub(crate) mod png;
 
 pub use files::{ClipboardFile, ClipboardFileList, ClipboardFileOffer, MAX_CLIPBOARD_FILES};
 pub use pdu::ClipboardBytes;
-pub use text::ClipboardTextPieces;
+pub use text::{ClipboardTextOffered, ClipboardTextPieces};
 pub(crate) mod text;
 
 /// The most bytes one File Contents Request asks for, either way, and so
@@ -414,6 +414,9 @@ pub struct ClipboardImageOffer {
     pub(crate) height: u32,
     pub(crate) rgba: ClipboardBytes,
     pub(crate) original: Option<(EncodedFormat, ClipboardBytes)>,
+    /// Made by a paste that may find the remote clipboard holding this
+    /// picture from us already ([`offered_again`](Self::offered_again)).
+    pub(crate) again: bool,
 }
 
 impl ClipboardImageOffer {
@@ -429,7 +432,31 @@ impl ClipboardImageOffer {
             height,
             rgba: ClipboardBytes::from(rgba),
             original: None,
+            again: false,
         })
+    }
+
+    /// The same offer, made by a paste that may find the remote clipboard
+    /// holding this very picture from us already: the browser's paste in
+    /// Chrome's automatic mode, after the offer made as the picture was
+    /// copied. It is then [`ClipboardOffer::StillOffered`] and sends nothing
+    /// (docs/design/2026-12-11-an-offer-sent-once.md); an offer not marked
+    /// so is always sent, since a copy made here makes the remote clipboard
+    /// ours anew.
+    pub fn offered_again(mut self) -> Self {
+        self.again = true;
+        self
+    }
+
+    /// Whether the two are the same picture: their sizes first, then their
+    /// PNG, their pixels and the file each was pasted from, whatever either
+    /// was offered as.
+    pub(crate) fn same_picture(&self, other: &ClipboardImageOffer) -> bool {
+        (self.width, self.height, self.png.len(), self.rgba.len())
+            == (other.width, other.height, other.png.len(), other.rgba.len())
+            && self.png == other.png
+            && self.rgba == other.rgba
+            && self.original == other.original
     }
 
     /// The same offer with the file the image was pasted from, `bytes` of
@@ -688,6 +715,21 @@ pub enum ClipboardOffer {
     /// the remote clipboard still holds or which is the frontend's own write
     /// coming back (`ECHO_WINDOW`); nothing was sent.
     AlreadyThere,
+    /// The text or image is the offer core still holds, which the remote
+    /// clipboard has from this client: nothing was sent and nothing changed,
+    /// the server's requests answered from that offer as before, its answer
+    /// under way included.
+    ///
+    /// Listed again, it would be uploaded again: gnome-remote-desktop drops
+    /// the copy it holds and aborts its requests at every Format List of a
+    /// client's (`grd-clipboard-rdp.c`, read in 51.0), and asks for the text
+    /// anew, while the paste that offered it waits
+    /// (docs/design/2026-12-11-an-offer-sent-once.md). Whatever takes the
+    /// offer away, a server's newer list, a direction that no longer sends,
+    /// a list the server failed, a restarted server clipboard, a clear or
+    /// an offer of anything else, makes the next offer of the same text or
+    /// image [`Sent`](Self::Sent) again. Files are offered as they come.
+    StillOffered,
     /// The text is empty up to its first NUL, or the image's PNG is empty;
     /// nothing was sent. Emptying the remote clipboard is a call of its
     /// own, [`RdpSession::clear_clipboard`](crate::RdpSession::clear_clipboard),

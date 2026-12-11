@@ -215,8 +215,11 @@ fn the_first_message_to_wait_is_said_and_no_other() {
     while rdp.clipboard_slices_waiting() > 0 {
         block_on(rdp.send_clipboard_slice()).expect("the slice goes");
     }
-    // The next to wait, with nothing waiting before it, is said again.
-    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    // The next to wait, with nothing waiting before it, is said again: a
+    // newer text's answer, since the list above crossed the offer and left
+    // it held, so the same text would be still offered and send nothing.
+    let newer = text_of(3 * CLIPBOARD_SLICE_BYTES);
+    let outcome = block_on(rdp.share_clipboard_text(&newer)).expect("the offer");
     assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
     server.push(&request_for_text());
     assert_eq!(clipboard_events(&mut rdp), [ClipboardEvent::SlicesWaiting]);
@@ -729,4 +732,259 @@ fn the_held_end_says_whether_its_request_came_before_any_key() {
     offered_and_asked(&mut rdp, &server, &text);
     slices_sent(&mut rdp, &server);
     assert!(rdp.clipboard_end_held().expect("held").early);
+}
+
+// An offer core still holds, offered again (docs/design/2026-12-11-an-offer-sent-once.md):
+// gnome-remote-desktop drops the copy it holds and aborts its requests at
+// every Format List of ours (`grd-clipboard-rdp.c`), so the same text listed
+// again is uploaded again, while the paste that offered it waits. Chrome's
+// automatic mode offers a copy as the page gets the focus and the paste chord
+// offers it again; measured 2026-12-11 in the maintainer's session on
+// testhost, a text of 165 KiB crossed twice. Only a paste the frontend
+// compared with the text held can find it still offered: a copy made here,
+// handed over whole, makes the remote clipboard ours anew.
+
+/// `text` offered again by a paste that may find the remote clipboard
+/// holding it from us already: its pieces compared with the text the session
+/// holds offered as they come, as the browser offers a paste in Chrome's
+/// automatic mode.
+fn offered_again(rdp: &mut RdpSession<Scripted>, text: &ClipboardText) -> ClipboardOffer {
+    let mut pieces = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
+    pieces.compare_with(rdp.clipboard_text_offered());
+    pieces.push(text.as_str());
+    block_on(rdp.share_clipboard_pieces(pieces)).expect("the offer")
+}
+
+/// Offered again while its answer is leaving, the text sends nothing: the
+/// answer goes on leaving a slice a call, its end is kept for the paste's
+/// request as before, and what crosses is one answer.
+#[test]
+fn the_text_held_offered_again_sends_nothing_and_leaves_its_answer_leaving() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let expected = answer_chunks(&text);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    block_on(rdp.send_clipboard_slice()).expect("the first slice");
+    let mut sent = clipboard_chunks(&server);
+    let waiting = rdp.clipboard_slices_waiting();
+    assert!(waiting > 0);
+
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::StillOffered);
+    assert!(
+        server.sent().is_empty(),
+        "no Format List, and nothing of the answer sent at once"
+    );
+    assert_eq!(rdp.clipboard_slices_waiting(), waiting);
+
+    sent.extend(slices_sent(&mut rdp, &server));
+    assert!(rdp.clipboard_end_held().is_some(), "its end kept as before");
+    // The paste's request gets the end, and the text crossed once.
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    sent.extend(clipboard_chunks(&server));
+    assert_eq!(sent, expected);
+    assert_eq!(rdp.clipboard_slices_waiting(), 0, "no second answer waits");
+}
+
+/// Offered again once its answer has left, all but the end held: nothing is
+/// sent and the end stays held, for the request the paste makes, which the
+/// workaround answers with it.
+#[test]
+fn the_text_held_offered_again_keeps_its_held_end_for_the_paste() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let expected = answer_chunks(&text);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    let mut sent = slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().is_some());
+
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::StillOffered);
+    assert!(server.sent().is_empty());
+    assert!(rdp.clipboard_end_held().is_some(), "the end is still held");
+
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    sent.extend(clipboard_chunks(&server));
+    assert_eq!(sent, expected, "one answer");
+    assert!(rdp.clipboard_end_held().is_none());
+}
+
+/// Two pastes of one text in a row: the first offers it and the server's
+/// request gets it, the second sends nothing, and the second paste's request
+/// is answered from the offer held, as a Windows server's paste is. The same
+/// text handed over whole, as a copy made here is, is a new offer, its Format
+/// List sent, so the server takes the remote clipboard back from whatever it
+/// may hold that it never announced.
+#[test]
+fn two_pastes_of_one_text_offer_it_once() {
+    let text = ClipboardText::from("pasted twice".to_string());
+    let (mut rdp, server) = ready(true);
+    offered_and_asked(&mut rdp, &server, &text);
+    let first = messages(&clipboard_chunks(&server));
+    assert_eq!(first.len(), 1, "the answer");
+
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::StillOffered);
+    assert!(server.sent().is_empty(), "no second Format List");
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    assert_eq!(
+        messages(&clipboard_chunks(&server)),
+        first,
+        "the same answer"
+    );
+
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    assert_eq!(
+        messages(&clipboard_chunks(&server)).len(),
+        1,
+        "a Format List"
+    );
+}
+
+/// An answer the frontend's watch found late, and let go behind the paste's
+/// keys (the workaround for gnome-remote-desktop's four seconds,
+/// docs/design/2026-11-24-a-text-that-arrives-late.md), may have reached a
+/// server that had stopped waiting for it and holds no copy, though the
+/// remote clipboard is still ours. The same text pasted again is then a new
+/// offer: its Format List has the server read it anew, where an offer still
+/// offered would let the next paste's keys overtake a text the server has to
+/// ask for again.
+#[test]
+fn an_answer_found_late_makes_the_same_text_a_new_offer() {
+    let text = text_of(4 * CLIPBOARD_SLICE_BYTES);
+    let (mut rdp, server) = ready_with(true, None);
+    offered_and_asked(&mut rdp, &server, &text);
+    slices_sent(&mut rdp, &server);
+    assert!(rdp.clipboard_end_held().is_some());
+    block_on(rdp.send_clipboard_end()).expect("the end");
+    assert!(rdp.clipboard_end_held().is_none());
+    server.drain_sent();
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::StillOffered);
+
+    rdp.clipboard_answer_late();
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::Sent);
+    assert_eq!(
+        messages(&clipboard_chunks(&server)).len(),
+        1,
+        "a Format List"
+    );
+    // The offer sent anew is held, and the late answer was the old one's.
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::StillOffered);
+    // With no offer held, nothing to mark: the server answers both offers'
+    // lists (the helper's request came with no answer to the first), then a
+    // copy of its own takes the offer away.
+    server.push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    server.push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    server.push(&list_of_text());
+    until_it_waits(&mut rdp);
+    rdp.clipboard_answer_late();
+    assert!(rdp.clipboard_text_offered().is_none());
+}
+
+/// Whether the server has asked for the offer held since it was offered,
+/// by which a frontend times the keys of a paste still offered:
+/// gnome-remote-desktop asks for an offered text within milliseconds of its
+/// answer to the list, so a paste in between waits for that request as after
+/// an offer sent, and a Windows server asks only at the paste
+/// (docs/design/2026-12-11-an-offer-sent-once.md).
+#[test]
+fn the_offer_held_says_whether_the_server_has_asked_for_it() {
+    let text = ClipboardText::from("asked for at the paste".to_string());
+    let (mut rdp, server) = ready(true);
+    assert!(!rdp.clipboard_offer_asked(), "nothing offered");
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    server.push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    until_it_waits(&mut rdp);
+    assert!(!rdp.clipboard_offer_awaits_answer());
+    assert!(!rdp.clipboard_offer_asked(), "answered, not yet asked for");
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::StillOffered);
+    assert!(
+        !rdp.clipboard_offer_asked(),
+        "an offer still offered is no request"
+    );
+    server.drain_sent();
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    assert!(rdp.clipboard_offer_asked(), "asked for, and answered");
+    assert_eq!(offered_again(&mut rdp, &text), ClipboardOffer::StillOffered);
+    assert!(rdp.clipboard_offer_asked(), "still the offer asked for");
+
+    // Another text is a new offer, not yet asked for.
+    let other = ClipboardText::from("another text".to_string());
+    let outcome = block_on(rdp.share_clipboard_text(&other)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    assert!(
+        !rdp.clipboard_offer_asked(),
+        "the new offer is not asked for yet"
+    );
+    server.push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    server.push(&request_for_text());
+    until_it_waits(&mut rdp);
+    assert!(rdp.clipboard_offer_asked());
+    // A list of the server's takes the offer away, and with it the request.
+    server.push(&list_of_text());
+    until_it_waits(&mut rdp);
+    assert!(
+        !rdp.clipboard_offer_asked(),
+        "no offer held, none asked for"
+    );
+}
+
+/// What the session holds is what a frontend compares a text in pieces with
+/// as they come (`ClipboardTextPieces::compare_with`), so a large text is
+/// never walked again at the offer: the offer held, by its size alone, and
+/// whether its Format List still awaits the server's answer.
+#[test]
+fn a_text_in_pieces_compared_with_the_offer_held_is_still_offered() {
+    let text = text_of(200_000);
+    let (mut rdp, server) = ready(true);
+    assert!(
+        rdp.clipboard_text_offered().is_none(),
+        "nothing offered yet"
+    );
+    assert!(!rdp.clipboard_offer_awaits_answer());
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
+    let held = rdp.clipboard_text_offered().expect("the text is held");
+    assert_eq!(
+        format!("{held:?}"),
+        format!(
+            "ClipboardTextOffered({} bytes on the wire)",
+            unicode_text_len(text.as_str())
+        )
+    );
+    assert!(
+        rdp.clipboard_offer_awaits_answer(),
+        "its list is unanswered"
+    );
+    server.push(&static_channel(CLIPRDR_CHANNEL, &RDPECLIP_4_1_6));
+    until_it_waits(&mut rdp);
+    assert!(!rdp.clipboard_offer_awaits_answer(), "answered OK");
+    server.drain_sent();
+
+    let mut pieces = ClipboardTextPieces::new(DEFAULT_CLIPBOARD_TEXT_BYTES, 0);
+    pieces.compare_with(rdp.clipboard_text_offered());
+    let mut rest = text.as_str();
+    while !rest.is_empty() {
+        let mut at = rest.len().min(4_999);
+        while !rest.is_char_boundary(at) {
+            at += 1;
+        }
+        let (piece, after) = rest.split_at(at);
+        pieces.push(piece);
+        rest = after;
+    }
+    let outcome = block_on(rdp.share_clipboard_pieces(pieces)).expect("the offer");
+    assert_eq!(outcome, ClipboardOffer::StillOffered);
+    assert!(server.sent().is_empty());
+
+    // A server's own copy takes the offer away, and the text is offered
+    // again as new.
+    server.push(&list_of_text());
+    until_it_waits(&mut rdp);
+    assert!(rdp.clipboard_text_offered().is_none());
+    let outcome = block_on(rdp.share_clipboard_text(&text)).expect("the offer");
+    assert!(matches!(outcome, ClipboardOffer::Sent), "{outcome:?}");
 }

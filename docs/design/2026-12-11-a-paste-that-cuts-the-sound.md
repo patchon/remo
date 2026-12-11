@@ -5,9 +5,10 @@ time they pasted about 100 lines of logs into a terminal on testhost's desktop:
 "yes, please start building that, and do the appropriate tests to verify
 your suggested fix, we do absolutely not allow any screen freezing, then we
 need to live with the sound-freezing/cutting". It adds a fade into every gap
-in the sound, a line in Logs for each gap, and a lab check that reproduces
-the cut; and it settles whether frame acknowledgements may be held back to
-make room for the sound (section 5).
+in the sound, a line in Logs for each gap, a paste offered once where
+Chrome's automatic mode has offered it already, and a lab check that
+reproduces the cut; and it settles whether frame acknowledgements may be held
+back to make room for the sound (section 5).
 
 ## 1. What was measured
 
@@ -99,6 +100,18 @@ over `AUDIO_PAUSE_MS` is a stream started over, and is neither counted nor
 said. Statistics' Ran dry says the silence in all beside the longest
 (`1, 440 ms of silence`; `3, 260 ms of silence, the longest 120 ms`), and
 the stream's line carries it.
+
+### 3.3 A paste offered once
+
+Built: `docs/design/2026-12-11-an-offer-sent-once.md`. With Sync
+automatically on, the copy automatic mode offered as it was made is not
+offered again at the paste: the paste event's offer, made while automatic
+mode reads this computer's clipboard, of the very text (or image) core still
+holds, which the remote clipboard has not moved on from, sends no Format List
+and is answered `still-offered`, and the paste's keys go once that offer's
+answer has left, or once the server has asked for it. A copy made here is
+always sent, since the remote clipboard may hold a copy the server never
+announced. So with Sync automatically on, a paste's text now crosses once.
 
 ## 4. The lab check
 
@@ -254,3 +267,6 @@ section 1). Reporting it upstream is the maintainer's to decide.
   with `--proxy` of the build before, it fails.
 - `live.py sound --stall-ms 400` on lab-grd-fedora and lab-w11: the stall's
   gap faded both ways.
+- `live.py sound --paste-bytes` and `live.py images --big-picture`, each with
+  `--up-kbit`, and `live.py clipboard --away --delay-ms 40`, for the paste
+  offered once.

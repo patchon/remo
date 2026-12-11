@@ -13238,7 +13238,8 @@
     /// An event that changes the record: a report of the wasm's
     /// (onClipboard), or the page's own: an offer handed to the wasm, a
     /// redirect, the session's end. A drop waiting to paste hears of it
-    /// with what it settled.
+    /// with what it settled, which it answers: an offering's place in the
+    /// record, by which its own outcome is told from another's.
     function remoteClipSeen(event) {
       const before = remoteClipRecord.known;
       remoteClipRecord = remoteClip(remoteClipRecord, event);
@@ -13250,6 +13251,7 @@
       showClipboardMarkerWhy();
       showRemoteClip();
       dropPasteStep(event, remoteClipRecord.settled);
+      return remoteClipRecord.settled;
     }
     // The one obvious thing: its own box, what is on the remote clipboard
     // (docs/design/2026-10-29-clipboard-button.md).
@@ -15398,11 +15400,18 @@
     function newPasteKeys(send, timers) {
       return pasteHold({
         send,
-        offer: shareClipboardText,
+        // A paste while automatic mode reads this computer's clipboard may
+        // find the remote clipboard holding its text or picture from us
+        // already, automatic mode having offered the copy as it was made:
+        // offered as such (`again`), core sends nothing for that very offer,
+        // where gnome-remote-desktop would drop its copy at a new list and
+        // fetch it again (docs/design/2026-12-11-an-offer-sent-once.md).
+        // Any other paste is a copy the page hears of only now, and is sent.
+        offer: (text) => shareClipboardText(text, autoReading()),
         measure: clipboard_text_bytes,
         max: clipboardCap,
         refused: pasteRefused,
-        offerImage: shareClipboardImage,
+        offerImage: (image) => shareClipboardImage(image, autoReading()),
         refusedImage: pasteImageRefused,
         // Wrapped, not passed by reference: a browser's setTimeout needs
         // its window as the receiver.
@@ -16669,28 +16678,47 @@
     /// chord's keys, which the hold lets go after this returns. What became
     /// of it comes back through onClipboard. A large text the wasm takes in
     /// pieces, a task each, and queues once the last is in: the answer is
-    /// then true, and the hold keeps the keys until onClipboard says the
-    /// text has left (pasteHold's clipboard).
-    function shareClipboardText(text) {
+    /// then its place in the record, `{ seq }`, and the hold keeps the keys
+    /// until onClipboard says what became of that offer and, sent or the
+    /// remote clipboard's already, that its text has left (pasteHold's
+    /// clipboard); false otherwise. `again` for a paste that may find the
+    /// remote clipboard holding the text from us already, automatic mode
+    /// having offered the copy (newPasteKeys), which the wasm compares with
+    /// the text core holds offered; it goes only when set, so every other
+    /// offer is the call it always was.
+    function shareClipboardText(text, again = false) {
       if (!controller) return false;
       // Measured there, never kept; a text the wasm takes in pieces not
       // even that, its size the offer's own report.
       const large = text.length >= OFFER_PIECES_UNITS;
-      remoteClipSeen({ kind: 'offering', ...(large ? { large } : { text }) });
-      try { return controller.share_clipboard_text(text) === true; } catch (_) { return false; /* freed: the session is over */ }
+      const offering = remoteClipSeen({ kind: 'offering', ...(large ? { large } : { text }) });
+      let pieces = false;
+      try {
+        pieces = (again === true ? controller.share_clipboard_text(text, true) : controller.share_clipboard_text(text)) === true;
+      } catch (_) { /* freed: the session is over */ }
+      return pieces && offering ? { seq: offering.seq } : false;
     }
 
     /// The image offer, as the text's: on the one input queue, ahead of the
     /// chord's keys. `rgba` and `png` are copied into the wasm's memory, and
     /// so is the pasted file itself when it was a JPEG or GIF, which core
     /// offers as itself first (docs/design/2026-10-25-clipboard-image-formats.md, 3).
-    function shareClipboardImage(image) {
-      if (!controller) return;
-      remoteClipSeen({ kind: 'offering', image: { width: image.width, height: image.height } });
+    /// Answers its place in the record, `{ seq }`, as the text's does, for
+    /// the hold of an image past one slice. `again` is the text's: a paste
+    /// that may find the remote clipboard holding the picture from us
+    /// already, which goes only when set.
+    function shareClipboardImage(image, again = false) {
+      if (!controller) return undefined;
+      const offering = remoteClipSeen({ kind: 'offering', image: { width: image.width, height: image.height } });
+      const args = [image.png, image.width, image.height, image.rgba];
+      if (image.original || again === true) {
+        args.push(image.original ? image.original.type : undefined, image.original ? image.original.bytes : undefined);
+      }
+      if (again === true) args.push(true);
       try {
-        controller.share_clipboard_image(image.png, image.width, image.height, image.rgba,
-          ...(image.original ? [image.original.type, image.original.bytes] : []));
+        controller.share_clipboard_image(...args);
       } catch (_) { /* freed: the session is over */ }
+      return offering ? { seq: offering.seq } : undefined;
     }
 
     /// A pasted image not offered: over the cap, which Statistics counts as
@@ -16762,12 +16790,14 @@
     /// The wasm's clipboard reports: what is on the remote clipboard, from
     /// them alone, then what each says.
     function onClipboard(event) {
-      remoteClipSeen(event);
+      // What the report settled, taken before anything below offers anew:
+      // the paste's hold knows its own offer's outcome by it.
+      const settled = remoteClipSeen(event);
       remoteCopySeen(event);
       clipboardReport(event);
       // Last: a paste's keys the hold lets go now follow what the report
       // has already done to the page's own record.
-      pasteKeys.clipboard(event);
+      pasteKeys.clipboard(event, settled);
     }
 
     /// What a clipboard report says, the wasm's or one the page makes:

@@ -20,7 +20,8 @@ use crate::deliver::{
 use crate::devices::DeviceReport;
 use crate::events::EndStatus;
 use crate::events::{
-    audio_status, outgoing, redirect_route, resize_parts, ClipboardReport, Outgoing, TaskEnd,
+    audio_status, outgoing, redirect_route, resize_parts, ClipboardReport, HeldOffer, Outgoing,
+    TaskEnd,
 };
 use crate::input::InputEvent;
 use crate::late::{End, PathSeen, Step, END_SETTLE, GNOME_REMOTE_DESKTOP_WAIT};
@@ -40,8 +41,8 @@ use remo_core::protocol::autodetect::NetworkSeen;
 use remo_core::protocol::rdpsnd::AudioFormat;
 use remo_core::protocol::Transport;
 use remo_core::{
-    ClipboardOffer, Clock, DisplayControl, FollowRedirect, H264NalEvent, PictureStep, PointerEvent,
-    RdpSession, Readback, RedirectBudget, ServerRedirection, Stage,
+    ClipboardOffer, ClipboardTextOffered, Clock, DisplayControl, FollowRedirect, H264NalEvent,
+    PictureStep, PointerEvent, RdpSession, Readback, RedirectBudget, ServerRedirection, Stage,
 };
 use remo_tls::PolicyKind;
 use std::future::Future;
@@ -300,6 +301,19 @@ pub trait SessionHost {
     /// (docs/design/2026-11-04-typing-modes.md,
     /// docs/design/2026-11-04-monitor.md).
     fn network(&self, seen: NetworkSeen);
+
+    /// The text core holds offered to the remote desktop, or `None`:
+    /// [`run`] says it after every turn of its loop, and `None` at a
+    /// redirect, before the session goes, and at the session's end. The
+    /// browser keeps it in the controller's [`Link`], where a large pasted
+    /// text read in pieces is compared with it as it is read
+    /// ([`paste::prepare`](crate::paste::prepare)), so that core finds a
+    /// paste of the text it holds offered to be that offer and sends nothing
+    /// (docs/design/2026-12-11-an-offer-sent-once.md). The person's
+    /// clipboard: a host keeps it no longer than the next word.
+    fn text_offered(&self, offered: Option<ClipboardTextOffered>) {
+        let _ = offered;
+    }
 }
 
 /// The [`SessionHost`] the browser runs: the page's callbacks, its
@@ -486,6 +500,10 @@ impl SessionHost for BrowserHost {
     fn network(&self, seen: NetworkSeen) {
         self.link.set_network(seen);
     }
+
+    fn text_offered(&self, offered: Option<ClipboardTextOffered>) {
+        self.link.set_text_offered(offered);
+    }
 }
 
 /// Run one connection from login to the end of the last session. `login_tx`
@@ -646,6 +664,7 @@ pub async fn run<H: SessionHost + 'static>(
             }
             // Whether this login has said that its server takes no characters.
             let mut characters_refused = false;
+            // A new session has no held last chunk to watch.
             send_inputs(
                 &mut session,
                 queued,
@@ -653,9 +672,11 @@ pub async fn run<H: SessionHost + 'static>(
                 &mut layout_pending,
                 &mut size_pending,
                 &mut characters_refused,
+                End::None,
                 &*host,
             )
             .await;
+            host.text_offered(session.clipboard_text_offered());
             if disconnected {
                 break TaskEnd::Disconnected; // JS freed the controller
             }
@@ -752,6 +773,7 @@ pub async fn run<H: SessionHost + 'static>(
                             &mut layout_pending,
                             &mut size_pending,
                             &mut characters_refused,
+                            end,
                             &*host,
                         )
                         .await;
@@ -909,11 +931,20 @@ pub async fn run<H: SessionHost + 'static>(
                         }
                     }
                     Step::Sleep => last_call = Some(host.sleep(END_SETTLE)),
-                    Step::SendEnd => {
+                    Step::SendEnd | Step::SendEndLate => {
                         if let Err(e) = session.send_clipboard_end().await {
                             log::warn!(
                                 "the last part of the clipboard's message was not sent: {e}"
                             );
+                        }
+                        // Late behind the keys, no new request having come:
+                        // gnome-remote-desktop may hold no copy of the text
+                        // though the remote clipboard is still ours, so a
+                        // paste of it again is a new offer, whose list has
+                        // the server read it anew
+                        // (docs/design/2026-12-11-an-offer-sent-once.md).
+                        if step == Step::SendEndLate {
+                            session.clipboard_answer_late();
                         }
                     }
                 }
@@ -923,8 +954,7 @@ pub async fn run<H: SessionHost + 'static>(
                 // last chunk is held has not left until the watch has sent
                 // it or found it late (the workaround above): the page
                 // lets a paste's keys go at `Left`.
-                let waiting = session.clipboard_slices_waiting() > 0
-                    || (session.clipboard_end_held().is_some() && end.keeps_the_keys());
+                let waiting = clipboard_leaving(&session, end);
                 if waiting != leaving {
                     leaving = waiting;
                     host.clipboard(if waiting {
@@ -933,6 +963,9 @@ pub async fn run<H: SessionHost + 'static>(
                         ClipboardReport::Left
                     });
                 }
+                // Whatever this turn did to it: an offer, a server's copy
+                // that took it away, a restart of the server's clipboard.
+                host.text_offered(session.clipboard_text_offered());
             };
 
             let redirect = match redirect {
@@ -967,6 +1000,9 @@ pub async fn run<H: SessionHost + 'static>(
             // every later redirect is relative to where this one landed.
             proxy_url = route.url;
 
+            // The old session's offer goes with it: the redirected login's
+            // clipboard starts with none (`text_offered`).
+            host.text_offered(None);
             // Close the old WebSocket (via WsTransport::drop) before opening the new one.
             drop(session);
 
@@ -998,6 +1034,8 @@ pub async fn run<H: SessionHost + 'static>(
         }
     })
     .await;
+    // The session, and the offer core held in it, is gone.
+    host.text_offered(None);
 
     match &end {
         TaskEnd::Disconnected => log::info!("RDP session closed by user"),
@@ -1173,10 +1211,16 @@ fn drain_queue(input_rx: &mut UnboundedReceiver<InputEvent>, batch: &mut Vec<Inp
 /// login and, until display control can take it, `size_pending`, and once
 /// sent ([`send_desktop_size`]) records its scale there; a desktop kept goes
 /// into `login` and empties `size_pending`; what became of an offer goes to
-/// `host`. A character the server takes none of is said once a login
+/// `host`, with where the answer stands for one core holds offered already,
+/// `end` being where the loop's watch of a held last chunk stands
+/// ([`held_offer`]). A character the server takes none of is said once a login
 /// (`characters_refused`). A send that fails is logged and the rest go on: ending the
 /// session on a keystroke that could not be sent would throw away a
 /// connection the server may still be using.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the loop's own state, each a borrow of a local of `run`'s that the batch may change"
+)]
 async fn send_inputs<H: SessionHost>(
     session: &mut RdpSession<H::Transport>,
     batch: Vec<InputEvent>,
@@ -1184,6 +1228,7 @@ async fn send_inputs<H: SessionHost>(
     layout_pending: &mut bool,
     size_pending: &mut Option<SizeRequest>,
     characters_refused: &mut bool,
+    end: End,
     host: &H,
 ) {
     for event in crate::input::coalesce_mouse_moves(batch) {
@@ -1320,8 +1365,10 @@ async fn send_inputs<H: SessionHost>(
             // session; `Err` is the transport's, from the Format List's send.
             InputEvent::ClipboardText { text } => {
                 let bytes = text.wire_len();
-                session.share_clipboard_pieces(text).await.map(|outcome| {
+                let outcome = session.share_clipboard_pieces(text).await;
+                outcome.map(|outcome| {
                     host.clipboard(ClipboardReport::Offer {
+                        held: held_offer(session, &outcome, end),
                         outcome,
                         bytes,
                         image: false,
@@ -1345,6 +1392,7 @@ async fn send_inputs<H: SessionHost>(
                     image: false,
                     files: false,
                     clear: true,
+                    held: None,
                 });
             }),
             // Pixels that built no offer are an empty offer, reported in
@@ -1356,13 +1404,16 @@ async fn send_inputs<H: SessionHost>(
                     image: true,
                     files: false,
                     clear: false,
+                    held: None,
                 });
                 Ok(())
             }
             InputEvent::ClipboardImage { offer: Some(offer) } => {
                 let bytes = offer.bytes();
-                session.share_clipboard_image(offer).await.map(|outcome| {
+                let outcome = session.share_clipboard_image(offer).await;
+                outcome.map(|outcome| {
                     host.clipboard(ClipboardReport::Offer {
+                        held: held_offer(session, &outcome, end),
                         outcome,
                         bytes,
                         image: true,
@@ -1380,6 +1431,7 @@ async fn send_inputs<H: SessionHost>(
                     image: false,
                     files: true,
                     clear: false,
+                    held: None,
                 });
                 Ok(())
             }
@@ -1392,6 +1444,7 @@ async fn send_inputs<H: SessionHost>(
                         image: false,
                         files: true,
                         clear: false,
+                        held: None,
                     });
                 })
             }
@@ -1506,6 +1559,39 @@ async fn send_inputs<H: SessionHost>(
             log::warn!("input not sent: {e}");
         }
     }
+}
+
+/// Whether a clipboard message is leaving as the page hears it, between its
+/// `leaving` and its `left`: slices of it wait, or its last chunk is held
+/// and the watch, at `end`, has not yet sent it or found it late (the
+/// workaround for gnome-remote-desktop's four seconds,
+/// docs/design/2026-11-24-a-text-that-arrives-late.md). The one rule the
+/// loop says `leaving` and `left` by and an offer held already reports.
+fn clipboard_leaving<T: Transport>(session: &RdpSession<T>, end: End) -> bool {
+    session.clipboard_slices_waiting() > 0
+        || (session.clipboard_end_held().is_some() && end.keeps_the_keys())
+}
+
+/// Where the answer to the offer core holds stands, for an offer core found
+/// to be that very one (`ClipboardOffer::StillOffered`), and `None` for any
+/// other outcome (docs/design/2026-12-11-an-offer-sent-once.md). Nothing
+/// was sent, so the page lets a paste's keys go by this alone: at once when
+/// nothing leaves, the server has answered the offer's list and has asked
+/// for its data; at `left` while something leaves; with the list answered
+/// and nothing asked, as after an offer sent's answer, for
+/// gnome-remote-desktop asks within milliseconds of its answer, and keys
+/// that went in between went ahead of the text; and as after an offer sent
+/// while the list waits for its answer.
+fn held_offer<T: Transport>(
+    session: &RdpSession<T>,
+    outcome: &ClipboardOffer,
+    end: End,
+) -> Option<HeldOffer> {
+    matches!(outcome, ClipboardOffer::StillOffered).then(|| HeldOffer {
+        leaving: clipboard_leaving(session, end),
+        answered: !session.clipboard_offer_awaits_answer(),
+        asked: session.clipboard_offer_asked(),
+    })
 }
 
 /// A one-desktop size the page asked for (`InputEvent::DesktopSize`), as it

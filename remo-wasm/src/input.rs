@@ -8,7 +8,7 @@ use crate::socket::Traffic;
 use futures_channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use remo_core::{
     ClipboardControls, ClipboardDirection, ClipboardFileOffer, ClipboardImageOffer,
-    ClipboardTextPieces, EncodedFormat, DEFAULT_CLIPBOARD_TEXT_BYTES,
+    ClipboardTextOffered, ClipboardTextPieces, EncodedFormat, DEFAULT_CLIPBOARD_TEXT_BYTES,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -571,11 +571,13 @@ impl crate::paste::PastedText for JsText {
 
 /// A large text's offer on its way, held by the task that takes its pieces
 /// ([`RdpController::begin_pieces`]): whether it is still the page's latest
-/// offer, and the queue it goes on once whole.
+/// offer, the text core holds offered, which its pieces are compared with,
+/// and the queue it goes on once whole.
 pub struct PiecesTaken {
     mine: u64,
     offers: Rc<Cell<u64>>,
     preparing: Rc<Cell<bool>>,
+    link: Link,
     input_tx: UnboundedSender<InputEvent>,
 }
 
@@ -583,6 +585,13 @@ impl PiecesTaken {
     /// Whether no newer offer has come: asked before each piece.
     pub fn wanted(&self) -> bool {
         self.offers.get() == self.mine
+    }
+
+    /// The text core holds offered, as the session loop last said it
+    /// ([`Link::text_offered`]): what the pieces are compared with as they
+    /// are read ([`paste::prepare`](crate::paste::prepare)).
+    pub fn offered(&self) -> Option<ClipboardTextOffered> {
+        self.link.text_offered()
     }
 
     /// The text whole: queued as its offer, unless a newer offer has come
@@ -619,12 +628,33 @@ impl RdpController {
     /// Queue an offer of `text`, the local clipboard's, for the session
     /// task: what the page's `share_clipboard_text` comes to
     /// ([`share_clipboard_js_text`](Self::share_clipboard_js_text)) once
-    /// its string is a `String`, and what a native test calls.
+    /// its string is a `String`, and what a native test calls. A copy made
+    /// here: it makes the remote clipboard ours anew, so its list goes even
+    /// when core holds that very text offered.
     pub fn share_clipboard_text(&self, text: &str) {
         self.newer_offer();
         let _ = self.input_tx.unbounded_send(InputEvent::ClipboardText {
             text: ClipboardTextPieces::whole(text, self.text_limit.get()),
         });
+    }
+
+    /// [`share_clipboard_text`](Self::share_clipboard_text) for a paste that
+    /// may find the remote clipboard holding `text` from us already: the
+    /// paste event's offer in Chrome's automatic mode, which offered the
+    /// copy as the page got the focus
+    /// (docs/design/2026-12-11-an-offer-sent-once.md). The text is compared
+    /// with the text core holds offered, as the session loop last said it
+    /// (`Link::text_offered`), so that core finds a paste of that very
+    /// offer still offered and sends nothing, where gnome-remote-desktop
+    /// would drop its copy at the list and fetch the text again.
+    pub fn share_clipboard_text_again(&self, text: &str) {
+        self.newer_offer();
+        let mut pieces = ClipboardTextPieces::new(self.text_limit.get(), 0);
+        pieces.compare_with(self.link.text_offered());
+        pieces.push(text);
+        let _ = self
+            .input_tx
+            .unbounded_send(InputEvent::ClipboardText { text: pieces });
     }
 
     /// Count an offer the page makes, which gives up a large text still
@@ -651,6 +681,7 @@ impl RdpController {
             mine,
             offers: Rc::clone(&self.offers),
             preparing: Rc::clone(&self.preparing),
+            link: self.link.clone(),
             input_tx: self.input_tx.clone(),
         }
     }
@@ -985,16 +1016,30 @@ impl RdpController {
 
     /// Offer `text`, the local clipboard's, to the remote: the page's paste
     /// event, before the paste chord's keys go (docs/design/2026-09-28-clipboard.md,
-    /// "From this computer to the remote"). **Offering is sending**: grd
-    /// fetches an offered text as soon as its list arrives, not at a paste,
-    /// so the page offers only what the user pasted.
+    /// "From this computer to the remote"), and automatic mode's offer of a
+    /// copy it heard. **Offering is sending**: grd fetches an offered text
+    /// as soon as its list arrives, not at a paste, so the page offers only
+    /// what the user pasted or copied.
+    ///
+    /// `again`, optional, is true for a paste that may find the remote
+    /// clipboard holding the text from us already: the paste event's offer
+    /// in Chrome's automatic mode, which offered the copy as the page got
+    /// the focus. Such a text is compared with the one core holds offered,
+    /// and when it is that very offer core sends nothing and says
+    /// `still-offered`, since gnome-remote-desktop drops what it fetched at
+    /// every list and fetched the text again
+    /// (docs/design/2026-12-11-an-offer-sent-once.md). Any other offer, a
+    /// copy made here above all, makes the remote clipboard ours anew and
+    /// is sent whatever core holds.
     ///
     /// Queued for the session task like every other event, on the one queue,
     /// so an offer queued before a key reaches the wire before it. The text
     /// is a `ClipboardText` from here on, which prints its length and never
     /// itself. What became of it, `sent` or why not, comes back through
-    /// `onClipboard` as `{ kind: 'offer', outcome, bytes }`, and a refusal
-    /// never ends the session. The text is copied into the wasm's
+    /// `onClipboard` as `{ kind: 'offer', outcome, bytes }`, with `leaving`
+    /// `answered` and `asked` for `still-offered`, where the answer to the
+    /// offer made already stands (`events::HeldOffer`); a refusal never
+    /// ends the session. The text is copied into the wasm's
     /// memory, which never shrinks, so the page holds a text to
     /// `max_clipboard_text_bytes()` before it calls this (its `2 x (length +
     /// 1)` bound); core holds it to the cap again, by its own rule. It is
@@ -1004,19 +1049,28 @@ impl RdpController {
     ///
     /// A text of a slice or more on the wire (32,000 UTF-16 units) is not
     /// taken in the call: it is read a piece a task
-    /// ([`paste::prepare`](crate::paste::prepare)) and queued once the last
-    /// piece is in, so that the paste event's task, which the browser's
-    /// own hand-over of the text has held already, ends here. The answer
-    /// says which, `true` for a text taken in pieces: its offer is not on
-    /// the queue yet, so the page holds the paste chord's keys until it
-    /// hears what became of it, and for one that was sent until its text
+    /// ([`paste::prepare`](crate::paste::prepare)), each piece compared as
+    /// it is read with the text core holds offered where `again` says so,
+    /// and queued once the last piece is in, so that the paste event's
+    /// task, which the
+    /// browser's own hand-over of the text has held already, ends here. The
+    /// answer says which, `true` for a text taken in pieces: its offer is
+    /// not on the queue yet, so the page holds the paste chord's keys until
+    /// it hears what became of it, and for one that was sent until its text
     /// has left (`{ kind: 'leaving' }`, `{ kind: 'left' }`). A newer offer
-    /// of any kind made meanwhile gives the text up, and nothing is
-    /// reported of it.
+    /// of any kind made meanwhile gives the text up, which is reported in
+    /// its place among the offers, ahead of the newer one's: `{ kind:
+    /// 'offer', outcome: 'given-up' }`.
     #[wasm_bindgen(js_name = share_clipboard_text)]
-    pub fn share_clipboard_js_text(&self, text: &js_sys::JsString) -> bool {
+    pub fn share_clipboard_js_text(&self, text: &js_sys::JsString, again: Option<bool>) -> bool {
+        let again = again == Some(true);
         if !crate::paste::in_pieces(text.length()) {
-            self.share_clipboard_text(&string_of(text));
+            let text = string_of(text);
+            if again {
+                self.share_clipboard_text_again(&text);
+            } else {
+                self.share_clipboard_text(&text);
+            }
             return false;
         }
         let taken = self.begin_pieces();
@@ -1024,7 +1078,10 @@ impl RdpController {
         let limit = self.text_limit.get();
         wasm_bindgen_futures::spawn_local(async move {
             let wanted = || taken.wanted();
-            let pieces = crate::paste::prepare(&text, limit, crate::timer::next_task, wanted).await;
+            // Compared with nothing, a copy made here is a new offer.
+            let offered = || if again { taken.offered() } else { None };
+            let pieces =
+                crate::paste::prepare(&text, limit, crate::timer::next_task, wanted, offered).await;
             if let Some(text) = pieces {
                 taken.queue(text);
             }
@@ -1052,6 +1109,17 @@ impl RdpController {
     /// (`image/gif`), which core offers as themselves ahead of the PNG and
     /// the bitmaps (docs/design/2026-10-25-clipboard-image-formats.md, 3);
     /// any other type, or one without the other, adds nothing.
+    ///
+    /// `again`, optional, is the text's: true for the paste event's offer
+    /// in Chrome's automatic mode, which may find the remote clipboard
+    /// holding the picture from us already
+    /// ([`ClipboardImageOffer::offered_again`]), and then `still-offered`
+    /// when core holds that very picture offered
+    /// (docs/design/2026-12-11-an-offer-sent-once.md).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the page's one call, its arguments as JavaScript passes them, the optional ones last"
+    )]
     pub fn share_clipboard_image(
         &self,
         png: Vec<u8>,
@@ -1060,6 +1128,7 @@ impl RdpController {
         rgba: Vec<u8>,
         original_type: Option<String>,
         original: Option<Vec<u8>>,
+        again: Option<bool>,
     ) {
         let format = original_type.and_then(|t| match t.as_str() {
             "image/jpeg" => Some(EncodedFormat::Jpeg),
@@ -1067,9 +1136,14 @@ impl RdpController {
             _ => None,
         });
         let offer = ClipboardImageOffer::new(png, width, height, rgba).map(|offer| {
-            match (format, original) {
+            let offer = match (format, original) {
                 (Some(format), Some(bytes)) => offer.with_original(format, bytes),
                 _ => offer,
+            };
+            if again == Some(true) {
+                offer.offered_again()
+            } else {
+                offer
             }
         });
         self.newer_offer();
@@ -1734,7 +1808,7 @@ mod tests {
         let (controller, mut rx) = input_channel();
         let png = b"hunter2 png".to_vec();
         let rgba = b"hunter2!".to_vec();
-        controller.share_clipboard_image(png.clone(), 2, 1, rgba.clone(), None, None);
+        controller.share_clipboard_image(png.clone(), 2, 1, rgba.clone(), None, None, None);
         controller.key_down(0, 0x2f);
         let queued = drain(&mut rx);
         assert_eq!(
@@ -1774,6 +1848,7 @@ mod tests {
                 rgba.clone(),
                 Some(kind.to_string()),
                 bytes.map(<[u8]>::to_vec),
+                None,
             );
         };
         share("image/jpeg", Some(b"jpeg"));
@@ -1803,8 +1878,8 @@ mod tests {
     #[test]
     fn pixels_of_the_wrong_length_queue_no_offer() {
         let (controller, mut rx) = input_channel();
-        controller.share_clipboard_image(vec![1], 2, 2, vec![0; 15], None, None);
-        controller.share_clipboard_image(vec![1], 0, 2, Vec::new(), None, None);
+        controller.share_clipboard_image(vec![1], 2, 2, vec![0; 15], None, None, None);
+        controller.share_clipboard_image(vec![1], 0, 2, Vec::new(), None, None, None);
         assert_eq!(
             drain(&mut rx),
             [

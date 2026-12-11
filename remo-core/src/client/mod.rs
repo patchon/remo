@@ -13,7 +13,8 @@ use crate::protocol::autodetect::{self, AutoDetect};
 use crate::protocol::cliprdr::handler::{CliprdrHandler, Output as ClipboardOutput};
 use crate::protocol::cliprdr::{
     ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardFileOffer, ClipboardImageOffer,
-    ClipboardOffer, ClipboardText, FileFetch, MAX_CLIPRDR_MESSAGE_LEN,
+    ClipboardOffer, ClipboardText, ClipboardTextOffered, ClipboardTextPieces, FileFetch,
+    MAX_CLIPRDR_MESSAGE_LEN,
 };
 use crate::protocol::drdynvc::DrdynvcHandler;
 use crate::protocol::pdu::error_info::ErrorInfo;
@@ -1355,10 +1356,16 @@ impl<T: Transport> RdpSession<T> {
     /// direction keeps text here, `NotReady` before the server's Monitor
     /// Ready (the offer is not kept), `Empty`, `TooLarge` past
     /// [`MAX_CLIPBOARD_TEXT_BYTES`](crate::protocol::cliprdr::MAX_CLIPBOARD_TEXT_BYTES),
-    /// and `AlreadyThere` for the text last delivered from the remote while
+    /// `AlreadyThere` for the text last delivered from the remote while
     /// the remote clipboard still holds it, or within
     /// `ECHO_WINDOW` (`protocol::cliprdr`) of its
     /// delivery, when the offer is the frontend's own write coming back.
+    /// A text handed over whole is never
+    /// [`StillOffered`](ClipboardOffer::StillOffered): it is a copy made
+    /// here, which makes the remote clipboard ours anew, so its list goes
+    /// even when this client's offer holds that very text; a paste that may
+    /// find it there is offered in pieces compared with the text held
+    /// ([`share_clipboard_pieces`](Self::share_clipboard_pieces)).
     ///
     /// # Errors
     ///
@@ -1378,14 +1385,22 @@ impl<T: Transport> RdpSession<T> {
     }
 
     /// [`share_clipboard_text`](Self::share_clipboard_text) for a text
-    /// handed over a piece at a time
-    /// ([`ClipboardTextPieces`](crate::ClipboardTextPieces)), which is how a
-    /// frontend with one thread offers a large one: counted and encoded as
+    /// handed over a piece at a time ([`ClipboardTextPieces`]), which is how
+    /// a frontend with one thread offers a large one: counted and encoded as
     /// its pieces came, a turn of the frontend's each, so that this call
     /// only compares it and sends its Format List
     /// (docs/design/2026-11-23-a-paste-in-slices.md, 12). The outcomes and
     /// the rules are the text's, `TooLarge` also for pieces made with a cap
-    /// of their own that they passed.
+    /// of their own that they passed, and
+    /// [`StillOffered`](ClipboardOffer::StillOffered) for pieces compared as
+    /// they came with the offer still held
+    /// ([`ClipboardTextPieces::compare_with`] with
+    /// [`clipboard_text_offered`](Self::clipboard_text_offered)) and found
+    /// to be its text: nothing is sent, and an answer under way is left as
+    /// it is (docs/design/2026-12-11-an-offer-sent-once.md). A frontend
+    /// compares only a paste that may find the remote clipboard holding its
+    /// text from us already, the browser's in Chrome's automatic mode;
+    /// pieces never compared are a new offer, whatever they hold.
     ///
     /// # Errors
     ///
@@ -1393,7 +1408,7 @@ impl<T: Transport> RdpSession<T> {
     /// the Format List.
     pub async fn share_clipboard_pieces(
         &mut self,
-        text: crate::ClipboardTextPieces,
+        text: ClipboardTextPieces,
     ) -> Result<ClipboardOffer, RdpError> {
         let now = self.now();
         let Some(clipboard) = self.clipboard.as_mut() else {
@@ -1452,8 +1467,11 @@ impl<T: Transport> RdpSession<T> {
     /// `TooLarge` past
     /// [`MAX_CLIPBOARD_IMAGE_BYTES`](crate::protocol::cliprdr::MAX_CLIPBOARD_IMAGE_BYTES)
     /// by the larger of the PNG and the CF_DIB it would build, `Empty` for an
-    /// empty PNG, and `AlreadyThere` for the image last delivered from the
-    /// remote, by its PNG's bytes or its pixels.
+    /// empty PNG, `AlreadyThere` for the image last delivered from the
+    /// remote, by its PNG's bytes or its pixels, and `StillOffered` for an
+    /// image the frontend marked as offered again
+    /// ([`ClipboardImageOffer::offered_again`]) that this client's offer
+    /// still holds, its PNG, pixels and pasted file the same.
     ///
     /// # Errors
     ///
@@ -1887,7 +1905,11 @@ impl<T: Transport> RdpSession<T> {
     /// once, and then the offer's Format List. A frontend sends the paste
     /// chord's keys straight after an offer, and a list still waiting
     /// behind an earlier message's slices would reach the server after
-    /// them, where the remote desktop would paste what it had before.
+    /// them, where the remote desktop would paste what it had before. An
+    /// offer that sends nothing, [`ClipboardOffer::StillOffered`] among
+    /// them, leaves what is leaving as it is: the answer under way is the
+    /// offer's own, and the frontend waits for it to leave before the keys
+    /// (docs/design/2026-12-11-an-offer-sent-once.md).
     async fn clipboard_offer_output(&mut self, out: ClipboardOutput) -> Result<(), RdpError> {
         if !out.messages.is_empty() {
             while self.clipboard_slices_waiting() > 0 {
@@ -1895,6 +1917,60 @@ impl<T: Transport> RdpSession<T> {
             }
         }
         self.clipboard_output(out).await
+    }
+
+    /// The text this client's offer holds, which the remote clipboard has
+    /// from it: `None` with no clipboard, no offer, or an offer of an image
+    /// or files. A frontend that takes a large text in pieces compares them
+    /// with it as they come ([`ClipboardTextPieces::compare_with`]), so that
+    /// an offer of the same text is [`ClipboardOffer::StillOffered`] without
+    /// a pass over it at the offer (docs/design/2026-12-11-an-offer-sent-once.md).
+    /// It prints its size alone.
+    pub fn clipboard_text_offered(&self) -> Option<ClipboardTextOffered> {
+        self.clipboard
+            .as_ref()
+            .and_then(|c| c.handler.text_offered())
+    }
+
+    /// Whether this client's latest offer's Format List still awaits the
+    /// server's answer (MS-RDPECLIP 2.2.3.2). A frontend that waits for
+    /// that answer before it pastes knows, for an offer that came to
+    /// [`ClipboardOffer::StillOffered`], whether the answer is still to
+    /// come or came before.
+    pub fn clipboard_offer_awaits_answer(&self) -> bool {
+        self.clipboard
+            .as_ref()
+            .is_some_and(|c| c.handler.awaits_answer())
+    }
+
+    /// Whether the server has asked for the offer this client holds since
+    /// its Format List went, a request answered with the offer's data; false
+    /// with none held. gnome-remote-desktop asks for an offered text or image
+    /// within milliseconds of its answer to the list, and a Windows server
+    /// only at the paste, so a frontend holds the keys of a paste still
+    /// offered ([`ClipboardOffer::StillOffered`]) for that request while the
+    /// list is answered and this is false
+    /// (docs/design/2026-12-11-an-offer-sent-once.md).
+    pub fn clipboard_offer_asked(&self) -> bool {
+        self.clipboard
+            .as_ref()
+            .is_some_and(|c| c.handler.offer_asked())
+    }
+
+    /// Say that the answer to the offer this client holds went after the
+    /// server had most likely stopped waiting for it, as a frontend's watch
+    /// of a held last chunk judged it (the workaround for
+    /// gnome-remote-desktop's four seconds,
+    /// docs/design/2026-11-24-a-text-that-arrives-late.md): the server may
+    /// then hold no copy of it, so the same offer made again is sent anew
+    /// rather than found still offered ([`ClipboardOffer::StillOffered`]),
+    /// and its list has the server read it again
+    /// (docs/design/2026-12-11-an-offer-sent-once.md). Nothing is sent; the
+    /// offer still answers the server's requests.
+    pub fn clipboard_answer_late(&mut self) {
+        if let Some(c) = self.clipboard.as_mut() {
+            c.handler.answer_late();
+        }
     }
 
     /// How many slices of the clipboard's messages wait to leave: 0 unless

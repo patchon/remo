@@ -78,10 +78,17 @@ async fn a_small_text_is_queued_in_the_call() {
     let (controller, mut rx) = input_channel();
     let text = "pasted\n";
     assert!(!in_pieces(text.len() as u32));
-    assert!(!controller.share_clipboard_js_text(&JsString::from(text)));
-    let queued = rx.try_recv().expect("queued before the call returned");
-    let whole = ClipboardTextPieces::whole(text, MAX_CLIPBOARD_TEXT_BYTES);
-    assert!(queued == InputEvent::ClipboardText { text: whole });
+    // A copy made here, and a paste that may find it offered already
+    // (docs/design/2026-12-11-an-offer-sent-once.md): the same text queued.
+    for again in [None, Some(false), Some(true)] {
+        assert!(!controller.share_clipboard_js_text(&JsString::from(text), again));
+        let queued = rx.try_recv().expect("queued before the call returned");
+        let whole = ClipboardTextPieces::whole(text, MAX_CLIPBOARD_TEXT_BYTES);
+        assert!(
+            queued == InputEvent::ClipboardText { text: whole },
+            "{again:?}"
+        );
+    }
 }
 
 #[wasm_bindgen_test]
@@ -90,7 +97,7 @@ async fn a_large_text_is_queued_once_its_pieces_are_in() {
     let line = "000000 a line of the pasted text, räksmörgås \u{1F980}\r\n and one\n";
     let text = line.repeat(3 * PIECE_UNITS as usize / line.len());
     assert!(text.encode_utf16().count() > 2 * PIECE_UNITS as usize);
-    assert!(controller.share_clipboard_js_text(&JsString::from(text.as_str())));
+    assert!(controller.share_clipboard_js_text(&JsString::from(text.as_str()), Some(true)));
     assert!(rx.try_recv().is_err(), "nothing of it is read in the call");
     let queued = rx.next().await.expect("the offer");
     let InputEvent::ClipboardText { text: pieces } = &queued else {
@@ -104,7 +111,7 @@ async fn a_large_text_is_queued_once_its_pieces_are_in() {
 async fn a_newer_offer_gives_a_large_text_up() {
     let (controller, mut rx) = input_channel();
     let text = "x".repeat(4 * PIECE_UNITS as usize);
-    assert!(controller.share_clipboard_js_text(&JsString::from(text.as_str())));
+    assert!(controller.share_clipboard_js_text(&JsString::from(text.as_str()), None));
     controller.share_clipboard_text("newer");
     let newer = ClipboardTextPieces::whole("newer", MAX_CLIPBOARD_TEXT_BYTES);
     let given_up = rx.next().await.expect("the large text given up");
