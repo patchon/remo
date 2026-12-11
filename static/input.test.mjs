@@ -8442,6 +8442,117 @@ test('fadeIn ramps the first 5 ms of each channel up from silence, in place, and
   eq([short[0], Number(short[9].toFixed(4))], [0, 0.0375], 'a block shorter than the ramp, and what is not a channel, taken as they come');
 });
 
+// The end of the sound before a gap fades out (the maintainer's ask of
+// 2026-12-11, docs/design/2026-12-11-a-paste-that-cuts-the-sound.md): each
+// block played kept whole carries a fade-out at its end, which the block
+// after it cancels when it follows straight on.
+
+test('the fade-out is 10 ms, short enough that a block following the queue always cancels it before it begins, or is rendered', () => {
+  eq(input.AUDIO_FADE_OUT_MS, 10);
+  // A block follows the queue only with AUDIO_DRY_MS of it left, so the
+  // fade it cancels begins at least this far ahead of the clock: more than
+  // the device buffer the browser renders ahead (21 ms under Chrome 158's
+  // 'playback' hint, AUDIO_DRY_MS's own measure).
+  eq(input.AUDIO_DRY_MS - input.AUDIO_FADE_OUT_MS >= 21, true);
+});
+
+test('soundPlan says which block follows the one before straight on, and which carries a fade-out of its own', () => {
+  const plan = (state, now, whole, block = { duration: 0.02 }) => {
+    const a = input.soundPlan(state, now, block, whole);
+    return { joins: a.joins, fadeOut: a.fadeOut, fade: a.fade, dry: a.dry };
+  };
+  // Kept whole, 100 ms queued: it follows straight on, so the fade-out of
+  // the block before it does not happen, and it has its own.
+  eq(plan(onTime(10, 10.1), 10, true), { joins: true, fadeOut: true, fade: false, dry: false });
+  // Dry: the block before fades out into the gap, and this one fades in.
+  eq(plan(onTime(10, 10.03), 10, true), { joins: false, fadeOut: true, fade: true, dry: true });
+  eq(plan(onTime(10, 9.7), 10, true), { joins: false, fadeOut: true, fade: true, dry: true });
+  // The first block of a stream follows nothing.
+  eq(plan(input.soundPlanFresh(), 10, true), { joins: false, fadeOut: true, fade: true, dry: false });
+  // After a block dropped: played straight after the queue, but what it
+  // follows is not the sound before it, so that one fades out and this one in.
+  eq(plan(onTime(10, 10.1, { cut: true }), 10, true), { joins: false, fadeOut: true, fade: true, dry: false });
+  // A dropped block plays nothing and cancels nothing.
+  const dropped = input.soundPlan(onTime(10, 10.22), 10, { duration: 0.02, quiet: true }, true);
+  eq([dropped.at, dropped.joins, dropped.fadeOut], [null, false, false]);
+  // Off, nothing fades out; a block after the queue still joins it, so a
+  // fade-out left from before the setting went off is cancelled.
+  eq(plan(onTime(10, 10.1), 10, false), { joins: true, fadeOut: false, fade: false, dry: false });
+  eq(plan(onTime(10, 10.1, { cut: true }), 10, false), { joins: true, fadeOut: false, fade: false, dry: false });
+  eq(plan(onTime(10, 10.03), 10, false), { joins: false, fadeOut: false, fade: false, dry: true });
+});
+
+test('soundPlan says how late each block came and what was queued when it did, for the line a gap writes', () => {
+  // The 250 ms of silence of the gap test above: this block came 400 ms
+  // late, the queue having run out 250 ms before it.
+  const a = input.soundPlan(onTime(10, 9.75, { streamAt: 9.6 }), 10, { duration: 0.02 }, true);
+  eq([Math.round(a.lateMs), Math.round(a.leadMs), Math.round(a.gapMs)], [400, -250, 400]);
+  // On time with 100 ms queued.
+  const b = input.soundPlan(onTime(10, 10.1), 10, { duration: 0.02 }, true);
+  eq([Math.round(b.lateMs), Math.round(b.leadMs)], [0, 100]);
+  // Nothing queued yet: no lead.
+  eq(input.soundPlan(input.soundPlanFresh(), 10, { duration: 0.02 }, true).leadMs, null);
+});
+
+test('kept whole, every block that follows straight on cancels a fade-out not yet begun, and every other starts once the one before has faded', () => {
+  const d = 0.02, f = input.AUDIO_FADE_OUT_MS / 1000;
+  const stall = (list) => (m) => { for (const [from, s] of list) if (m >= from && m < from + s) return from + s; return m; };
+  // Stalls the queue rides out, one past it, one shed and a pause; clumps;
+  // and a stall whose late blocks are caught up by dropping quiet ones.
+  const runs = {
+    stalls: [stall([[2, 0.5], [5, 0.4], [7, 1.5], [12, 3]]), () => false],
+    clumps: [(() => { let last = 0; return (m) => { last = Math.max(last, m + (m >= 3 && m < 13 ? 0.3 * (((m - 3) % 0.6) / 0.6) : 0)); return last; }; })(), () => false],
+    quiet: [stall([[2, 0.5]]), (k) => k % 7 === 0],
+  };
+  for (const [name, [arrive, quiet]] of Object.entries(runs)) {
+    let state = input.soundPlanFresh(), end = null, joined = 0, faded = 0;
+    for (let k = 0; k < 900; k++) {
+      const now = arrive(k * d);
+      const a = input.soundPlan(state, now, { duration: d, quiet: quiet(k) }, true);
+      state = a.state;
+      if (a.at === null) { eq([a.joins, a.fadeOut], [false, false], `${name} ${k}: a dropped block`); continue; }
+      eq(a.fadeOut, true, `${name} ${k}`);
+      if (end !== null && a.joins) {
+        joined++;
+        eq(Math.abs(a.at - end) < 1e-9, true, `${name} ${k}: it follows straight on`);
+        eq(end - f - now >= input.AUDIO_DRY_MS / 1000 - f - 1e-9, true, `${name} ${k}: the fade it cancels has not begun`);
+      } else if (end !== null) {
+        faded++;
+        eq(a.at >= end - 1e-9, true, `${name} ${k}: it starts once the block before has faded out`);
+        eq(a.fade, true, `${name} ${k}: and fades in`);
+      }
+      end = state.nextAt;
+    }
+    eq(joined > 0 && faded > 0, true, `${name}: ${joined} joined, ${faded} after a fade-out`);
+  }
+});
+
+test('fadeOutAt fades a block out over its last 10 ms on its own gain, and fadeOutCancelled keeps it whole', () => {
+  const calls = [];
+  const param = {
+    setValueAtTime: (v, t) => calls.push(['set', v, Number(t.toFixed(6))]),
+    linearRampToValueAtTime: (v, t) => calls.push(['ramp', v, Number(t.toFixed(6))]),
+    cancelScheduledValues: (t) => calls.push(['cancel', Number(t.toFixed(6))]),
+  };
+  input.fadeOutAt(param, 10.5);
+  input.fadeOutCancelled(param, 10.3);
+  eq(calls, [['set', 1, 10.49], ['ramp', 0, 10.5], ['cancel', 10.3]]);
+  // A block ending before the clock's start: the fade from the start.
+  calls.length = 0;
+  input.fadeOutAt(param, 0.004);
+  eq(calls, [['set', 1, 0], ['ramp', 0, 0.004]]);
+});
+
+test("soundGapLine says a gap's silence, how late the block came and what was queued, in counts alone", () => {
+  eq(input.soundGapLine({ gapMs: 412.4, lateMs: 401.2, leadMs: 38.4 }, 471.3),
+     'sound gap of 412 ms: the block came 401 ms late with 38 ms still queued, target now 471 ms');
+  eq(input.soundGapLine({ gapMs: 400, lateMs: 400, leadMs: -250.2 }, 470),
+     'sound gap of 400 ms: the block came 400 ms late with the queue empty for 250 ms, target now 470 ms');
+  eq(input.soundGapLine({ gapMs: 80, lateMs: 0.2, leadMs: 0 }, 150),
+     'sound gap of 80 ms: the block came on time with the queue empty, target now 150 ms');
+  eq(input.soundGapLine({ gapMs: 80, lateMs: NaN, leadMs: null }, NaN), 'sound gap of 80 ms', 'what is not known is left out');
+});
+
 // ── The sound drawn (docs/design/2026-11-10-sound-and-pointer-numbers.md, 1) ──
 // Musializer's look (github.com/tsoding/musializer, MIT), drawn again here.
 
@@ -17647,17 +17758,23 @@ async function runPage(text, how = {}) {
         return { duration: frames / rate, numberOfChannels: channels, sampleRate: rate, length: frames,
           copyToChannel(from, ch) { data[ch].set(from); }, getChannelData(ch) { return data[ch]; } };
       }
-      // Each source started: when, at what rate, with what buffer.
+      // Each source started: when, at what rate, with what buffer, and the
+      // gain it goes through (`to`).
       createBufferSource() {
-        const source = { buffer: null, playbackRate: { value: 1 }, connect() {},
-          start(at) { run.audio.started.push(at); run.audio.sources.push({ at, rate: this.playbackRate.value, buffer: this.buffer }); } };
+        const source = { buffer: null, playbackRate: { value: 1 }, to: null, connect(node) { this.to = node; },
+          start(at) { run.audio.started.push(at); run.audio.sources.push({ at, rate: this.playbackRate.value, buffer: this.buffer, to: this.to }); } };
         return source;
       }
-      // The volume's gain, kept on its context (`gainNode`), its fades
-      // landing at once.
+      // The first gain a context makes is the volume's, kept on it
+      // (`gainNode`), its fades landing at once; each after it is a block's
+      // own, its fade-out's automation kept as it is called (`calls`).
       createGain() {
-        this.gainNode = { gain: { value: 1, cancelScheduledValues() {}, setTargetAtTime(v) { this.value = v; } }, connect() {} };
-        return this.gainNode;
+        const calls = [];
+        const node = { calls, gain: { value: 1, cancelScheduledValues(t) { calls.push(['cancel', t]); }, setTargetAtTime(v) { this.value = v; },
+          setValueAtTime(v, t) { calls.push(['set', v, t]); }, linearRampToValueAtTime(v, t) { calls.push(['ramp', v, t]); } },
+          connect() {}, disconnect() {} };
+        if (!this.gainNode) this.gainNode = node;
+        return node;
       }
       // The visualizer's tap (docs/design/2026-11-10-sound-and-pointer-numbers.md,
       // 1): an analyser hearing silence.
@@ -25698,7 +25815,22 @@ pageRun("kept whole, the page plays the late blocks after a gap, fades the first
   eq([at().length, at()[3], at().at(-1)], [18, 10.65, 10.93], 'none thrown away');
   const sound = () => Object.fromEntries(run.tab.remoStatistics().find((g) => g.title === 'Sound').rows.map((r) => [r.key, r.value]));
   eq([sound()['Blocks dropped'], sound()['Ran dry'], sound().Target, sound()['Arriving late']],
-     ['0', '1, the longest 440 ms', '550 ms, grown by late sound', 'up to 480 ms in the last 20 s']);
+     ['0', '1, 440 ms of silence', '550 ms, grown by late sound', 'up to 480 ms in the last 20 s']);
+  // docs/design/2026-12-11-a-paste-that-cuts-the-sound.md: every block has a
+  // fade-out of its own at its end; the block before the gap keeps it, so
+  // the sound fades into the gap, and each block that followed straight on
+  // cancelled the one before it.
+  const fades = run.audio.sources.map((s) => s.to.calls.map(([k, ...v]) => [k, ...v.map((x) => Number(x.toFixed(6)))]));
+  eq(fades[2], [['set', 1, 10.2], ['ramp', 0, 10.21]], 'the last block before the gap fades out over its last 10 ms');
+  eq([fades[0], fades[1]], [[['set', 1, 10.16], ['ramp', 0, 10.17], ['cancel', 10]], [['set', 1, 10.18], ['ramp', 0, 10.19], ['cancel', 10]]],
+     'the two before it were followed straight on: their fade-outs cancelled while the clock was at 10');
+  eq(fades[3], [['set', 1, 10.66], ['ramp', 0, 10.67], ['cancel', 10.5]], 'the first after the gap faded in, and the next followed it');
+  eq(fades.slice(4, -1).every((calls) => calls.length === 3 && calls[2][0] === 'cancel'), true, 'each of the late blocks followed the one before');
+  eq(fades.at(-1).length, 2, 'the last one played fades out, nothing after it yet');
+  // Each gap a line in Logs, how late its block came and what was queued.
+  const logged = (words) => el('detailsLines').children.some((li) => li.className === 'warn' && li.children[1].textContent === 'page'
+    && li.children[3].textContent === words);
+  eq(logged('sound gap of 440 ms: the block came 480 ms late with the queue empty for 290 ms, target now 550 ms'), true, 'in Logs');
   eq(el('soundWholeGroup').hidden, false, 'its switch shows in a session with sound');
   // Off from the session window: the session's at once, and its
   // connection's; the next block finds 450 ms queued, past the fixed

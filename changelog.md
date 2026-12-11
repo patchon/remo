@@ -30,7 +30,9 @@ it and carries its connection to the RDP server.
   or 32. With Sync automatically in Chrome, a copy made while the session is
   reconnecting is offered once it is back.
 - **Sound**, Opus or PCM, with volume and mute on the session bar, kept whole
-  on a shaky connection: a little later rather than broken up.
+  on a shaky connection: a little later rather than broken up. Where it
+  still runs dry, it fades out and back in rather than stopping hard, and
+  Logs says how long each gap was.
 - **Your camera and microphone** shared with the remote computer's
   applications, from Settings, under Devices, each connection remembering
   whether it shares them; and to a Windows server other USB devices your
@@ -87,6 +89,10 @@ The README's Compatibility says what each server does differently.
   removes it (the README's Compatibility).
 - Not supported: drive, printer and smart card redirection, RemoteApp, RD
   Gateway and Kerberos sign-in.
+- On a slow downlink, a burst of pictures from gnome-remote-desktop, such as
+  a terminal printing a long paste, can hold the sound up by a second: the
+  sound waits behind the pictures in the one connection. Its gaps fade, and
+  the picture is never held back for the sound.
 - The container image is built for x86_64.
 
 ### Licence

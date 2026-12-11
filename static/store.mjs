@@ -2471,7 +2471,7 @@ function soundRows(sound, rates) {
     row('Blocks dropped', droppedText(sound.dropped)),
     row('Played faster', count(sound.faster)),
     row('Played slower', count(sound.slower)),
-    row('Ran dry', dryText(sound.dry, sound.longestGapMs)),
+    row('Ran dry', dryText(sound.dry, sound.longestGapMs, sound.silentMs)),
     row('Buffered', msText(sound.bufferedMs)),
     row('Target', soundTargetText(sound.targetMs, sound.whole)),
     row('Arriving late', soundLateText(sound.lateMs)),
@@ -2484,10 +2484,15 @@ function msText(ms) {
   return Number.isFinite(ms) && ms >= 0 ? `${Math.round(ms)} ms` : '—';
 }
 
-/// How often the queue ran dry, and the longest silence it left.
-function dryText(dry, longestMs) {
+/// How often the queue ran dry, the silence the gaps left in all where it
+/// is known (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md), and the
+/// longest.
+function dryText(dry, longestMs, silentMs) {
   if (!Number.isInteger(dry) || dry < 0) return '—';
-  return dry > 0 && Number.isFinite(longestMs) && longestMs >= 1 ? `${dry}, the longest ${Math.round(longestMs)} ms` : String(dry);
+  if (!(dry > 0 && Number.isFinite(longestMs) && longestMs >= 1)) return String(dry);
+  if (!(Number.isFinite(silentMs) && silentMs >= 1)) return `${dry}, the longest ${Math.round(longestMs)} ms`;
+  // One gap is its own longest.
+  return dry === 1 ? `1, ${Math.round(silentMs)} ms of silence` : `${dry}, ${Math.round(silentMs)} ms of silence, the longest ${Math.round(longestMs)} ms`;
 }
 
 /// The lead the queue aims for: fixed with Keep sound whole off, grown
@@ -2659,8 +2664,8 @@ function streamLineWith(state, rates, { reasons, more, path }) {
 
 /// The sound's part of the stream's line, in the pane's words for each
 /// number, or nothing for a session without sound or with none known yet;
-/// with `more`, also the blocks played faster and slower, the longest gap,
-/// the target and how late blocks came.
+/// with `more`, also the blocks played faster and slower, the silence the
+/// gaps left and the longest, the target and how late blocks came.
 function streamSound(sound, reasons, more) {
   if (!sound || typeof sound !== 'object' || Array.isArray(sound)) return '';
   const parts = [];
@@ -2669,7 +2674,7 @@ function streamSound(sound, reasons, more) {
   if (dropped !== '—') parts.push('dropped ' + (reasons ? dropped : dropped.split(':')[0]));
   if (more && Number.isInteger(sound.faster) && sound.faster > 0) parts.push(`played faster ${sound.faster}`);
   if (more && Number.isInteger(sound.slower) && sound.slower > 0) parts.push(`played slower ${sound.slower}`);
-  const dry = more ? dryText(sound.dry, sound.longestGapMs) : Number.isFinite(sound.dry) ? String(sound.dry) : '—';
+  const dry = more ? dryText(sound.dry, sound.longestGapMs, sound.silentMs) : Number.isFinite(sound.dry) ? String(sound.dry) : '—';
   if (dry !== '—') parts.push(`ran dry ${dry}`);
   if (Number.isFinite(sound.bufferedMs) && sound.bufferedMs >= 0) parts.push(`buffered ${Math.round(sound.bufferedMs)} ms`);
   if (more) {

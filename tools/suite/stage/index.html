@@ -964,6 +964,67 @@ const SCENES = {
     await wait(Number(params.get('seconds') || 60) * 1000);
   },
 
+  // A paste that scrolls a terminal, under the tone (docs/design/2026-12-11-a-paste-that-cuts-the-
+  // sound.md): the same ten seconds of tone at the first press, and three seconds into it the
+  // window, a terminal's screen of log lines, scrolls as a terminal printing a paste does:
+  // `lines` lines (100) come `per` an animation frame (2), the whole window moving at each frame,
+  // and then it stands still. A server codes every frame of it anew over the whole window, so the
+  // picture's bytes go out ahead of the sound's on the one connection, as they did when about 100
+  // pasted lines cut the maintainer's sound on 2026-12-11. The clock strip, at a place of its own
+  // over the text, counts each frame the scroll draws, so that a client's picture is timed as it
+  // catches up: `burst` says the count it began from and `still` the count it ended at, which is
+  // the picture the client has to come to.
+  async 'sound-burst'(root) {
+    tonePage(root, 10, 'A press plays 440 Hz on the left and 880 Hz on the right for ten seconds, and three seconds in the window scrolls.');
+    document.documentElement.style.overflow = 'hidden';
+    const next = generator(20261211);
+    const lines = Math.max(1, Number(params.get('lines') || 100));
+    const per = Math.max(1, Number(params.get('per') || 2));
+    const LEVELS = ['INFO ', 'DEBUG', 'INFO ', 'WARN ', 'INFO '];
+    let stamp = 9 * 3600 + 28 * 60 + 41;
+    const line = () => {
+      stamp += next() < 0.3 ? 1 : 0;
+      const t = `${String(Math.floor(stamp / 3600)).padStart(2, '0')}:${String(Math.floor(stamp / 60) % 60).padStart(2, '0')}:${String(stamp % 60).padStart(2, '0')}`;
+      return `2026-12-11 ${t}.${String(Math.floor(next() * 1000)).padStart(3, '0')} ${LEVELS[Math.floor(next() * LEVELS.length)]} `
+        + `[${WORDS[Math.floor(next() * WORDS.length)]}] ${words(next, 6 + Math.floor(next() * 14)).toLowerCase()}`;
+    };
+    // Rows enough for the whole window, the newest at its bottom, as a terminal shows them.
+    const rows = Math.ceil(innerHeight / 18) + 1;
+    const shown = [];
+    for (let i = 0; i < rows; i++) shown.push(line());
+    const screen = el('pre');
+    screen.style.cssText = 'position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 0 12px 6px; font: 15px/18px monospace; '
+      + 'color: #d8dee4; background: #101418; white-space: pre; overflow: hidden; z-index: 1;';
+    screen.textContent = shown.join('\n');
+    const strip = el('canvas', { id: 'strip', width: (STRIP.bits + 5) * STRIP.cell, height: STRIP.cell });
+    strip.style.cssText = `position: fixed; left: 160px; top: 160px; width: ${strip.width}px; height: ${strip.height}px; z-index: 2;`;
+    root.append(screen, strip);
+    let count = 0;
+    drawStrip(strip, count);
+    let armed = false;
+    addEventListener('pointerdown', () => {
+      if (armed) return;
+      armed = true;
+      setTimeout(() => {
+        say('burst', { count, lines, per });
+        let left = lines;
+        const frame = () => {
+          for (let i = 0; i < per && left > 0; i++, left--) shown.push(line());
+          shown.splice(0, shown.length - rows);
+          screen.textContent = shown.join('\n');
+          count = (count + 1) & 0xFFFF;
+          drawStrip(strip, count);
+          if (left > 0) requestAnimationFrame(frame); else say('still', { count });
+        };
+        requestAnimationFrame(frame);
+      }, 3200);
+    });
+    await new Promise(requestAnimationFrame);
+    const [width, height] = await windowPixels();
+    say('ready', { width, height, ratio: devicePixelRatio, focus: document.hasFocus(), clock: stripPlace() });
+    await wait(Number(params.get('seconds') || 60) * 1000);
+  },
+
   // The defect that started the suite: a page scrolled while a video plays in it. The video
   // plays in a page that does not move for long enough that a server which codes video apart has
   // begun to (Windows Server 2025 took five seconds, 2026-11-17); then the page moves under it

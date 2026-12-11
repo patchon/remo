@@ -4119,7 +4119,7 @@
              clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
              clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
-             closesWindow, activatingPointer, pcmToPlanar, soundPlan, soundPlanFresh, soundTarget, soundLateMs, fadeIn, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
+             closesWindow, activatingPointer, pcmToPlanar, soundPlan, soundPlanFresh, soundTarget, soundLateMs, fadeIn, fadeOutAt, fadeOutCancelled, soundGapLine, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
              sliderValueFromX, sliderGeometry, sliderKeyStep,
              spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
@@ -11925,7 +11925,7 @@
     /// alone. Started over at every go-live with Monitor's readings.
     const soundMeter = soundMeterFresh();
     function soundMeterFresh() {
-      return { bytes: 0, played: 0, dropped: { shed: 0, quiet: 0, held: 0, refused: 0 }, dry: 0, longestGapMs: 0, faster: 0, slower: 0,
+      return { bytes: 0, played: 0, dropped: { shed: 0, quiet: 0, held: 0, refused: 0 }, dry: 0, longestGapMs: 0, silentMs: 0, faster: 0, slower: 0,
         codec: null, rate: null, channels: null, bits: null,
         peakL: null, peakR: null, levelL: null, levelR: null, heardAt: 0 };
     }
@@ -12010,6 +12010,11 @@
     // soundPlan keeps from one block to the next. A context made anew has a
     // clock of its own, so the queue starts over with it (soundPlanFresh).
     let soundState = soundPlanFresh();
+    // The gain of the last block played, whose fade-out at its end
+    // (fadeOutAt) the next block cancels when soundPlan says it follows
+    // straight on. A queue started over follows nothing, so one of a
+    // context closed since is never touched.
+    let soundFade = null;
 
     // Whether this session asked for audio at all, which login settled and
     // nothing here can change, and whether the page is playing what arrives.
@@ -13495,20 +13500,28 @@
 
     /// Schedule one decoded buffer on the session's playback clock, through
     /// the volume gain, where soundPlan puts it, at its rate, faded in after
-    /// a gap or a cut, or drop it while a grown lead is shed or a quiet one
-    /// caught up, with Keep sound whole on a shaky connection as the session
-    /// has it (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md).
-    /// Shared by the PCM and Opus paths.
+    /// a gap or a cut and faded out before one, or drop it while a grown
+    /// lead is shed or a quiet one caught up, with Keep sound whole on a
+    /// shaky connection as the session has it
+    /// (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md;
+    /// docs/design/2026-12-11-a-paste-that-cuts-the-sound.md for the
+    /// fade-out). Shared by the PCM and Opus paths.
     function playBuffer(audioBuf) {
       const peaks = bufferPeaks(audioBuf);
       const quiet = peaks !== null && Math.max(peaks.left, peaks.right) < SOUND_QUIET_PEAK;
       const plan = soundPlan(soundState, audioCtx.currentTime, { duration: audioBuf.duration, quiet }, sessionSettings.soundWhole);
       soundState = plan.state;
       if (plan.at === null) { soundMeter.dropped[plan.drop === 'quiet' ? 'quiet' : 'shed']++; return; }
-      // A queue that had begun and starts over ran dry: a gap heard.
-      if (plan.dry) {
+      // A queue that had begun and starts over ran dry: a gap heard, said in
+      // Logs a gap at a time with how late its block came
+      // (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md). A queue
+      // that ran out because the remote desktop played nothing for over
+      // AUDIO_PAUSE_MS (no gap) is a stream started over, not counted.
+      if (plan.dry && plan.gapMs !== null) {
         soundMeter.dry++;
-        if (plan.gapMs !== null) soundMeter.longestGapMs = Math.max(soundMeter.longestGapMs, plan.gapMs);
+        soundMeter.longestGapMs = Math.max(soundMeter.longestGapMs, plan.gapMs);
+        soundMeter.silentMs += plan.gapMs;
+        pageLog('warn', soundGapLine(plan, soundTarget(plan.state, audioCtx.currentTime, sessionSettings.soundWhole) * 1000));
       }
       soundMeter.played++;
       if (plan.rate > 1) soundMeter.faster++;
@@ -13520,7 +13533,24 @@
       const src = audioCtx.createBufferSource();
       src.buffer = audioBuf;
       if (plan.rate !== 1 && src.playbackRate) src.playbackRate.value = plan.rate;
-      src.connect(audioTap ? audioTap.analyser : audioGain || audioCtx.destination);
+      const out = audioTap ? audioTap.analyser : audioGain || audioCtx.destination;
+      // Following the block before straight on, that one's fade-out does
+      // not happen; otherwise it is heard, into the gap or the splice.
+      if (plan.joins && soundFade) fadeOutCancelled(soundFade, audioCtx.currentTime);
+      soundFade = null;
+      if (plan.fadeOut && typeof audioCtx.createGain === 'function') {
+        // Its own gain, carrying the fade-out at its end the next block
+        // cancels if it follows straight on (AUDIO_FADE_OUT_MS), let go
+        // once the block has played.
+        const fade = audioCtx.createGain();
+        fade.connect(out);
+        fadeOutAt(fade.gain, plan.state.nextAt);
+        src.connect(fade);
+        src.onended = () => fade.disconnect();
+        soundFade = fade.gain;
+      } else {
+        src.connect(out);
+      }
       src.start(plan.at);
     }
 
@@ -14233,7 +14263,8 @@
       const state = soundVisualState(sessionAudio, muted, sessionAudioAgreed, audioCtx ? audioCtx.state : null, soundQuietMs());
       const m = soundMeter;
       return { state: state ? state.words : undefined, codec: m.codec, rate: m.rate, channels: m.channels, bits: m.bits,
-        bytes: m.bytes, played: m.played, dropped: { ...m.dropped }, dry: m.dry, longestGapMs: m.longestGapMs, faster: m.faster, slower: m.slower,
+        bytes: m.bytes, played: m.played, dropped: { ...m.dropped }, dry: m.dry, longestGapMs: m.longestGapMs, silentMs: m.silentMs,
+        faster: m.faster, slower: m.slower,
         bufferedMs: soundBuffered() ?? undefined,
         // What the queue aims for, and how late blocks came over the last
         // 20 s (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 4).

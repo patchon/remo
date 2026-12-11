@@ -2084,6 +2084,11 @@ test("streamLine carries the round trip to the proxy, and the sound's target, lo
   eq(store.streamLine(liveState({ sound: soundState({ faster: 159, slower: 41, dry: 3, longestGapMs: 120.4, targetMs: 452, lateMs: 380, dropped: { shed: 0, quiet: 2, held: 0, refused: 0 } }) })),
      'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 2: 2 in quiet stretches; played faster 159; played slower 41; '
      + 'ran dry 3, the longest 120 ms; buffered 142 ms; target 452 ms, grown by late sound; late up to 380 ms');
+  // The silence the gaps left, in all, so two lines say what the time
+  // between them cost (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md).
+  eq(store.streamLine(liveState({ sound: soundState({ dry: 3, longestGapMs: 120.4, silentMs: 260.2, targetMs: 452, lateMs: 380 }) })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; '
+     + 'ran dry 3, 260 ms of silence, the longest 120 ms; buffered 142 ms; target 452 ms, grown by late sound; late up to 380 ms');
   eq(store.streamLine(liveState({ sound: soundState({ whole: false, lateMs: 0 }) })),
      'stats: 312 shown; decode 6.4 ms; queued 0 B; sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms; target 150 ms, fixed');
 });
@@ -2474,6 +2479,10 @@ test("Statistics' Sound says the target, how late sound came, the longest gap, t
        'Target=452 ms, grown by late sound', 'Arriving late=up to 380 ms in the last 20 s']);
   eq(rows({ whole: false })[9], 'Target=150 ms, fixed', 'with the setting off');
   eq([rows({ lateMs: 0.4 })[10], rows({ dry: 0, longestGapMs: 300 })[7]], ['Arriving late=On time', 'Ran dry=0']);
+  // With the silence the gaps left in all.
+  eq([rows({ dry: 3, longestGapMs: 120.4, silentMs: 260.2 })[7], rows({ dry: 0, silentMs: 0 })[7], rows({ dry: 2, longestGapMs: 0.4, silentMs: 0.6 })[7]],
+     ['Ran dry=3, 260 ms of silence, the longest 120 ms', 'Ran dry=0', 'Ran dry=2']);
+  eq(rows({ dry: 1, longestGapMs: 440.2, silentMs: 440.2 })[7], 'Ran dry=1, 440 ms of silence', 'one gap is its own longest');
   eq(rows({ dropped: { shed: 2, quiet: 3, held: 1, refused: 0 } })[4], 'Blocks dropped=6: 2 to catch up, 3 in quiet stretches, 1 held by the browser');
 });
 

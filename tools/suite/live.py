@@ -73,6 +73,25 @@ it (the workaround of docs/design/2026-11-24-a-text-that-arrives-late.md;
 before it the guest got nothing). The report says whether the page found
 the text late (`arrived_late`).
 
+`sound --burst` is the tone with the window scrolling under it three
+seconds in, as a terminal printing about 100 pasted lines does (the stage's
+`sound-burst`; docs/design/2026-12-11-a-paste-that-cuts-the-sound.md): the
+server codes every frame of the scroll over the whole window, and those
+bytes go ahead of the sound's on the one connection. `--down-kbit KBIT`
+holds what the browser is sent to that rate, by the relay in front of the
+proxy, so that the burst fills it as the maintainer's downlink was filled.
+The page's canvas is read at every animation frame for the scene's clock
+strip, so **the picture comes to the scroll's last frame** within 10 s of
+its end (a picture that does not froze), and the report says how long that
+took and the longest the picture stood. Every sound check also takes what
+the browser plays at its output, by a ScriptProcessorNode put in front of
+each AudioContext's destination, so **each gap fades out and in** and **the
+sound does not dip while it plays on**: a cut, a missing fade or a fade
+cancelled too late is a fault. With `--down-kbit` the gaps themselves are
+counted, not faults. `--fixed-lead` turns Keep sound whole off, whose gaps
+are not faded, and the check has to fail by it; `--proxy BINARY` checks
+another build's proxy and page, such as the one before a change.
+
 `sizes` signs in, has the guest's browser show the stage's `sizes` scene,
 and then asks for each desktop size the page offers, from its session
 window's Desktop size, as a person would. The scene draws, in the screen's
@@ -317,6 +336,7 @@ import queue
 import shlex
 import shutil
 import socket
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -765,6 +785,30 @@ def share_at(samples, rate, hz):
     return min(1.0, 2 * power / (n * total))
 
 
+def tone_share(samples, rate, hz):
+    """How much of `samples`' power is at `hz`, 0 to 1: the median of share_at over windows of a
+    tenth of a second, which hold whole cycles of the stage's 440 and 880 Hz at any rate. A block
+    dropped to catch up breaks the tone's phase where it falls, and over the whole that spreads
+    its power off the one frequency share_at reads, a bin 0.1 Hz wide over ten seconds; a window
+    holds the break where it falls and leaves every other as it was. Windows of silence are not
+    counted, and samples shorter than a window are read whole.
+
+    >>> rate = 8000
+    >>> tone = [math.sin(2 * math.pi * 440 * i / rate) for i in range(2 * rate)]
+    >>> round(tone_share(tone, rate, 440), 2), round(tone_share(tone, rate, 880), 2)
+    (1.0, 0.0)
+    >>> broken = tone[:5000] + tone[5013:10000] + tone[10007:]
+    >>> share_at(broken, rate, 440) < 0.8, round(tone_share(broken, rate, 440), 2)
+    (True, 1.0)
+    """
+    step = max(1, round(rate / 10))
+    if len(samples) < step:
+        return share_at(samples, rate, hz)
+    shares = [share_at(samples[i:i + step], rate, hz) for i in range(0, len(samples) - step + 1, step)
+              if any(samples[i:i + step])]
+    return statistics.median(shares) if shares else 0.0
+
+
 def loud_span(samples, floor=0.01):
     """(first, one past the last) of the samples louder than `floor`, or
     None where none is."""
@@ -816,11 +860,14 @@ def stalled_tone_faults(sounded, seconds, during):
     return faults
 
 
-def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz, stalls=0):
+def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz, stalls=0, gaps_allowed=False):
     """What is wrong with what the page played, as samples a side and the
     blocks they came in: `seconds` of `left_hz` on the left and `right_hz` on
     the right, each side its own tone, with no gap; through `stalls`, held
-    to stalled_tone_faults' rule instead of no gap."""
+    to stalled_tone_faults' rule instead of no gap. With `gaps_allowed` (a
+    downlink a burst of pictures fills ahead of the sound), the gaps and
+    what was not played are what the check measures, not faults: how the
+    sound goes into and out of each gap is held instead (output_gaps)."""
     span = loud_span([max(abs(a), abs(b)) for a, b in zip(left, right)])
     if not span:
         return [f'nothing sounded: the page played {len(blocks)} blocks']
@@ -828,18 +875,18 @@ def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz, stalls=0
     sounded = (span[1] - span[0]) / rate
     if stalls:
         faults += stalled_tone_faults(sounded, seconds, gaps(blocks))
-    elif abs(sounded - seconds) > 0.3:
+    elif not gaps_allowed and abs(sounded - seconds) > 0.3:
         faults.append(f'a tone of {seconds} s sounded for {round(sounded, 1)} s')
     for name, samples, mine, other, whose in (('left', left, left_hz, right_hz, 'right'),
                                                 ('right', right, right_hz, left_hz, 'left')):
         heard = samples[span[0]:span[1]]
-        own, cross = share_at(heard, rate, mine), share_at(heard, rate, other)
+        own, cross = tone_share(heard, rate, mine), tone_share(heard, rate, other)
         if own < 0.9 or cross > 0.05:
             faults.append(f"the {name} side: {round(own * 100)} % of what sounded is at {mine} Hz, "
                           f"and {round(cross * 100)} % at {other} Hz, the {whose} side's")
     # The gaps while it sounded: a block that starts within the tone.
     during = gaps(blocks)
-    if during and not faults and not stalls:
+    if during and not faults and not stalls and not gaps_allowed:
         faults.append('{} gap{} in what was played, the longest {} ms'.format(
             len(during), '' if len(during) == 1 else 's', max(during)))
     return faults
@@ -903,6 +950,219 @@ SOUND_TAKE_JS = """
            timing: heard.blocks.map((b) => [b.came, b.when, b.left.length / b.rate, b.speed]), came: heard.came };
 })()
 """
+
+# What the browser plays, as it renders it (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md):
+# whatever the page connects to an AudioContext's destination goes through a ScriptProcessorNode
+# put in front of the destination, which passes it on as it came and keeps the loudest sample of
+# every OUTPUT_WINDOW frames, both sides. So a fade, a cut, and a fade the page cancelled are
+# measured as the browser made them, where SOUND_TAP_JS keeps what the page handed it. A buffer is
+# 16384 frames, 341 ms at 48 kHz: the node runs on the page's main thread, which can be busy that
+# long before a buffer is lost, and a lost one shows as a jump in the buffers' times.
+OUTPUT_WINDOW = 32
+OUTPUT_TAP_JS = """
+(() => {
+  const taps = window.__remoOutput = [];
+  const connect = AudioNode.prototype.connect;
+  const tapOf = new WeakMap();
+  const tapFor = (ctx) => {
+    let node = tapOf.get(ctx);
+    if (node) return node;
+    const size = 16384, window = %d;
+    node = ctx.createScriptProcessor(size, 2, 2);
+    const kept = { rate: ctx.sampleRate, size, window, buffers: [] };
+    taps.push(kept);
+    node.onaudioprocess = (e) => {
+      const l = e.inputBuffer.getChannelData(0), r = e.inputBuffer.getChannelData(1);
+      e.outputBuffer.getChannelData(0).set(l);
+      e.outputBuffer.getChannelData(1).set(r);
+      const loudest = [];
+      for (let w = 0; w < size; w += window) {
+        let most = 0;
+        for (let i = w; i < w + window; i++) most = Math.max(most, Math.abs(l[i]), Math.abs(r[i]));
+        loudest.push(Math.round(most * 1e4) / 1e4);
+      }
+      kept.buffers.push([e.playbackTime, loudest]);
+      if (kept.buffers.length > 240) kept.buffers.shift();
+    };
+    connect.call(node, ctx.destination);
+    tapOf.set(ctx, node);
+    return node;
+  };
+  AudioNode.prototype.connect = function (to, ...rest) {
+    if (to instanceof AudioDestinationNode) {
+      try {
+        connect.call(this, tapFor(this.context), ...rest);
+        return to;
+      } catch (_) { /* played as the page asked, unmeasured */ }
+    }
+    return connect.call(this, to, ...rest);
+  };
+  return true;
+})()
+""" % OUTPUT_WINDOW
+OUTPUT_TAKE_JS = "(window.__remoOutput || []).map((k) => ({ rate: k.rate, size: k.size, window: k.window, buffers: k.buffers }))"
+
+
+def output_envelope(buffers, size, window, rate):
+    """The output tap's buffers as one envelope, the loudest sample of each `window` frames in the
+    order the browser played them, with None for each window of a buffer lost between two kept
+    (a jump in their times, `size` frames at `rate` each); and how many buffers were lost.
+
+    >>> output_envelope([[0.0, [1, 2]], [0.5, [3, 4]], [1.5, [5, 6]]], 4, 2, 8)
+    ([1, 2, 3, 4, None, None, 5, 6], 1)
+    >>> output_envelope([], 4, 2, 8)
+    ([], 0)
+    """
+    env, lost, last = [], 0, None
+    step = size / rate
+    for at, loudest in buffers:
+        if last is not None and at - last > step * 1.5:
+            missing = round((at - last) / step) - 1
+            lost += missing
+            env += [None] * (missing * (size // window))
+        env += list(loudest)
+        last = at
+    return env, lost
+
+
+def output_gaps(env, window_ms, floor=0.02, faded=0.35, dip=0.6, near_ms=12.0, least_ms=3.0):
+    """The silences inside what the browser played, and how the sound went into and came out of
+    each, by `output_envelope`'s envelope (each value the loudest sample of `window_ms`, None where
+    the tap lost it). The level is the median of the windows at half the loudest or more; a window
+    under `floor` of it is silent, and a run of them `least_ms` long or more between the first and
+    the last loud window is a gap. For each gap: where it begins and how long it is, in ms, and
+    the level in the two windows before it (`before`) and the one after it (`after`), as shares of
+    the level: a fade-out of 10 ms leaves the last windows a tenth of it or less, a cut leaves
+    them whole; None where the tap lost a window beside it. A dip is a run of windows under `dip`
+    of the level, `near_ms` or more from any gap and from either end, inside sound that goes on.
+    One that fades down to silence and comes back by a fade-in (its lowest window at most 0.15 of
+    the level, the two before it and the one after it at most `faded`) is the page's own fade
+    around a block it dropped, out and back in (`crossfades`); any other is a fault: a fade-out the
+    page cancelled too late, which comes back at once, or a cut followed by a silence too short to
+    be a gap, which does not fade out. The faults are each gap whose `before` or `after` is over
+    `faded`, and the dips.
+
+    >>> loud, quiet = [0.5] * 40, [0.0] * 30
+    >>> ramp = [0.5 * k / 15 for k in range(15, 0, -1)]
+    >>> r = output_gaps(loud + ramp + quiet + [0.05, 0.2, 0.4] + loud, 0.5)
+    >>> r['level'], [(g['ms'], g['before'], g['after']) for g in r['gaps']], r['dips'], r['faults']
+    (0.5, [(15.0, 0.13, 0.1)], 0, [])
+    >>> cut = output_gaps(loud + quiet + loud, 0.5)
+    >>> [(g['before'], g['after']) for g in cut['gaps']]
+    [(1.0, 1.0)]
+    >>> cut['faults'][0]
+    'a gap of 15 ms ends the sound hard (100 % of its level just before it)'
+    >>> cut['faults'][1]
+    'a gap of 15 ms starts the sound hard (100 % of its level just after it)'
+    >>> dipped = output_gaps(loud + loud + [0.1] * 4 + loud + loud, 0.5)
+    >>> dipped['dips'], dipped['crossfades'], dipped['faults']
+    (1, 0, ['the sound dips under 60 % of its level 1 time while it plays on'])
+    >>> back_in = [0.5 * k / 7 for k in range(1, 8)]
+    >>> around_a_drop = output_gaps(loud + loud + ramp + back_in + loud + loud, 0.5)
+    >>> around_a_drop['dips'], around_a_drop['crossfades'], around_a_drop['faults']
+    (0, 1, [])
+    >>> too_late = output_gaps(loud + loud + ramp + loud + loud, 0.5)
+    >>> too_late['dips'], too_late['crossfades']
+    (1, 0)
+    >>> cut_short = output_gaps(loud + loud + [0.0, 0.0] + back_in + loud + loud, 0.5)
+    >>> cut_short['dips'], cut_short['crossfades']
+    (1, 0)
+    >>> output_gaps([None] * 10, 0.5)['faults'], output_gaps([], 0.5)['faults']
+    (["nothing reached the browser's output"], ["nothing reached the browser's output"])
+    """
+    known = [v for v in env if v is not None]
+    top = max(known, default=0)
+    if top <= 0:
+        return {'level': 0, 'gaps': [], 'dips': 0, 'crossfades': 0, 'faults': ["nothing reached the browser's output"]}
+    level = statistics.median(v for v in known if v >= top / 2)
+    loud = [i for i, v in enumerate(env) if v is not None and v >= level / 2]
+    first, last = loud[0], loud[-1]
+    silent = [v is not None and v < floor * level for v in env]
+    runs, i = [], first
+    while i <= last:
+        if silent[i]:
+            j = i
+            while j <= last and silent[j]:
+                j += 1
+            if (j - i) * window_ms >= least_ms:
+                runs.append((i, j))
+            i = j
+        else:
+            i += 1
+
+    def share(values):
+        return None if not values or any(v is None for v in values) else round(max(values) / level, 2)
+
+    gaps = [{'at_ms': round(s * window_ms, 1), 'ms': round((e - s) * window_ms, 1),
+             'before': share(env[max(first, s - 2):s]), 'after': share(env[e:e + 1])} for s, e in runs]
+    near = round(near_ms / window_ms)
+
+    def away(k):
+        return first + near <= k <= last - near and all(k < s - near or k >= e + near for s, e in runs)
+
+    dips, crossfades, k = 0, 0, first
+    while k <= last:
+        # A silence too short to be a gap is part of a dip, so that a cut before it is seen.
+        if away(k) and env[k] is not None and env[k] < dip * level:
+            j = k
+            while j <= last and env[j] is not None and env[j] < dip * level:
+                j += 1
+            low = min(range(k, j), key=lambda m: env[m])
+            out = env[max(0, low - 2):low]
+            back = env[low + 1] if low + 1 < len(env) else None
+            if (env[low] <= 0.15 * level and out and all(v is not None and v <= faded * level for v in out)
+                    and back is not None and back <= faded * level):
+                crossfades += 1
+            else:
+                dips += 1
+            k = j
+        else:
+            k += 1
+    faults = []
+    for g in gaps:
+        if g['before'] is not None and g['before'] > faded:
+            faults.append(f"a gap of {round(g['ms'])} ms ends the sound hard ({round(g['before'] * 100)} % of its level just before it)")
+        if g['after'] is not None and g['after'] > faded:
+            faults.append(f"a gap of {round(g['ms'])} ms starts the sound hard ({round(g['after'] * 100)} % of its level just after it)")
+    if dips:
+        faults.append(f"the sound dips under {round(dip * 100)} % of its level {dips} time{'' if dips == 1 else 's'} while it plays on")
+    return {'level': round(level, 4), 'gaps': gaps, 'dips': dips, 'crossfades': crossfades, 'faults': faults}
+
+
+def burst_picture(samples, burst, still, until=None):
+    """How the page's picture followed the scene's scroll, by the clock strip the page showed
+    (`samples`: (when, count) as each new count first showed on its canvas) and what the scene
+    said: `burst` and `still`, each (when the harness heard it, the count then), all in ms on one
+    clock (Date.now()'s). `first_ms` is from the scroll's start to its first frame shown,
+    `longest_ms` the longest the picture stood between two of its frames from then until the last
+    one showed, or until `until` (the last sample where not given) where it never did;
+    `caught_up_ms` is from the scroll's end to its last frame shown, None where that never showed:
+    a picture that froze. `shown` is how many of its `frames` the page showed.
+
+    >>> burst_picture([(900, 0), (1110, 3), (1180, 9), (1650, 30), (1700, 50)], (1000, 0), (1830, 50))
+    {'first_ms': 110, 'longest_ms': 470, 'caught_up_ms': -130, 'shown': 4, 'frames': 50}
+    >>> burst_picture([(900, 0), (1110, 3), (1180, 9)], (1000, 0), (1830, 50), until=4000)
+    {'first_ms': 110, 'longest_ms': 2820, 'caught_up_ms': None, 'shown': 2, 'frames': 50}
+    >>> burst_picture([(900, 0)], (1000, 0), (1830, 50))['first_ms'] is None
+    True
+    """
+    (began_at, began), (ended_at, ended) = burst, still
+    frames = (ended - began) % 65536
+    moving = [(when, (count - began) % 65536) for when, count in samples
+              if when >= began_at and 0 < (count - began) % 65536 <= frames]
+    done = next((when for when, k in moving if k == frames), None)
+    times = [when for when, _ in moving if done is None or when <= done]
+    if done is None and times:
+        times.append(until if until is not None else samples[-1][0])
+    longest = max((round(b - a) for a, b in zip(times, times[1:])), default=None)
+    return {'first_ms': round(moving[0][0] - began_at) if moving else None, 'longest_ms': longest,
+            'caught_up_ms': None if done is None else round(done - ended_at),
+            'shown': len({k for _, k in moving}), 'frames': frames}
+
+
+# The picture is held to have come to the scroll's last frame within this long of its end, past
+# which it froze (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md: no picture may freeze).
+BURST_CAUGHT_UP_S = 10
 
 
 def free_port():
@@ -982,7 +1242,8 @@ class Live:
                 time.sleep(0.05)
 
     def open(self, scene, audio=False, before_load=None, seconds=None, clipboard=None, delay_ms=0, stalls=False,
-             clipboard_limit=None, up_kbit=0, chrome_args=(), saved=None, grant=(), clipboard_auto=False):
+             clipboard_limit=None, up_kbit=0, chrome_args=(), saved=None, grant=(), clipboard_auto=False,
+             down_kbit=0, query=None):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
         card's control holds it, or None for the page's own. `saved` is what the connection has
@@ -995,8 +1256,10 @@ class Live:
         `delay_ms` or `stalls`, the page reaches the server through
         the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`). With
         `up_kbit`, what the page sends is held to that rate by a relay between the browser and the
-        proxy, as a slow uplink holds it. `chrome_args` are the check's own flags for the harness's
-        Chrome: its fake camera or microphone."""
+        proxy, as a slow uplink holds it, and with `down_kbit` what the page is sent, by the same
+        relay, as a slow downlink holds it. `query` is the scene's own options, put on its address.
+        `chrome_args` are the check's own flags for the harness's Chrome: its fake camera or
+        microphone."""
         args, out = self.args, self.out
         host, port = os.environ['RDP_HOST'], int(os.environ.get('RDP_PORT') or 3389)
         self.stage = Stage(args.stage_listen)
@@ -1007,17 +1270,24 @@ class Live:
             host, port = '127.0.0.1', relay_port
         proxy_port = free_port()
         proxy_log = open(os.path.join(out, 'proxy.log'), 'w')  # noqa: SIM115
-        self.proxy_argv = [os.path.join(ROOT, 'target', 'release', 'remo-proxy'), '--listen', f'127.0.0.1:{proxy_port}',
+        # The proxy checked, and the page it serves: this checkout's release build, or another's
+        # (`--proxy`), such as the build before a change, which a check has to fail on.
+        binary = getattr(self.args, 'proxy', None) or os.path.join(ROOT, 'target', 'release', 'remo-proxy')
+        self.proxy_argv = [binary, '--listen', f'127.0.0.1:{proxy_port}',
                            '--allow-cidr', f'{host}/32:{port}', '--server-pin', os.environ['RDP_SERVER_PIN']]
         self.proxy_log = proxy_log
         self.proxy = subprocess.Popen(self.proxy_argv, stdout=proxy_log, stderr=proxy_log)
-        # Where the browser finds the page: the proxy, or with `up_kbit` a relay in front of it
-        # that caps what the browser sends. In front, never behind: the proxy's echo is what the
-        # page reads a pasted text's arrival off (docs/design/2026-11-24-a-text-that-arrives-late.md),
-        # and behind the proxy the echo would answer before the text had crossed.
+        # Where the browser finds the page: the proxy, or with `up_kbit` or `down_kbit` a relay in
+        # front of it that caps what the browser sends or is sent. In front, never behind: the
+        # proxy's echo is what the page reads a pasted text's arrival off
+        # (docs/design/2026-11-24-a-text-that-arrives-late.md), and behind the proxy the echo would
+        # answer before the text had crossed; and a downlink a burst of pictures fills holds the
+        # echo behind them as it holds the sound, as the maintainer's did
+        # (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md).
         page_port = proxy_port
-        if up_kbit:
-            self.uplink, page_port = self.start_relay(f'127.0.0.1:{proxy_port}', ['--up-kbit', str(up_kbit)])
+        if up_kbit or down_kbit:
+            caps = (['--up-kbit', str(up_kbit)] if up_kbit else []) + (['--down-kbit', str(down_kbit)] if down_kbit else [])
+            self.uplink, page_port = self.start_relay(f'127.0.0.1:{proxy_port}', caps)
         width, height = args.width, args.height
         argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe',
                 '--user-data-dir=' + os.path.join(self.scratch, 'chrome-profile'),
@@ -1060,7 +1330,8 @@ class Live:
             raise RuntimeError(f'the page did not sign in: {page.status()}')
         self.type_sign_in(args.sign_in)
         note('signed in; starting the scene')
-        url = record.stage_url(args.stage_listen, scene) + (f'&seconds={seconds}' if seconds else '')
+        url = (record.stage_url(args.stage_listen, scene) + (f'&seconds={seconds}' if seconds else '')
+               + ''.join(f'&{key}={value}' for key, value in (query or {}).items()))
         subprocess.run(args.start.replace('{url}', shlex.quote(url)), shell=True, check=True)
         if not self.stage.wait_for(lambda said: any(e.get('what') == 'ready' for e in said), 90):
             raise RuntimeError('the guest did not open the stage')
@@ -1444,15 +1715,31 @@ def sound_check(args, out):
         # the harness's own write is in no measurement.
         pasting = args.paste_bytes > 0
         stalling = args.stall_ms > 0
+        bursting = args.burst
+        # What the page hands the browser to play, and what the browser then plays at its output.
+        taps = SOUND_TAP_JS + ';' + OUTPUT_TAP_JS
         if pasting:
-            live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS + ';' + LONG_TASK_TAP_JS, clipboard='both',
-                      clipboard_limit=largest_text_for(args.paste_bytes), up_kbit=args.up_kbit)
+            live.open('sound-paste', audio=True, before_load=taps + ';' + LONG_TASK_TAP_JS, clipboard='both',
+                      clipboard_limit=largest_text_for(args.paste_bytes), up_kbit=args.up_kbit, down_kbit=args.down_kbit)
         elif stalling:
             # The ten seconds' tone, through the relay's stalls.
-            live.open('sound-paste', audio=True, before_load=SOUND_TAP_JS, stalls=True)
+            live.open('sound-paste', audio=True, before_load=taps, stalls=True, down_kbit=args.down_kbit)
+        elif bursting:
+            # The ten seconds' tone with the window scrolling three seconds in, as a terminal printing
+            # a paste does, through a downlink held to --down-kbit where one is given.
+            # The scene's own number of lines is put on its address only where it is not the
+            # scene's default, which a guest's starter takes no other option than `seconds` for.
+            ready = live.open('sound-burst', audio=True, before_load=taps, down_kbit=args.down_kbit,
+                              query={'lines': args.burst_lines} if args.burst_lines != 100 else None)
         else:
-            live.open('sound', audio=True, before_load=SOUND_TAP_JS)
+            live.open('sound', audio=True, before_load=taps, down_kbit=args.down_kbit)
         page, stage = live.page, live.stage
+        if bursting:
+            # The scene's clock strip read off the page's canvas at every animation frame, from now.
+            import replay  # beside this file: the clock strip's reader
+            if not ready.get('clock'):
+                raise RuntimeError('the scene said no place for its clock')
+            page.evaluate(replay.CLOCK_JS % json.dumps(ready['clock']))
         if args.cpu_slowdown != 1:
             page.call('Emulation.setCPUThrottlingRate', {'rate': args.cpu_slowdown})
         text = text_of_wire_bytes(args.paste_bytes, args.paste_ascii) if pasting else ''
@@ -1521,6 +1808,24 @@ def sound_check(args, out):
             raise RuntimeError('the scene did not say its tone ended')
         # What is still on its way plays out.
         time.sleep(2.0)
+        if bursting:
+            # The picture given until BURST_CAUGHT_UP_S after the scroll ended to come to its last
+            # frame, then held to how it got there.
+            burst = next((e for e in stage.said if e.get('what') == 'burst'), None)
+            still = next((e for e in stage.said if e.get('what') == 'still'), None)
+            if not burst or not still:
+                raise RuntimeError('the scene did not say its scroll began and ended')
+            began, ended = (burst['heard_ms'], burst['count']), (still['heard_ms'], still['count'])
+            shown = lambda: [tuple(s) for s in page.evaluate('window.__remoClock.samples') or []]  # noqa: E731
+            wait_until(lambda: burst_picture(shown(), began, ended)['caught_up_ms'] is not None,
+                       max(0.0, still['heard_ms'] / 1000 + BURST_CAUGHT_UP_S - time.time()))
+            page.evaluate('window.__remoClock.stop = true')
+            picture = burst_picture(shown(), began, ended, until=time.time() * 1000)
+            report['burst'] = {'lines': burst.get('lines'), 'per': burst.get('per'), 'down_kbit': args.down_kbit, **picture}
+            if picture['caught_up_ms'] is None:
+                report['faults'].append(
+                    f"the picture did not come to the scroll's last frame within {BURST_CAUGHT_UP_S} s of its end: "
+                    f"it showed {picture['shown']} of its {picture['frames']} frames, and stood {picture['longest_ms']} ms at most")
         took = page.evaluate(SOUND_TAKE_JS)
         left, right = (array.array('f', base64.b64decode(took[name])).tolist() for name in ('left', 'right'))
         blocks = [tuple(b) for b in took['blocks']]
@@ -1537,11 +1842,26 @@ def sound_check(args, out):
         if span:
             for name, samples in (('left', left), ('right', right)):
                 heard = samples[span[0]:span[1]]
-                report['heard'][name] = {str(hz): round(share_at(heard, took['rate'], hz), 3)
+                report['heard'][name] = {str(hz): round(tone_share(heard, took['rate'], hz), 3)
                                          for hz in (playing['left'], playing['right'])}
         report['statistics'] = [g for g in page.evaluate('window.remoStatistics()') if g.get('title') == 'Sound']
         report['faults'] += sound_faults(left, right, took['rate'] or 1, blocks, playing['seconds'],
-                                         playing['left'], playing['right'], stalls=3 if stalling else 0)
+                                         playing['left'], playing['right'], stalls=3 if stalling else 0,
+                                         gaps_allowed=bursting and args.down_kbit > 0)
+        # What the browser played at its output, the context that played the most: each gap faded
+        # out and in, and no dip where the sound went on.
+        kept = page.evaluate(OUTPUT_TAKE_JS) or []
+        tap = max(kept, key=lambda k: max((max(b[1], default=0) for b in k['buffers']), default=0), default=None)
+        env, lost = output_envelope(tap['buffers'], tap['size'], tap['window'], tap['rate']) if tap else ([], 0)
+        played = output_gaps(env, tap['window'] / tap['rate'] * 1000 if tap else 1)
+        report['output'] = {'level': played['level'], 'gaps': played['gaps'], 'dips': played['dips'],
+                            'crossfades': played['crossfades'], 'lost_buffers': lost}
+        report['faults'] += played['faults']
+        # The envelope itself beside the report, on the context's clock, for a look at a gap.
+        with open(os.path.join(out, 'output.json'), 'w') as f:
+            json.dump({'window_ms': tap['window'] / tap['rate'] * 1000 if tap else None,
+                       'from': tap['buffers'][0][0] if tap and tap['buffers'] else None, 'envelope': env,
+                       'blocks': report['heard'].get('timing')}, f)
         if pasting:
             tasks = page.evaluate('window.__remoTasks')
             if tasks is None:
@@ -3392,6 +3712,9 @@ def main():
                            help="a sign-in typed through the page once it has connected, for a server that "
                                 "shows a window of its own first: wait:MS, key:NAME, type-env:NAME, redirect")
         check.add_argument('--out', help='where the run is written (recordings/runs/<time> by default)')
+        check.add_argument('--proxy', metavar='BINARY',
+                           help="the proxy to check, and the page it serves (this checkout's release build): "
+                                "another build's, such as the one before a change, which a check has to fail on")
     img.add_argument('--guest-reads-no-bmp', action='store_true',
                      help="the server gives the guest a picture as BMP alone, which the guest's browser does not "
                           'paste (xrdp and Firefox, SC-29): the picture to the remote desktop is held to the page '
@@ -3509,8 +3832,18 @@ def main():
                           '(Keep sound whole on a shaky connection, '
                           'docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md)')
     snd.add_argument('--fixed-lead', action='store_true',
-                     help="with --stall-ms, turn Keep sound whole off for the session from the session window: "
-                          "the check's own check, which has to fail")
+                     help="with --stall-ms or --burst, turn Keep sound whole off for the session from the session "
+                          "window, whose gaps are not faded: the check's own check, which has to fail")
+    snd.add_argument('--burst', action='store_true',
+                     help="play a tone of ten seconds and scroll the window three seconds into it, as a terminal "
+                          'printing about 100 pasted lines does: the picture has to come to the scroll\'s last frame '
+                          'within %d s of its end, and every gap in the sound has to fade out and in '
+                          '(docs/design/2026-12-11-a-paste-that-cuts-the-sound.md)' % BURST_CAUGHT_UP_S)
+    snd.add_argument('--burst-lines', type=int, default=100, metavar='N',
+                     help='with --burst, how many lines the scroll prints, two a frame (%(default)s)')
+    snd.add_argument('--down-kbit', type=float, default=0, metavar='KBIT',
+                     help='hold what the browser is sent to this rate, by a relay between it and the proxy, as a '
+                          'slow downlink does: with --burst, gaps in the sound are then counted, not faults')
     snd.set_defaults(scale=1)
     live_usb.add_parser(sub)
     ap.add_argument('--verbose', action='store_true')
@@ -3527,6 +3860,13 @@ def main():
         summary = '{} s of sound in {} blocks at {} Hz, {} s of it loud; gaps {}; {} faults'.format(
             heard.get('seconds'), heard.get('blocks'), heard.get('rate'), heard.get('sounded_s'),
             heard.get('gaps_ms'), len(report['faults']))
+        played = report.get('output') or {}
+        summary += '; at the browser\'s output {} gaps, {} dips, {} fades around a dropped block'.format(
+            len(played.get('gaps') or []), played.get('dips'), played.get('crossfades'))
+        if report.get('burst'):
+            summary += ('; the scroll\'s first frame shown after {first_ms} ms and its last {caught_up_ms} ms after it '
+                        'ended, the picture standing {longest_ms} ms at most, {shown} of {frames} frames shown'
+                        ).format(**report['burst'])
         if report.get('paste'):
             summary += ('; a paste of {bytes} bytes crossed in {crossed_s} s, whole: {whole}, the main thread held '
                         '{held_ms} ms at most (its task: the browser {browser_ms} ms, the page\'s handlers '

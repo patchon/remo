@@ -113,9 +113,14 @@ def serve_stage(listen, heard):
             body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
             if self.path == '/said':
                 try:
-                    heard.put(json.loads(body))
+                    said = json.loads(body)
                 except ValueError:
-                    pass
+                    said = None
+                if isinstance(said, dict):
+                    # When the harness heard it, in ms on Date.now()'s clock, which the page's own
+                    # times are on: what a scene did is timed against what a client showed of it.
+                    said['heard_ms'] = time.time() * 1000
+                    heard.put(said)
             self.send(204)
 
     host, port = listen.rsplit(':', 1)

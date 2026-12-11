@@ -4473,6 +4473,16 @@ export const AUDIO_FASTER = 1.02;
 /// The fade-in of the first block after a gap or a cut, so it does not
 /// click.
 export const AUDIO_FADE_MS = 5;
+/// The fade-out at the end of each block played kept whole, which the block
+/// after it cancels when it follows straight on, so that the sound before
+/// a gap ends softly and not with a click and a hard stop (the maintainer's
+/// ask of 2026-12-11, after a paste's picture made the sound cut out hard:
+/// docs/design/2026-12-11-a-paste-that-cuts-the-sound.md). A block follows
+/// the queue only with AUDIO_DRY_MS of it left, so the fade it cancels
+/// begins at least AUDIO_DRY_MS less this ahead of the clock: past the
+/// device buffer the browser renders ahead (21 ms under Chrome 158's
+/// 'playback' hint), so none of it is ever heard.
+export const AUDIO_FADE_OUT_MS = 10;
 
 /// A session's sound before its first block: nothing queued, not
 /// shedding, nothing heard, the target at the lookahead.
@@ -4514,7 +4524,13 @@ export function soundLateMs(state) {
 /// drop it; `rate`, its playback rate; `drop`, why it is dropped (`shed`,
 /// `quiet`) or null; `dry`, whether the queue had run dry, and `gapMs`, the
 /// silence heard for it (null for none, or for a pause past
-/// AUDIO_PAUSE_MS); `fade`, whether it fades in; and `state`, the next.
+/// AUDIO_PAUSE_MS); `fade`, whether it fades in; `fadeOut`, whether it
+/// carries a fade-out at its end (AUDIO_FADE_OUT_MS), kept whole; `joins`,
+/// whether it follows the block played before it straight on, so that
+/// block's fade-out does not happen; `lateMs`, how late it came, over the
+/// least late of the window, and `leadMs`, what was queued when it came
+/// (under 0 for a queue already run out, null for none), for the line a
+/// gap writes; and `state`, the next.
 ///
 /// Straight after the queue while anything is in it, so a late block puts
 /// in no silence; a lookahead ahead once it has run dry, or kept whole
@@ -4574,13 +4590,20 @@ export function soundPlan(state, now, block, whole) {
   const target = soundTarget(s, now, whole);
   const queued = Number.isFinite(s.nextAt) && s.nextAt > 0;
   const lead = s.nextAt - now;
+  const lateMs = (delay - least) * 1000;
+  const leadMs = queued ? lead * 1000 : null;
   // A block played: after it the queue ends where it does at its rate. The
-  // first after nothing queued, a gap or a cut fades in, with the setting on.
+  // first after nothing queued, a gap or a cut fades in, with the setting on,
+  // and so the block before it fades out; any other follows that block
+  // straight on, which keeps it whole. Kept whole, each carries the
+  // fade-out the next one cancels if it follows straight on.
   const play = (at, rate, { dry = false, gapMs = null, restart = false } = {}) => ({
     at, rate, drop: null, dry, gapMs, fade: Boolean(whole) && (restart || s.cut),
+    fadeOut: Boolean(whole), joins: !restart && !(Boolean(whole) && s.cut), lateMs, leadMs,
     state: { ...s, nextAt: at + duration / rate, shedding: false, cut: false },
   });
-  const drop = (why, change) => ({ at: null, rate: 1, drop: why, dry: false, gapMs: null, fade: false, state: { ...s, ...change, cut: true } });
+  const drop = (why, change) => ({ at: null, rate: 1, drop: why, dry: false, gapMs: null, fade: false, fadeOut: false, joins: false,
+    lateMs, leadMs, state: { ...s, ...change, cut: true } });
   if (!queued || !(lead >= AUDIO_DRY_MS / 1000)) {
     // Kept whole, where the target puts this block: as far ahead as it
     // came less late than the latest of the window, so the blocks after it
@@ -4631,6 +4654,48 @@ export function fadeIn(planes, sampleRate) {
     const end = Math.min(n, plane.length);
     for (let i = 0; i < end; i++) plane[i] *= i / n;
   }
+}
+
+/// Schedules the fade-out of a block that ends at `end` on the
+/// AudioContext's clock, on the block's own gain (`param`, its AudioParam):
+/// whole until AUDIO_FADE_OUT_MS before its end, then down to silence at
+/// it. The block after it cancels it (fadeOutCancelled) when soundPlan says
+/// it follows straight on; otherwise it is heard, before a gap or a splice.
+/// On a gain of its own, since whether a gap follows is known only when the
+/// next block comes, after this one has been handed to the browser.
+export function fadeOutAt(param, end) {
+  param.setValueAtTime(1, Math.max(0, end - AUDIO_FADE_OUT_MS / 1000));
+  param.linearRampToValueAtTime(0, end);
+}
+
+/// Cancels the fade-out fadeOutAt scheduled on `param` at the clock's `now`,
+/// the block after it following straight on: the gain stays whole. Called
+/// only before the fade begins (AUDIO_FADE_OUT_MS's reason), so nothing of
+/// it was heard.
+export function fadeOutCancelled(param, now) {
+  param.cancelScheduledValues(now);
+}
+
+/// The page's line in Logs for a gap in the sound (soundPlan's answer
+/// `gap` for a block that found the queue dry, and the target after it, in
+/// ms), so that each cut can be read afterwards, as the 5 s stream's totals
+/// could not tell them apart
+/// (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md): the silence,
+/// how late the block came and what was still queued, and the target the
+/// next blocks find. Counts alone; what is not known is left out.
+export function soundGapLine(gap, targetMs) {
+  const g = gap && typeof gap === 'object' ? gap : {};
+  const ms = (v) => `${Math.round(v)} ms`;
+  let line = `sound gap of ${ms(Number.isFinite(g.gapMs) ? g.gapMs : 0)}`;
+  const parts = [];
+  if (Number.isFinite(g.lateMs)) parts.push(g.lateMs < 1 ? 'the block came on time' : `the block came ${ms(g.lateMs)} late`);
+  if (Number.isFinite(g.leadMs)) {
+    const queue = g.leadMs >= 1 ? `${ms(g.leadMs)} still queued` : g.leadMs <= -1 ? `the queue empty for ${ms(-g.leadMs)}` : 'the queue empty';
+    if (parts.length) parts[0] += ` with ${queue}`; else parts.push(queue);
+  }
+  if (Number.isFinite(targetMs)) parts.push(`target now ${ms(targetMs)}`);
+  if (parts.length) line += ': ' + parts.join(', ');
+  return line;
 }
 
 // ── The sound drawn ─────────────────────────────────────────────────────────
