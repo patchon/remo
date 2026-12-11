@@ -8,7 +8,9 @@ need to live with the sound-freezing/cutting". It adds a fade into every gap
 in the sound, a line in Logs for each gap, a paste offered once where
 Chrome's automatic mode has offered it already, and a lab check that
 reproduces the cut; and it settles whether frame acknowledgements may be held
-back to make room for the sound (section 5).
+back to make room for the sound (section 5). Section 7, of 2026-12-12, says
+what other clients and servers do about sound that waits behind pictures, and
+why the page was left as it is.
 
 ## 1. What was measured
 
@@ -234,8 +236,15 @@ read in gnome-remote-desktop 51.0's code:
 - **The threshold outgrows any short hold.** The controller lets
   `MAX(2, MIN(rtt × refresh rate + 2, refresh rate))` frames be on their way
   unacknowledged (grd-rdp-gfx-frame-controller.c:110-128), and the round
-  trip it reads is the average of its RTT measures, which wait in the same
-  queue as the pictures (grd-rdp-network-autodetection.c:536-565). At
+  trip it reads is the average of its RTT measures, which hold the server's
+  own backlog (grd-rdp-network-autodetection.c:536-565): a measure runs
+  from the moment the server stamps its request, before the request waits
+  for the transport's write lock and behind what the socket already holds
+  (162, 172), to the moment the server's socket thread handles the answer
+  (400, 512), and that thread reads only between drains of its own output
+  queue. (Corrected 2026-12-12: this said the measures wait in the same
+  queue as the pictures. They do not pass the channel queue; what they
+  measure is the same.) At
   20 Mbit/s a screen of tiles takes about 126 ms to cross, eight a second,
   so each frame queued raises the threshold by seven and a half frames at a
   refresh rate of 60. A hold bounded at 300 ms keeps back two or three
@@ -258,6 +267,136 @@ The fix that would help is gnome-remote-desktop's: a threshold that does not
 grow with the queue its own pictures make, or a bitrate bound on what it
 encodes (the NVIDIA encoder runs at a fixed quality with no bitrate cap,
 section 1). Reporting it upstream is the maintainer's to decide.
+
+## 7. What other clients do, and what stays as it is
+
+Asked by the maintainer once the fade was deployed (2026-12-11): "so is this
+the best we can do to avoid this sort of issues? is this how other clients
+implement it?" Answered by reading, the same evening: gnome-remote-desktop
+51.0 and FreeRDP 3.34.1 and 3.34.2, Apache Guacamole's client and server,
+IronRDP and its gateway, xrdp, Sunshine, Moonlight and Selkies in source,
+and Microsoft's specifications and documentation. **Nothing was run or
+measured for this section**: every statement in it is read in source or in a
+specification, and what is inferred is said to be. A second pass held the 83
+findings read from gnome-remote-desktop's, FreeRDP's and the gateways' source
+to the lines they cite: 75 stood as written, 8 were corrected in a detail,
+none was refuted. What is said of Microsoft's design and of the other
+remoting systems had no second pass.
+
+### 7.1 No client does it in its player
+
+- **FreeRDP's client** has no playout delay that follows lateness, no fade
+  and no time-stretch. A late block finds the device empty, and its pulse,
+  winmm and SDL backends then put a fixed 100 ms of silence in front of the
+  next block. Its one bound on lag is a drop of whole blocks once more than
+  two blocks and max(latency, 200 ms) are queued, for the PCM family alone,
+  never Opus or AAC. Its browser build (Emscripten with Web Audio and
+  WebCodecs behind a WebSocket-to-TCP bridge, the design nearest this one)
+  starts 120 ms ahead after running dry and, with more than 500 ms queued,
+  stops everything scheduled and starts again.
+- **Apache Guacamole's** player schedules packets back to back with no
+  lookahead and pulls its schedule back to 0.3 s at each display sync.
+- **IronRDP's** web client has no player: it hands PCM to the page that
+  embeds it. Its native one keeps 100 ms, corrects by 0.5 % and cuts the
+  queue back past 325 ms.
+
+So every other player bounds how far sound may lag, at 300 to 500 ms, by
+dropping it, which is this page's own behaviour with Keep sound whole off.
+None fades, and none has a target that follows the lateness it measures.
+
+### 7.2 Where sound does not wait, the sender sees to it
+
+- **Pictures bounded, in flight or in bytes.** xrdp keeps a fixed number of
+  frames unacknowledged, 2 in the source read
+  (`DEFAULT_XRDP_GFX_FRAMES_IN_FLIGHT`). FreeRDP's own server keeps 8, codes
+  H.264 at 10 Mbit/s and sends sound from a thread of its own, its comment
+  naming this very fault: "on a slow link the frames queued up in TCP for
+  seconds: the client showed old pictures, the sound and the pointer came
+  late" (server/shadow/shadow_client.c:3271-3275 in 3.34.1); from 3.34.2 it
+  also sends no new frame while its socket has not taken the last. Sunshine
+  runs NVIDIA's encoder at a constant bitrate with a buffer of one frame's
+  bits. Windows is documented to lower quality, then the frame rate, when
+  it detects congestion.
+- **Sound first in the sender's queue.** Selkies, on one WebSocket for
+  pictures and sound, sends sound ahead of queued video and keeps its
+  backlog in the application, not in the kernel's send buffer. MS-RDPEDYC
+  lets a server declare priority classes for its dynamic channels: Windows
+  declares them (read off this project's recordings, none of which has
+  sound, so the class of its sound channel is not known), and FreeRDP's
+  server library, which gnome-remote-desktop is built on, speaks version 1,
+  which has none.
+- **A stream of its own for the sound.** SPICE (a TCP connection a channel),
+  Sunshine and the WebRTC systems (UDP), and Windows' native clients (UDP
+  side transports, which Microsoft's own table marks unavailable in a web
+  browser).
+- **A gateway that ends the RDP session.** Guacamole's guacd holds pictures
+  back by the lag the browser reports. It reads the session, which this
+  proxy by design cannot (CLAUDE.md, Proxy deployment model).
+
+### 7.3 gnome-remote-desktop 51.0 has none of these
+
+- **No bound on a picture's bytes**: NVIDIA's encoder runs VBR with an
+  average and a maximum bit rate of 0 at target quality 22
+  (grd-hwaccel-nvidia.c:413-416), VA-API at a constant QP of 22, and the
+  software path is RemoteFX progressive in one pass, at a constant 60
+  pictures a second.
+- **One queue, no priority**: every channel's data goes into one
+  first-in-first-out queue in FreeRDP's channel manager, in PDUs of at most
+  1600 bytes; multitransport is off (grd-session-rdp.c:1693).
+- **A window that grows with its own backlog**: section 6.
+- **No setting**: no gsettings key, `grdctl` option, environment variable
+  or build option names a bitrate, a quality, a frame rate, a codec or
+  anything of the sound.
+
+### 7.4 What a client has toward this server, and why none of it is taken
+
+- **Frame acknowledgements held**: rejected by measurement (section 6).
+- **The acknowledgement's queueDepth**: read only for
+  `SUSPEND_FRAME_ACKNOWLEDGEMENT`, which takes the server's one brake away.
+- **A Wave Confirm that says how late the page plays**: the server drops the
+  sound it has not yet encoded while such reports average over 300 ms, so
+  with a target of up to 1000 ms it would drop sound, and nothing would
+  arrive sooner (inferred). The page goes on echoing the server's time stamp.
+- **No auto-detect**: the window then stays at 2 frames, and the server
+  turns sound off for that client (grd-session-rdp.c:1415-1421).
+- **Suppress Output**: stops the pictures, which is a freeze.
+- **UDP**: off in this server, and no browser has it.
+- **Fewer pixels**: Use full resolution off, or a smaller Desktop size, makes
+  each picture smaller, by about its share of the pixels (an estimate from
+  the pixel count, not measured). It is a setting the person has today.
+- **The server's RTT Measure Requests left unanswered**: the window's round
+  trip is written only when an answer comes, so by the code it would stay at
+  its floor of 2 frames a surface (inferred, never run). MS-RDPBCGR 3.2.5.14
+  says how a client SHOULD respond to one: "Immediately send an RTT Measure
+  Response". What it would cost, read in the code: about two pictures a
+  round trip and a decode while anything moves (40 a second at 50 ms, 18 at
+  110 ms); a warning in the server's journal, "Protocol violation: Client
+  leaves requests unanswered", each time 16384 are outstanding
+  (grd-rdp-network-autodetection.c:130-135); and no Network Characteristics
+  Result (468-469), which is the round trip this page shows, and Typing's
+  Automatic goes by, for a server that measures on a clock of its own. **Not
+  taken and not spiked: the maintainer's word of 2026-12-12, "i dont want to
+  depart from the spec".**
+
+### 7.5 What is the page's own: the lag after a burst
+
+With Keep sound whole on, the target stays up for its window of 20 s and
+then falls 10 ms a second: from the ceiling of 1000 ms to the lookahead of
+150 ms that is 20 s and 85 s more, the 105 s of section 1. It is a choice,
+not a fault: sound kept late is what a second burst does not cut. With Keep
+sound whole off there is no lag to come back from and more is lost (the
+replay of 2026-12-03's trace: 15 gaps and 86 blocks dropped, against 3 and
+none). What could bring the sound back sooner, and what each would cost, is
+in `ideas.md` (Browser page); none of it is built.
+
+### 7.6 Decided
+
+Left as it is (2026-12-12, the maintainer: "if we are already doing more and
+beyond what others do, i think we should leave it like it is"). The remedy
+for the cause is gnome-remote-desktop's: a bitrate bound on what it encodes,
+a window that does not grow with its own backlog, or no new frame while its
+socket has not taken the last, as FreeRDP's own server does. Reporting it
+upstream is the maintainer's to decide.
 
 ## Checks
 
