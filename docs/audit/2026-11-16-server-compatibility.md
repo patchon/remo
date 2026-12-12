@@ -1081,6 +1081,99 @@ core skips.
   client that a scale was not taken, so the page cannot turn its density
   off by itself; the Desktop size ? says when to.
 
+- **SC-42. On a GNOME desktop reached remotely at 200 %, the pointer over
+  an X11 application is half the size. GNOME's own doing, reported there;
+  nothing of remo's. A change of the cursor size setting and back mends it
+  for the session.** The maintainer's report of 2026-12-12: over Bambu
+  Studio on testhost's desktop the pointer is "really tiny". That program
+  is a Flatpak with the X11 socket alone, wxWidgets on GTK 3, so an X11
+  client under Xwayland. Read off testhost without touching the session
+  (mutter 51.1, Xwayland 24.1.15, gnome-remote-desktop 51.0, GTK 3.24.52
+  and 4.24.2): the monitor is at scale 2 and X11 clients count in device
+  pixels (an X screen of 3600 x 2018); XSETTINGS and the X resources say a
+  cursor size of 48, and GTK 3 on X11 loads 48 x 48 there, inside the
+  Flatpak too; and the cursor X itself showed over the window
+  (XFixesGetCursorImage) was `default` at 24 x 24. Measured on the lab's
+  Fedora guest, the same versions, through the page as it ships, by a
+  harness written for the day over `tools/suite/live.py` and not kept in
+  the tree, each run a fresh sign-in: at 200 % the pointer the page is
+  sent over an X11 window that sets no cursor is 24 x 24, its arrow 13 x
+  22 desktop pixels, where over a Wayland window it is 64 x 64 with an
+  arrow of 26 x 44; the resize pointers of the X11 window's frame are 24 x
+  24 as well, drawn 18 x 18 against the Wayland window's 38 x 37; at 100 %
+  the two arrows are both 13 x 22, which is the control. An X11 window
+  whose program sets its cursor (GTK 3, by name) has 48 x 48. With the X
+  root window's cursor set at 48 by a program in the session, the content
+  of a framed and of an undecorated X11 window both showed 48 x 48: a
+  window that sets no cursor shows the root's. Read in mutter 51.1
+  (`src/x11/meta-x11-display.c`): mutter defines the root's cursor at the
+  cursor size times the scale X11 clients are given, when it makes the X11
+  display and when the cursor size or theme setting changes, and not when
+  that scale changes; that X is made before the connection's monitor has
+  its scale is inferred, from two fresh sign-ins at 200 % that both had
+  the root's at 24. GTK 4's X11 backend, which draws the frame
+  (`mutter-x11-frames`), likewise keeps the cursor size it first worked
+  out (`gdk/x11/gdkcursor-x11.c`). What a client gets is that image: the
+  screen cast writes the cursor's own pixels and gnome-remote-desktop
+  changes their row and byte order alone (read: `meta-stream-source.c`,
+  `grd-rdp-cursor-renderer.c`), and a monitor on that computer would show
+  the same 24 device pixels (read). The page draws every pointer at the
+  ratio its desktop was asked at (`PixelRatio::cursor_pair`), so this one
+  12 CSS pixels wide, which is what it was sent. The remedy, measured in
+  the lab: in the session, once connected, `gsettings set
+  org.gnome.desktop.interface cursor-size 32` and then back to 24; X11
+  pointers, the frame's included, are 48 x 48 from then on. By the source
+  it holds until the session ends, Xwayland living as long, so it is
+  needed once a sign-in, and again after a connection at another scale.
+  Reported to mutter on 2026-11-24 by someone else, as issue 5239, "X11
+  cursors are not reloaded when the Xwayland UI scaling factor changes",
+  with merge request 5498 open: there the scale went down and the pointer
+  was twice the size, the cause and the remedy the same. Not built: a
+  pointer enlarged by the page. RDP says nothing of how large a pointer is
+  meant to be, so the page would be guessing which ones are wrong, and
+  would show another pointer than the server sent, enlarged from half the
+  pixels.
+
+- **SC-43. On a GNOME desktop reached remotely, the pointer over an X11
+  application keeps the shape it came in with, most often a resize arrow.
+  GNOME's own doing, reported there; nothing of remo's, and no setting
+  found.** The same report: the pointer "switches to resize mousepointer
+  even though im not in the corner". Measured on the lab's Fedora guest
+  the same way, at 100 % and at 200 % alike. The zone in which a window's
+  edge is taken is ordinary: 12 logical pixels outside an X11 frame's
+  visible edge and 23 along it at a corner (GTK 4's `RESIZE_HANDLE_SIZE`
+  and `RESIZE_HANDLE_CORNER_SIZE`, 12 and 24), 10 around a GTK 3 Wayland
+  window. What is wrong is the pointer's image: over X11 windows the one
+  the page is sent does not follow X's cursor. It changes only when the
+  pointer comes onto an X11 window from the desktop or from a Wayland
+  window, and is then the cursor X had where its pointer last was. Having
+  come in through the frame's border, the page showed the resize arrow
+  over the content and the title bar, through 5 s, 40 moves and a click,
+  while X itself said `default` there; having come in at the content, it
+  showed the plain arrow in the border while X said `e-resize`. Over a
+  Wayland window the page followed every change, out and back, by the
+  harness's next read, which is the control: the page shows the pointer
+  updates it is sent. A hand's pointer crosses the border on its way in,
+  so over a window that is not maximised the shape that stays is usually a
+  resize arrow, and a program's own shapes, a text field's or a link's, do
+  not show. Read, and not traced on the wire: Xwayland 24.1.15 holds a new
+  cursor back while the frame callback of the one before is outstanding
+  (`hw/xwayland/xwayland-cursor.c`) and sends the cursor it has when the
+  pointer enters one of its surfaces, before the entry's own motion has
+  chosen the new one (`xwayland-input.c`, `dix/events.c`); mutter 51.1
+  answers a cursor surface's frame callback only once the cursor was
+  painted (`src/wayland/meta-wayland-cursor-surface.c`), and a virtual
+  monitor cast with the cursor as metadata, which is what
+  gnome-remote-desktop's remote login asks for
+  (`grd-rdp-layout-manager.c`), never paints it
+  (`src/backends/meta-cursor-renderer.c`,
+  `meta-stream-source-virtual.c`). Reported to mutter on 2026-11-05 by
+  someone else, as issue 5188, "X11 cursor stops updating while
+  screencasting", from mutter 50.5 on, as a regression from its merge
+  request 5207, with the same reading of the two sources; open. A program
+  run as a Wayland client is not affected; whether Bambu Studio can be was
+  not tried.
+
 - **SC-34. A video on Windows stuttered where testhost's own desktop played
   it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
   YouTube full screen on testhost's own desktop (gnome-remote-desktop, H.264
