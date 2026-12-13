@@ -1125,6 +1125,20 @@ core skips.
   pointers, the frame's included, are 48 x 48 from then on. By the source
   it holds until the session ends, Xwayland living as long, so it is
   needed once a sign-in, and again after a connection at another scale.
+  On testhost a program in the desktop session does that by itself since
+  2026-12-13, the deployment's own and not this tree's: it follows the
+  scale mutter gives X11 clients (`org.gnome.Mutter.X11`'s
+  `UiScalingFactor` on the session bus) and, at its start and once after
+  every change of it, sets the cursor size one higher for two seconds and
+  puts back what was there. Measured on the lab's guest with it: one
+  higher is enough, 24 to 25; ten seconds after a fresh sign-in at 200 %,
+  nothing done by hand, X11 pointers are 48 x 48, the frame's included,
+  where the same sign-in without it gave 24 x 24; after a connection at
+  100 % they are 24 x 24 and at 200 % again 48 x 48; and the scale there
+  goes to 1 whenever the client leaves, so every connection is a change
+  and a reload. On testhost, by then on mutter 51.2, whose X11 source is
+  the same in this: the pointer over an X11 window's frame was 24 x 24
+  before the program's start and 48 x 48 after.
   Reported to mutter on 2026-11-24 by someone else, as issue 5239, "X11
   cursors are not reloaded when the Xwayland UI scaling factor changes",
   with merge request 5498 open: there the scale went down and the pointer
@@ -1173,6 +1187,68 @@ core skips.
   request 5207, with the same reading of the two sources; open. A program
   run as a Wayland client is not affected; whether Bambu Studio can be was
   not tried.
+
+- **SC-44. On a GNOME desktop reached remotely, an X11 application whose
+  window X holds outside its screen is drawn on the desktop and takes no
+  clicks. Between GNOME and the position the application stored for its
+  window; nothing of remo's. Taking the stored position out of the
+  application's settings mended it.** The maintainer's report of
+  2026-12-13: in SolidCraft on testhost's desktop "i cant click or control
+  anything". That program (0.61.0, Rust on winit 0.30.13) runs as an X11
+  client under Xwayland. Read off testhost without touching the session
+  (mutter 51.2, Xwayland 24.1.15; one monitor at scale 2, an X screen of
+  3600 x 2018, the work area 3600 x 1922 from 0,0): the program's X
+  window, 3600 x 1922, undecorated, a child of the root, was at root
+  -4052,0 by X's own word, with that position in its `WM_NORMAL_HINTS` as
+  the user's (`USPosition`), while the maintainer saw it over the whole
+  work area; X's pointer (`XQueryPointer`) stood at x 0 over no window,
+  through 8 s and through 30 s of the maintainer's use, y alone differing
+  between the readings; the program's settings held that position as its
+  window's; and the program ended and started again had the same window
+  at the same place and the same dead clicks. With the stored position
+  taken out by the maintainer and the program started again, the window
+  was at root 0,0, maximised, with no position among its hints, X's
+  pointer took 52 places over it in 6 s, each over that window, and
+  clicks worked. Read: Xwayland 24.1.15 makes X's pointer from X's own
+  place for the window, plus the place inside the surface times the scale
+  (`hw/xwayland/xwayland-input.c`), and the X server holds its pointer
+  inside the screen (`mi/mipointer.c`), so over a window X has left of 0
+  every pointer event lands at x 0, where that window is not. mutter 51.1
+  and 51.2 tell X a window's position only when the place they give it
+  differs from their own record of it, which for an ordinary window
+  starts empty and is not read from X (`src/x11/window-x11.c`,
+  `meta_window_x11_move_resize_internal`: `need_move_client`, then `CWX |
+  CWY`). The program asks for the position it stored, unchecked: its fit
+  of a restored window to the work area is compiled for Windows alone,
+  winit hands the position on as the user's, and what it stores is X's
+  word of where the window is. Inferred, and not reproduced: on testhost
+  mutter put the window at 0,0, the work area's corner there, which is
+  where its empty record stood already, so X was never told and kept the
+  -4052 the window was made at. Measured on the lab's Fedora guest (mutter
+  51.1), through the page as it ships, with a harness of the day and an
+  X11 client written for it: there the work area starts under the top
+  bar, at y 64, and a window asked for at -4052,0 was at 0,64 by X's word
+  too and took 10 presses of 10, as SolidCraft itself did when started
+  with that stored position, so the lab did not show testhost's start.
+  What it did show: a window X holds left of 0 takes every press at one
+  column (X at -3540: 10 presses of 10 across the shown window, all at
+  window x 3540); a window that carries a stored negative position as its
+  hint is sent off the screen by a connection of a phone's size and
+  scale, mutter then keeping 75 logical pixels of it on screen
+  (`src/core/constraints.c`), and stays off at 200 % again, 3 runs of 3,
+  and not without a stored position; and a change of scale leaves X's
+  numbers for every window as they were (no ConfigureNotify, a window
+  shown at half the place X says), after which the program stores X's
+  stale place. How testhost's -4052 was first stored is not known. What
+  put a stuck window right in the lab: maximising it (Super+Up), for as
+  long as it stays maximised; a move by the keyboard (Alt+F7, one run);
+  and the program's own Wayland backend (`SOLIDCRAFT_WAYLAND=1`), which
+  has no X window, took presses before and after a phone's visit and
+  stored no position. The program ended and started again was put right
+  in the lab and was not on testhost. The page's part, measured: every
+  press reached a window that X and mutter place alike at the pixel it
+  was made on. No report of this was found among mutter's issues or the
+  program's, by their titles, and none was made.
 
 - **SC-34. A video on Windows stuttered where testhost's own desktop played
   it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
