@@ -142,8 +142,8 @@ $ > ~/.cargo/bin/remo-proxy --listen 0.0.0.0:9000                \
   `RDP_SERVER_PIN`.
 - The pin is in the error a client gives when it refuses the server without
   one: in the page's Logs (the Details button in the box under the card), or
-  in the live check's failure. The readme shows how to
-  [read it from the certificate](../../readme.md#get-the-servers-pin).
+  in the live check's failure. The installation guide shows how to
+  [read it from the certificate](../install.md#get-the-servers-pin).
 - To fetch the certificate without root on the server, send an X.224
   Connection Request asking for TLS, and read the certificate from the
   handshake. The server presents the same key in both sessions of its

@@ -5,8 +5,8 @@ remo-client to your browser and carries its connection to the remote
 desktop. It describes every check the proxy makes, every flag it takes, how
 to run it behind a gateway, and what it logs.
 
-If you are looking for how to install it, see [install](../readme.md#install)
-in the readme or the [container guide](container.md). For a complete setup
+If you are looking for how to install it, see the
+[installation guide](install.md) or the [container guide](container.md). For a complete setup
 behind a gateway, follow the
 [step-by-step guide to deploying with cloudflare and nginx](example-deployment-nginx-cloudflare.md).
 
@@ -523,7 +523,7 @@ $ > openssl x509 -in grd.pem -pubkey -noout |
 > certificate file, and refused as a file that cannot be read, with a
 > reminder of how a pin is written.
 
-The readme shows how to [get gnome-remote-desktop's pin](../readme.md#get-the-servers-pin)
+The installation guide shows how to [get gnome-remote-desktop's pin](install.md#get-the-servers-pin)
 straight from its configuration.
 
 ### Trusting your own certificate authority: `--server-ca`
@@ -1222,7 +1222,7 @@ writes the keys make, unless the `<iframe>` passes them on with
 ## Logging
 
 The proxy logs to standard error, at the level `RUST_LOG` sets (`info` by
-default). The readme's [logging](../readme.md#logging) section describes the
+default). The configuration guide's [logging](configuration.md#logging) section describes the
 format and how to filter it.
 
 ```bash

@@ -140,7 +140,7 @@ $ > make serve RDP_ALLOW=rdp.example:3389
 - Every serve target first stops whatever listens on its port.
 
 The proxy's flags, the allowlist and the certificate policy are described in
-the readme's [configuration](../readme.md#configuration) section, and in full
+the [configuration guide](configuration.md), and in full
 in the [proxy reference](proxy.md).
 
 ## Tests
