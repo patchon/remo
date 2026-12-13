@@ -12,14 +12,15 @@ WORKDIR /root
 RUN dnf -y download --source freerdp && rpm -i freerdp-*.src.rpm \
     && dnf -y builddep --setopt=install_weak_deps=False rpmbuild/SPECS/freerdp.spec && dnf clean all
 COPY remo-sc31.patch rpmbuild/SOURCES/
-# %autosetup applies the spec's patches in the order it names them: this one first.
-RUN sed -i '0,/^Patch:/s//Patch:          remo-sc31.patch\nPatch:/' rpmbuild/SPECS/freerdp.spec \
+# After Source0, ahead of any patch of Fedora's: %autosetup applies the spec's patches in the
+# order it names them, and 3.34.2's names none.
+RUN sed -i '/^Source0:/a Patch:          remo-sc31.patch' rpmbuild/SPECS/freerdp.spec \
     && grep -q '^Patch: *remo-sc31.patch$' rpmbuild/SPECS/freerdp.spec \
     && rpmbuild -bb --nocheck rpmbuild/SPECS/freerdp.spec
 
 FROM registry.fedoraproject.org/fedora:45
-COPY --from=build /root/rpmbuild/RPMS/x86_64/ /rpms/
+COPY --from=build /root/rpmbuild/RPMS/ /rpms/
 RUN dnf -y install --setopt=install_weak_deps=False gcc pkgconf-pkg-config \
-        /rpms/freerdp-libs-[0-9]*.rpm /rpms/freerdp-devel-[0-9]*.rpm \
-        /rpms/libwinpr-[0-9]*.rpm /rpms/libwinpr-devel-[0-9]*.rpm \
+        /rpms/*/freerdp-libs-[0-9]*.rpm /rpms/*/freerdp-devel-[0-9]*.rpm \
+        /rpms/*/libwinpr-[0-9]*.rpm /rpms/*/libwinpr-devel-[0-9]*.rpm \
     && dnf clean all && rm -rf /rpms
