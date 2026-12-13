@@ -222,19 +222,25 @@ FUNCTIONFS_ENDPOINT_DESC = (2 << 30) | (9 << 16) | (ord("g") << 8) | 130
 
 # The kernel's own words for a transfer cut short by the host (a reset, the
 # configuration taken away, the gadget unbound) or for a stall this program
-# asked for: none is a fault here.
+# asked for: none is a fault here. EL2HLT and EBADFD are Linux's alone, so
+# they are looked up by name: elsewhere, where the gadget cannot run, the
+# module still imports, for its doctests and for the suite's checks.
 TRANSIENT = {
-    errno.ESHUTDOWN,
-    errno.ECONNRESET,
-    errno.EIO,
-    errno.ENODEV,
-    errno.EAGAIN,
-    errno.EINTR,
-    errno.EL2HLT,
-    errno.EIDRM,
-    errno.EBADFD,
-    errno.ENOENT,
-    errno.EPIPE,
+    getattr(errno, name)
+    for name in (
+        "ESHUTDOWN",
+        "ECONNRESET",
+        "EIO",
+        "ENODEV",
+        "EAGAIN",
+        "EINTR",
+        "EL2HLT",
+        "EIDRM",
+        "EBADFD",
+        "ENOENT",
+        "EPIPE",
+    )
+    if hasattr(errno, name)
 }
 
 
