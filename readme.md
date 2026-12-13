@@ -44,7 +44,7 @@ computer. With remo you will only need a modern browser.
 
 - A remote desktop app that runs in your browser tab, **remo-client**,
   written in Rust and compiled into WebAssembly. Nothing to download or
-  install.
+  install. The [client guide](docs/client.md) shows how to use it.
 - A small program, **remo-proxy**, that runs next to the computer you
   connect to. It hands your browser remo-client, then carries its connection
   to the remote computer, since a web page cannot open that connection
@@ -223,6 +223,12 @@ report a security problem, see the [security policy](security.md).
 
 ## Documentation
 
+For people using remo:
+
+- [client guide](docs/client.md): connecting, the session bar, every
+  setting, and remo on a phone
+- [features](docs/features.md): everything remo can do
+
 For people running remo:
 
 - [installation guide](docs/install.md): installing remo in a container or as
@@ -236,7 +242,6 @@ For people running remo:
 - [proxy reference](docs/proxy.md): every check and flag of the proxy
 - [compatibility](docs/compatibility.md): the servers and browsers remo works
   with, and workarounds for known issues
-- [features](docs/features.md): everything remo can do
 - [security model](docs/security-model.md): what is protected, and what is not
 - [protocols and formats](docs/protocols.md): every specification, codec,
   sound and clipboard format, and TLS parameter

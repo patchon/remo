@@ -2,7 +2,8 @@
 
 This page describes everything remo can do, grouped by area.
 
-Which servers and browsers each feature works with is in the
+How to use them is in the [client guide](client.md). Which servers and
+browsers each feature works with is in the
 [compatibility documentation](compatibility.md), and the protocols and
 formats behind them are in [protocols and formats](protocols.md).
 

@@ -1,0 +1,336 @@
+# Using remo-client
+
+This page is a guide to remo-client, the remote desktop app that runs in your
+browser tab. It shows how to connect, how to find your way around a session,
+and what each setting does.
+
+Setting up the proxy that serves the page is in the
+[installation guide](install.md). Everything the client can do is listed in
+the [features](features.md), and the browsers and servers it works with are in
+the [compatibility documentation](compatibility.md).
+
+## Before you connect
+
+### What you need
+
+- A browser. Chrome and Edge, on a computer or on Android, are the ones that
+  are built for and tested. Firefox and Safari should work, but are not
+  tested.
+- The address of remo, such as `https://remo.example:8443/`, from whoever
+  runs the proxy. The page only works over `https://`, or on
+  `http://localhost`.
+- The remote computer's name, and your user name and password there.
+
+### Connect
+
+1. Open remo's address in your browser.
+2. In **Connect to**, type your user name and the computer's name, as
+   `alice@desktop.example`.
+   - Add the port after a colon if it is not the usual 3389, as
+     `alice@desktop.example:3390`.
+   - For a Windows domain account, put the domain in front, as
+     `EXAMPLE\alice@desktop.example`.
+3. Type your password and press **Connect**.
+
+While it connects, the button turns into a spinner, and **Cancel** stops the
+attempt. The page never stores your password, but once the session is up,
+Chrome and Edge offer to save it in the browser's own password manager, as
+they do on any other site.
+
+### When a connection fails
+
+A box under the card says what went wrong and what to try. Its **Details**
+link opens the log of the attempt, with every step and the exact error, which
+is what to include when you report a problem.
+
+### Saved connections
+
+Each computer you connect to is saved the first time its session starts,
+under the computer's name, with its settings and without the password.
+
+- The card shows your most recent connections as chips, up to six on a
+  computer and four on a phone. Click a chip to choose it, then type the
+  password.
+- **All**, with the number of saved connections, opens the full list, where
+  you can rename and delete them, and search them once there are many.
+- The dot on a chip picks the connection's colour. The session bar wears
+  that colour, so you can tell at a glance which computer a tab shows.
+
+## The settings
+
+The gear next to **Connect** opens the settings window. During a session,
+**Settings** on the session bar opens the same window, with the session's
+own information added.
+
+- Every change is saved as you make it, with nothing to confirm.
+- Each group's heading names whose settings it holds: a connection's name for
+  settings that belong to that connection only, or **Every connection** for
+  settings of this browser.
+- A few settings only take effect when you sign in, such as **Play remote
+  audio** and **Domain**. During a session they show their value and **Set
+  when you connect**.
+
+### Display
+
+- **Desktop size** offers 1024 × 768, 1280 × 800, 1440 × 900 and 1920 ×
+  1080, **Fit to browser window**, which follows the window as you resize
+  it, and **Two monitors in this window**, which gives the remote desktop a
+  monitor for each half of the window.
+- **Use all screens**, offered in Chrome and Edge on a computer with two
+  screens, gives the remote desktop both, with a window of its own on the
+  second screen.
+- **Use full resolution** gives a high-resolution screen sharp text. It sends
+  more pixels, so turn it off on a slow connection.
+- **Decoder** asks the browser for a software or a hardware video decoder.
+  The browser decides in the end, and the page falls back to software when
+  hardware shows nothing.
+
+### Sound
+
+- **Play remote audio** brings the remote desktop's sound to this browser.
+- **Remember the volume** starts each session at the volume and mute you left
+  the last one with.
+- **Keep sound whole on a shaky connection** buffers a little more when the
+  network delivers late, so the sound does not break up.
+- **Visualizer** draws the sound as it plays: Glow, Bars, Mountains or None.
+
+### Clipboard
+
+- **Share clipboard** is off until you turn it on, and takes effect at the
+  next sign-in.
+- **Direction** sends copies both ways, only to the remote desktop, or only
+  from it.
+- **Sync automatically**, in Chrome and Edge, sends every copy you make on
+  this computer to the remote desktop without a key press. The browser asks
+  for permission the next time you connect.
+- **Largest text** limits a single copy of text to 2, 8 or 32 MiB.
+- **Remove control characters**, on by default, keeps the remote desktop from
+  slipping hidden commands into text you later paste into a terminal.
+- The **Files from the remote desktop** group sets how copied files arrive:
+  whether to clear them once saved, whether several files come as one
+  archive, and whether that archive is a Zip or a Tar.
+
+### Devices
+
+- **Share camera** and **Share microphone** give the remote desktop this
+  computer's camera and microphone. Each is remembered for its connection and
+  is off for a new one.
+- **USB devices** shares a device you pick in the browser's own chooser, for
+  this session only. It works with Windows, where its settings allow USB
+  redirection, and with devices a browser can open.
+
+### Keyboard
+
+- **Swap Alt and Meta** is for a Mac keyboard: Cmd works as Alt and Option as
+  the Windows key, so the remote desktop's Alt shortcuts sit where a PC
+  keyboard has them.
+- **Correct the § and < keys**, on a Mac, fixes the two keys macOS swaps on
+  keyboards with a key left of Z, such as Swedish ones.
+- **Typing** chooses how keys are sent. The section on
+  [typing on a slow connection](#typing-on-a-slow-connection) explains the
+  four choices.
+
+### Connection
+
+- **Domain** is the Windows domain to sign in to, when the user name does not
+  name one.
+- **Reconnect automatically**, on by default, brings a lost session back by
+  itself.
+- **Ask before disconnecting** asks before **Disconnect** ends the session.
+
+### Appearance
+
+- **Theme** picks one of six colour themes, and **Light or dark** follows the
+  system or sets one.
+- The **Session bar** group sets which edge the bar sits on, whether it shows
+  who you are connected as, the order of its buttons, and whether it hides.
+- **Show the clipboard button** shows it only for files, also for new copies,
+  or always.
+
+## The session bar
+
+Once you are connected, the session bar floats over the remote desktop. In
+the order it starts with, it holds:
+
+| Button | What it does |
+|---|---|
+| Signal and name | Who you are connected as. Its four bars show how good the connection is, and turn faint red when it stops answering. |
+| Pin | Keeps the bar on screen, or lets it hide while you work. |
+| Speaker | The volume and mute. Only in a session that started with sound. |
+| Keys | Characters and key combinations your keyboard cannot send to the remote desktop. Not on a phone. |
+| Clipboard | What is on the remote clipboard, with files to save or drag out. It shows while there are files, unless Appearance says to show it more often. |
+| Devices | Shows while a camera, microphone or USB device is shared, and lights while the remote desktop uses it. |
+| Settings | The settings window, and the session's information. |
+| Full screen | Fills the screen, and hands the remote desktop every key. |
+| Keyboard | The on-screen keyboard. Only on a phone or tablet. |
+| Disconnect | Ends the session. |
+
+You can arrange the bar as you like:
+
+- Drag it by the grip at either end to any edge of the window. The arrow keys
+  move it too, while a grip has the focus.
+- Drag a button along the bar to put it somewhere else. Alt and an arrow key
+  move the focused button. **Order of the buttons** in Appearance puts them
+  back.
+- Turn on **Hide the session bar** to have it slide away while you work. A
+  tab marks where it went, and a click on the tab brings it back. With a line
+  or nothing there instead, rest the pointer at that edge.
+
+Reloading the page, going back or closing the tab during a session asks
+first, in the browser's own words.
+
+## Keyboard and mouse
+
+### Shortcuts the browser keeps
+
+A browser keeps some shortcuts for itself, such as Ctrl+W to close the tab,
+and the computer keeps others, such as the one that switches windows.
+
+- In Chrome and Edge, **Full screen** hands the remote desktop every key,
+  those shortcuts included. Hold Esc to leave full screen.
+- **Keys** on the bar sends what this computer keeps: Ctrl+Alt+Del, the
+  Windows key, Alt+Tab, Alt+F4, Print Screen and Esc.
+- **Keys** also types characters your keyboard lacks, and **Type text**
+  sends whatever you type into its field. A character the remote desktop's
+  keyboard layout lacks, or puts behind a dead key, cannot be typed this
+  way.
+
+### On a Mac
+
+- With the clipboard shared, Cmd+C, Cmd+X and Cmd+V reach the remote desktop
+  as Ctrl+C, Ctrl+X and Ctrl+V.
+- Cmd alone reaches it as the Windows key, unless **Swap Alt and Meta** is on.
+
+### Typing on a slow connection
+
+On a network that pauses, a key's release can arrive late, and some remote
+desktops repeat the letter until it does. **Typing** in the Keyboard settings
+chooses how keys are sent:
+
+- **Whole key presses**, the default, sends each press and its release
+  together, so no pause or dropped connection can repeat a key. A key you
+  hold repeats at this computer's pace.
+- **As you type** sends each press and release the moment it happens. Choose
+  it for games, or anything where a held key matters.
+- **Automatic** types as you type, and switches to whole key presses while
+  the network is unsteady.
+- **When released** holds each key until you let it go, then sends it whole,
+  a tenth of a second late.
+
+### The mouse
+
+The pointer reaches the remote desktop whenever it is over it. The mouse's
+back and forward buttons go to the remote desktop too, so they never take
+the tab away from the session.
+
+## Clipboard and files
+
+Sharing is off until you turn on **Share clipboard** in the Clipboard
+settings, and it starts at the next sign-in.
+
+### Text and pictures
+
+- To paste on the remote desktop, copy here as usual, then press Ctrl+V on
+  the remote desktop, or Cmd+V on a Mac.
+- To bring a copy here, copy on the remote desktop with its copy keys, and it
+  is on this computer's clipboard. A copy made with the mouse arrives at your
+  next key press or click in the session, since a browser only writes to the
+  clipboard after one.
+- With **Sync automatically** on, in Chrome and Edge, every copy you make
+  here goes to the remote desktop as you make it. On a phone or tablet
+  without a keyboard, that is the only way a copy made there reaches the
+  remote desktop.
+
+### Files
+
+- To send files, drop them on the remote desktop. They are pasted into the
+  window you last clicked; hold Shift as you drop to paste them where you
+  drop them instead. Files copied in your file manager paste the same way.
+  Folders cannot be sent, only the files in them.
+- To fetch files, copy them on the remote desktop and open the clipboard
+  button. Drag them into a folder, in Chrome and Edge, or press **Save**.
+  Large copies are saved straight to your Downloads folder.
+- A browser cannot put files on this computer's clipboard, so files copied on
+  the remote desktop are saved or dragged out rather than pasted.
+
+Nothing you copy is ever stored or logged.
+
+## Sound, camera and microphone
+
+- Sound plays once the remote desktop has set it up. Windows does that the
+  first time something plays, so on a quiet Windows desktop the speaker waits
+  until then.
+- To share a camera or microphone, turn it on under Devices in the settings.
+  The browser asks for permission the first time. The bar's devices mark
+  shows while something is shared, and lights while the remote desktop uses
+  it.
+- A camera's picture and a microphone's sound go only to the remote desktop.
+  Neither is ever stored or logged.
+
+## On a phone or tablet
+
+A finger works the remote mouse:
+
+| Gesture | What the remote desktop gets |
+|---|---|
+| Tap | A click |
+| Tap twice | A double click |
+| Drag | A drag with the left button |
+| Press and hold | A right click |
+| Tap with two fingers | A right click |
+| Pinch | Zooms the picture in and out |
+| Drag with two fingers | Moves a zoomed picture, and scrolls |
+
+- **Keyboard** on the bar opens the on-screen keyboard, with a row of extra
+  keys over it: Esc, Tab, Ctrl, Alt, the Windows key, the arrows, and Hide.
+- As the keyboard opens, the picture moves so that the place you last tapped
+  stays in view.
+- **Fit to browser window** gives the desktop your screen's shape, and **Fit
+  to browser window, more space** fits twice as much on it, smaller.
+- With **Use full resolution** on, the remote desktop draws for your
+  screen's pixels, and again for a zoom once you stop pinching, so text stays
+  sharp.
+
+## When the connection drops
+
+- When nothing arrives for a few seconds, the picture greys and a notice at
+  the top of the window says the connection is unstable. It clears as soon as
+  the remote desktop answers again.
+- With **Reconnect automatically** on, a lost session comes back by itself.
+  The page tries eight times over about two minutes, and returns to the
+  session you were in, where the remote desktop has kept it.
+- On a computer the page keeps trying in a background tab too. On a phone it
+  waits until you come back to the tab.
+- When the remote desktop ends the session itself, for example because you
+  signed in somewhere else, the card says why, and the page does not
+  reconnect.
+
+## Seeing what is going on
+
+During a session, the settings window has a Session info group:
+
+- **Details** shows the connection's state, who you are connected as and
+  since when, and what happened during the session. Its copy button copies
+  the log for a bug report.
+- **Statistics** has the numbers: the network, the video, the sound, the
+  input and the clipboard.
+- **Monitor** draws the last minute of them as live charts.
+- **Logs** lists every line of the last attempt and of the session, which
+  you can filter by level and copy.
+
+On a computer, **Pop out** moves these four into a window of their own.
+
+Two parameters in remo's address turn on the browser console's log, or ask
+for a video decoder, for one visit. The
+[configuration guide](configuration.md#remo-clients-address-parameters)
+describes them.
+
+## What stays in this browser
+
+- Your saved connections and settings, in the browser's local storage for
+  remo's address.
+- Never a password, anything from the clipboard, a camera's picture or a
+  microphone's sound, and no cookies.
+
+**About** in the settings window says the same, and shows which build of
+remo you are running.
