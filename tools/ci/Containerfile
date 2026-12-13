@@ -1,18 +1,56 @@
 # The Fedora job of .github/workflows/check.yml, run here by `make ci`
-# (CLAUDE.md, Quality gates): testhost's distribution, packaged rustc and cargo
-# with no rustup, lld for .cargo/config.toml, a clang that targets wasm32.
-# Keep the package list and the environment the workflow's. lsof is what
-# the serve targets stop the old proxy with, and tools/makefile_test.py runs
-# that stop for real only where lsof is there; REMO_REQUIRE_LSOF=1 makes it
-# fail rather than skip without it, so an image that lost lsof cannot pass
-# make ci two tests short, as this one did before it was listed (Q1-18,
-# docs/audit/2026-11-06-release-review/). ShellCheck and ruff are make lint's
-# checkers for the scripts, which the workflow, run only by hand, does not
-# install yet.
-FROM registry.fedoraproject.org/fedora:45
-RUN dnf install -y --setopt=install_weak_deps=False \
-        git make gcc gcc-c++ clang lld \
-        cargo rustc rustfmt clippy rust-std-static-wasm32-unknown-unknown \
-        nodejs nodejs-full-i18n python3 time lsof ShellCheck ruff \
-    && dnf clean all
-ENV CARGO_TERM_COLOR=always CARGO_INCREMENTAL=0 REMO_REQUIRE_LSOF=1
+# (CLAUDE.md, Quality gates): testhost's distribution, with its packaged
+# rustc and cargo and no rustup. Keep the package list and the environment
+# the workflow's.
+#
+# Every RUN starts with set -euo pipefail, so the first command that fails,
+# in a pipe too, stops the build, as does an unset variable.
+
+# ── Versions and checksums ────────────────────────────────────────────────
+
+# Fedora 45, pinned by the digest of its image index, which names every
+# architecture's image. Change the tag and its digest together: the digest
+# is what is pulled.
+ARG REGISTRY=registry.fedoraproject.org
+ARG FEDORA_TAG=45
+ARG FEDORA_SHA=9e74c1bcea5afb52fea10ec755be5bb08454d4bcd8df496df82789d59129d725
+
+# ── The image ─────────────────────────────────────────────────────────────
+
+FROM ${REGISTRY}/fedora:${FEDORA_TAG}@sha256:${FEDORA_SHA}
+
+# The workflow's packages: Rust with wasm32's standard library, lld for
+# .cargo/config.toml and a clang that targets wasm32, node with its full ICU
+# data and python3 for the tests, time for check_timed and lsof for the
+# serve targets' stop. ShellCheck and ruff are make lint's checkers for the
+# scripts, which the workflow, run only by hand, does not install yet.
+# Fedora's dnf5 has no verbose flag.
+ARG PACKAGES="cargo                                  \
+              clang                                  \
+              clippy                                 \
+              gcc                                    \
+              gcc-c++                                \
+              git                                    \
+              lld                                    \
+              lsof                                   \
+              make                                   \
+              nodejs                                 \
+              nodejs-full-i18n                       \
+              python3                                \
+              ruff                                   \
+              rust-std-static-wasm32-unknown-unknown \
+              rustc                                  \
+              rustfmt                                \
+              ShellCheck                             \
+              time"
+RUN set -euo pipefail                                           &&\
+    dnf -y --setopt=install_weak_deps=False install ${PACKAGES} &&\
+    dnf clean all
+
+# Coloured cargo logs and no incremental state; REMO_REQUIRE_LSOF=1 makes
+# tools/makefile_test.py's two serve-stop tests fail rather than skip
+# without lsof, so an image that lost it cannot pass two tests short (Q1-18,
+# docs/audit/2026-11-06-release-review/).
+ENV CARGO_INCREMENTAL=0     \
+    CARGO_TERM_COLOR=always \
+    REMO_REQUIRE_LSOF=1

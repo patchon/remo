@@ -1,8 +1,22 @@
-# tools/gfx_oracle/Containerfile: FreeRDP's graphics codecs as a second opinion on core's
-# (docs/design/2026-11-16-a-picture-from-every-server.md), on tools/freerdp's FreeRDP, which carries
-# the one change core makes to FreeRDP's arithmetic (SC-31). Built and run by `make gfx_oracle`;
-# nothing of it ships.
+# FreeRDP's graphics codecs as a second opinion on core's
+# (docs/design/2026-11-16-a-picture-from-every-server.md), on tools/freerdp's
+# FreeRDP, which carries the one change core makes to FreeRDP's arithmetic
+# (SC-31). Built and run by `make gfx_oracle`; nothing of it ships.
+#
+# Every RUN starts with set -euo pipefail, so the first command that fails,
+# in a pipe too, stops the build, as does an unset variable.
+
+# The image tools/freerdp builds, by the name make gfx_oracle gives it: a
+# local image has no registry digest to pin, and its own base is pinned.
 FROM localhost/remo-freerdp
+
+# The oracle, compiled against the rebuilt FreeRDP; pkg-config's answer is
+# taken first, so a library it cannot find stops the build.
 COPY oracle.c /src/oracle.c
-RUN gcc -O2 -Wall -Wextra -o /usr/local/bin/gfx-oracle /src/oracle.c $(pkg-config --cflags --libs freerdp3 winpr3)
+RUN set -euo pipefail                                                 &&\
+    flags="$(pkg-config --cflags --libs freerdp3 winpr3)"             &&\
+    gcc -v -O2 -Wall -Wextra -o /usr/local/bin/gfx-oracle /src/oracle.c \
+        ${flags}
+
+# The oracle runs with the arguments make gfx_oracle gives it.
 ENTRYPOINT ["/usr/local/bin/gfx-oracle"]

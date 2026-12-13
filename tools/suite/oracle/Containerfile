@@ -1,11 +1,30 @@
-# tools/suite/oracle/Containerfile: FreeRDP's whole client as the test suite's second opinion on
-# a replayed session (docs/design/2026-11-17-the-test-suite.md, 4), on tools/freerdp's FreeRDP,
-# which carries the one change remo makes to FreeRDP's arithmetic (SC-31). Built and run by
-# tools/suite/replay.py; nothing of it ships. openh264 is what Fedora's FreeRDP decodes H.264
-# with, and is not pulled in by itself.
+# FreeRDP's whole client as the test suite's second opinion on a replayed
+# session (docs/design/2026-11-17-the-test-suite.md, 4), on tools/freerdp's
+# FreeRDP, which carries the one change remo makes to FreeRDP's arithmetic
+# (SC-31). Built and run by tools/suite/replay.py; nothing of it ships.
+#
+# Every RUN starts with set -euo pipefail, so the first command that fails,
+# in a pipe too, stops the build, as does an unset variable.
+
+# The image tools/freerdp builds, by the name tools/suite/replay.py gives
+# it: a local image has no registry digest to pin, and its own base is
+# pinned.
 FROM localhost/remo-freerdp
-RUN dnf -y install --setopt=install_weak_deps=False openh264 && dnf clean all
+
+# The openh264 that Fedora's FreeRDP decodes H.264 with, which it does not
+# pull in by itself. Fedora's dnf5 has no verbose flag.
+ARG PACKAGES="openh264"
+RUN set -euo pipefail                                           &&\
+    dnf -y --setopt=install_weak_deps=False install ${PACKAGES} &&\
+    dnf clean all
+
+# The client, compiled against the rebuilt FreeRDP; pkg-config's answer is
+# taken first, so a library it cannot find stops the build.
 COPY client.c /src/client.c
-RUN gcc -O2 -Wall -Wextra -Wno-deprecated-declarations -o /usr/local/bin/oracle-client /src/client.c \
-        $(pkg-config --cflags --libs freerdp-client3 freerdp3 winpr3) -lpthread
+RUN set -euo pipefail                                                     &&\
+    flags="$(pkg-config --cflags --libs freerdp-client3 freerdp3 winpr3)" &&\
+    gcc -v -O2 -Wall -Wextra -Wno-deprecated-declarations                   \
+        -o /usr/local/bin/oracle-client /src/client.c ${flags} -lpthread
+
+# The client runs with the arguments tools/suite/replay.py gives it.
 ENTRYPOINT ["/usr/local/bin/oracle-client"]

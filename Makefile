@@ -677,7 +677,7 @@ fuzz_clean:
 #
 #   make ci                       HEAD
 #   make ci CI_REV=<rev>          any commit this clone has
-#   make ci_image_rebuild         after editing tools/ci/Containerfile, or for Fedora's updates
+#   make ci_image_rebuild         after editing tools/ci/Containerfile (a newer Fedora is a new digest there)
 #   make ci_clean                 drop the image and the two named volumes
 #
 # The repository goes in read-only and is cloned inside; cargo's registry and
