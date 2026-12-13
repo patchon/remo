@@ -138,8 +138,11 @@ checker passes:
 - Python follows [pep 8](https://peps.python.org/pep-0008/), through ruff's
   formatter and linter as `ruff.toml` sets them: 79 columns, with long
   string literals left as they are.
-- A Containerfile keeps to 80 columns, continues a `RUN` with `&& \` at the
-  end of each line, and has a blank line above each comment.
+- A Containerfile keeps to 80 columns with one command a line, ends each of
+  a `RUN`'s commands with `&&\`, starts every `RUN` with
+  `set -euo pipefail`, keeps versions and checksums in `ARG`s at the top,
+  pins base images by digest, and has a comment with a blank line above it
+  over each step. CLAUDE.md lists the rule in full.
 
 ```bash
 # Check every shell script and the Python, as the gate does

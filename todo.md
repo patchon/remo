@@ -111,6 +111,27 @@ in the video worker, each against those numbers. Not measured on a phone
 
 ## Project
 
+### A checker for the Containerfiles
+
+CLAUDE.md's style rule says a change to a script is not done until its
+checker passes, and the Containerfiles have none. hadolint checks best
+practices and runs ShellCheck on each `RUN`, but none of the house rules:
+
+- 80 columns, one command a line, and `&&\` with each instruction's
+  backslashes in one column.
+- Every `RUN` starting with `set -euo pipefail`.
+- Every version and checksum in an `ARG` above the first `FROM`, and each
+  base image pinned by its digest.
+- Packages one a line and sorted, and an `ENV`'s variables sorted.
+- A comment over each step, starting with a capital letter, with a blank
+  line above it.
+- Every command with its verbose flag, but those named as exceptions.
+
+The plan is a small checker of our own, `tools/containerfile_check.py`, run
+by `make test_tools`, with hadolint beside it for its best practices if it
+can run where `make ci` does (inside podman, which has no podman of its
+own).
+
 ### Continuous integration
 
 `.github/workflows/check.yml` (2026-10-18): a `fedora:45` container job and a
