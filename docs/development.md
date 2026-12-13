@@ -21,6 +21,7 @@ reasons behind them in `docs/design/` and `docs/audit/`.
 | `lld`, on x86_64 Linux | Linking. `.cargo/config.toml` uses it there, which roughly halves an incremental test build. |
 | `node` or `deno` | The page's JavaScript tests (`make test_js`). |
 | Python 3 | The tools' tests (`make test_tools`). |
+| shellcheck and ruff | Checking shell scripts and Python, as [code style for scripts](#code-style-for-scripts) describes. |
 | Headless Firefox | Only the browser tests, which are run by hand. |
 
 No system library is needed. Without `node` or `deno`, or without Python, the
@@ -121,6 +122,37 @@ three days, with `cargo-sweep` when it is installed. Besides that:
   `CARGO_TARGET_DIR`. The Makefile names its outputs under `target/`, so its
   build and serve targets do not follow it.
 - `make check_timed` shows which step of the gate the time goes to.
+
+## Code style for scripts
+
+Scripts follow a style guide, and a change to one is not done until its
+checker passes:
+
+- Shell scripts follow
+  [google's shell style guide](https://google.github.io/styleguide/shellguide.html):
+  Bash, two-space indents, lines within 80 columns, a comment block over
+  each function, `[[ ]]` for tests, `local` variables, and a `main` function
+  called last.
+- Python follows [pep 8](https://peps.python.org/pep-0008/), through ruff's
+  formatter and linter as `ruff.toml` sets them: 79 columns, with long
+  string literals left as they are.
+- A Containerfile keeps to 80 columns, continues a `RUN` with `&& \` at the
+  end of each line, and has a blank line above each comment.
+
+```bash
+# On Fedora, the checkers
+$ > sudo dnf install ShellCheck ruff
+
+# On a Mac
+$ > brew install shellcheck ruff
+
+# Check every shell script, with all of shellcheck's checks
+$ > shellcheck --enable=all container/entrypoint.sh tools/fuzz_run.sh .githooks/pre-commit remo-proxy/tests/fixtures/make-certs.sh
+
+# Format the Python, then lint it
+$ > ruff format
+$ > ruff check
+```
 
 ## A development server
 
