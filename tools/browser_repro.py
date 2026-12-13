@@ -129,12 +129,13 @@ log = logging.getLogger(__name__)
 
 CONNECT_TIMEOUT = 60
 
-# Every browser a tool starts is started with this (the maintainer's ask of 2026-11-24:
-# a sound check's tone came out of the speakers of the computer the checks run on). No
-# check listens to the speakers: the sound is read off what the page hands the browser
-# (the hook on AudioBufferSourceNode.start, the page's own counts). Chrome's --mute-audio
-# keeps the page's audio running and sends the device silence, measured that day off the
-# stream's own monitor: peak 0 with it, the tone without.
+# Every browser a tool starts is started with this (the maintainer's ask of
+# 2026-11-24: a sound check's tone came out of the speakers of the computer the
+# checks run on). No check listens to the speakers: the sound is read off what
+# the page hands the browser (the hook on AudioBufferSourceNode.start, the
+# page's own counts). Chrome's --mute-audio keeps the page's audio running and
+# sends the device silence, measured that day off the stream's own monitor:
+# peak 0 with it, the tone without.
 MUTE_AUDIO = "--mute-audio"
 
 
@@ -232,18 +233,28 @@ class WsCdp:
 
     def __init__(self, port, proc=None):
         self.proc = proc
-        info = json.loads(urllib.request.urlopen(
-            f"http://127.0.0.1:{port}/json/version", timeout=5).read())
-        ws_url = info["webSocketDebuggerUrl"]  # ws://127.0.0.1:PORT/devtools/browser/<id>
-        rest = ws_url[len("ws://"):]
+        info = json.loads(
+            urllib.request.urlopen(
+                f"http://127.0.0.1:{port}/json/version", timeout=5
+            ).read()
+        )
+        ws_url = info[
+            "webSocketDebuggerUrl"
+        ]  # ws://127.0.0.1:PORT/devtools/browser/<id>
+        rest = ws_url[len("ws://") :]
         hostport, _, path = rest.partition("/")
         host, _, p = hostport.partition(":")
-        self.sock = socket.create_connection((host, int(p or port)), timeout=10)
+        self.sock = socket.create_connection(
+            (host, int(p or port)), timeout=10
+        )
         self._rbuf = b""
         key = base64.b64encode(os.urandom(16)).decode()
-        self.sock.sendall((
-            f"GET /{path} HTTP/1.1\r\nHost: {host}:{p or port}\r\nUpgrade: websocket\r\n"
-            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n").encode())
+        self.sock.sendall(
+            (
+                f"GET /{path} HTTP/1.1\r\nHost: {host}:{p or port}\r\nUpgrade: websocket\r\n"
+                f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n"
+            ).encode()
+        )
         self._recv_until(b"\r\n\r\n")  # skip the 101 response headers
         # The connect's timeout must not outlive the handshake: left on the
         # socket, the reader thread died at the first ten quiet seconds (a
@@ -369,7 +380,6 @@ def remote_value(obj):
     return obj.get("description", obj.get("type", "?"))
 
 
-
 def device_metrics(scale):
     """Emulation.setDeviceMetricsOverride's parameters for
     --device-scale-factor: the window's own size (a width and height of 0
@@ -388,8 +398,15 @@ def device_metrics(scale):
     """
     scale = float(scale)
     if not scale > 0:
-        raise ValueError(f"--device-scale-factor must be above 0, not {scale:g}")
-    return {"width": 0, "height": 0, "deviceScaleFactor": scale, "mobile": False}
+        raise ValueError(
+            f"--device-scale-factor must be above 0, not {scale:g}"
+        )
+    return {
+        "width": 0,
+        "height": 0,
+        "deviceScaleFactor": scale,
+        "mobile": False,
+    }
 
 
 class Page:
@@ -404,7 +421,12 @@ class Page:
         # uses (a phone's Chrome over adb), the harness touches no other tab.
         # `target` is one the caller opened, where the browser opens none
         # for the protocol (Android's Chrome: "Could not create a Tab").
-        self.target = target or cdp.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        self.target = (
+            target
+            or cdp.call("Target.createTarget", {"url": "about:blank"})[
+                "targetId"
+            ]
+        )
         self.session = cdp.call(
             "Target.attachToTarget", {"targetId": self.target, "flatten": True}
         )["sessionId"]
@@ -451,7 +473,9 @@ class Page:
             if line is not None:
                 self.console.write(f"{self.stamp()} {line}\n")
 
-    def evaluate(self, expression, await_promise=False, timeout=60, user_gesture=False):
+    def evaluate(
+        self, expression, await_promise=False, timeout=60, user_gesture=False
+    ):
         params = {
             "expression": expression,
             "returnByValue": True,
@@ -465,7 +489,10 @@ class Page:
         if "exceptionDetails" in r:
             d = r["exceptionDetails"]
             raise RuntimeError(
-                "page: {} {}".format(d.get("text", ""), d.get("exception", {}).get("description", ""))
+                "page: {} {}".format(
+                    d.get("text", ""),
+                    d.get("exception", {}).get("description", ""),
+                )
             )
         return r["result"].get("value")
 
@@ -495,7 +522,8 @@ class Page:
 # VideoDecoder methods the page uses: `configure` (records the codec string and
 # declared size) and `decode` (records each chunk's type, size and first 160
 # bytes, enough to read the NAL unit types and parse the SPS offline). The full
-# Annex B bytes are kept so the stream can be written out and run through ffprobe.
+# Annex B bytes are kept so the stream can be written out and run through
+# ffprobe.
 CAPTURE_HOOK = r"""
 (() => {
   if (window.__cap) return 'already';
@@ -529,7 +557,6 @@ def inject_capture(page):
 
 
 def dump_capture(page, out_dir):
-
     os.makedirs(out_dir, exist_ok=True)
     meta = page.evaluate(
         "JSON.stringify({configs: window.__cap.configs, errors: window.__cap.errors, "
@@ -544,7 +571,8 @@ def dump_capture(page, out_dir):
     i = 0
     while i < n:
         b64 = page.evaluate(
-            "(() => { const s = window.__cap.stream.slice(%d, %d);"  # noqa: UP031  # JS, whose braces an f-string would need doubled
+            # noqa: UP031  # JS, whose braces an f-string would need doubled
+            "(() => { const s = window.__cap.stream.slice(%d, %d);"
             " let bytes = []; for (const f of s) bytes = bytes.concat(f);"
             " const u = new Uint8Array(bytes); let bin = '';"
             " for (let k = 0; k < u.length; k++) bin += String.fromCharCode(u[k]);"
@@ -558,16 +586,18 @@ def dump_capture(page, out_dir):
     types = {}
     for fr in parsed["frames"]:
         types[fr["type"]] = types.get(fr["type"], 0) + 1
-    page.note(f"capture: {len(parsed['frames'])} frames ({types}), {len(raw)} bytes, "
-              f"configs={parsed['configs']} errors={len(parsed['errors'])} -> {out_dir}")
+    page.note(
+        f"capture: {len(parsed['frames'])} frames ({types}), {len(raw)} bytes, "
+        f"configs={parsed['configs']} errors={len(parsed['errors'])} -> {out_dir}"
+    )
 
 
 # Injected before Connect. Instruments the decode pipeline so the lag can be
 # measured instead of guessed: every decode() records the queue depth, every
 # decoded frame records its decode->present latency and whether it came out
 # black (a 32x32 sample), and every drawImage of a VideoFrame is timestamped.
-# Runs the same on software (headless testhost) and hardware (a Mac) decoders, so
-# the numbers can be compared between the two.
+# Runs the same on software (headless testhost) and hardware (a Mac) decoders,
+# so the numbers can be compared between the two.
 PERF_HOOK = r"""
 (() => {
   if (window.__perf) return 'already';
@@ -646,28 +676,41 @@ def inject_perf(page):
 
 
 def perf_mark(page, label):
-    page.evaluate(f"window.__perfMark && window.__perfMark({json.dumps(label)})")
+    page.evaluate(
+        f"window.__perfMark && window.__perfMark({json.dumps(label)})"
+    )
 
 
 def _stat(xs):
     if not xs:
         return "n/a"
     xs = sorted(xs)
-    pick = lambda f: xs[min(len(xs) - 1, int(len(xs) * f))]
+
+    def pick(f):
+        return xs[min(len(xs) - 1, int(len(xs) * f))]
+
     return f"min {xs[0]:.0f}  median {pick(0.5):.0f}  p90 {pick(0.9):.0f}  max {xs[-1]:.0f} ms"
 
 
 def dump_perf(page, out_dir):
     os.makedirs(out_dir, exist_ok=True)
-    data = json.loads(page.evaluate(
-        "window.__perf ? JSON.stringify({decodes: __perf.decodes, outputs: __perf.outputs,"
-        " draws: __perf.draws, bitmaps: __perf.bitmaps, marks: __perf.marks}) : 'null'"))
+    data = json.loads(
+        page.evaluate(
+            "window.__perf ? JSON.stringify({decodes: __perf.decodes, outputs: __perf.outputs,"
+            " draws: __perf.draws, bitmaps: __perf.bitmaps, marks: __perf.marks}) : 'null'"
+        )
+    )
     if not data:
         page.note("perf: no data (hook not installed?)")
         return
     with open(os.path.join(out_dir, "perf.json"), "w") as f:
         json.dump(data, f)
-    dec, out, draws, marks = data["decodes"], data["outputs"], data["draws"], data["marks"]
+    dec, out, draws, marks = (
+        data["decodes"],
+        data["outputs"],
+        data["draws"],
+        data["marks"],
+    )
     out_t = {o["ts"]: o["t"] for o in out}
     lat = [out_t[d["ts"]] - d["t"] for d in dec if d["ts"] in out_t]
     gaps = [out[i + 1]["t"] - out[i]["t"] for i in range(len(out) - 1)]
@@ -677,7 +720,8 @@ def dump_perf(page, out_dir):
         lines.append("    {:8.1f} ms  {}".format(m["t"], m["ev"]))
     lines += [
         f"frames: {len(dec)} submitted, {len(out)} decoded, {len(draws)} painted",
-        "first paint: %s ms after page load" % (("{:.0f}".format(draws[0]["t"])) if draws else "never"),
+        "first paint: %s ms after page load"
+        % (("{:.0f}".format(draws[0]["t"])) if draws else "never"),
         f"decode -> present latency: {_stat(lat)}",
         f"decode queue depth: max {max([d['q'] for d in dec] + [0])}  (climbing = the decoder is the bottleneck -> lag grows)",
         f"gap between presented frames: {_stat(gaps)}",
@@ -764,7 +808,11 @@ def pick_display(control, want):
         if option.get("title"):
             note += " -- {}".format(option["title"])
         lead = want + " ("
-        reason = text[len(lead):-1] if text.startswith(lead) and text.endswith(")") else text
+        reason = (
+            text[len(lead) : -1]
+            if text.startswith(lead) and text.endswith(")")
+            else text
+        )
         return want, note, reason
     return None, "kept {}".format(control.get("value")), None
 
@@ -851,7 +899,7 @@ def connect_outcome(status, refusal=None):
     if status.startswith(ALL_SCREENS_PREFIX):
         if refusal is None:
             return False
-        said = status[len(ALL_SCREENS_PREFIX):]
+        said = status[len(ALL_SCREENS_PREFIX) :]
         return said == refusal or said.startswith(refusal + "; ")
     if status == "Connected":
         return refusal is None
@@ -876,7 +924,11 @@ def card_target(user, host, port):
     ('u@[fe80::1]', 'u@[fe80::1]:3390')
     """
     address = f"[{host}]" if ":" in host else host
-    return (user + "@" if user else "") + address + ("" if port == DEFAULT_RDP_PORT else f":{port}")
+    return (
+        (user + "@" if user else "")
+        + address
+        + ("" if port == DEFAULT_RDP_PORT else f":{port}")
+    )
 
 
 # DEFAULT_PORT in static/store.mjs: the port connectionAddress leaves out.
@@ -886,8 +938,10 @@ DEFAULT_RDP_PORT = 3389
 # chooses the saved entry it names or none, as the page does for typing
 # (`targetEl`'s input listener). Without it the page keeps the entry it
 # remembered chosen, and the clipboard settings set next are saved there.
-TYPE_TARGET_JS = ("((value) => { const field = document.getElementById('target');"
-                  " field.value = value; field.dispatchEvent(new Event('input')); })(%s)")
+TYPE_TARGET_JS = (
+    "((value) => { const field = document.getElementById('target');"
+    " field.value = value; field.dispatchEvent(new Event('input')); })(%s)"
+)
 
 
 def connect(page, args, password):
@@ -909,7 +963,10 @@ def connect(page, args, password):
 
     # The card's one Connect to field (user@host:port, since 2026-10-19's
     # one-field card), then the fields read as they stand at Connect.
-    page.evaluate(TYPE_TARGET_JS % json.dumps(card_target(args.user, args.host, args.port)))
+    page.evaluate(
+        TYPE_TARGET_JS
+        % json.dumps(card_target(args.user, args.host, args.port))
+    )
     fields = {
         "domain": args.domain,
         "pass": password,
@@ -923,15 +980,22 @@ def connect(page, args, password):
     if getattr(args, "clipboard", None) is not None:
         share = args.clipboard != "off"
         limit = getattr(args, "clipboard_limit", None)
-        page.evaluate(CARD_CLIPBOARD_JS % (
-            json.dumps(share), json.dumps(args.clipboard if share else "both"),
-            json.dumps(args.clipboard_controls), json.dumps(bool(args.clipboard_auto)),
-            json.dumps(None if limit is None else str(limit))))
+        page.evaluate(
+            CARD_CLIPBOARD_JS
+            % (
+                json.dumps(share),
+                json.dumps(args.clipboard if share else "both"),
+                json.dumps(args.clipboard_controls),
+                json.dumps(bool(args.clipboard_auto)),
+                json.dumps(None if limit is None else str(limit)),
+            )
+        )
     # Play remote audio, the card's switch, for a session with sound.
     if getattr(args, "audio", False):
         page.evaluate(
             "(() => { const el = document.getElementById('audio'); el.checked = true; "
-            "el.dispatchEvent(new Event('change')); })()")
+            "el.dispatchEvent(new Event('change')); })()"
+        )
     # The desktop size is a select of fixed choices, so --width/--height pick
     # an option rather than typing a number; a pair the page does not offer
     # leaves the default in place and says so. --display names any choice by
@@ -952,7 +1016,9 @@ def connect(page, args, password):
         return False
     if value is None and expect_refusal:
         # The page's default instead would be a session, not a refusal.
-        page.note(f"not connecting: --expect-refusal needs the page to offer {want}")
+        page.note(
+            f"not connecting: --expect-refusal needs the page to offer {want}"
+        )
         return False
     if off is None and expect_refusal:
         # The check is that the page tells, before Connect, that the choice
@@ -964,13 +1030,17 @@ def connect(page, args, password):
         # once granted the second window's open where the tab stays a
         # window, the default on macOS, or the tab's fullscreen where it
         # goes fullscreen too, the default elsewhere (connect_outcome).
-        page.note(f"not connecting: --expect-refusal needs the page to have {want} switched off,"
-                  " and it offers it")
+        page.note(
+            f"not connecting: --expect-refusal needs the page to have {want} switched off,"
+            " and it offers it"
+        )
         return False
     if value is not None:
         # The select's value setter takes a disabled option too (HTML, the
         # select element's value IDL attribute), which --expect-refusal needs.
-        page.evaluate(f"document.getElementById('display').value = {json.dumps(value)}")
+        page.evaluate(
+            f"document.getElementById('display').value = {json.dumps(value)}"
+        )
     page.evaluate("window.toggleConnect()")
     page.note("connect pressed")
     last = None
@@ -985,11 +1055,15 @@ def connect(page, args, password):
             if expect_refusal and outcome:
                 page.note("as expected: #status gives the option's reason")
             elif expect_refusal:
-                page.note(f"not as expected: #status does not give the option's reason, \"{off}\"")
+                page.note(
+                    f'not as expected: #status does not give the option\'s reason, "{off}"'
+                )
             return outcome
         time.sleep(0.2)
     if expect_refusal:
-        page.note(f'timed out waiting for #status to read "{ALL_SCREENS_PREFIX}{off}"')
+        page.note(
+            f'timed out waiting for #status to read "{ALL_SCREENS_PREFIX}{off}"'
+        )
     else:
         page.note("timed out waiting for Connected")
     return False
@@ -1000,7 +1074,8 @@ def connect(page, args, password):
 # `page_strings` holds the harness's copies of the page's strings to the
 # page's own, which the scripted page cannot: static/store.mjs and
 # static/input.mjs, read from this checkout.
-__test__ = {"page_strings": r"""
+__test__ = {
+    "page_strings": r"""
 >>> import pathlib, re
 >>> static = pathlib.Path(__file__).resolve().parent.parent / 'static'
 >>> def const(name, file):
@@ -1041,7 +1116,8 @@ True
 >>> spelled = dict(re.findall(r"export const (CLIPBOARD_BOTH|CLIPBOARD_TO_REMOTE|CLIPBOARD_TO_LOCAL|CONTROLS_[A-Z_]+) = '([^']*)';", page_input))
 >>> sorted(spelled.values()) == sorted(CLIPBOARD_DIRECTIONS[1:] + CLIPBOARD_CONTROLS)
 True
-""", "connect": r"""
+""",
+    "connect": r"""
 >>> import types
 >>> class ScriptedPage:
 ...     def __init__(self, control, statuses=()):
@@ -1160,7 +1236,8 @@ not connecting: --expect-refusal needs the page to offer Use all screens
 False
 >>> page.pressed
 False
-"""}
+""",
+}
 
 
 BUTTONS = {"left": 1, "right": 2, "middle": 4}
@@ -1178,7 +1255,9 @@ KEY_CODES = {
 }
 
 
-def key_event(page, kind, code, key, vk, text=None, modifiers=0, commands=None):
+def key_event(
+    page, kind, code, key, vk, text=None, modifiers=0, commands=None
+):
     params = {
         "type": kind,
         "code": code,
@@ -1285,9 +1364,13 @@ def long_task_lines(tasks):
     """
     if not tasks:
         return ["long tasks: none of 50 ms or more"]
-    lines = [f"long task at {start} ms: {length} ms" for start, length in tasks]
+    lines = [
+        f"long task at {start} ms: {length} ms" for start, length in tasks
+    ]
     lengths = [length for _, length in tasks]
-    lines.append(f"long tasks: {len(tasks)}, {sum(lengths)} ms in all, the longest {max(lengths)} ms")
+    lines.append(
+        f"long tasks: {len(tasks)}, {sum(lengths)} ms in all, the longest {max(lengths)} ms"
+    )
     return lines
 
 
@@ -1307,8 +1390,16 @@ def statistics_lines(groups):
     """
     if not groups:
         return ["stats: the page gave none"]
-    return ["stats {}: {}".format(g.get("title"), "; ".join(
-        "{}={}".format(r.get("key"), r.get("value")) for r in g.get("rows", []))) for g in groups]
+    return [
+        "stats {}: {}".format(
+            g.get("title"),
+            "; ".join(
+                "{}={}".format(r.get("key"), r.get("value"))
+                for r in g.get("rows", [])
+            ),
+        )
+        for g in groups
+    ]
 
 
 # The session window's Desktop size list as it is drawn: each choice shown,
@@ -1335,9 +1426,13 @@ def pick_size_js(choice):
     >>> 'r.value === "1280 x 800"' in pick_size_js('1280 x 800')
     True
     """
-    return ("(() => { const radio = Array.from(document.querySelectorAll('#sizeChoices input[type=\"radio\"]'))"
-            ".find((r) => r.value === " + json.dumps(choice) + "); if (!radio || radio.disabled) return false;"
-            " radio.click(); return true; })()")
+    return (
+        "(() => { const radio = Array.from(document.querySelectorAll('#sizeChoices input[type=\"radio\"]'))"
+        ".find((r) => r.value === "
+        + json.dumps(choice)
+        + "); if (!radio || radio.disabled) return false;"
+        " radio.click(); return true; })()"
+    )
 
 
 def size_lines(rows):
@@ -1353,13 +1448,21 @@ def size_lines(rows):
     """
     if not rows:
         return ["size: the page shows no list"]
-    return ["size {} {}{}".format(
-        "*" if r.get("checked") else " ", r.get("value"),
-        ": {} ({})".format(r.get("line"), r.get("kind")) if r.get("line") else "") for r in rows]
+    return [
+        "size {} {}{}".format(
+            "*" if r.get("checked") else " ",
+            r.get("value"),
+            ": {} ({})".format(r.get("line"), r.get("kind"))
+            if r.get("line")
+            else "",
+        )
+        for r in rows
+    ]
 
 
 # The bar's two markers as a screen reader has them: each one's name, and
-# whether it is marked as flowing (docs/design/2026-10-22-one-grammar-markers.md).
+# whether it is marked as flowing
+# (docs/design/2026-10-22-one-grammar-markers.md).
 BAR_JS = """
 ['audioMarker', 'clipboardMarker'].map((id) => {
   const el = document.getElementById(id);
@@ -1377,8 +1480,15 @@ def bar_lines(markers):
     >>> bar_lines([{'id': 'audioMarker', 'label': 'Audio on', 'live': 'true', 'hidden': False}])
     ['bar audioMarker: Audio on (live true, on the bar)']
     """
-    return ["bar {}: {} (live {}, {} the bar)".format(
-        m.get("id"), m.get("label"), m.get("live"), "off" if m.get("hidden") else "on") for m in markers]
+    return [
+        "bar {}: {} (live {}, {} the bar)".format(
+            m.get("id"),
+            m.get("label"),
+            m.get("live"),
+            "off" if m.get("hidden") else "on",
+        )
+        for m in markers
+    ]
 
 
 # The cursor the page shows over the desktop: the canvas's CSS cursor, whose
@@ -1398,7 +1508,9 @@ def cursor_images(css):
     >>> cursor_images('default')
     []
     """
-    return re.findall(r'url\("?data:([a-z/+.-]+);base64,([A-Za-z0-9+/=]+)"?\)', css or "")
+    return re.findall(
+        r'url\("?data:([a-z/+.-]+);base64,([A-Za-z0-9+/=]+)"?\)', css or ""
+    )
 
 
 def cursor_words(css):
@@ -1407,8 +1519,13 @@ def cursor_words(css):
     >>> cursor_words('url("data:image/png;base64,AAAA") 3 4, default')
     'url(<image/png, 4 base64 characters>) 3 4, default'
     """
-    return re.sub(r'url\("?data:([a-z/+.-]+);base64,([A-Za-z0-9+/=]+)"?\)',
-                  lambda m: "url(<{}, {} base64 characters>)".format(m.group(1), len(m.group(2))), css or "")
+    return re.sub(
+        r'url\("?data:([a-z/+.-]+);base64,([A-Za-z0-9+/=]+)"?\)',
+        lambda m: "url(<{}, {} base64 characters>)".format(
+            m.group(1), len(m.group(2))
+        ),
+        css or "",
+    )
 
 
 def save_page(page, path):
@@ -1422,8 +1539,10 @@ def save_page(page, path):
 def run_actions(page, args, actions, password=""):
     rect = page.canvas_rect()
     size = page.canvas_size()
-    page.note(f"canvas {size['w']}x{size['h']} at ({rect['x']:.0f},{rect['y']:.0f}) "
-              f"css {rect['w']:.0f}x{rect['h']:.0f}")
+    page.note(
+        f"canvas {size['w']}x{size['h']} at ({rect['x']:.0f},{rect['y']:.0f}) "
+        f"css {rect['w']:.0f}x{rect['h']:.0f}"
+    )
 
     def css(x, y):
         # Read at every action, not once: the page lays itself out again
@@ -1431,14 +1550,24 @@ def run_actions(page, args, actions, password=""):
         # comes), and a rect taken before that aims every click off target.
         rect = page.canvas_rect()
         size = page.canvas_size()
-        return (rect["x"] + x * rect["w"] / size["w"], rect["y"] + y * rect["h"] / size["h"])
+        return (
+            rect["x"] + x * rect["w"] / size["w"],
+            rect["y"] + y * rect["h"] / size["h"],
+        )
 
     def mouse(kind, x, y, button="none", buttons=0):
         cx, cy = css(x, y)
-        page.call("Input.dispatchMouseEvent", {
-            "type": kind, "x": cx, "y": cy, "button": button,
-            "buttons": buttons, "clickCount": 1 if kind != "mouseMoved" else 0,
-        })
+        page.call(
+            "Input.dispatchMouseEvent",
+            {
+                "type": kind,
+                "x": cx,
+                "y": cy,
+                "button": button,
+                "buttons": buttons,
+                "clickCount": 1 if kind != "mouseMoved" else 0,
+            },
+        )
 
     for action in actions:
         name, _, arg = action.partition(":")
@@ -1450,14 +1579,20 @@ def run_actions(page, args, actions, password=""):
         elif name == "status":
             page.note(f"status: {page.status()}")
         elif name == "longtasks":
-            for line in long_task_lines(page.evaluate(LONG_TASKS_JS, await_promise=True)):
+            for line in long_task_lines(
+                page.evaluate(LONG_TASKS_JS, await_promise=True)
+            ):
                 page.note(line)
         elif name == "stats":
             for line in statistics_lines(page.evaluate(STATISTICS_JS)):
                 page.note(line)
         elif name == "size":
             picked = page.evaluate(pick_size_js(arg))
-            page.note(f"picked {arg}" if picked else f"no Desktop size named {arg} to pick")
+            page.note(
+                f"picked {arg}"
+                if picked
+                else f"no Desktop size named {arg} to pick"
+            )
         elif name == "cursor":
             value = page.evaluate(CURSOR_JS)
             page.note(f"cursor: {cursor_words(value)}")
@@ -1477,19 +1612,34 @@ def run_actions(page, args, actions, password=""):
             try:
                 type_text(page, password)
             except ValueError:
-                raise ValueError("the password has a character type_text cannot type") from None
+                raise ValueError(
+                    "the password has a character type_text cannot type"
+                ) from None
             page.note(f"typed the password, {len(password)} characters")
         elif name == "drop":
             # A drag's three events, as Chrome makes them for files dragged
             # in from outside: the page's drop handler gets real File objects.
             size = page.canvas_size()
-            x, y = (int(parts[1]), int(parts[2])) if len(parts) > 2 else (size["w"] // 2, size["h"] // 2)
+            x, y = (
+                (int(parts[1]), int(parts[2]))
+                if len(parts) > 2
+                else (size["w"] // 2, size["h"] // 2)
+            )
             cx, cy = css(x, y)
-            data = {"items": [], "files": [os.path.abspath(parts[0])], "dragOperationsMask": 1}
+            data = {
+                "items": [],
+                "files": [os.path.abspath(parts[0])],
+                "dragOperationsMask": 1,
+            }
             for kind in ("dragEnter", "dragOver", "drop"):
-                page.call("Input.dispatchDragEvent", {"type": kind, "x": cx, "y": cy, "data": data})
+                page.call(
+                    "Input.dispatchDragEvent",
+                    {"type": kind, "x": cx, "y": cy, "data": data},
+                )
                 time.sleep(0.1)
-            page.note(f"dropped a file of {os.path.getsize(parts[0])} bytes at {x},{y}")
+            page.note(
+                f"dropped a file of {os.path.getsize(parts[0])} bytes at {x},{y}"
+            )
         elif name == "shot":
             data = page.evaluate("window.remoScreenshot()", await_promise=True)
             path = os.path.join(args.out, parts[0] + ".png")
@@ -1516,18 +1666,25 @@ def run_actions(page, args, actions, password=""):
             type_text(page, arg)
         elif name == "watch":
             ms = int(parts[0])
-            samples = page.evaluate(WATCH_JS % ms, await_promise=True, timeout=ms / 1000 + 30)
+            samples = page.evaluate(
+                WATCH_JS % ms, await_promise=True, timeout=ms / 1000 + 30
+            )
             for t, share, box in samples:
                 page.note(f"watch t={int(t)}ms black={share:.4f} box={box}")
         elif name == "latency":
             # Measure input -> visible-change latency: sample a patch around
-            # (x,y), move the pointer onto it, then poll until the patch changes.
+            # (x,y), move the pointer onto it, then poll until the patch
+            # changes.
             x, y = int(parts[0]), int(parts[1])
             page.evaluate(
-                "(async () => { const R = 24;"  # noqa: UP031  # JS, whose braces an f-string would need doubled
+                # noqa: UP031  # JS, whose braces an f-string would need
+                # doubled
+                "(async () => { const R = 24;"
                 " const before = await window.remoPixels(Math.max(0,%d-R), Math.max(0,%d-R), 2*R, 2*R);"
-                " window.__lat = { X: %d, Y: %d, R, before, t0: performance.now() }; })()" % (x, y, x, y),
-                await_promise=True)
+                " window.__lat = { X: %d, Y: %d, R, before, t0: performance.now() }; })()"
+                % (x, y, x, y),
+                await_promise=True,
+            )
             mouse("mouseMoved", x, y)
             ms = page.evaluate(
                 "(async () => { const L = window.__lat;"
@@ -1536,17 +1693,22 @@ def run_actions(page, args, actions, password=""):
                 " for (let i = 0; i < a.length; i += 4) if (Math.abs(a[i]-L.before[i]) > 16) n++;"
                 " if (n > 20) return Math.round(performance.now()-L.t0);"
                 " await new Promise((r) => setTimeout(r, 8)); } return -1; })()",
-                await_promise=True, timeout=10)
+                await_promise=True,
+                timeout=10,
+            )
             change = f"{int(ms)} ms" if ms >= 0 else "no change within 4s"
-            page.note(f"latency: pointer to ({x},{y}) -> visible change in {change}")
+            page.note(
+                f"latency: pointer to ({x},{y}) -> visible change in {change}"
+            )
         else:
             raise ValueError(f"unknown action {action}")
 
 
 # ── The clipboard ────────────────────────────────────────────────────────────
-# docs/design/2026-09-28-clipboard.md, "Desk checks", "Automated, headless on
-# testhost". Every text the run puts on a clipboard is a marker made for it, and
-# none is ever printed: a check says equal, or sizes and what is missing.
+# docs/design/2026-09-28-clipboard.md, "Desk checks", "Automated, headless
+# on testhost". Every text the run puts on a clipboard is a marker made for
+# it, and none is ever printed: a check says equal, or sizes and what is
+# missing.
 
 # The Share clipboard setting's directions, and the words the page shows for
 # each: Statistics' Direction row (DIRECTION_NAMES in static/store.mjs) and
@@ -1556,8 +1718,16 @@ def run_actions(page, args, actions, password=""):
 # (data-keep), and automatic mode is Statistics' Mode alone.
 CLIPBOARD_DIRECTIONS = ("off", "both", "to-remote", "to-local")
 CLIPBOARD_CONTROLS = ("strip", "strip-bidi", "keep")
-DIRECTION_WORDS = {"both": "both ways", "to-remote": "only to the remote desktop", "to-local": "only from the remote desktop"}
-DIRECTION_MARKERS = {"both": "Clipboard ⇄", "to-remote": "Clipboard →", "to-local": "Clipboard ←"}
+DIRECTION_WORDS = {
+    "both": "both ways",
+    "to-remote": "only to the remote desktop",
+    "to-local": "only from the remote desktop",
+}
+DIRECTION_MARKERS = {
+    "both": "Clipboard ⇄",
+    "to-remote": "Clipboard →",
+    "to-local": "Clipboard ←",
+}
 NO_CLIPBOARD_MARKER = "No clipboard"
 # With the channel, until the server starts its clipboard (its first Monitor
 # Ready): at xrdp's own sign-in window, for as long as it shows.
@@ -1642,8 +1812,14 @@ def saved_entry(args):
     """
     share = args.clipboard != "off"
     return {
-        "id": 1, "name": "browser_repro", "host": args.host, "port": args.port, "user": args.user,
-        "domain": args.domain, "clipboard": share, "clipboardDirection": args.clipboard if share else "both",
+        "id": 1,
+        "name": "browser_repro",
+        "host": args.host,
+        "port": args.port,
+        "user": args.user,
+        "domain": args.domain,
+        "clipboard": share,
+        "clipboardDirection": args.clipboard if share else "both",
         "clipboardAuto": bool(args.clipboard_auto),
     }
 
@@ -1654,7 +1830,9 @@ def seed_saved_entry(page, args, url):
     put the profile's two keys back once the page has read them: the profile
     lasts between runs, and a later one must not start from this entry.
     True when the card shows the entry, its mode read as strip."""
-    before = page.evaluate(SEED_ENTRY_JS % json.dumps(saved_entry(args)), await_promise=True)
+    before = page.evaluate(
+        SEED_ENTRY_JS % json.dumps(saved_entry(args)), await_promise=True
+    )
     page.navigate(url)
     deadline = time.monotonic() + 15
     while time.monotonic() < deadline:
@@ -1664,8 +1842,14 @@ def seed_saved_entry(page, args, url):
     card = page.evaluate(CARD_ENTRY_JS)
     page.evaluate(RESTORE_STORAGE_JS % json.dumps(before))
     shown = card == {"saved": "1", "controls": "strip"}
-    page.note("card: %s" % ("the saved entry, which has no clipboardControls, reads strip" if shown
-                            else f"not the saved entry as expected: {json.dumps(card)}"))
+    page.note(
+        "card: %s"
+        % (
+            "the saved entry, which has no clipboardControls, reads strip"
+            if shown
+            else f"not the saved entry as expected: {json.dumps(card)}"
+        )
+    )
     return shown
 
 
@@ -1705,7 +1889,8 @@ def clipboard_marker(token):
 # and core cleans under the connection's mode: ESC (the start of `ESC [201~`,
 # which ends a bracketed paste), U+0003, the C1 control U+009B, DEL, TAB, and
 # the bidi override and isolate U+202E and U+2067.
-CONTROL_SPECIALS = ("\x1b", "\x03", "\x9b", "\x7f", "\t", "‮", "⁧")  # noqa: PLE2502  # the controls under test
+# noqa: PLE2502  # the controls under test
+CONTROL_SPECIALS = ("\x1b", "\x03", "\x9b", "\x7f", "\t", "‮", "⁧")
 
 
 def control_marker(token):
@@ -1718,8 +1903,10 @@ def control_marker(token):
     >>> '[201~' in m
     True
     """
-    return (token + "cc part1 \x1b[201~ part2 \x03 part3 \x9b part4 \x7f part5 \t "
-            "part6 ‮ part7 ⁧ part8")  # noqa: PLE2502  # the controls under test
+    return (
+        token + "cc part1 \x1b[201~ part2 \x03 part3 \x9b part4 \x7f part5 \t "
+        "part6 ‮ part7 ⁧ part8"
+    )  # noqa: PLE2502  # the controls under test
 
 
 def cleaned(text, mode):
@@ -1738,6 +1925,7 @@ def cleaned(text, mode):
     >>> cleaned('a\\nb\\u200e', 'strip-bidi')
     'a\\nb\\u200e'
     """
+
     def control(c):
         u = ord(c)
         return (u <= 0x1F and c not in "\t\n") or 0x7F <= u <= 0x9F
@@ -1748,7 +1936,11 @@ def cleaned(text, mode):
 
     if mode == "keep":
         return text
-    return "".join(c for c in text if not control(c) and not (mode == "strip-bidi" and bidi(c)))
+    return "".join(
+        c
+        for c in text
+        if not control(c) and not (mode == "strip-bidi" and bidi(c))
+    )
 
 
 def compare_controls(got, want):
@@ -1774,10 +1966,16 @@ def compare_controls(got, want):
     rest = "".join(c for c in want if c not in dropped)
     names = ", ".join(f"U+{ord(c):04X}" for c in dropped)
     if dropped and got == rest:
-        return True, ("equal once {} {} taken out, which the field did not keep on the paste:"
-                      " that case moves to the desk".format(names, "is" if len(dropped) == 1 else "are"))
-    return False, (f"{len(got)} characters where {len(want)} were expected; "
-                   f"missing {names or 'none of the controls'}")
+        return True, (
+            "equal once {} {} taken out, which the field did not keep on the paste:"
+            " that case moves to the desk".format(
+                names, "is" if len(dropped) == 1 else "are"
+            )
+        )
+    return False, (
+        f"{len(got)} characters where {len(want)} were expected; "
+        f"missing {names or 'none of the controls'}"
+    )
 
 
 def clipboard_state_ok(state, direction, controls, auto=False):
@@ -1820,7 +2018,8 @@ def clipboard_state_ok(state, direction, controls, auto=False):
     (False, "Statistics' mode is 'keys'")
     """
     marker = DIRECTION_MARKERS[direction]
-    # clipboardMarkerIcon's warn: control characters kept while text comes here.
+    # clipboardMarkerIcon's warn: control characters kept while text comes
+    # here.
     warn = controls == "keep" and direction != "to-remote"
     rows = (state or {}).get("groups", {}).get("Clipboard")
     said = (state or {}).get("marker")
@@ -1828,7 +2027,10 @@ def clipboard_state_ok(state, direction, controls, auto=False):
     if said != marker:
         wrong.append(f"the bar reads {said!r} where {marker!r} was expected")
     if (state or {}).get("keep") is not warn:
-        wrong.append("the bar's icon is %s the warning colour" % ("not in" if warn else "in"))
+        wrong.append(
+            "the bar's icon is %s the warning colour"
+            % ("not in" if warn else "in")
+        )
     if rows is None:
         wrong.append("Statistics has no Clipboard section")
     else:
@@ -1836,13 +2038,24 @@ def clipboard_state_ok(state, direction, controls, auto=False):
         if rows.get("Mode") != mode:
             wrong.append("Statistics' mode is {!r}".format(rows.get("Mode")))
         if rows.get("Direction") != DIRECTION_WORDS[direction]:
-            wrong.append("Statistics' direction is {!r}".format(rows.get("Direction")))
+            wrong.append(
+                "Statistics' direction is {!r}".format(rows.get("Direction"))
+            )
         if rows.get("Control characters") != controls:
-            wrong.append("Statistics' control characters are {!r}".format(rows.get("Control characters")))
+            wrong.append(
+                "Statistics' control characters are {!r}".format(
+                    rows.get("Control characters")
+                )
+            )
     if wrong:
         return False, "; ".join(wrong)
     return True, "the bar reads {!r}{}, Statistics {!r}, {!r} and {!r}".format(
-        said, " in the warning colour" if warn else "", rows["Mode"], rows["Direction"], rows["Control characters"])
+        said,
+        " in the warning colour" if warn else "",
+        rows["Mode"],
+        rows["Direction"],
+        rows["Control characters"],
+    )
 
 
 def offers_sent(state):
@@ -1854,7 +2067,9 @@ def offers_sent(state):
     >>> offers_sent({'groups': {}}) is None
     True
     """
-    row = ((state or {}).get("groups", {}).get("Clipboard") or {}).get("Offers", "")
+    row = ((state or {}).get("groups", {}).get("Clipboard") or {}).get(
+        "Offers", ""
+    )
     head = row.split(" ", 1)[0]
     return int(head) if head.isdigit() else None
 
@@ -1872,22 +2087,56 @@ def chord_events(mods, code, commands=None):
     keyUp MetaLeft 0 None
     """
     bits = {"Alt": 1, "Control": 2, "Meta": 4, "Shift": 8}
-    keys = {"Control": ("ControlLeft", 17), "Meta": ("MetaLeft", 91), "Shift": ("ShiftLeft", 16), "Alt": ("AltLeft", 18)}
+    keys = {
+        "Control": ("ControlLeft", 17),
+        "Meta": ("MetaLeft", 91),
+        "Shift": ("ShiftLeft", 16),
+        "Alt": ("AltLeft", 18),
+    }
     out = []
     held = 0
     for m in mods:
         held |= bits[m]
-        out.append({"type": "rawKeyDown", "code": keys[m][0], "key": m, "windowsVirtualKeyCode": keys[m][1],
-                    "modifiers": held})
+        out.append(
+            {
+                "type": "rawKeyDown",
+                "code": keys[m][0],
+                "key": m,
+                "windowsVirtualKeyCode": keys[m][1],
+                "modifiers": held,
+            }
+        )
     letter = code[3]
-    down = {"type": "keyDown", "code": code, "key": letter.lower(), "windowsVirtualKeyCode": ord(letter), "modifiers": held}
+    down = {
+        "type": "keyDown",
+        "code": code,
+        "key": letter.lower(),
+        "windowsVirtualKeyCode": ord(letter),
+        "modifiers": held,
+    }
     if commands:
         down["commands"] = commands
     out.append(down)
-    out.append({"type": "keyUp", "code": code, "key": letter.lower(), "windowsVirtualKeyCode": ord(letter), "modifiers": held})
+    out.append(
+        {
+            "type": "keyUp",
+            "code": code,
+            "key": letter.lower(),
+            "windowsVirtualKeyCode": ord(letter),
+            "modifiers": held,
+        }
+    )
     for m in reversed(mods):
         held &= ~bits[m]
-        out.append({"type": "keyUp", "code": keys[m][0], "key": m, "windowsVirtualKeyCode": keys[m][1], "modifiers": held})
+        out.append(
+            {
+                "type": "keyUp",
+                "code": keys[m][0],
+                "key": m,
+                "windowsVirtualKeyCode": keys[m][1],
+                "modifiers": held,
+            }
+        )
     return out
 
 
@@ -1897,9 +2146,17 @@ def clipboard_counts(page):
     session bar's status line, which names outcomes only."""
     state = page.evaluate(CLIPBOARD_STATE_JS) or {}
     rows = (state.get("groups") or {}).get("Clipboard") or {}
-    counts = ", ".join(f"{k} {v}" for k, v in rows.items() if k not in ("Mode", "Direction", "Control characters"))
-    status = page.evaluate("document.getElementById('sessionStatus').textContent")
-    return "Statistics: {}; the status line: {!r}".format(counts or "no Clipboard section", status)
+    counts = ", ".join(
+        f"{k} {v}"
+        for k, v in rows.items()
+        if k not in ("Mode", "Direction", "Control characters")
+    )
+    status = page.evaluate(
+        "document.getElementById('sessionStatus').textContent"
+    )
+    return "Statistics: {}; the status line: {!r}".format(
+        counts or "no Clipboard section", status
+    )
 
 
 def press_chord(page, mods, code, commands=None):
@@ -1914,9 +2171,16 @@ def canvas_click(page, x, y):
     testhost, 2026-09-29)."""
     rect = page.canvas_rect()
     size = page.canvas_size()
-    cx, cy = rect["x"] + x * rect["w"] / size["w"], rect["y"] + y * rect["h"] / size["h"]
-    for kind, dx, buttons, pause in (("mouseMoved", -10, 0, 0.3), ("mouseMoved", 0, 0, 0.3),
-                                     ("mousePressed", 0, 1, 0.05), ("mouseReleased", 0, 0, 0.1)):
+    cx, cy = (
+        rect["x"] + x * rect["w"] / size["w"],
+        rect["y"] + y * rect["h"] / size["h"],
+    )
+    for kind, dx, buttons, pause in (
+        ("mouseMoved", -10, 0, 0.3),
+        ("mouseMoved", 0, 0, 0.3),
+        ("mousePressed", 0, 1, 0.05),
+        ("mouseReleased", 0, 0, 0.1),
+    ):
         event = {"type": kind, "x": cx + dx, "y": cy, "buttons": buttons}
         if kind != "mouseMoved":
             event.update({"button": "left", "clickCount": 1})
@@ -1929,9 +2193,14 @@ def local_clipboard(page, text=None):
     page's own navigator.clipboard, with the permissions the run granted and
     a gesture, so nothing asks; what it reads stays in this process."""
     if text is not None:
-        return page.evaluate(f"navigator.clipboard.writeText({json.dumps(text)}).then(() => true)",
-                             await_promise=True, user_gesture=True)
-    return page.evaluate("navigator.clipboard.readText()", await_promise=True, user_gesture=True)
+        return page.evaluate(
+            f"navigator.clipboard.writeText({json.dumps(text)}).then(() => true)",
+            await_promise=True,
+            user_gesture=True,
+        )
+    return page.evaluate(
+        "navigator.clipboard.readText()", await_promise=True, user_gesture=True
+    )
 
 
 def offer_went(page, before):
@@ -1983,22 +2252,45 @@ def clipboard_checks(page, args, token):
 
     def report(check, outcome, note):
         results.append(outcome)
-        page.note("clipboard check {}: {}: {}".format(check, {True: "passed", False: "FAILED", None: "skipped"}[outcome], note))
+        page.note(
+            "clipboard check {}: {}: {}".format(
+                check,
+                {True: "passed", False: "FAILED", None: "skipped"}[outcome],
+                note,
+            )
+        )
 
     controls = args.clipboard_controls or "strip"
     time.sleep(1)
-    ok, note = clipboard_state_ok(page.evaluate(CLIPBOARD_STATE_JS), args.clipboard, controls, args.clipboard_auto)
+    ok, note = clipboard_state_ok(
+        page.evaluate(CLIPBOARD_STATE_JS),
+        args.clipboard,
+        controls,
+        args.clipboard_auto,
+    )
     report("1 connect() was given the card's settings", ok, note)
     if not args.clipboard_field:
-        report("2 to 5, the round trips", None, "no --clipboard-field, no field on the remote to paste into")
+        report(
+            "2 to 5, the round trips",
+            None,
+            "no --clipboard-field, no field on the remote to paste into",
+        )
         return all(r is not False for r in results)
     if args.clipboard != "both":
-        report("2 to 5, the round trips", None, f"they need text to cross both ways, and the run shares it {args.clipboard}")
+        report(
+            "2 to 5, the round trips",
+            None,
+            f"they need text to cross both ways, and the run shares it {args.clipboard}",
+        )
         return all(r is not False for r in results)
     x, y = (int(v) for v in args.clipboard_field.split(","))
     canvas_click(page, x, y)
     time.sleep(2)
-    chords = "Cmd+V and Cmd+C, sent as Ctrl+V and Ctrl+C" if args.mac else "Ctrl+V and Ctrl+C"
+    chords = (
+        "Cmd+V and Cmd+C, sent as Ctrl+V and Ctrl+C"
+        if args.mac
+        else "Ctrl+V and Ctrl+C"
+    )
 
     def round_trip(check, text, auto):
         offered, back = clipboard_round(page, args, text, auto)
@@ -2006,28 +2298,57 @@ def clipboard_checks(page, args, token):
             return False, back
         same = back == text
         came = "no text" if back is None else len(back)
-        report(check, same, "equal" if same else
-               f"{came} characters back where {len(text)} were offered; {clipboard_counts(page)}")
+        report(
+            check,
+            same,
+            "equal"
+            if same
+            else f"{came} characters back where {len(text)} were offered; {clipboard_counts(page)}",
+        )
         return True, back
 
     if args.clipboard_auto:
-        offered, _ = round_trip("2 automatic mode: a marker written here is offered with no key, pasted and "
-                                f"copied back ({chords})", clipboard_marker(token) + " auto", True)
+        offered, _ = round_trip(
+            "2 automatic mode: a marker written here is offered with no key, pasted and "
+            f"copied back ({chords})",
+            clipboard_marker(token) + " auto",
+            True,
+        )
         if not offered:
-            report("2 automatic mode", False, "a marker written to this browser's clipboard was not offered: "
-                   "no clipboardchange came, or its read was refused; " + clipboard_counts(page))
+            report(
+                "2 automatic mode",
+                False,
+                "a marker written to this browser's clipboard was not offered: "
+                "no clipboardchange came, or its read was refused; "
+                + clipboard_counts(page),
+            )
     else:
-        report("2 automatic mode", None, "the run's card has it off (--clipboard-auto)")
-    offered, _ = round_trip(f"3 the paste command's paste event offers a marker, pasted and copied back ({chords})",
-                            clipboard_marker(token), False)
+        report(
+            "2 automatic mode",
+            None,
+            "the run's card has it off (--clipboard-auto)",
+        )
+    offered, _ = round_trip(
+        f"3 the paste command's paste event offers a marker, pasted and copied back ({chords})",
+        clipboard_marker(token),
+        False,
+    )
     if not offered:
-        report("3 the paste command", None, "no offer: this Chrome fired no paste event for it, and the key-driven "
-               "route is a Mac's to check")
+        report(
+            "3 the paste command",
+            None,
+            "no offer: this Chrome fired no paste event for it, and the key-driven "
+            "route is a Mac's to check",
+        )
     else:
         want = cleaned(control_marker(token), controls)
         _, back = clipboard_round(page, args, control_marker(token))
         ok, note = compare_controls(back or "", want)
-        report(f"5 the control marker under {controls}", ok, note if ok else note + "; " + clipboard_counts(page))
+        report(
+            f"5 the control marker under {controls}",
+            ok,
+            note if ok else note + "; " + clipboard_counts(page),
+        )
     # Nothing is left in the field at the greeter.
     press_chord(page, ["Control"], "KeyA")
     key_event(page, "keyDown", "Delete", "Delete", 46)
@@ -2036,63 +2357,156 @@ def clipboard_checks(page, args, token):
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--url", default="https://127.0.0.1:9000/?log=debug", help="page URL on the proxy")
+    ap = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    ap.add_argument(
+        "--url",
+        default="https://127.0.0.1:9000/?log=debug",
+        help="page URL on the proxy",
+    )
     ap.add_argument("--host", default="localhost")
     ap.add_argument("--port", default=3389, type=int)
     ap.add_argument("--domain", default="")
     ap.add_argument("--user", required=True)
     ap.add_argument("--width", default=1280, type=int)
     ap.add_argument("--height", default=800, type=int)
-    ap.add_argument("--display", default=None,
-                    help="the Display choice to pick, by its option's value, which is the choice's name "
-                         "however the option reads, e.g. 'Two monitors in this window'; wins over "
-                         "--width/--height for the choice, which still size the window. A choice the "
-                         "page has switched off ends the run without connecting")
-    ap.add_argument("--expect-refusal", action="store_true",
-                    help="check that the page refuses the --display choice, which must be 'Use all "
-                         "screens': the page must have the option switched off, with a reason in its "
-                         "text; press Connect all the same, exit 0 once #status reads 'Use all "
-                         "screens: ' and that reason, and non-zero on Connected or any other ending; "
-                         "runs no actions")
-    ap.add_argument("--out", default="repro-out", help="directory for console.log and screenshots")
-    ap.add_argument("--chrome", default=None, help="Chrome binary (auto-detected per platform if unset)")
-    ap.add_argument("--password-stdin", action="store_true", help="read the password from stdin instead of RDP_PASSWORD")
-    ap.add_argument("--capture", metavar="DIR", help="record the H.264 stream WebCodecs receives into DIR (frames.json + stream.h264)")
-    ap.add_argument("--perf", metavar="DIR", help="measure decode latency, queue depth, black frames and paint timing into DIR (perf.txt + perf.json)")
-    ap.add_argument("--headed", action="store_true", help="run a visible Chrome window instead of headless (a Mac needs this to use the VideoToolbox hardware decoder)")
-    ap.add_argument("--gui", action="store_true", help="macOS: launch a real Chrome window in the logged-in GUI session via `open` and drive it over a debug port (the only way to get VideoToolbox hardware decode)")
-    ap.add_argument("--debug-port", type=int, default=0, help="remote debugging port for --gui; 0 (the default) lets Chrome pick a free one, read back from the profile's DevToolsActivePort, so no other local process can count on a known port while the password is in the page")
-    ap.add_argument("--software-decode", action="store_true", help="force software H.264 decode (--disable-gpu); default lets Chrome use the hardware decoder")
-    ap.add_argument("--audio", action="store_true", help="turn the card's Play remote audio on, for a session with sound")
-    ap.add_argument("--clipboard", choices=CLIPBOARD_DIRECTIONS,
-                    help="share the clipboard this way from the card, and once Connected and the actions run, "
-                         "check the clipboard's list; 'off' checks nothing but a session without it")
-    ap.add_argument("--clipboard-controls", choices=CLIPBOARD_CONTROLS,
-                    help="the card's Control characters for --clipboard (the page's default, strip, if unset)")
-    ap.add_argument("--clipboard-auto", action="store_true", help="tick the card's Automatic (Chrome) for --clipboard")
-    ap.add_argument("--clipboard-field", metavar="X,Y",
-                    help="canvas pixels of a text field on the remote to paste into and copy back from, clicked "
-                         "once: the greeter's \"Not listed?\" at the login screen. Nothing is ever submitted")
-    ap.add_argument("--mac", action="store_true",
-                    help="run the page as on macOS (navigator.platform MacIntel): Cmd+V and Cmd+C are the chords")
-    ap.add_argument("-v", "--verbose", action="store_true",
-                    help="say every DevTools call, wait and page load at DEBUG, on stdout as in the console log")
-    ap.add_argument("--device-scale-factor", type=float, default=None, metavar="RATIO",
-                    help="show the page this devicePixelRatio (Emulation.setDeviceMetricsOverride), "
-                         "e.g. 1.1 for a 110%% zoom or 2 for a Retina display")
+    ap.add_argument(
+        "--display",
+        default=None,
+        help="the Display choice to pick, by its option's value, which is the choice's name "
+        "however the option reads, e.g. 'Two monitors in this window'; wins over "
+        "--width/--height for the choice, which still size the window. A choice the "
+        "page has switched off ends the run without connecting",
+    )
+    ap.add_argument(
+        "--expect-refusal",
+        action="store_true",
+        help="check that the page refuses the --display choice, which must be 'Use all "
+        "screens': the page must have the option switched off, with a reason in its "
+        "text; press Connect all the same, exit 0 once #status reads 'Use all "
+        "screens: ' and that reason, and non-zero on Connected or any other ending; "
+        "runs no actions",
+    )
+    ap.add_argument(
+        "--out",
+        default="repro-out",
+        help="directory for console.log and screenshots",
+    )
+    ap.add_argument(
+        "--chrome",
+        default=None,
+        help="Chrome binary (auto-detected per platform if unset)",
+    )
+    ap.add_argument(
+        "--password-stdin",
+        action="store_true",
+        help="read the password from stdin instead of RDP_PASSWORD",
+    )
+    ap.add_argument(
+        "--capture",
+        metavar="DIR",
+        help="record the H.264 stream WebCodecs receives into DIR (frames.json + stream.h264)",
+    )
+    ap.add_argument(
+        "--perf",
+        metavar="DIR",
+        help="measure decode latency, queue depth, black frames and paint timing into DIR (perf.txt + perf.json)",
+    )
+    ap.add_argument(
+        "--headed",
+        action="store_true",
+        help="run a visible Chrome window instead of headless (a Mac needs this to use the VideoToolbox hardware decoder)",
+    )
+    ap.add_argument(
+        "--gui",
+        action="store_true",
+        help="macOS: launch a real Chrome window in the logged-in GUI session via `open` and drive it over a debug port (the only way to get VideoToolbox hardware decode)",
+    )
+    ap.add_argument(
+        "--debug-port",
+        type=int,
+        default=0,
+        help="remote debugging port for --gui; 0 (the default) lets Chrome pick a free one, read back from the profile's DevToolsActivePort, so no other local process can count on a known port while the password is in the page",
+    )
+    ap.add_argument(
+        "--software-decode",
+        action="store_true",
+        help="force software H.264 decode (--disable-gpu); default lets Chrome use the hardware decoder",
+    )
+    ap.add_argument(
+        "--audio",
+        action="store_true",
+        help="turn the card's Play remote audio on, for a session with sound",
+    )
+    ap.add_argument(
+        "--clipboard",
+        choices=CLIPBOARD_DIRECTIONS,
+        help="share the clipboard this way from the card, and once Connected and the actions run, "
+        "check the clipboard's list; 'off' checks nothing but a session without it",
+    )
+    ap.add_argument(
+        "--clipboard-controls",
+        choices=CLIPBOARD_CONTROLS,
+        help="the card's Control characters for --clipboard (the page's default, strip, if unset)",
+    )
+    ap.add_argument(
+        "--clipboard-auto",
+        action="store_true",
+        help="tick the card's Automatic (Chrome) for --clipboard",
+    )
+    ap.add_argument(
+        "--clipboard-field",
+        metavar="X,Y",
+        help="canvas pixels of a text field on the remote to paste into and copy back from, clicked "
+        'once: the greeter\'s "Not listed?" at the login screen. Nothing is ever submitted',
+    )
+    ap.add_argument(
+        "--mac",
+        action="store_true",
+        help="run the page as on macOS (navigator.platform MacIntel): Cmd+V and Cmd+C are the chords",
+    )
+    ap.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="say every DevTools call, wait and page load at DEBUG, on stdout as in the console log",
+    )
+    ap.add_argument(
+        "--device-scale-factor",
+        type=float,
+        default=None,
+        metavar="RATIO",
+        help="show the page this devicePixelRatio (Emulation.setDeviceMetricsOverride), "
+        "e.g. 1.1 for a 110%% zoom or 2 for a Retina display",
+    )
     ap.add_argument("actions", nargs="*")
     args = ap.parse_args()
     harness_log.setup(args.verbose)
     if args.expect_refusal and args.display != ALL_SCREENS:
-        ap.error(f"--expect-refusal checks that the page refuses --display '{ALL_SCREENS}'; give that")
+        ap.error(
+            f"--expect-refusal checks that the page refuses --display '{ALL_SCREENS}'; give that"
+        )
     if args.expect_refusal and args.actions:
-        ap.error("--expect-refusal runs no actions: a refusal leaves no session to run them in")
+        ap.error(
+            "--expect-refusal runs no actions: a refusal leaves no session to run them in"
+        )
     if args.expect_refusal and args.clipboard:
         ap.error("--expect-refusal leaves no session for --clipboard to check")
-    if (args.clipboard_controls or args.clipboard_auto or args.clipboard_field) and not args.clipboard:
-        ap.error("--clipboard-controls, --clipboard-auto and --clipboard-field set and check --clipboard; give it")
-    if args.clipboard_field and len([v for v in args.clipboard_field.split(",") if v.strip().isdigit()]) != 2:
+    if (
+        args.clipboard_controls or args.clipboard_auto or args.clipboard_field
+    ) and not args.clipboard:
+        ap.error(
+            "--clipboard-controls, --clipboard-auto and --clipboard-field set and check --clipboard; give it"
+        )
+    if (
+        args.clipboard_field
+        and len(
+            [v for v in args.clipboard_field.split(",") if v.strip().isdigit()]
+        )
+        != 2
+    ):
         ap.error("--clipboard-field is X,Y in canvas pixels")
     if args.device_scale_factor is not None:
         try:
@@ -2102,28 +2516,41 @@ def main():
 
     if args.gui and args.chrome:
         # --gui launches "Google Chrome" through `open`, which takes no binary.
-        ap.error("--chrome does nothing with --gui, which opens Google Chrome by name")
+        ap.error(
+            "--chrome does nothing with --gui, which opens Google Chrome by name"
+        )
     if not args.chrome:
-        for cand in ("google-chrome", "google-chrome-stable", "chromium",
-                     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-                     "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta"):
+        for cand in (
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Google Chrome Beta.app/Contents/MacOS/Google Chrome Beta",
+        ):
             if os.path.exists(cand) or shutil.which(cand):
                 args.chrome = cand
                 if cand == "chromium":
                     # Fedora's chromium has no H.264, so the page shows no
                     # video; say so rather than leave the run to look broken.
-                    log.warning("no Google Chrome found, using chromium, which has no H.264 on Fedora")
+                    log.warning(
+                        "no Google Chrome found, using chromium, which has no H.264 on Fedora"
+                    )
                 break
         args.chrome = args.chrome or "google-chrome"
 
-    password = sys.stdin.readline().rstrip("\n") if args.password_stdin else os.environ.get("RDP_PASSWORD", "")
+    password = (
+        sys.stdin.readline().rstrip("\n")
+        if args.password_stdin
+        else os.environ.get("RDP_PASSWORD", "")
+    )
     if not password:
         sys.exit("no password: set RDP_PASSWORD or pass --password-stdin")
 
     os.makedirs(args.out, exist_ok=True)
     # Chrome's own output for the whole run; handed to the child, closed
     # with the process.
-    chrome_log = open(os.path.join(args.out, "chrome.log"), "w")  # noqa: SIM115
+    # noqa: SIM115
+    chrome_log = open(os.path.join(args.out, "chrome.log"), "w")
     profile = os.path.abspath(os.path.join(args.out, "chrome-profile"))
     if args.gui:
         # macOS: `open` launches Chrome in the logged-in aqua session (a real
@@ -2133,14 +2560,23 @@ def main():
             os.remove(active)  # a stale one names an old port
         except FileNotFoundError:
             pass
-        common = [f"--remote-debugging-port={args.debug_port}",
-                  "--user-data-dir=" + profile, "--ignore-certificate-errors",
-                  "--no-first-run", "--autoplay-policy=no-user-gesture-required", MUTE_AUDIO,
-                  f"--window-size={args.width + 40},{args.height + 120}"]
+        common = [
+            f"--remote-debugging-port={args.debug_port}",
+            "--user-data-dir=" + profile,
+            "--ignore-certificate-errors",
+            "--no-first-run",
+            "--autoplay-policy=no-user-gesture-required",
+            MUTE_AUDIO,
+            f"--window-size={args.width + 40},{args.height + 120}",
+        ]
         if args.software_decode:
             common.append("--disable-gpu")
-        subprocess.run(["open", "-na", "Google Chrome", "--args"] + common + ["about:blank"],
-                       check=True)
+        subprocess.run(
+            ["open", "-na", "Google Chrome", "--args"]
+            + common
+            + ["about:blank"],
+            check=True,
+        )
         deadline = time.monotonic() + 25
         cdp = None
         port = args.debug_port
@@ -2150,18 +2586,29 @@ def main():
                 cdp = WsCdp(port)
                 break
             except (OSError, ValueError, KeyError):
-                # No port file yet, a port it names that nothing answers on,
-                # or an answer without the socket URL: Chrome is still coming up.
+                # No port file yet, a port it names that nothing answers on, or
+                # an answer without the socket URL: Chrome is still coming up.
                 time.sleep(0.3)
         if cdp is None:
-            sys.exit("could not attach to Chrome on debug port %s" % (port or "(none written)"))
+            sys.exit(
+                "could not attach to Chrome on debug port %s"
+                % (port or "(none written)")
+            )
     else:
-        argv = [args.chrome, "--no-sandbox", "--no-first-run",
-                "--remote-debugging-pipe", "--user-data-dir=" + profile,
-                "--ignore-certificate-errors",  # accept the proxy's self-signed HTTPS cert
-                f"--window-size={args.width + 40},{args.height + 120}",
-                "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
-                "--autoplay-policy=no-user-gesture-required", MUTE_AUDIO]
+        argv = [
+            args.chrome,
+            "--no-sandbox",
+            "--no-first-run",
+            "--remote-debugging-pipe",
+            "--user-data-dir=" + profile,
+            # accept the proxy's self-signed HTTPS cert
+            "--ignore-certificate-errors",
+            f"--window-size={args.width + 40},{args.height + 120}",
+            "--disable-background-timer-throttling",
+            "--disable-renderer-backgrounding",
+            "--autoplay-policy=no-user-gesture-required",
+            MUTE_AUDIO,
+        ]
         if not args.headed:
             argv.append("--headless=new")
         if args.software_decode:
@@ -2179,14 +2626,28 @@ def main():
             # counts as focused, as a headless one does not.
             head, _, _ = url.partition("?")
             origin = "/".join(head.split("/")[:3])
-            cdp.call("Browser.grantPermissions", {
-                "permissions": ["clipboardReadWrite", "clipboardSanitizedWrite"], "origin": origin})
+            cdp.call(
+                "Browser.grantPermissions",
+                {
+                    "permissions": [
+                        "clipboardReadWrite",
+                        "clipboardSanitizedWrite",
+                    ],
+                    "origin": origin,
+                },
+            )
             page.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
         if args.mac:
             ua = cdp.call("Browser.getVersion")["userAgent"]
-            page.call("Emulation.setUserAgentOverride", {"userAgent": ua, "platform": "MacIntel"})
+            page.call(
+                "Emulation.setUserAgentOverride",
+                {"userAgent": ua, "platform": "MacIntel"},
+            )
         if args.device_scale_factor is not None:
-            page.call("Emulation.setDeviceMetricsOverride", device_metrics(args.device_scale_factor))
+            page.call(
+                "Emulation.setDeviceMetricsOverride",
+                device_metrics(args.device_scale_factor),
+            )
         page.navigate(url)
         page.note(f"loaded {url}")
         if args.device_scale_factor is not None:
@@ -2194,8 +2655,13 @@ def main():
             page.note(f"devicePixelRatio {dpr}")
             # Chrome holds the factor as a float32: 1.1 reads back as
             # 1.100000023841858.
-            if not isinstance(dpr, (int, float)) or abs(dpr - args.device_scale_factor) > 1e-6:
-                sys.exit(f"the page reads devicePixelRatio {dpr}, not --device-scale-factor {args.device_scale_factor}")
+            if (
+                not isinstance(dpr, (int, float))
+                or abs(dpr - args.device_scale_factor) > 1e-6
+            ):
+                sys.exit(
+                    f"the page reads devicePixelRatio {dpr}, not --device-scale-factor {args.device_scale_factor}"
+                )
         seeded = True
         if args.clipboard and args.clipboard_controls is None:
             seeded = seed_saved_entry(page, args, url)
@@ -2207,11 +2673,13 @@ def main():
             perf_mark(page, "connect pressed")
         ok = seeded and connect(page, args, password)
         if not ok and not args.expect_refusal:
-            # What the card says of a Connect that failed, as a person sees it: the box under
-            # the card, whose words the status line alone does not give.
+            # What the card says of a Connect that failed, as a person sees it:
+            # the box under the card, whose words the status line alone does
+            # not give.
             try:
                 save_page(page, os.path.join(args.out, "failed.png"))
-            except Exception as e:  # noqa: BLE001  # the picture's failure is said, not fatal
+            # noqa: BLE001  # the picture's failure is said, not fatal
+            except Exception as e:
                 page.note(f"no picture of the failed page: {e}")
         if ok and not args.expect_refusal:
             if args.perf:
@@ -2223,12 +2691,14 @@ def main():
         if args.capture:
             try:
                 dump_capture(page, args.capture)
-            except Exception as e:  # noqa: BLE001  # a dump's failure is said, not fatal
+            # noqa: BLE001  # a dump's failure is said, not fatal
+            except Exception as e:
                 page.note(f"capture dump failed: {e}")
         if args.perf:
             try:
                 dump_perf(page, args.perf)
-            except Exception as e:  # noqa: BLE001  # a dump's failure is said, not fatal
+            # noqa: BLE001  # a dump's failure is said, not fatal
+            except Exception as e:
                 page.note(f"perf dump failed: {e}")
     finally:
         cdp.close()

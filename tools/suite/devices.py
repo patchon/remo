@@ -50,31 +50,53 @@ seconds, then 880 Hz for two, each a whole number of cycles, so the loop has
 no seam. The guest's stage scene measures the frequency it hears and draws
 it as cells the harness reads off the remote screen.
 """
+
 import array
 import itertools
 import math
 import struct
 
-# The fake camera's picture (`camera_frame`), as Chrome plays it at its own frame rate.
+# The fake camera's picture (`camera_frame`), as Chrome plays it at its own
+# frame rate.
 CAMERA_W, CAMERA_H, CAMERA_FPS = 640, 480, 30
-# Frames before the picture loops: 8 s, so a check of a few seconds sees one loop at most.
+# Frames before the picture loops: 8 s, so a check of a few seconds sees one
+# loop at most.
 CAMERA_LOOP = 240
 # The row of cells: 17 of 36 pixels, centred, 40 pixels from the top.
 CELL, CELL_BITS = 36, 12
 CELL_COUNT = CELL_BITS + 5
 CELL_X0, CELL_Y0 = (CAMERA_W - CELL_COUNT * CELL) // 2, 40
-# Black and white as YCbCr's limited range has them (BT.601: 16 and 235), and the ground.
+# Black and white as YCbCr's limited range has them (BT.601: 16 and 235), and
+# the ground.
 BLACK, WHITE, GROUND = 16, 235, 128
-# The patches, each 80 x 80 at an even place, so no 2 x 2 block of the picture's 4:2:0 chroma
-# straddles two colours.
-PATCHES = (('red', (200, 40, 40)), ('green', (40, 160, 40)), ('blue', (40, 60, 200)),
-           ('yellow', (220, 200, 40)), ('magenta', (190, 40, 190)), ('cyan', (40, 180, 200)))
+# The patches, each 80 x 80 at an even place, so no 2 x 2 block of the
+# picture's 4:2:0 chroma straddles two colours.
+PATCHES = (
+    ("red", (200, 40, 40)),
+    ("green", (40, 160, 40)),
+    ("blue", (40, 60, 200)),
+    ("yellow", (220, 200, 40)),
+    ("magenta", (190, 40, 190)),
+    ("cyan", (40, 180, 200)),
+)
 PATCH, PATCH_X0, PATCH_STEP, PATCH_Y0 = 80, 32, 96, 320
 # The digits: seven segments each, for a person reading a screenshot.
 DIGIT_W, DIGIT_H, DIGIT_T, DIGIT_GAP, DIGIT_Y0 = 56, 104, 12, 16, 120
-DIGIT_SEGMENTS = ('abcdef', 'bc', 'abged', 'abgcd', 'fgbc', 'afgcd', 'afgedc', 'abc', 'abcdefg', 'abcdfg')
+DIGIT_SEGMENTS = (
+    "abcdef",
+    "bc",
+    "abged",
+    "abgcd",
+    "fgbc",
+    "afgcd",
+    "afgedc",
+    "abc",
+    "abcdefg",
+    "abcdfg",
+)
 
-# The fake microphone's tone (`tone_wav`), and the one --alter-tone swaps in for it.
+# The fake microphone's tone (`tone_wav`), and the one --alter-tone swaps in
+# for it.
 MIC_RATE = 48000
 MIC_TONES = ((440, 2.0), (880, 2.0))
 ALTERED_TONES = ((494, 2.0), (988, 2.0))
@@ -120,7 +142,10 @@ def cell_centres_x(width):
     >>> cell_centres_x(640)[:3], cell_centres_x(320)[:3]
     ([32, 68, 104], [16, 34, 52])
     """
-    return [int((CELL_X0 + (i + 0.5) * CELL) * width / CAMERA_W) for i in range(CELL_COUNT)]
+    return [
+        int((CELL_X0 + (i + 0.5) * CELL) * width / CAMERA_W)
+        for i in range(CELL_COUNT)
+    ]
 
 
 def ycbcr(rgb):
@@ -131,24 +156,32 @@ def ycbcr(rgb):
     ((91, 104, 198), (16, 128, 128), (235, 128, 128))
     """
     r, g, b = (v / 255 for v in rgb)
-    return (round(16 + 65.481 * r + 128.553 * g + 24.966 * b),
-            round(128 - 37.797 * r - 74.203 * g + 112.0 * b),
-            round(128 + 112.0 * r - 93.786 * g - 18.214 * b))
+    return (
+        round(16 + 65.481 * r + 128.553 * g + 24.966 * b),
+        round(128 - 37.797 * r - 74.203 * g + 112.0 * b),
+        round(128 + 112.0 * r - 93.786 * g - 18.214 * b),
+    )
 
 
 def _fill(plane, stride, x, y, w, h, value):
     run = bytes([value]) * w
     for row in range(y, y + h):
-        plane[row * stride + x:row * stride + x + w] = run
+        plane[row * stride + x : row * stride + x + w] = run
 
 
 def _digit_rects(digit):
     """The segments of a seven-segment digit as rectangles (x, y, w, h) in its box."""
     t, w, h, half = DIGIT_T, DIGIT_W, DIGIT_H, DIGIT_H // 2
     side = half - t - t // 2
-    rects = {'a': (t, 0, w - 2 * t, t), 'b': (w - t, t, t, side), 'c': (w - t, half + t // 2, t, side),
-             'd': (t, h - t, w - 2 * t, t), 'e': (0, half + t // 2, t, side), 'f': (0, t, t, side),
-             'g': (t, half - t // 2, w - 2 * t, t)}
+    rects = {
+        "a": (t, 0, w - 2 * t, t),
+        "b": (w - t, t, t, side),
+        "c": (w - t, half + t // 2, t, side),
+        "d": (t, h - t, w - 2 * t, t),
+        "e": (0, half + t // 2, t, side),
+        "f": (0, t, t, side),
+        "g": (t, half - t // 2, w - 2 * t, t),
+    }
     return [rects[s] for s in DIGIT_SEGMENTS[digit]]
 
 
@@ -160,12 +193,28 @@ def camera_frame(n):
     blue = bytearray([128]) * (w * h // 4)
     red = bytearray([128]) * (w * h // 4)
     for i, bit in enumerate(camera_cells(n)):
-        _fill(luma, w, CELL_X0 + i * CELL, CELL_Y0, CELL, CELL, WHITE if bit else BLACK)
-    digits = f'{n % 1000:03d}'
+        _fill(
+            luma,
+            w,
+            CELL_X0 + i * CELL,
+            CELL_Y0,
+            CELL,
+            CELL,
+            WHITE if bit else BLACK,
+        )
+    digits = f"{n % 1000:03d}"
     x0 = (w - (len(digits) * DIGIT_W + (len(digits) - 1) * DIGIT_GAP)) // 2
     for k, digit in enumerate(digits):
         for x, y, dw, dh in _digit_rects(int(digit)):
-            _fill(luma, w, x0 + k * (DIGIT_W + DIGIT_GAP) + x, DIGIT_Y0 + y, dw, dh, WHITE)
+            _fill(
+                luma,
+                w,
+                x0 + k * (DIGIT_W + DIGIT_GAP) + x,
+                DIGIT_Y0 + y,
+                dw,
+                dh,
+                WHITE,
+            )
     for i, (_, rgb) in enumerate(PATCHES):
         y_, cb, cr = ycbcr(rgb)
         x = PATCH_X0 + i * PATCH_STEP
@@ -188,11 +237,13 @@ def write_y4m(path, frames=CAMERA_LOOP, frozen=False):
     >>> data.count(b'FRAME\\n'), len(data) == len(data.split(b'\\n', 1)[0]) + 1 + 3 * (6 + 640 * 480 * 3 // 2)
     (3, True)
     """
-    with open(path, 'wb') as f:
-        f.write(f'YUV4MPEG2 W{CAMERA_W} H{CAMERA_H} F{CAMERA_FPS}:1 Ip A1:1 C420jpeg\n'.encode())
+    with open(path, "wb") as f:
+        f.write(
+            f"YUV4MPEG2 W{CAMERA_W} H{CAMERA_H} F{CAMERA_FPS}:1 Ip A1:1 C420jpeg\n".encode()
+        )
         still = camera_frame(0) if frozen else None
         for n in range(frames):
-            f.write(b'FRAME\n')
+            f.write(b"FRAME\n")
             f.write(still or camera_frame(n))
 
 
@@ -204,7 +255,10 @@ def picture_point(rect, x, y):
     ((580, 410), (32, 58))
     """
     rx, ry, rw, rh = rect
-    return (int(rx + (x + 0.5) * rw / CAMERA_W), int(ry + (y + 0.5) * rh / CAMERA_H))
+    return (
+        int(rx + (x + 0.5) * rw / CAMERA_W),
+        int(ry + (y + 0.5) * rh / CAMERA_H),
+    )
 
 
 def camera_strip(rect):
@@ -217,8 +271,14 @@ def camera_strip(rect):
     """
     rx, _, rw, _ = (round(v) for v in rect)
     _, y = picture_point(rect, 0, CELL_Y0 + CELL // 2)
-    return {'name': 'frame', 'x': rx, 'y': y, 'w': rw, 'centres': cell_centres_x(rw),
-            'half': max(1, int(CELL * rw / CAMERA_W / 4))}
+    return {
+        "name": "frame",
+        "x": rx,
+        "y": y,
+        "w": rw,
+        "centres": cell_centres_x(rw),
+        "half": max(1, int(CELL * rw / CAMERA_W / 4)),
+    }
 
 
 def patch_boxes(rect):
@@ -231,7 +291,9 @@ def patch_boxes(rect):
     for i, (name, _) in enumerate(PATCHES):
         x = PATCH_X0 + i * PATCH_STEP
         x0, y0 = picture_point(rect, x + PATCH // 4, PATCH_Y0 + PATCH // 4)
-        x1, y1 = picture_point(rect, x + 3 * PATCH // 4, PATCH_Y0 + 3 * PATCH // 4)
+        x1, y1 = picture_point(
+            rect, x + 3 * PATCH // 4, PATCH_Y0 + 3 * PATCH // 4
+        )
         out.append((name, x0, y0, x1, y1))
     return out
 
@@ -256,17 +318,24 @@ def colour_faults(measured, bound):
     colours = dict(PATCHES)
     for name, got in measured.items():
         if got is None:
-            faults.append(f'the {name} patch was not read')
+            faults.append(f"the {name} patch was not read")
             continue
         got = tuple(round(v) for v in got)
-        near = min(colours, key=lambda other: sum((a - b) ** 2 for a, b in zip(got, colours[other])))
+        near = min(
+            colours,
+            key=lambda other: sum(
+                (a - b) ** 2 for a, b in zip(got, colours[other])
+            ),
+        )
         if near != name:
-            faults.append(f'the {name} patch is {got}, nearest the {near} one')
+            faults.append(f"the {name} patch is {got}, nearest the {near} one")
             continue
         off = max(abs(a - b) for a, b in zip(got, colours[name]))
         if off > bound:
-            faults.append(f'the {name} patch is {got}, {off} levels from {colours[name]} in one channel, '
-                          f'more than {bound}')
+            faults.append(
+                f"the {name} patch is {got}, {off} levels from {colours[name]} in one channel, "
+                f"more than {bound}"
+            )
     return faults
 
 
@@ -291,19 +360,36 @@ def camera_faults(seen, seconds, floor, loop=CAMERA_LOOP):
     """
     numbers = [n for _, n in seen]
     distinct = len(set(numbers))
-    back = [(a, b) for a, b in itertools.pairwise(numbers) if (b - a) % loop >= loop // 2]
+    back = [
+        (a, b)
+        for a, b in itertools.pairwise(numbers)
+        if (b - a) % loop >= loop // 2
+    ]
     times = [t for t, _ in seen]
-    facts = {'distinct': distinct, 'changes': max(0, len(seen) - 1), 'back': len(back),
-             'per_second': round(distinct / seconds, 1) if seconds else 0,
-             'longest_ms': max((b - a for a, b in itertools.pairwise(times)), default=None),
-             'longest_step': max(((b - a) % loop for a, b in itertools.pairwise(numbers)), default=None)}
+    facts = {
+        "distinct": distinct,
+        "changes": max(0, len(seen) - 1),
+        "back": len(back),
+        "per_second": round(distinct / seconds, 1) if seconds else 0,
+        "longest_ms": max(
+            (b - a for a, b in itertools.pairwise(times)), default=None
+        ),
+        "longest_step": max(
+            ((b - a) % loop for a, b in itertools.pairwise(numbers)),
+            default=None,
+        ),
+    }
     faults = []
     if seconds and distinct / seconds < floor:
-        faults.append(f'the camera showed {distinct} different frame number{"" if distinct == 1 else "s"} in '
-                      f'{seconds} s, {round(distinct / seconds, 1)} a second, where {floor:g} a second are held')
+        faults.append(
+            f"the camera showed {distinct} different frame number{'' if distinct == 1 else 's'} in "
+            f"{seconds} s, {round(distinct / seconds, 1)} a second, where {floor:g} a second are held"
+        )
     if back:
-        faults.append(f'the camera went back {len(back)} time{"" if len(back) == 1 else "s"}, the first from '
-                      f'{back[0][0]} to {back[0][1]}')
+        faults.append(
+            f"the camera went back {len(back)} time{'' if len(back) == 1 else 's'}, the first from "
+            f"{back[0][0]} to {back[0][1]}"
+        )
     return faults, facts
 
 
@@ -321,7 +407,10 @@ def camera_delays(encoded, shown, loop=CAMERA_LOOP, fps=CAMERA_FPS):
     half = loop / fps * 1000 / 2
     out = []
     for when, n in shown:
-        first = min((t for t, m in encoded if m == n and when - half <= t <= when), default=None)
+        first = min(
+            (t for t, m in encoded if m == n and when - half <= t <= when),
+            default=None,
+        )
         if first is not None:
             out.append(round(when - first))
     return out
@@ -343,17 +432,29 @@ def tone_wav(tones=MIC_TONES, rate=MIC_RATE, level=0.5):
     ...
     ValueError: 441 Hz for 0.5 s is no whole number of cycles
     """
-    samples = array.array('h')
+    samples = array.array("h")
     for hz, seconds in tones:
         cycles = hz * seconds
         if abs(cycles - round(cycles)) > 1e-9:
-            raise ValueError(f'{hz} Hz for {seconds} s is no whole number of cycles')
+            raise ValueError(
+                f"{hz} Hz for {seconds} s is no whole number of cycles"
+            )
         frames = round(seconds * rate)
-        samples.extend(round(level * 32767 * math.sin(2 * math.pi * hz * k / rate)) for k in range(frames))
+        samples.extend(
+            round(level * 32767 * math.sin(2 * math.pi * hz * k / rate))
+            for k in range(frames)
+        )
     body = samples.tobytes()
-    return (b'RIFF' + struct.pack('<I', 36 + len(body)) + b'WAVE'
-            + b'fmt ' + struct.pack('<IHHIIHH', 16, 1, 1, rate, rate * 2, 2, 16)
-            + b'data' + struct.pack('<I', len(body)) + body)
+    return (
+        b"RIFF"
+        + struct.pack("<I", 36 + len(body))
+        + b"WAVE"
+        + b"fmt "
+        + struct.pack("<IHHIIHH", 16, 1, 1, rate, rate * 2, 2, 16)
+        + b"data"
+        + struct.pack("<I", len(body))
+        + body
+    )
 
 
 def heard_spans(samples, start, end):
@@ -400,34 +501,58 @@ def mic_faults(samples, phases, bin_hz, want=tuple(hz for hz, _ in MIC_TONES)):
         loud = [(ms, peak) for ms, peak in spans if peak]
         loud_ms = sum(ms for ms, _ in loud)
         if not total:
-            faults.append(f'{name}: nothing was read')
+            faults.append(f"{name}: nothing was read")
             continue
         by_peak = {}
         for ms, peak in loud:
             by_peak[peak] = by_peak.get(peak, 0) + ms
-        heard = ', '.join(f'{peak} Hz {round(100 * ms / loud_ms)} %'
-                          for peak, ms in sorted(by_peak.items(), key=lambda kv: -kv[1])[:4]) if loud_ms else ''
-        if what == 'silence':
+        heard = (
+            ", ".join(
+                f"{peak} Hz {round(100 * ms / loud_ms)} %"
+                for peak, ms in sorted(by_peak.items(), key=lambda kv: -kv[1])[
+                    :4
+                ]
+            )
+            if loud_ms
+            else ""
+        )
+        if what == "silence":
             if loud_ms > 0.05 * total:
-                faults.append(f'{name}: sound {round(100 * loud_ms / total)} % of the time, where silence is held: {heard}')
+                faults.append(
+                    f"{name}: sound {round(100 * loud_ms / total)} % of the time, where silence is held: {heard}"
+                )
             continue
         if loud_ms < 0.8 * total:
-            faults.append(f'{name}: sound {round(100 * loud_ms / total)} % of the time, where the tones are held')
+            faults.append(
+                f"{name}: sound {round(100 * loud_ms / total)} % of the time, where the tones are held"
+            )
             continue
-        shares = [sum(ms for ms, peak in loud if abs(peak - hz) <= bin_hz + 1) / loud_ms for hz in want]
+        shares = [
+            sum(ms for ms, peak in loud if abs(peak - hz) <= bin_hz + 1)
+            / loud_ms
+            for hz in want
+        ]
         if min(shares) < 0.2 or sum(shares) < 0.85:
-            faults.append(f'{name}: ' + ', '.join(f'{round(100 * s)} % of the sound was at {hz} Hz' if i == 0 else
-                                                   f'{round(100 * s)} % at {hz} Hz' for i, (hz, s) in enumerate(zip(want, shares)))
-                          + f', where a fifth of each and 85 % of the two are held; it was at {heard}')
+            faults.append(
+                f"{name}: "
+                + ", ".join(
+                    f"{round(100 * s)} % of the sound was at {hz} Hz"
+                    if i == 0
+                    else f"{round(100 * s)} % at {hz} Hz"
+                    for i, (hz, s) in enumerate(zip(want, shares))
+                )
+                + f", where a fifth of each and 85 % of the two are held; it was at {heard}"
+            )
     return faults
 
 
-# The reader of cells off the remote screen, asked of the page at every animation frame: for each
-# strip, a line of three pixels' height through its cells' middles (window.remoPixels, wherever the
-# page draws), each cell its luma averaged over `half` pixels each side of its middle, and the
-# number the cells say. The numbers are kept each time one changes, with the moment on the wall
-# clock and on the page's own (the page's encoder tap is timed on that one); a read in which any
-# strip says no number is counted, never kept.
+# The reader of cells off the remote screen, asked of the page at every
+# animation frame: for each strip, a line of three pixels' height through its
+# cells' middles (window.remoPixels, wherever the page draws), each cell its
+# luma averaged over `half` pixels each side of its middle, and the number the
+# cells say. The numbers are kept each time one changes, with the moment on the
+# wall clock and on the page's own (the page's encoder tap is timed on that
+# one); a read in which any strip says no number is counted, never kept.
 STRIPS_JS = """
 (() => {
   const strips = STRIPS;
@@ -479,7 +604,8 @@ STRIPS_JS = """
 def strips_js(strips):
     """STRIPS_JS for `strips`, each a dict of name, x, y, w, centres and half (camera_strip)."""
     import json
-    return STRIPS_JS.replace('STRIPS', json.dumps(strips))
+
+    return STRIPS_JS.replace("STRIPS", json.dumps(strips))
 
 
 def stage_strip(place):
@@ -489,18 +615,27 @@ def stage_strip(place):
     >>> stage_strip({'name': 'peak', 'x': 40, 'y': 100, 'cell': 24, 'bits': 16})['centres'][:3]
     [12, 36, 60]
     """
-    cells = place['bits'] + 5
-    return {'name': place.get('name', ''), 'x': place['x'], 'y': place['y'] + place['cell'] // 2,
-            'w': cells * place['cell'], 'centres': [(i * place['cell']) + place['cell'] // 2 for i in range(cells)],
-            'half': max(1, place['cell'] // 4)}
+    cells = place["bits"] + 5
+    return {
+        "name": place.get("name", ""),
+        "x": place["x"],
+        "y": place["y"] + place["cell"] // 2,
+        "w": cells * place["cell"],
+        "centres": [
+            (i * place["cell"]) + place["cell"] // 2 for i in range(cells)
+        ],
+        "half": max(1, place["cell"] // 4),
+    }
 
 
-# Put in the page before it loads: each frame the page hands its camera's H.264 encoder
-# (WebCodecs' VideoEncoder.encode, which the page calls for each sample the remote desktop asks
-# for) is read for the number the fake camera drew in it, and kept with the moment, on the page's
-# clock: what the remote screen's numbers are timed from. Nothing in the page knows of it. With
-# FREEZE, every frame after the first is replaced by the first, so the page answers each sample
-# with the same picture: --alter-camera, the check's own check, which has to fail.
+# Put in the page before it loads: each frame the page hands its camera's H.264
+# encoder (WebCodecs' VideoEncoder.encode, which the page calls for each sample
+# the remote desktop asks for) is read for the number the fake camera drew in
+# it, and kept with the moment, on the page's clock: what the remote screen's
+# numbers are timed from. Nothing in the page knows of it. With FREEZE, every
+# frame after the first is replaced by the first, so the page answers each
+# sample with the same picture: --alter-camera, the check's own check, which
+# has to fail.
 CAMERA_TAP_JS = """
 ((freeze) => {
   const tap = window.__remoCamera = { encoded: [], calls: 0, unread: 0, froze: 0 };
@@ -558,21 +693,33 @@ def camera_tap_js(freeze):
     (True, True)
     """
     import json
-    centres = [round((CELL_X0 + (i + 0.5) * CELL) / CAMERA_W, 6) for i in range(CELL_COUNT)]
-    return (CAMERA_TAP_JS.replace('ROW_FRACTION', f'{(CELL_Y0 + CELL / 2) / CAMERA_H:.6f}')
-            .replace('CENTRE_FRACTIONS', json.dumps(centres)).replace('FREEZE', 'true' if freeze else 'false'))
+
+    centres = [
+        round((CELL_X0 + (i + 0.5) * CELL) / CAMERA_W, 6)
+        for i in range(CELL_COUNT)
+    ]
+    return (
+        CAMERA_TAP_JS.replace(
+            "ROW_FRACTION", f"{(CELL_Y0 + CELL / 2) / CAMERA_H:.6f}"
+        )
+        .replace("CENTRE_FRACTIONS", json.dumps(centres))
+        .replace("FREEZE", "true" if freeze else "false")
+    )
 
 
-# The page's Devices, a topic of the session window's Settings (static/index.html: the bar's
-# #settingsBtn opens the window, #navDevices shows #paneDevices; until 2026-12-04 a popover of the
-# bar's own), and in it the switch whose name says `wanted` turned on or off, as a person would:
-# Settings pressed to open the window where it is closed and Devices chosen where another topic
-# shows, then the switch pressed where it is not already as wanted; or, without `press`, the
-# switch's state read and nothing pressed. What it finds, and what the pane says, is the answer;
-# nothing of the page's internals is read but those elements and the switches in the pane. Shown
-# is seen: the window closed keeps its boxes and is hidden by its visibility (CSSOM View,
-# checkVisibility), which a test of its boxes alone took for open, so that the switch was pressed
-# in a window nobody could see (found 2026-12-04).
+# The page's Devices, a topic of the session window's Settings
+# (static/index.html: the bar's #settingsBtn opens the window, #navDevices
+# shows #paneDevices; until 2026-12-04 a popover of the bar's own), and in it
+# the switch whose name says `wanted` turned on or off, as a person would:
+# Settings pressed to open the window where it is closed and Devices chosen
+# where another topic shows, then the switch pressed where it is not already as
+# wanted; or, without `press`, the switch's state read and nothing pressed.
+# What it finds, and what the pane says, is the answer; nothing of the page's
+# internals is read but those elements and the switches in the pane. Shown is
+# seen: the window closed keeps its boxes and is hidden by its visibility
+# (CSSOM View, checkVisibility), which a test of its boxes alone took for open,
+# so that the switch was pressed in a window nobody could see (found
+# 2026-12-04).
 DEVICES_JS = """
 ((wanted, on, press) => {
   const settings = document.getElementById('settingsBtn');
@@ -627,11 +774,16 @@ def devices_js(wanted, on, press=True):
     True
     """
     import json
-    return DEVICES_JS.replace('WANTED, ON, PRESS', f'{json.dumps(wanted)}, {"true" if on else "false"}, '
-                                                   f'{"true" if press else "false"}')
+
+    return DEVICES_JS.replace(
+        "WANTED, ON, PRESS",
+        f"{json.dumps(wanted)}, {'true' if on else 'false'}, "
+        f"{'true' if press else 'false'}",
+    )
 
 
-# The session window closed again, where it is open: by Settings, which closes what it opened.
+# The session window closed again, where it is open: by Settings, which closes
+# what it opened.
 DEVICES_CLOSE_JS = """
 (() => {
   const settings = document.getElementById('settingsBtn');
@@ -642,8 +794,9 @@ DEVICES_CLOSE_JS = """
 """
 
 
-# The session bar's mark for the devices (static/input.mjs's devicesMarker), there only while
-# something is shared: whether it shows, its name, its picture and its light.
+# The session bar's mark for the devices (static/input.mjs's devicesMarker),
+# there only while something is shared: whether it shows, its name, its picture
+# and its light.
 MARK_JS = """
 (() => {
   const mark = document.getElementById('devicesMarker');
@@ -678,27 +831,44 @@ def mark_faults(mark, device, in_use):
     ['the page has no mark for the devices on its session bar']
     """
     if not isinstance(mark, dict):
-        return ['the page has no mark for the devices on its session bar']
-    name = mark.get('name')
+        return ["the page has no mark for the devices on its session bar"]
+    name = mark.get("name")
     if device is None:
-        return [f"the session bar's mark still shows, as {name!r}, with nothing shared"] if mark.get('shown') else []
-    if not mark.get('shown'):
-        return [f'the session bar shows no mark while the {device} is shared']
-    state = 'in use' if in_use else 'shared'
-    if mark.get('icon') != device:
-        return [f"the session bar's mark shows a {mark.get('icon') or 'nothing'}, as {name!r}, while the {device} is {state}"]
-    if bool(mark.get('lit')) != bool(in_use) or not str(name).lower().startswith(f'{device} {state}'):
-        return ["the session bar's mark says {!r}, its light {}, while the {} is {}".format(
-            name, 'on' if mark.get('lit') else 'off', device, state)]
+        return (
+            [
+                f"the session bar's mark still shows, as {name!r}, with nothing shared"
+            ]
+            if mark.get("shown")
+            else []
+        )
+    if not mark.get("shown"):
+        return [f"the session bar shows no mark while the {device} is shared"]
+    state = "in use" if in_use else "shared"
+    if mark.get("icon") != device:
+        return [
+            f"the session bar's mark shows a {mark.get('icon') or 'nothing'}, as {name!r}, while the {device} is {state}"
+        ]
+    if bool(mark.get("lit")) != bool(in_use) or not str(
+        name
+    ).lower().startswith(f"{device} {state}"):
+        return [
+            "the session bar's mark says {!r}, its light {}, while the {} is {}".format(
+                name, "on" if mark.get("lit") else "off", device, state
+            )
+        ]
     return []
 
 
-# What a camera its connection shares was offered as at the sign-in, for a connection that has
-# what the fake camera gives (`REMEMBERED_TYPES`, static/input.mjs's cameraTypesKept of it): whether
-# the browser lets the page use cameras with no question (Permissions' query), and Logs' lines of
-# the camera before the remote desktop first started its stream, the engine's `opened at` (the
-# camera turned on) and the page's `shared`.
-REMEMBERED_TYPES = [[CAMERA_W, CAMERA_H, CAMERA_FPS], [CAMERA_W // 2, CAMERA_H // 2, CAMERA_FPS]]
+# What a camera its connection shares was offered as at the sign-in, for a
+# connection that has what the fake camera gives (`REMEMBERED_TYPES`,
+# static/input.mjs's cameraTypesKept of it): whether the browser lets the page
+# use cameras with no question (Permissions' query), and Logs' lines of the
+# camera before the remote desktop first started its stream, the engine's
+# `opened at` (the camera turned on) and the page's `shared`.
+REMEMBERED_TYPES = [
+    [CAMERA_W, CAMERA_H, CAMERA_FPS],
+    [CAMERA_W // 2, CAMERA_H // 2, CAMERA_FPS],
+]
 SIGN_IN_JS = """
 (async () => {
   let allowed = 'unknown';
@@ -734,20 +904,27 @@ def sign_in_faults(how):
     ['the page said nothing of how the camera was shared at the sign-in']
     """
     if not isinstance(how, dict):
-        return ['the page said nothing of how the camera was shared at the sign-in']
-    if not how.get('started'):
+        return [
+            "the page said nothing of how the camera was shared at the sign-in"
+        ]
+    if not how.get("started"):
         return ["Logs has no line of the remote desktop's stream started"]
-    if not how.get('shared'):
-        return ["Logs has no line of the camera shared before the remote desktop's stream started"]
-    opened = how.get('opened') or 0
-    if how.get('allowed') == 'granted' and opened:
-        return ['the page turned the camera on {} time{} before the remote desktop used it, in a browser that already '
-                'lets it use cameras'.format(opened, '' if opened == 1 else 's')]
+    if not how.get("shared"):
+        return [
+            "Logs has no line of the camera shared before the remote desktop's stream started"
+        ]
+    opened = how.get("opened") or 0
+    if how.get("allowed") == "granted" and opened:
+        return [
+            "the page turned the camera on {} time{} before the remote desktop used it, in a browser that already "
+            "lets it use cameras".format(opened, "" if opened == 1 else "s")
+        ]
     return []
 
 
-# Each colour patch's mean colour where the remote screen shows it, read off the page's canvas
-# (window.remoPixels): (red, green, blue) by name, or null for a box with no pixel.
+# Each colour patch's mean colour where the remote screen shows it, read off
+# the page's canvas (window.remoPixels): (red, green, blue) by name, or null
+# for a box with no pixel.
 PATCHES_JS = """
 (async (boxes) => {
   const out = {};
@@ -765,7 +942,8 @@ PATCHES_JS = """
 def patches_js(boxes):
     """PATCHES_JS for `boxes` (patch_boxes)."""
     import json
-    return PATCHES_JS.replace('BOXES', json.dumps(boxes))
+
+    return PATCHES_JS.replace("BOXES", json.dumps(boxes))
 
 
 def mean_colours(reads):
@@ -777,7 +955,13 @@ def mean_colours(reads):
     out = {}
     for name in dict.fromkeys(name for read in reads for name in read):
         got = [read[name] for read in reads if read.get(name)]
-        out[name] = tuple(round(sum(c[i] for c in got) / len(got), 1) for i in range(3)) if got else None
+        out[name] = (
+            tuple(
+                round(sum(c[i] for c in got) / len(got), 1) for i in range(3)
+            )
+            if got
+            else None
+        )
     return out
 
 

@@ -8,6 +8,7 @@ Run from anywhere:
 
     python3 -I docs/images/src/robot-peeking/make.py
 """
+
 from pathlib import Path
 
 from PIL import Image
@@ -20,10 +21,16 @@ WIDTH = 315
 
 def main():
     robot = Image.open(HERE / "peeking.png").convert("RGBA")
-    robot = robot.crop(robot.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox())
-    robot = robot.resize((WIDTH, round(robot.height * WIDTH / robot.width)), Image.LANCZOS)
+    robot = robot.crop(
+        robot.getchannel("A").point(lambda a: 255 if a > 8 else 0).getbbox()
+    )
+    robot = robot.resize(
+        (WIDTH, round(robot.height * WIDTH / robot.width)), Image.LANCZOS
+    )
     robot.save(OUT, "WEBP", quality=90, method=6, exact=False)
-    print(f"{OUT.relative_to(ROOT)}: {robot.width} x {robot.height}, {OUT.stat().st_size} bytes")
+    print(
+        f"{OUT.relative_to(ROOT)}: {robot.width} x {robot.height}, {OUT.stat().st_size} bytes"
+    )
 
 
 main()

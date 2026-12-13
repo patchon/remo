@@ -25,6 +25,7 @@ The ring is the avatar's edge on the page, so it keeps WCAG 2.2's 3:1
 non-text contrast against GitHub's light page (#ffffff) and dark one
 (#0d1117); keep it so when changing the colours.
 """
+
 import json
 from collections import deque
 from pathlib import Path
@@ -35,9 +36,24 @@ HERE = Path(__file__).resolve().parent
 AVATARS = HERE.parents[1] / "avatars"
 # the sheet's grid, row by row, as the maintainer drew it
 GRID = [
-    ["rust-webassembly", "fast-performance", "end-to-end-encryption", "themes-customization"],
-    ["debugging-hacking", "video-audio", "multiple-monitors", "windows-linux-rdp"],
-    ["browser-based", "clipboard-file-transfer", "automatic-reconnection", "easy-to-use"],
+    [
+        "rust-webassembly",
+        "fast-performance",
+        "end-to-end-encryption",
+        "themes-customization",
+    ],
+    [
+        "debugging-hacking",
+        "video-audio",
+        "multiple-monitors",
+        "windows-linux-rdp",
+    ],
+    [
+        "browser-based",
+        "clipboard-file-transfer",
+        "automatic-reconnection",
+        "easy-to-use",
+    ],
 ]
 SOLID = 40
 REACH = 12
@@ -64,12 +80,19 @@ def cut(sheet):
                 piece.append((cx, cy))
                 for nx in (cx - 1, cx, cx + 1):
                     for ny in (cy - 1, cy, cy + 1):
-                        if 0 <= nx < w and 0 <= ny < h and not seen[ny * w + nx] and alpha[nx, ny] > SOLID:
+                        if (
+                            0 <= nx < w
+                            and 0 <= ny < h
+                            and not seen[ny * w + nx]
+                            and alpha[nx, ny] > SOLID
+                        ):
                             seen[ny * w + nx] = 1
                             queue.append((nx, ny))
             mx = sum(p[0] for p in piece) / len(piece)
             my = sum(p[1] for p in piece) / len(piece)
-            cell = min(int(my * rows / h), rows - 1) * cols + min(int(mx * cols / w), cols - 1)
+            cell = min(int(my * rows / h), rows - 1) * cols + min(
+                int(mx * cols / w), cols - 1
+            )
             for px, py in piece:
                 owner[py * w + px] = cell
     # the faint edge, by distance from the solid shapes, outwards to REACH
@@ -82,7 +105,12 @@ def cut(sheet):
             continue
         for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
             j = ny * w + nx
-            if 0 <= nx < w and 0 <= ny < h and dist[j] < 0 and alpha[nx, ny] > 0:
+            if (
+                0 <= nx < w
+                and 0 <= ny < h
+                and dist[j] < 0
+                and alpha[nx, ny] > 0
+            ):
                 dist[j], owner[j] = dist[i] + 1, owner[i]
                 queue.append((nx, ny))
     src = sheet.load()
@@ -100,14 +128,22 @@ def cut(sheet):
 def square(icon):
     """The icon centred on the square with the margin."""
     scale = (SQUARE - 2 * MARGIN) / max(icon.size)
-    icon = icon.resize((max(1, round(icon.width * scale)), max(1, round(icon.height * scale))), Image.LANCZOS)
+    icon = icon.resize(
+        (
+            max(1, round(icon.width * scale)),
+            max(1, round(icon.height * scale)),
+        ),
+        Image.LANCZOS,
+    )
     out = Image.new("RGBA", (SQUARE, SQUARE), (0, 0, 0, 0))
-    out.paste(icon, ((SQUARE - icon.width) // 2, (SQUARE - icon.height) // 2), icon)
+    out.paste(
+        icon, ((SQUARE - icon.width) // 2, (SQUARE - icon.height) // 2), icon
+    )
     return out
 
 
 def rgb(colour):
-    return tuple(int(colour[i:i + 2], 16) for i in (1, 3, 5))
+    return tuple(int(colour[i : i + 2], 16) for i in (1, 3, 5))
 
 
 def avatar(icon, look):
@@ -119,16 +155,28 @@ def avatar(icon, look):
     draw = ImageDraw.Draw(disc)
     for y in range(big):
         t = y / (big - 1)
-        draw.line([(0, y), (big, y)], fill=tuple(round(top[i] + (bottom[i] - top[i]) * t) for i in range(3)) + (255,))
+        draw.line(
+            [(0, y), (big, y)],
+            fill=tuple(
+                round(top[i] + (bottom[i] - top[i]) * t) for i in range(3)
+            )
+            + (255,),
+        )
     circle = Image.new("L", (big, big), 0)
     ImageDraw.Draw(circle).ellipse((0, 0, big - 1, big - 1), fill=255)
     inner = round(big * look["fill"] / 100)
-    disc.alpha_composite(icon.resize((inner, inner), Image.LANCZOS),
-                         ((big - inner) // 2, (big - inner) // 2 + round(big * 0.02)))
+    disc.alpha_composite(
+        icon.resize((inner, inner), Image.LANCZOS),
+        ((big - inner) // 2, (big - inner) // 2 + round(big * 0.02)),
+    )
     disc.putalpha(circle)
     ring = round(big * look["ringw"] / 100)
     if ring:
-        ImageDraw.Draw(disc).ellipse((0, 0, big - 1, big - 1), outline=rgb(look["ring"]) + (255,), width=ring)
+        ImageDraw.Draw(disc).ellipse(
+            (0, 0, big - 1, big - 1),
+            outline=rgb(look["ring"]) + (255,),
+            width=ring,
+        )
     return disc.resize((size, size), Image.LANCZOS)
 
 

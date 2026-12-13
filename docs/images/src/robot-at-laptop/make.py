@@ -6,6 +6,7 @@ own `cut`, without the three purple splashes over the laptop, at his own size
 
     python3 -I docs/images/src/robot-at-laptop/make.py
 """
+
 import importlib.util
 from collections import deque
 from pathlib import Path
@@ -25,7 +26,9 @@ SOFT = 8
 
 
 def cut_robot():
-    spec = importlib.util.spec_from_file_location("avatars", HERE.parent / "avatars" / "make.py")
+    spec = importlib.util.spec_from_file_location(
+        "avatars", HERE.parent / "avatars" / "make.py"
+    )
     avatars = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(avatars)
     sheet = Image.open(avatars.HERE / "sheet.png").convert("RGBA")
@@ -48,8 +51,18 @@ def largest_shape(im):
             while queue:
                 cx, cy = queue.popleft()
                 shape.append((cx, cy))
-                for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
-                    if 0 <= nx < w and 0 <= ny < h and (nx, ny) not in seen and px[nx, ny][3] > SOFT:
+                for nx, ny in (
+                    (cx + 1, cy),
+                    (cx - 1, cy),
+                    (cx, cy + 1),
+                    (cx, cy - 1),
+                ):
+                    if (
+                        0 <= nx < w
+                        and 0 <= ny < h
+                        and (nx, ny) not in seen
+                        and px[nx, ny][3] > SOFT
+                    ):
                         seen.add((nx, ny))
                         queue.append((nx, ny))
             if len(shape) > len(best):
@@ -60,7 +73,11 @@ def largest_shape(im):
 def without_splashes(im):
     robot = largest_shape(im)
     for _ in range(EDGE):
-        robot |= {(x + dx, y + dy) for x, y in robot for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))}
+        robot |= {
+            (x + dx, y + dy)
+            for x, y in robot
+            for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+        }
     px = im.load()
     x0, y0, x1, y1 = SPLASH_CORNER
     x1 = im.width if x1 is None else x1
@@ -77,7 +94,9 @@ def main():
     robot = without_splashes(robot)
     robot = robot.crop(robot.getbbox())
     robot.save(OUT, "WEBP", quality=90, method=6, exact=False)
-    print(f"{OUT.relative_to(ROOT)}: {robot.width} x {robot.height}, {OUT.stat().st_size} bytes")
+    print(
+        f"{OUT.relative_to(ROOT)}: {robot.width} x {robot.height}, {OUT.stat().st_size} bytes"
+    )
 
 
 main()

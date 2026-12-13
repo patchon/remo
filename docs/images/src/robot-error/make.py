@@ -18,6 +18,7 @@ Saved at three times the 72 px it is drawn at. Run from anywhere:
 
     python3 -I docs/images/src/robot-error/make.py
 """
+
 from collections import deque
 from pathlib import Path
 
@@ -61,9 +62,16 @@ def cut_checkerboard(path):
     w, h = im.size
     n = w * h
     px = list(im.get_flattened_data())
-    board = bytearray(1 if max(p) - min(p) <= NEUTRAL and min(p) >= LIGHT else 0 for p in px)
+    board = bytearray(
+        1 if max(p) - min(p) <= NEUTRAL and min(p) >= LIGHT else 0 for p in px
+    )
     bg = bytearray(n)
-    edge = set(range(w)) | set(range(n - w, n)) | set(range(0, n, w)) | set(range(w - 1, n, w))
+    edge = (
+        set(range(w))
+        | set(range(n - w, n))
+        | set(range(0, n, w))
+        | set(range(w - 1, n, w))
+    )
     for s in edge:
         if board[s] and not bg[s]:
             for i in _component(s, lambda j: board[j], w, n, bg):
@@ -74,8 +82,12 @@ def cut_checkerboard(path):
             comp = _component(s, lambda j: board[j] and not bg[j], w, n, seen)
             if len(comp) < 150:
                 continue
-            neutral = sum(1 for i in comp if max(px[i]) - min(px[i]) <= 4) / len(comp)
-            darker = sum(1 for i in comp if 195 <= min(px[i]) <= 228) / len(comp)
+            neutral = sum(
+                1 for i in comp if max(px[i]) - min(px[i]) <= 4
+            ) / len(comp)
+            darker = sum(1 for i in comp if 195 <= min(px[i]) <= 228) / len(
+                comp
+            )
             if neutral >= 0.85 and darker >= 0.2:
                 for i in comp:
                     bg[i] = 1
@@ -93,7 +105,9 @@ def cut_checkerboard(path):
             p = px[i]
             if max(p) - min(p) <= 20:
                 lum = sum(p) / 3
-                a = max(0, min(255, round(255 * (235 - lum) / (235 - OUTLINE[0]))))
+                a = max(
+                    0, min(255, round(255 * (235 - lum) / (235 - OUTLINE[0])))
+                )
                 out[i] = (*OUTLINE, a)
     cut = Image.new("RGBA", (w, h))
     cut.putdata(out)
@@ -101,9 +115,13 @@ def cut_checkerboard(path):
 
 
 def save(robot, out, width):
-    robot = robot.resize((width, round(robot.height * width / robot.width)), Image.LANCZOS)
+    robot = robot.resize(
+        (width, round(robot.height * width / robot.width)), Image.LANCZOS
+    )
     robot.save(out, "WEBP", quality=90, method=6, exact=False)
-    print(f"{out.relative_to(ROOT)}: {robot.width} x {robot.height}, {out.stat().st_size} bytes")
+    print(
+        f"{out.relative_to(ROOT)}: {robot.width} x {robot.height}, {out.stat().st_size} bytes"
+    )
 
 
 if __name__ == "__main__":

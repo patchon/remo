@@ -11,6 +11,7 @@ createImageBitmap(frame); WebGL2 texImage2D(frame) + a quad; WebGPU
 copyExternalImageToTexture(frame) + a blit; and the same drawImage from a
 worker onto an OffscreenCanvas (the main thread only posts the frame).
 """
+
 import json
 import os
 import sys
@@ -24,17 +25,29 @@ harness_log.setup()
 
 # Usage: tools/draw_bench.py OUT_DIR [chrome flags...]; the default flags
 # take the host GPU in headless Chrome.
-OUT = sys.argv[1] if len(sys.argv) > 1 else 'draw-bench-out'
+OUT = sys.argv[1] if len(sys.argv) > 1 else "draw-bench-out"
 os.makedirs(OUT, exist_ok=True)
-flags = sys.argv[2:] or ['--use-angle=gl-egl', '--ignore-gpu-blocklist']
-argv = ['google-chrome', '--no-sandbox', '--no-first-run', '--remote-debugging-pipe', '--user-data-dir=' + os.path.join(OUT, 'profile'),
-        '--headless=new', '--window-size=3900,2300', '--enable-unsafe-webgpu'] + flags + ['about:blank']
+flags = sys.argv[2:] or ["--use-angle=gl-egl", "--ignore-gpu-blocklist"]
+argv = (
+    [
+        "google-chrome",
+        "--no-sandbox",
+        "--no-first-run",
+        "--remote-debugging-pipe",
+        "--user-data-dir=" + os.path.join(OUT, "profile"),
+        "--headless=new",
+        "--window-size=3900,2300",
+        "--enable-unsafe-webgpu",
+    ]
+    + flags
+    + ["about:blank"]
+)
 # Chrome's own output for the whole run; handed to the child, closed with
 # the process.
-cdp = br.Cdp(argv, open(os.path.join(OUT, 'chrome.log'), 'w'))  # noqa: SIM115
-page = br.Page(cdp, os.path.join(OUT, 'console.log'))
-page.call('Performance.enable')
-page.navigate('about:blank')
+cdp = br.Cdp(argv, open(os.path.join(OUT, "chrome.log"), "w"))  # noqa: SIM115
+page = br.Page(cdp, os.path.join(OUT, "console.log"))
+page.call("Performance.enable")
+page.navigate("about:blank")
 
 SETUP = r"""
 (() => {
@@ -60,21 +73,21 @@ SETUP = r"""
 page.evaluate(SETUP)
 
 STRATEGIES = {
-    'canvas2d_drawImage': r"""
+    "canvas2d_drawImage": r"""
       async (w, h, n) => {
         const c = B.canvas(w, h), ctx = c.getContext('2d'); const frames = B.frames(w, h, n);
         await B.raf(); const t0 = performance.now();
         for (const f of frames) { ctx.drawImage(f, 0, 0); f.close(); await B.raf(); }
         const t = performance.now() - t0; c.remove(); return t;
       }""",
-    'canvas2d_imageBitmap': r"""
+    "canvas2d_imageBitmap": r"""
       async (w, h, n) => {
         const c = B.canvas(w, h), ctx = c.getContext('2d'); const frames = B.frames(w, h, n);
         await B.raf(); const t0 = performance.now();
         for (const f of frames) { const bm = await createImageBitmap(f); f.close(); ctx.drawImage(bm, 0, 0); bm.close(); await B.raf(); }
         const t = performance.now() - t0; c.remove(); return t;
       }""",
-    'webgl2_texImage2D': r"""
+    "webgl2_texImage2D": r"""
       async (w, h, n) => {
         const c = B.canvas(w, h), gl = c.getContext('webgl2', { alpha: false, antialias: false }); const frames = B.frames(w, h, n);
         const vs = '#version 300 es\nin vec2 p; out vec2 t; void main(){ t = vec2(p.x*0.5+0.5, 0.5-p.y*0.5); gl_Position = vec4(p,0,1); }';
@@ -90,7 +103,7 @@ STRATEGIES = {
         for (const f of frames) { gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, f); f.close(); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); await B.raf(); }
         const t = performance.now() - t0; c.remove(); return t;
       }""",
-    'webgpu_copyExternalImage': r"""
+    "webgpu_copyExternalImage": r"""
       async (w, h, n) => {
         if (!navigator.gpu) return -1;
         const adapter = await navigator.gpu.requestAdapter(); if (!adapter) return -2;
@@ -115,7 +128,7 @@ STRATEGIES = {
         }
         const t = performance.now() - t0; c.remove(); device.destroy(); return t;
       }""",
-    'worker_offscreen_drawImage': r"""
+    "worker_offscreen_drawImage": r"""
       async (w, h, n) => {
         const c = B.canvas(w, h); const off = c.transferControlToOffscreen();
         const worker = new Worker(URL.createObjectURL(new Blob([B.workerSrc], { type: 'text/javascript' })));
@@ -129,27 +142,39 @@ STRATEGIES = {
       }""",
 }
 
+
 def metrics():
-    return {m['name']: m['value'] for m in page.call('Performance.getMetrics')['metrics']}
+    return {
+        m["name"]: m["value"]
+        for m in page.call("Performance.getMetrics")["metrics"]
+    }
+
 
 results = {}
 N = 90
 for size in [(1280, 800), (1920, 1080), (2560, 1440), (3840, 2160)]:
     w, h = size
-    label = f'{w}x{h}'
+    label = f"{w}x{h}"
     for name, fn in STRATEGIES.items():
         js = f"({fn})({w}, {h}, {N})"
         m0 = metrics()
         wall = page.evaluate(js, await_promise=True, timeout=120)
         m1 = metrics()
         if wall is None or wall < 0:
-            results[f'{label} {name}'] = f'unavailable ({wall})'
+            results[f"{label} {name}"] = f"unavailable ({wall})"
             continue
-        task = (m1['TaskDuration'] - m0['TaskDuration']) * 1000 / N
-        script = (m1['ScriptDuration'] - m0['ScriptDuration']) * 1000 / N
-        row = {'wall_ms_per_frame': round(wall / N, 2), 'main_thread_ms_per_frame': round(task, 2), 'script_ms_per_frame': round(script, 2)}
-        results[f'{label} {name}'] = row
-        print(f'{label:<10} {name:<28} wall {wall / N:6.2f}  main-thread {task:6.2f}  script {script:6.2f}  ms/frame', flush=True)
-with open(os.path.join(OUT, 'results.json'), 'w') as f:
+        task = (m1["TaskDuration"] - m0["TaskDuration"]) * 1000 / N
+        script = (m1["ScriptDuration"] - m0["ScriptDuration"]) * 1000 / N
+        row = {
+            "wall_ms_per_frame": round(wall / N, 2),
+            "main_thread_ms_per_frame": round(task, 2),
+            "script_ms_per_frame": round(script, 2),
+        }
+        results[f"{label} {name}"] = row
+        print(
+            f"{label:<10} {name:<28} wall {wall / N:6.2f}  main-thread {task:6.2f}  script {script:6.2f}  ms/frame",
+            flush=True,
+        )
+with open(os.path.join(OUT, "results.json"), "w") as f:
     json.dump(results, f, indent=1)
 cdp.close()

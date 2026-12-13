@@ -19,6 +19,7 @@ holds every byte both ways from now for MS milliseconds, as a path that stops
 and comes back does (what arrives meanwhile goes on when it ends, in order),
 and the relay says `stalled MS` on standard output as it begins.
 """
+
 import argparse
 import asyncio
 import contextlib
@@ -39,7 +40,7 @@ log = logging.getLogger(__name__)
 QUEUED_CHUNKS = 256
 
 # Until when every byte is held, both ways (`stall MS`, monotonic seconds).
-held = {'until': 0.0}
+held = {"until": 0.0}
 
 
 async def pipe(reader, writer, delay, jitter, bps, stats, name):
@@ -61,7 +62,11 @@ async def pipe(reader, writer, delay, jitter, bps, stats, name):
                 if not data:
                     break
                 now = time.monotonic()
-                due = now + delay / 1000 + (random.uniform(-jitter, jitter) / 1000 if jitter else 0)
+                due = (
+                    now
+                    + delay / 1000
+                    + (random.uniform(-jitter, jitter) / 1000 if jitter else 0)
+                )
                 if bps:
                     send_at = max(send_at, now) + len(data) * 8 / bps
                     due = max(due, send_at)
@@ -79,8 +84,9 @@ async def pipe(reader, writer, delay, jitter, bps, stats, name):
             if item is None:
                 break
             due, data = item
-            # Again after each wait: a stall can begin, or grow, while a chunk waits.
-            while (wait := max(due, held['until']) - time.monotonic()) > 0:
+            # Again after each wait: a stall can begin, or grow, while a chunk
+            # waits.
+            while (wait := max(due, held["until"]) - time.monotonic()) > 0:
                 await asyncio.sleep(wait)
             writer.write(data)
             await writer.drain()
@@ -96,21 +102,45 @@ async def pipe(reader, writer, delay, jitter, bps, stats, name):
         with contextlib.suppress(OSError):
             writer.close()
 
+
 async def handle(args, reader, writer):
-    host, port = args.to.rsplit(':', 1)
+    host, port = args.to.rsplit(":", 1)
     try:
         up_r, up_w = await asyncio.open_connection(host, int(port))
     except OSError as e:
-        log.warning('connect to %s failed: %s', args.to, e)
+        log.warning("connect to %s failed: %s", args.to, e)
         writer.close()
         return
-    stats = {'up': 0, 'down': 0}
+    stats = {"up": 0, "down": 0}
     t0 = time.monotonic()
-    log.debug('session from %s', writer.get_extra_info('peername'))
+    log.debug("session from %s", writer.get_extra_info("peername"))
     await asyncio.gather(
-        pipe(reader, up_w, args.delay_ms, args.jitter_ms, cap_bps(args.kbit, args.up_kbit), stats, 'up'),
-        pipe(up_r, writer, args.delay_ms, args.jitter_ms, cap_bps(args.kbit, args.down_kbit), stats, 'down'))
-    log.info('session %.1fs up %d down %d bytes', time.monotonic() - t0, stats['up'], stats['down'])
+        pipe(
+            reader,
+            up_w,
+            args.delay_ms,
+            args.jitter_ms,
+            cap_bps(args.kbit, args.up_kbit),
+            stats,
+            "up",
+        ),
+        pipe(
+            up_r,
+            writer,
+            args.delay_ms,
+            args.jitter_ms,
+            cap_bps(args.kbit, args.down_kbit),
+            stats,
+            "down",
+        ),
+    )
+    log.info(
+        "session %.1fs up %d down %d bytes",
+        time.monotonic() - t0,
+        stats["up"],
+        stats["down"],
+    )
+
 
 def cap_bps(kbit, own_kbit):
     """One direction's cap in bits a second, 0 for none: its own where it has one, else both ways'.
@@ -123,24 +153,56 @@ def cap_bps(kbit, own_kbit):
 
 async def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument('--listen', default='127.0.0.1:3390')
-    ap.add_argument('--to', default='127.0.0.1:3389')
-    ap.add_argument('--delay-ms', type=float, default=0, help='one-way delay, so RTT is twice this')
-    ap.add_argument('--jitter-ms', type=float, default=0)
-    ap.add_argument('--kbit', type=float, default=0, help='cap each direction at this rate')
-    ap.add_argument('--up-kbit', type=float, default=0,
-                    help='cap what the client sends at this rate, whatever --kbit says of the other way')
-    ap.add_argument('--down-kbit', type=float, default=0,
-                    help='cap what the client is sent at this rate, whatever --kbit says of the other way')
-    ap.add_argument('--control', action='store_true',
-                    help='read commands from standard input, a line each: `stall MS` holds both ways for MS ms')
-    ap.add_argument('-v', '--verbose', action='store_true', help='say each connection at DEBUG')
+    ap.add_argument("--listen", default="127.0.0.1:3390")
+    ap.add_argument("--to", default="127.0.0.1:3389")
+    ap.add_argument(
+        "--delay-ms",
+        type=float,
+        default=0,
+        help="one-way delay, so RTT is twice this",
+    )
+    ap.add_argument("--jitter-ms", type=float, default=0)
+    ap.add_argument(
+        "--kbit", type=float, default=0, help="cap each direction at this rate"
+    )
+    ap.add_argument(
+        "--up-kbit",
+        type=float,
+        default=0,
+        help="cap what the client sends at this rate, whatever --kbit says of the other way",
+    )
+    ap.add_argument(
+        "--down-kbit",
+        type=float,
+        default=0,
+        help="cap what the client is sent at this rate, whatever --kbit says of the other way",
+    )
+    ap.add_argument(
+        "--control",
+        action="store_true",
+        help="read commands from standard input, a line each: `stall MS` holds both ways for MS ms",
+    )
+    ap.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        help="say each connection at DEBUG",
+    )
     args = ap.parse_args()
     harness_log.setup(args.verbose)
-    host, port = args.listen.rsplit(':', 1)
-    server = await asyncio.start_server(lambda r, w: handle(args, r, w), host, int(port))
-    log.info('relay %s -> %s delay %g ms jitter %g ms, up %g kbit/s, down %g kbit/s (0 for no cap)', args.listen, args.to,
-             args.delay_ms, args.jitter_ms, args.up_kbit or args.kbit, args.down_kbit or args.kbit)
+    host, port = args.listen.rsplit(":", 1)
+    server = await asyncio.start_server(
+        lambda r, w: handle(args, r, w), host, int(port)
+    )
+    log.info(
+        "relay %s -> %s delay %g ms jitter %g ms, up %g kbit/s, down %g kbit/s (0 for no cap)",
+        args.listen,
+        args.to,
+        args.delay_ms,
+        args.jitter_ms,
+        args.up_kbit or args.kbit,
+        args.down_kbit or args.kbit,
+    )
     if args.control:
         asyncio.ensure_future(control())
     async with server:
@@ -153,25 +215,28 @@ def stall_of(line):
     >>> stall_of('stall 1500\\n'), stall_of('stall 0.5'), stall_of('stall'), stall_of('go 3'), stall_of('stall -1')
     (1500.0, 0.5, None, None, None)
     """
-    word, _, rest = line.strip().partition(' ')
+    word, _, rest = line.strip().partition(" ")
     try:
         ms = float(rest)
     except ValueError:
         return None
-    return ms if word == 'stall' and ms >= 0 else None
+    return ms if word == "stall" and ms >= 0 else None
 
 
 async def control():
     """Take `stall MS` from standard input until it ends."""
     reader = asyncio.StreamReader()
-    await asyncio.get_running_loop().connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader), sys.stdin)
+    await asyncio.get_running_loop().connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), sys.stdin
+    )
     while line := (await reader.readline()).decode():
         ms = stall_of(line)
         if ms is None:
-            log.warning('not a command: %r', line.strip()[:40])
+            log.warning("not a command: %r", line.strip()[:40])
             continue
-        held['until'] = max(held['until'], time.monotonic() + ms / 1000)
-        print(f'stalled {ms:g}', flush=True)
+        held["until"] = max(held["until"], time.monotonic() + ms / 1000)
+        print(f"stalled {ms:g}", flush=True)
 
-if __name__ == '__main__':
+
+if __name__ == "__main__":
     asyncio.run(main())

@@ -70,7 +70,7 @@ import sys
 import textwrap
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NOTICES = os.path.join(ROOT, 'static', 'third-party-notices.txt')
+NOTICES = os.path.join(ROOT, "static", "third-party-notices.txt")
 
 # Where the proxy is built: testhost's x86_64 Linux and a Mac, Apple's
 # silicon and Intel, and ARM Linux. One list for every builder, so that the
@@ -78,24 +78,24 @@ NOTICES = os.path.join(ROOT, 'static', 'third-party-notices.txt')
 # listed for all, which costs a reader a few lines and leaves no binary
 # without its notices.
 PROXY_TARGETS = (
-    'x86_64-unknown-linux-gnu',
-    'aarch64-unknown-linux-gnu',
-    'x86_64-apple-darwin',
-    'aarch64-apple-darwin',
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
 )
-WASM_TARGET = 'wasm32-unknown-unknown'
+WASM_TARGET = "wasm32-unknown-unknown"
 
 # The two things that ship, the package each is built from, the targets it is
 # built for and the words the file uses for it.
 PARTS = (
-    ('remo-proxy', PROXY_TARGETS, 'the proxy'),
-    ('remo-wasm', (WASM_TARGET,), "the browser's bundle"),
+    ("remo-proxy", PROXY_TARGETS, "the proxy"),
+    ("remo-wasm", (WASM_TARGET,), "the browser's bundle"),
 )
 
 WIDTH = 78
 
-STD_NOTICES = os.path.join(ROOT, 'tools', 'rust-std-notices')
-ADAPTED_NOTICES = os.path.join(ROOT, 'tools', 'adapted-notices')
+STD_NOTICES = os.path.join(ROOT, "tools", "rust-std-notices")
+ADAPTED_NOTICES = os.path.join(ROOT, "tools", "adapted-notices")
 
 
 class Refusal(Exception):
@@ -113,7 +113,9 @@ def licence_file_names(names):
     >>> licence_file_names(['Cargo.toml', 'src', 'COPYRIGHT'])
     []
     """
-    return sorted(n for n in names if re.match(r'(licen[cs]e|copying|notice)', n, re.I))
+    return sorted(
+        n for n in names if re.match(r"(licen[cs]e|copying|notice)", n, re.I)
+    )
 
 
 def normalised(raw, where):
@@ -130,11 +132,14 @@ def normalised(raw, where):
     third_party_notices.Refusal: LICENSE of a 1.0 is not UTF-8 text
     """
     try:
-        text = raw.decode('utf-8')
+        text = raw.decode("utf-8")
     except UnicodeDecodeError:
-        raise Refusal(f'{where} is not UTF-8 text') from None
-    text = text.removeprefix('﻿').replace('\r\n', '\n').replace('\r', '\n')
-    return '\n'.join(line.rstrip() for line in text.split('\n')).strip('\n') + '\n'
+        raise Refusal(f"{where} is not UTF-8 text") from None
+    text = text.removeprefix("﻿").replace("\r\n", "\n").replace("\r", "\n")
+    return (
+        "\n".join(line.rstrip() for line in text.split("\n")).strip("\n")
+        + "\n"
+    )
 
 
 def tree_crates(output):
@@ -148,7 +153,7 @@ def tree_crates(output):
     """
     crates = set()
     for line in output.splitlines():
-        match = re.match(r'(\S+) v(\S+)', line)
+        match = re.match(r"(\S+) v(\S+)", line)
         if match:
             crates.add((match.group(1), match.group(2)))
     return crates
@@ -161,9 +166,9 @@ def version_key(version):
     >>> sorted(['0.10.1', '0.9.5', '1.0.0', '1.0.0-rc.1', '0.2.17'], key=version_key)
     ['0.2.17', '0.9.5', '0.10.1', '1.0.0-rc.1', '1.0.0']
     """
-    release, _, pre = version.partition('+')[0].partition('-')
-    numbers = tuple(int(n) if n.isdigit() else 0 for n in release.split('.'))
-    return numbers, (0, pre) if pre else (1, '')
+    release, _, pre = version.partition("+")[0].partition("-")
+    numbers = tuple(int(n) if n.isdigit() else 0 for n in release.split("."))
+    return numbers, (0, pre) if pre else (1, "")
 
 
 def compiled_into(parts):
@@ -175,7 +180,7 @@ def compiled_into(parts):
     "the proxy and the browser's bundle"
     """
     ordered = [words for _, _, words in PARTS if words in parts]
-    return ' and '.join(ordered)
+    return " and ".join(ordered)
 
 
 def wrapped(text, first, rest):
@@ -191,8 +196,14 @@ def wrapped(text, first, rest):
     [3] LICENSE-APACHE of anstyle-query 1.1.5, anstyle-query 1.1.5,
         anstyle-query 1.1.5, anstyle-query 1.1.5, anstyle-query 1.1.5
     """
-    return textwrap.fill(text, WIDTH, initial_indent=' ' * first, subsequent_indent=' ' * rest,
-                         break_long_words=False, break_on_hyphens=False).replace('\u00a0', ' ')
+    return textwrap.fill(
+        text,
+        WIDTH,
+        initial_indent=" " * first,
+        subsequent_indent=" " * rest,
+        break_long_words=False,
+        break_on_hyphens=False,
+    ).replace("\u00a0", " ")
 
 
 def shipped(entries):
@@ -206,78 +217,126 @@ def shipped(entries):
     names = {}
     for name, crate in entries:
         names.setdefault(name, []).append(crate)
-    return '; '.join(f"{name} of {', '.join(crates)}" for name, crates in names.items())
+    return "; ".join(
+        f"{name} of {', '.join(crates)}" for name, crates in names.items()
+    )
 
 
 def cargo(*args):
     """cargo's standard output for `args` over the workspace, never writing
     its lock; a failure is a Refusal that says what to do."""
-    command = ['cargo', *args, '--locked', '--manifest-path', os.path.join(ROOT, 'Cargo.toml')]
+    command = [
+        "cargo",
+        *args,
+        "--locked",
+        "--manifest-path",
+        os.path.join(ROOT, "Cargo.toml"),
+    ]
     try:
-        result = subprocess.run(command, cwd=ROOT, capture_output=True, text=True)
+        result = subprocess.run(
+            command, cwd=ROOT, capture_output=True, text=True
+        )
     except FileNotFoundError:
-        raise Refusal('cargo is not on PATH') from None
+        raise Refusal("cargo is not on PATH") from None
     if result.returncode != 0:
         said = result.stderr.strip()
-        hint = ''
-        if re.search(r'offline|download|failed to (get|load|read)|unable to get packages', said, re.I):
-            hint = ('\nA crate\'s source is not on this machine and cargo could not fetch it: '
-                    'run `cargo fetch --locked` with the network, then this again.')
-        elif 'lock file' in said or 'Cargo.lock' in said:
-            hint = '\nCargo.lock is out of step with the manifests: run cargo update, then this again.'
-        raise Refusal(f'`{" ".join(command[:-2])}` failed:\n{said}{hint}')
+        hint = ""
+        if re.search(
+            r"offline|download|failed to (get|load|read)|unable to get packages",
+            said,
+            re.I,
+        ):
+            hint = (
+                "\nA crate's source is not on this machine and cargo could not fetch it: "
+                "run `cargo fetch --locked` with the network, then this again."
+            )
+        elif "lock file" in said or "Cargo.lock" in said:
+            hint = "\nCargo.lock is out of step with the manifests: run cargo update, then this again."
+        raise Refusal(f"`{' '.join(command[:-2])}` failed:\n{said}{hint}")
     return result.stdout
 
 
 def compiled_in():
     """{(name, version): set of PARTS words} for every third-party crate
     the proxy and the bundle compile in, and the metadata of those crates."""
-    platforms = [flag for _, targets, _ in PARTS for target in targets for flag in ('--filter-platform', target)]
-    metadata = json.loads(cargo('metadata', '--format-version', '1', *platforms))
-    own = set(metadata['workspace_members'])
+    platforms = [
+        flag
+        for _, targets, _ in PARTS
+        for target in targets
+        for flag in ("--filter-platform", target)
+    ]
+    metadata = json.loads(
+        cargo("metadata", "--format-version", "1", *platforms)
+    )
+    own = set(metadata["workspace_members"])
     packages = {}
-    for package in metadata['packages']:
-        if package['id'] in own:
+    for package in metadata["packages"]:
+        if package["id"] in own:
             continue
-        packages.setdefault((package['name'], package['version']), []).append(package)
+        packages.setdefault((package["name"], package["version"]), []).append(
+            package
+        )
     crates = {}
     for package, targets, words in PARTS:
         for target in targets:
-            listed = tree_crates(cargo('tree', '-p', package, '-e', 'normal', '--target', target,
-                                       '--prefix', 'none', '-f', '{p}'))
+            listed = tree_crates(
+                cargo(
+                    "tree",
+                    "-p",
+                    package,
+                    "-e",
+                    "normal",
+                    "--target",
+                    target,
+                    "--prefix",
+                    "none",
+                    "-f",
+                    "{p}",
+                )
+            )
             for key in listed:
                 if key in packages:
                     crates.setdefault(key, set()).add(words)
-                elif not key[0].startswith('remo-'):
-                    raise Refusal(f'cargo tree lists {key[0]} {key[1]}, which cargo metadata does not')
+                elif not key[0].startswith("remo-"):
+                    raise Refusal(
+                        f"cargo tree lists {key[0]} {key[1]}, which cargo metadata does not"
+                    )
     for key in crates:
         if len(packages[key]) != 1:
-            raise Refusal(f'{key[0]} {key[1]} comes from more than one source: '
-                          + ', '.join(p['id'] for p in packages[key]))
+            raise Refusal(
+                f"{key[0]} {key[1]} comes from more than one source: "
+                + ", ".join(p["id"] for p in packages[key])
+            )
     return crates, {key: packages[key][0] for key in crates}
 
 
 def package_texts(package):
     """[(file name, text)] of the licence and notice files `package` (one of
     cargo metadata's packages) ships, sorted by name."""
-    root = os.path.dirname(package['manifest_path'])
+    root = os.path.dirname(package["manifest_path"])
     where = f"{package['name']} {package['version']}"
     if not os.path.isdir(root):
-        raise Refusal(f'the source of {where} is missing ({root}): run `cargo fetch --locked`, '
-                      'then this again')
-    names = [n for n in licence_file_names(os.listdir(root)) if os.path.isfile(os.path.join(root, n))]
-    named = package.get('license_file')
+        raise Refusal(
+            f"the source of {where} is missing ({root}): run `cargo fetch --locked`, "
+            "then this again"
+        )
+    names = [
+        n
+        for n in licence_file_names(os.listdir(root))
+        if os.path.isfile(os.path.join(root, n))
+    ]
+    named = package.get("license_file")
     if named and os.path.normpath(named) not in names:
         names.append(os.path.normpath(named))
     texts = []
     for name in names:
         path = os.path.join(root, name)
         try:
-            with open(path, 'rb') as f:
+            with open(path, "rb") as f:
                 raw = f.read()
         except OSError as e:
-            raise Refusal(f'{name} of {where} cannot be read: {e}') from None
-        texts.append((name, normalised(raw, f'{name} of {where}')))
+            raise Refusal(f"{name} of {where} cannot be read: {e}") from None
+        texts.append((name, normalised(raw, f"{name} of {where}")))
     return texts
 
 
@@ -297,8 +356,10 @@ def standard_library(directory=STD_NOTICES):
     >>> [name for name, _ in texts[('Rust standard library', rust)]]
     ['COPYRIGHT', 'LICENSE-APACHE', 'LICENSE-MIT']
     """
-    listed, crates, packages, texts = fixed_list(directory, 'std.json', 'crates')
-    return listed['rust'], crates, packages, texts
+    listed, crates, packages, texts = fixed_list(
+        directory, "std.json", "crates"
+    )
+    return listed["rust"], crates, packages, texts
 
 
 def adapted(directory=ADAPTED_NOTICES):
@@ -317,7 +378,7 @@ def adapted(directory=ADAPTED_NOTICES):
     >>> 'Copyright 2011 Vic Lee' in texts[key][1][1]
     True
     """
-    _, works, packages, texts = fixed_list(directory, 'adapted.json', 'works')
+    _, works, packages, texts = fixed_list(directory, "adapted.json", "works")
     return works, packages, texts
 
 
@@ -327,34 +388,45 @@ def fixed_list(directory, file, listed_as):
     name a `dir` of texts beside it."""
     path = os.path.join(directory, file)
     try:
-        with open(path, encoding='utf-8') as f:
+        with open(path, encoding="utf-8") as f:
             listed = json.load(f)
     except (OSError, ValueError) as e:
-        raise Refusal(f'{os.path.relpath(path, ROOT)} cannot be read: {e}') from None
+        raise Refusal(
+            f"{os.path.relpath(path, ROOT)} cannot be read: {e}"
+        ) from None
     words = [words for _, _, words in PARTS]
     crates, packages, texts = {}, {}, {}
     for entry in listed[listed_as]:
-        key = (entry['name'], entry['version'])
-        where = f'{key[0]} {key[1]}'
-        unknown = [part for part in entry['into'] if part not in words]
+        key = (entry["name"], entry["version"])
+        where = f"{key[0]} {key[1]}"
+        unknown = [part for part in entry["into"] if part not in words]
         if unknown:
-            raise Refusal(f'{file} compiles {where} into {unknown}, which is none of {words}')
-        crates[key] = set(entry['into'])
-        packages[key] = {'license': entry['licence'], 'includes': entry.get('includes'),
-                         'adapted': entry.get('adapted')}
-        root = os.path.join(directory, entry['dir'])
+            raise Refusal(
+                f"{file} compiles {where} into {unknown}, which is none of {words}"
+            )
+        crates[key] = set(entry["into"])
+        packages[key] = {
+            "license": entry["licence"],
+            "includes": entry.get("includes"),
+            "adapted": entry.get("adapted"),
+        }
+        root = os.path.join(directory, entry["dir"])
         try:
-            names = entry.get('files') or licence_file_names(os.listdir(root))
+            names = entry.get("files") or licence_file_names(os.listdir(root))
         except OSError as e:
-            raise Refusal(f'the texts of {where} cannot be read: {e}') from None
+            raise Refusal(
+                f"the texts of {where} cannot be read: {e}"
+            ) from None
         texts[key] = []
         for name in names:
             try:
-                with open(os.path.join(root, name), 'rb') as f:
+                with open(os.path.join(root, name), "rb") as f:
                     raw = f.read()
             except OSError as e:
-                raise Refusal(f'{name} of {where} cannot be read: {e}') from None
-            texts[key].append((name, normalised(raw, f'{name} of {where}')))
+                raise Refusal(
+                    f"{name} of {where} cannot be read: {e}"
+                ) from None
+            texts[key].append((name, normalised(raw, f"{name} of {where}")))
     return listed, crates, packages, texts
 
 
@@ -391,16 +463,23 @@ def std_heading(rust):
     crates the library's own Cargo.lock names for the targets above. They are
     listed as Rust 1.99.1 has them, from its sources and the crates' packages.
     """
-    return wrapped('Every Rust program compiles in the Rust standard library, and with it the '
-                   "crates the library's own Cargo.lock names for the targets above. They are "
-                   f"listed as Rust {rust} has them, from its sources and the crates' packages.", 0, 0)
+    return wrapped(
+        "Every Rust program compiles in the Rust standard library, and with it the "
+        "crates the library's own Cargo.lock names for the targets above. They are "
+        f"listed as Rust {rust} has them, from its sources and the crates' packages.",
+        0,
+        0,
+    )
 
 
 ADAPTED_HEADING = wrapped(
     "Parts of remo's own code are written after another work: no code of it is compiled "
-    'in as a crate, and what is listed here follows it closely enough to carry its '
-    'notices. Each is listed with the version followed, what of remo follows it, where '
-    'that is compiled in, its licence and its texts.', 0, 0)
+    "in as a crate, and what is listed here follows it closely enough to carry its "
+    "notices. Each is listed with the version followed, what of remo follows it, where "
+    "that is compiled in, its licence and its texts.",
+    0,
+    0,
+)
 
 
 def notices(crates, packages, texts, std=None, works=None):
@@ -515,48 +594,74 @@ def notices(crates, packages, texts, std=None, works=None):
     work_crates, work_packages, work_texts = works or ({}, {}, {})
     numbers = {}
     shipped_as = {}
-    for key, files in ([(key, texts[key]) for key in order] + list(std_texts.items())
-                       + list(work_texts.items())):
+    for key, files in (
+        [(key, texts[key]) for key in order]
+        + list(std_texts.items())
+        + list(work_texts.items())
+    ):
         for name, text in files:
             numbers.setdefault(text, len(numbers) + 1)
-            shipped_as.setdefault(text, []).append((name, f'{key[0]}\u00a0{key[1]}'))
+            shipped_as.setdefault(text, []).append(
+                (name, f"{key[0]}\u00a0{key[1]}")
+            )
 
     def listed(key, crates, packages, texts):
-        files = ', '.join(f'{name} [{numbers[text]}]' for name, text in texts[key])
-        lines = [f'{key[0]} {key[1]}']
-        if packages[key].get('includes'):
-            lines.append(wrapped(f"Includes: {packages[key]['includes']}", 4, 8))
-        if packages[key].get('adapted'):
-            lines.append(wrapped(f"Adapted in: {packages[key]['adapted']}", 4, 8))
-        lines.append(wrapped(f'Compiled into: {compiled_into(crates[key])}', 4, 8))
-        lines.append(wrapped(f"Licence: {packages[key].get('license') or 'none declared'}", 4, 8))
-        lines.append(wrapped(f'Files: {files}' if files else
-                             'Files: none; the package ships no licence or notice file', 4, 8))
-        return lines + ['']
+        files = ", ".join(
+            f"{name} [{numbers[text]}]" for name, text in texts[key]
+        )
+        lines = [f"{key[0]} {key[1]}"]
+        if packages[key].get("includes"):
+            lines.append(
+                wrapped(f"Includes: {packages[key]['includes']}", 4, 8)
+            )
+        if packages[key].get("adapted"):
+            lines.append(
+                wrapped(f"Adapted in: {packages[key]['adapted']}", 4, 8)
+            )
+        lines.append(
+            wrapped(f"Compiled into: {compiled_into(crates[key])}", 4, 8)
+        )
+        lines.append(
+            wrapped(
+                f"Licence: {packages[key].get('license') or 'none declared'}",
+                4,
+                8,
+            )
+        )
+        lines.append(
+            wrapped(
+                f"Files: {files}"
+                if files
+                else "Files: none; the package ships no licence or notice file",
+                4,
+                8,
+            )
+        )
+        return lines + [""]
 
-    title = f'Crates ({len(order)})'
-    out = [HEADER.rstrip('\n'), '', title, '-' * len(title), '']
+    title = f"Crates ({len(order)})"
+    out = [HEADER.rstrip("\n"), "", title, "-" * len(title), ""]
     for key in order:
         out += listed(key, crates, packages, texts)
     if std:
-        title = f'Rust standard library ({len(std_crates)})'
-        out += ['', title, '-' * len(title), '', std_heading(rust), '']
+        title = f"Rust standard library ({len(std_crates)})"
+        out += ["", title, "-" * len(title), "", std_heading(rust), ""]
         for key in std_crates:
             out += listed(key, std_crates, std_packages, std_texts)
     if works:
-        title = f'Adapted code ({len(work_crates)})'
-        out += ['', title, '-' * len(title), '', ADAPTED_HEADING, '']
+        title = f"Adapted code ({len(work_crates)})"
+        out += ["", title, "-" * len(title), "", ADAPTED_HEADING, ""]
         for key in work_crates:
             out += listed(key, work_crates, work_packages, work_texts)
-    title = f'Texts ({len(numbers)})'
-    out += ['', title, '-' * len(title), '']
+    title = f"Texts ({len(numbers)})"
+    out += ["", title, "-" * len(title), ""]
     for text, number in sorted(numbers.items(), key=lambda item: item[1]):
-        out.append('=' * WIDTH)
-        out.append(wrapped(f'[{number}] {shipped(shipped_as[text])}', 0, 4))
-        out.append('=' * WIDTH)
-        out.append('')
+        out.append("=" * WIDTH)
+        out.append(wrapped(f"[{number}] {shipped(shipped_as[text])}", 0, 4))
+        out.append("=" * WIDTH)
+        out.append("")
         out.append(text)
-    return '\n'.join(out)
+    return "\n".join(out)
 
 
 def made():
@@ -564,45 +669,71 @@ def made():
     them."""
     crates, packages = compiled_in()
     texts = {key: package_texts(package) for key, package in packages.items()}
-    without = sorted(f'{name} {version}' for (name, version), files in texts.items() if not files)
+    without = sorted(
+        f"{name} {version}"
+        for (name, version), files in texts.items()
+        if not files
+    )
     if without:
-        print('third_party_notices: no licence or notice file in the package of '
-              + ', '.join(without) + '; the file says so', file=sys.stderr)
+        print(
+            "third_party_notices: no licence or notice file in the package of "
+            + ", ".join(without)
+            + "; the file says so",
+            file=sys.stderr,
+        )
     return notices(crates, packages, texts, standard_library(), adapted())
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    parser.add_argument('--check', action='store_true',
-                        help='fail unless static/third-party-notices.txt is what the tree makes')
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="fail unless static/third-party-notices.txt is what the tree makes",
+    )
     args = parser.parse_args(argv)
     try:
         text = made()
     except Refusal as refusal:
-        print(f'third_party_notices: {refusal}', file=sys.stderr)
+        print(f"third_party_notices: {refusal}", file=sys.stderr)
         return 2
     relative = os.path.relpath(NOTICES, ROOT)
     if args.check:
         try:
-            with open(NOTICES, encoding='utf-8') as f:
+            with open(NOTICES, encoding="utf-8") as f:
                 committed = f.read()
         except FileNotFoundError:
-            committed = ''
+            committed = ""
         if committed == text:
-            print(f'third_party_notices: {relative} is up to date')
+            print(f"third_party_notices: {relative} is up to date")
             return 0
-        diff = list(difflib.unified_diff(committed.splitlines(), text.splitlines(),
-                                         f'{relative} (in the tree)', f'{relative} (made)', lineterm='', n=1))
-        shown = diff[:40] + ([f'... and {len(diff) - 40} more lines of difference'] if len(diff) > 40 else [])
-        print('\n'.join(shown), file=sys.stderr)
-        print(f'third_party_notices: {relative} is not what Cargo.lock and the crates make: run '
-              'python3 tools/third_party_notices.py and commit the file', file=sys.stderr)
+        diff = list(
+            difflib.unified_diff(
+                committed.splitlines(),
+                text.splitlines(),
+                f"{relative} (in the tree)",
+                f"{relative} (made)",
+                lineterm="",
+                n=1,
+            )
+        )
+        shown = diff[:40] + (
+            [f"... and {len(diff) - 40} more lines of difference"]
+            if len(diff) > 40
+            else []
+        )
+        print("\n".join(shown), file=sys.stderr)
+        print(
+            f"third_party_notices: {relative} is not what Cargo.lock and the crates make: run "
+            "python3 tools/third_party_notices.py and commit the file",
+            file=sys.stderr,
+        )
         return 1
-    with open(NOTICES, 'w', encoding='utf-8') as f:
+    with open(NOTICES, "w", encoding="utf-8") as f:
         f.write(text)
-    print(f'third_party_notices: wrote {relative}')
+    print(f"third_party_notices: wrote {relative}")
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

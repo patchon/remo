@@ -60,11 +60,19 @@ import harness_log
 log = logging.getLogger(__name__)
 
 NETWORKS = {
-    'none': None,
-    'fast4g': {'offline': False, 'latency': 70, 'downloadThroughput': 9_000_000 / 8,
-               'uploadThroughput': 3_000_000 / 8},
-    'slow4g': {'offline': False, 'latency': 150, 'downloadThroughput': 1_600_000 / 8,
-               'uploadThroughput': 750_000 / 8},
+    "none": None,
+    "fast4g": {
+        "offline": False,
+        "latency": 70,
+        "downloadThroughput": 9_000_000 / 8,
+        "uploadThroughput": 3_000_000 / 8,
+    },
+    "slow4g": {
+        "offline": False,
+        "latency": 150,
+        "downloadThroughput": 1_600_000 / 8,
+        "uploadThroughput": 750_000 / 8,
+    },
 }
 
 # Before any of the page's scripts: the moment the card form gets its submit
@@ -101,9 +109,9 @@ def response_length(head):
     >>> response_length(b'HTTP/1.1 101 Switching Protocols\\r\\nupgrade: websocket') is None
     True
     """
-    for line in head.split(b'\r\n')[1:]:
-        name, _, value = line.partition(b':')
-        if name.strip().lower() == b'content-length':
+    for line in head.split(b"\r\n")[1:]:
+        name, _, value = line.partition(b":")
+        if name.strip().lower() == b"content-length":
             return int(value.strip())
     return None
 
@@ -114,7 +122,7 @@ def request_path(head):
     >>> request_path(b'GET /pkg/rdp_wasm.js?x=1 HTTP/1.1\\r\\nhost: 127.0.0.1')
     '/pkg/rdp_wasm.js'
     """
-    target = head.split(b'\r\n', 1)[0].split(b' ')[1].decode('latin-1')
+    target = head.split(b"\r\n", 1)[0].split(b" ")[1].decode("latin-1")
     return urllib.parse.urlsplit(target).path
 
 
@@ -136,7 +144,9 @@ class Relay:
 
     def _run(self, ready):
         asyncio.set_event_loop(self.loop)
-        self.server = self.loop.run_until_complete(asyncio.start_server(self._handle, '127.0.0.1', 0))
+        self.server = self.loop.run_until_complete(
+            asyncio.start_server(self._handle, "127.0.0.1", 0)
+        )
         self.port = self.server.sockets[0].getsockname()[1]
         ready.set()
         self.loop.run_forever()
@@ -150,22 +160,24 @@ class Relay:
         try:
             up_reader, up_writer = await asyncio.open_connection(*self.target)
         except OSError as e:
-            log.warning('relay: cannot reach %s:%d: %s', *self.target, e)
+            log.warning("relay: cannot reach %s:%d: %s", *self.target, e)
             writer.close()
             return
         asked = asyncio.Queue()
-        await asyncio.gather(self._requests(reader, up_writer, asked),
-                             self._responses(up_reader, writer, asked))
+        await asyncio.gather(
+            self._requests(reader, up_writer, asked),
+            self._responses(up_reader, writer, asked),
+        )
 
     async def _requests(self, reader, writer, asked):
-        buf = b''
+        buf = b""
         try:
             while data := await reader.read(65536):
                 writer.write(data)
                 await writer.drain()
                 buf += data
-                while b'\r\n\r\n' in buf:
-                    head, buf = buf.split(b'\r\n\r\n', 1)
+                while b"\r\n\r\n" in buf:
+                    head, buf = buf.split(b"\r\n\r\n", 1)
                     self.in_flight += 1
                     asked.put_nowait((self.phase, request_path(head)))
         except (ConnectionError, asyncio.CancelledError):
@@ -174,7 +186,7 @@ class Relay:
             writer.close()
 
     async def _responses(self, reader, writer, asked):
-        buf = b''
+        buf = b""
         current = None  # [phase, path, bytes so far, body bytes still to come]
         try:
             while data := await reader.read(65536):
@@ -183,18 +195,24 @@ class Relay:
                 buf += data
                 while True:
                     if current is None:
-                        if b'\r\n\r\n' not in buf:
+                        if b"\r\n\r\n" not in buf:
                             break
-                        head, buf = buf.split(b'\r\n\r\n', 1)
+                        head, buf = buf.split(b"\r\n\r\n", 1)
                         length = response_length(head)
-                        phase, path = asked.get_nowait() if not asked.empty() else (self.phase, '?')
+                        phase, path = (
+                            asked.get_nowait()
+                            if not asked.empty()
+                            else (self.phase, "?")
+                        )
                         if length is None:
                             # A response without a length (an upgrade): what
                             # follows is not counted as the page's.
                             with self.lock:
-                                self.responses.append((phase, path, len(head) + 4))
+                                self.responses.append(
+                                    (phase, path, len(head) + 4)
+                                )
                             self.in_flight -= 1
-                            buf = b''
+                            buf = b""
                             break
                         current = [phase, path, len(head) + 4, length]
                     take = min(current[3], len(buf))
@@ -218,25 +236,46 @@ class Browser:
     --net and --cpu say."""
 
     def __init__(self, chrome, net, cpu=1):
-        self.profile = tempfile.mkdtemp(prefix='remo-page-load-')
-        self.chrome_log = open(os.path.join(self.profile, 'chrome.log'), 'w')  # noqa: SIM115
-        argv = [chrome, '--headless=new', '--no-first-run', '--no-default-browser-check',
-                '--remote-debugging-pipe', '--user-data-dir=' + os.path.join(self.profile, 'chrome'),
-                '--disable-background-networking', '--disable-component-update', '--disable-sync',
-                '--window-size=1320,920', 'about:blank']
+        self.profile = tempfile.mkdtemp(prefix="remo-page-load-")
+        # noqa: SIM115
+        self.chrome_log = open(os.path.join(self.profile, "chrome.log"), "w")
+        argv = [
+            chrome,
+            "--headless=new",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "--remote-debugging-pipe",
+            "--user-data-dir=" + os.path.join(self.profile, "chrome"),
+            "--disable-background-networking",
+            "--disable-component-update",
+            "--disable-sync",
+            "--window-size=1320,920",
+            "about:blank",
+        ]
         self.cdp = br.Cdp(argv, self.chrome_log)
         self.net = NETWORKS[net]
         threading.Thread(target=self._pump, daemon=True).start()
-        target = self.cdp.call('Target.createTarget', {'url': 'about:blank'})['targetId']
-        self.session = self.cdp.call('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
-        for domain in ('Page', 'Runtime', 'Network'):
-            self.call(domain + '.enable')
-        self.call('Page.addScriptToEvaluateOnNewDocument', {'source': MARKS})
+        target = self.cdp.call("Target.createTarget", {"url": "about:blank"})[
+            "targetId"
+        ]
+        self.session = self.cdp.call(
+            "Target.attachToTarget", {"targetId": target, "flatten": True}
+        )["sessionId"]
+        for domain in ("Page", "Runtime", "Network"):
+            self.call(domain + ".enable")
+        self.call("Page.addScriptToEvaluateOnNewDocument", {"source": MARKS})
         if self.net:
-            self.call('Network.emulateNetworkConditions', self.net)
+            self.call("Network.emulateNetworkConditions", self.net)
         if cpu != 1:
-            self.call('Emulation.setCPUThrottlingRate', {'rate': cpu})
-        self.call('Target.setAutoAttach', {'autoAttach': True, 'waitForDebuggerOnStart': True, 'flatten': True})
+            self.call("Emulation.setCPUThrottlingRate", {"rate": cpu})
+        self.call(
+            "Target.setAutoAttach",
+            {
+                "autoAttach": True,
+                "waitForDebuggerOnStart": True,
+                "flatten": True,
+            },
+        )
 
     def call(self, method, params=None, session=None, timeout=60):
         return self.cdp.call(method, params, session or self.session, timeout)
@@ -252,53 +291,71 @@ class Browser:
         # 6 ms unthrottled, 2026-11-07), and a service worker fetches
         # nothing at a visit, its script fetched before it runs.
         while (message := self.cdp.events.get()) is not None:
-            if message.get('method') != 'Target.attachedToTarget':
+            if message.get("method") != "Target.attachedToTarget":
                 continue
-            if message['params']['targetInfo']['type'] != 'page':
-                threading.Thread(target=self._release, args=(message['params']['sessionId'],),
-                                 daemon=True).start()
+            if message["params"]["targetInfo"]["type"] != "page":
+                threading.Thread(
+                    target=self._release,
+                    args=(message["params"]["sessionId"],),
+                    daemon=True,
+                ).start()
 
     def _release(self, session):
         try:
-            self.cdp.call('Runtime.runIfWaitingForDebugger', {}, session, timeout=10)
+            self.cdp.call(
+                "Runtime.runIfWaitingForDebugger", {}, session, timeout=10
+            )
         except (RuntimeError, TimeoutError) as e:
-            log.warning('a worker was not let go: %s', e)
+            log.warning("a worker was not let go: %s", e)
 
     def evaluate(self, expression):
-        result = self.call('Runtime.evaluate', {'expression': expression, 'returnByValue': True}, timeout=30)
-        return result.get('result', {}).get('value')
+        result = self.call(
+            "Runtime.evaluate",
+            {"expression": expression, "returnByValue": True},
+            timeout=30,
+        )
+        return result.get("result", {}).get("value")
 
     def visit(self, url, relay, phase, settle):
         """Load `url`, wait for the card to take input and the network to be
         quiet for `settle` seconds, and return what the visit took."""
-        self.call('Page.navigate', {'url': 'about:blank'})
+        self.call("Page.navigate", {"url": "about:blank"})
         time.sleep(0.3)
         relay.phase = phase
-        self.call('Page.navigate', {'url': url})
+        self.call("Page.navigate", {"url": url})
         deadline = time.monotonic() + 120
         marks = {}
         while time.monotonic() < deadline:
             try:
-                marks = json.loads(self.evaluate(COLLECT) or '{}')
+                marks = json.loads(self.evaluate(COLLECT) or "{}")
             except (RuntimeError, TimeoutError, ValueError):
                 marks = {}
-            if marks.get('wired') is not None and marks.get('load'):
+            if marks.get("wired") is not None and marks.get("load"):
                 break
             time.sleep(0.05)
         else:
-            raise RuntimeError(f'{url}: the card took no input within two minutes')
+            raise RuntimeError(
+                f"{url}: the card took no input within two minutes"
+            )
         # Then until nothing is on its way and nothing new came for a while:
         # the workers' fetches go on after the card is wired.
         quiet_since, count = time.monotonic(), len(relay.taken(phase))
-        while time.monotonic() - quiet_since < settle and time.monotonic() < deadline:
+        while (
+            time.monotonic() - quiet_since < settle
+            and time.monotonic() < deadline
+        ):
             time.sleep(0.1)
             now = len(relay.taken(phase))
             if now != count or relay.in_flight:
                 quiet_since, count = time.monotonic(), now
-        marks = json.loads(self.evaluate(COLLECT) or '{}')
+        marks = json.loads(self.evaluate(COLLECT) or "{}")
         responses = relay.taken(phase)
-        return {'bytes': sum(n for _, n in responses), 'requests': len(responses),
-                'responses': responses, **marks}
+        return {
+            "bytes": sum(n for _, n in responses),
+            "requests": len(responses),
+            "responses": responses,
+            **marks,
+        }
 
     def close(self):
         self.cdp.close()
@@ -319,27 +376,42 @@ def summary(results, builds, nets):
     lines = []
     for net in nets:
         for build in builds:
-            for visit in ('first', 'revisit'):
-                runs = [r for r in results if (r['build'], r['net'], r['visit']) == (build, net, visit)]
+            for visit in ("first", "revisit"):
+                runs = [
+                    r
+                    for r in results
+                    if (r["build"], r["net"], r["visit"])
+                    == (build, net, visit)
+                ]
                 if not runs:
                     continue
-                sizes = sorted({r['bytes'] for r in runs})
-                size = str(sizes[0]) if len(sizes) == 1 else '/'.join(str(r['bytes']) for r in runs)
-                counts = sorted({r['requests'] for r in runs})
-                count = str(counts[0]) if len(counts) == 1 else '/'.join(str(r['requests']) for r in runs)
+                sizes = sorted({r["bytes"] for r in runs})
+                size = (
+                    str(sizes[0])
+                    if len(sizes) == 1
+                    else "/".join(str(r["bytes"]) for r in runs)
+                )
+                counts = sorted({r["requests"] for r in runs})
+                count = (
+                    str(counts[0])
+                    if len(counts) == 1
+                    else "/".join(str(r["requests"]) for r in runs)
+                )
 
                 def ms(key, runs=runs):
                     values = [r[key] for r in runs if r.get(key) is not None]
                     if not values:
-                        return '-'
+                        return "-"
                     median = statistics.median(values)
                     if len(values) == 1:
-                        return f'{median:.0f} ms'
-                    return f'{median:.0f} ms ({min(values):.0f}..{max(values):.0f})'
+                        return f"{median:.0f} ms"
+                    return f"{median:.0f} ms ({min(values):.0f}..{max(values):.0f})"
 
-                lines.append(f"{net:<8} {build:<8} {visit:<8} {size} bytes in {count} responses; "
-                             f"card takes input {ms('wired')}, FCP {ms('fcp').split(' (')[0]}, "
-                             f"load {ms('load').split(' (')[0]}")
+                lines.append(
+                    f"{net:<8} {build:<8} {visit:<8} {size} bytes in {count} responses; "
+                    f"card takes input {ms('wired')}, FCP {ms('fcp').split(' (')[0]}, "
+                    f"load {ms('load').split(' (')[0]}"
+                )
     return lines
 
 
@@ -352,38 +424,63 @@ def build_url(word):
     >>> build_url('http://127.0.0.1:9772/')
     ('9772', 'http://127.0.0.1:9772/')
     """
-    name, sep, url = word.partition('=')
-    if not sep or '://' in name:
+    name, sep, url = word.partition("=")
+    if not sep or "://" in name:
         url = word
         name = str(urllib.parse.urlsplit(url).port)
     return name, url
 
 
 def main():
-    ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    ap.add_argument('--url', action='append', required=True, metavar='[NAME=]URL',
-                    help='a running proxy of a build to visit; give it once a build')
-    ap.add_argument('--runs', type=int, default=3, help='fresh profiles a build and network (3)')
-    ap.add_argument('--net', default='none,fast4g,slow4g', help='networks, of: ' + ', '.join(NETWORKS))
-    ap.add_argument('--cpu', type=float, default=1,
-                    help="the page's CPU slowed this many times (Chrome's CPU throttling), 4 for a phone")
-    ap.add_argument('--settle', type=float, default=1.5,
-                    help='seconds with no response that end a visit, once the card takes input')
-    ap.add_argument('--chrome', default='google-chrome')
-    ap.add_argument('--out', help='a directory for every run as JSON')
-    ap.add_argument('-v', '--verbose', action='store_true')
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument(
+        "--url",
+        action="append",
+        required=True,
+        metavar="[NAME=]URL",
+        help="a running proxy of a build to visit; give it once a build",
+    )
+    ap.add_argument(
+        "--runs",
+        type=int,
+        default=3,
+        help="fresh profiles a build and network (3)",
+    )
+    ap.add_argument(
+        "--net",
+        default="none,fast4g,slow4g",
+        help="networks, of: " + ", ".join(NETWORKS),
+    )
+    ap.add_argument(
+        "--cpu",
+        type=float,
+        default=1,
+        help="the page's CPU slowed this many times (Chrome's CPU throttling), 4 for a phone",
+    )
+    ap.add_argument(
+        "--settle",
+        type=float,
+        default=1.5,
+        help="seconds with no response that end a visit, once the card takes input",
+    )
+    ap.add_argument("--chrome", default="google-chrome")
+    ap.add_argument("--out", help="a directory for every run as JSON")
+    ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args()
     harness_log.setup(args.verbose)
-    nets = args.net.split(',')
+    nets = args.net.split(",")
     for net in nets:
         if net not in NETWORKS:
-            ap.error(f'unknown network {net}')
+            ap.error(f"unknown network {net}")
     builds = [build_url(word) for word in args.url]
     relays = {}
     for name, url in builds:
         parts = urllib.parse.urlsplit(url)
         relay = Relay(parts.hostname, parts.port or 80)
-        relays[name] = (relay, parts._replace(netloc=f'127.0.0.1:{relay.port}').geturl())
+        relays[name] = (
+            relay,
+            parts._replace(netloc=f"127.0.0.1:{relay.port}").geturl(),
+        )
     results = []
     for run in range(args.runs):
         for net in nets:
@@ -391,25 +488,40 @@ def main():
                 relay, url = relays[name]
                 browser = Browser(args.chrome, net, args.cpu)
                 try:
-                    for visit in ('first', 'revisit'):
-                        row = browser.visit(url, relay, (run, net, name, visit), args.settle)
+                    for visit in ("first", "revisit"):
+                        row = browser.visit(
+                            url, relay, (run, net, name, visit), args.settle
+                        )
                         row.update(build=name, net=net, visit=visit, run=run)
                         results.append(row)
-                        log.info('run %d %s %s %s: %d bytes in %d responses, card takes input at %.0f ms',
-                                 run + 1, net, name, visit, row['bytes'], row['requests'], row['wired'])
+                        log.info(
+                            "run %d %s %s %s: %d bytes in %d responses, card takes input at %.0f ms",
+                            run + 1,
+                            net,
+                            name,
+                            visit,
+                            row["bytes"],
+                            row["requests"],
+                            row["wired"],
+                        )
                 finally:
                     browser.close()
     if args.out:
         os.makedirs(args.out, exist_ok=True)
-        with open(os.path.join(args.out, 'page_load.json'), 'w') as f:
+        with open(os.path.join(args.out, "page_load.json"), "w") as f:
             json.dump(results, f, indent=1)
     names = [name for name, _ in builds]
-    print('\n'.join(summary(results, names, nets)))
+    print("\n".join(summary(results, names, nets)))
     for name in names:
-        for visit in ('first', 'revisit'):
-            row = next(r for r in results if (r['build'], r['visit']) == (name, visit))
-            print(f'{name} {visit}: ' + ', '.join(f'{path} {n}' for path, n in row['responses']))
+        for visit in ("first", "revisit"):
+            row = next(
+                r for r in results if (r["build"], r["visit"]) == (name, visit)
+            )
+            print(
+                f"{name} {visit}: "
+                + ", ".join(f"{path} {n}" for path, n in row["responses"])
+            )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

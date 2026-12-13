@@ -1,0 +1,14 @@
+# Python in this tree follows PEP 8, held by ruff's formatter and linter
+# (CLAUDE.md, Working rules): `ruff format` and `ruff check`. What they
+# check is named here in full, since ruff's defaults grow between releases
+# and the gate has to give one answer on every machine.
+line-length = 79
+
+# Python files alone: newer releases also format the Python in Markdown.
+include = ["*.py"]
+
+[lint]
+# Pyflakes, pycodestyle's errors E4, E7 and E9, and pycodestyle's warnings.
+# The formatter keeps code within the line length; the linter does not hold
+# string literals to it.
+select = ["E4", "E7", "E9", "F", "W"]

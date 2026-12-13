@@ -7,6 +7,7 @@ anywhere:
 
     python3 -I docs/images/src/robot-reconnecting/make.py
 """
+
 import importlib.util
 from pathlib import Path
 
@@ -18,14 +19,18 @@ OUT = ROOT / "static" / "robot-reconnecting.webp"
 
 
 def main():
-    spec = importlib.util.spec_from_file_location("avatars", HERE.parent / "avatars" / "make.py")
+    spec = importlib.util.spec_from_file_location(
+        "avatars", HERE.parent / "avatars" / "make.py"
+    )
     avatars = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(avatars)
     sheet = Image.open(avatars.HERE / "sheet.png").convert("RGBA")
     robot = avatars.cut(sheet)["automatic-reconnection"]
     robot = robot.crop(robot.getbbox())
     robot.save(OUT, "WEBP", quality=90, method=6, exact=False)
-    print(f"{OUT.relative_to(ROOT)}: {robot.width} x {robot.height}, {OUT.stat().st_size} bytes")
+    print(
+        f"{OUT.relative_to(ROOT)}: {robot.width} x {robot.height}, {OUT.stat().st_size} bytes"
+    )
 
 
 main()

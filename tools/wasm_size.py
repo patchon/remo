@@ -52,8 +52,18 @@ import sys
 from collections import defaultdict
 
 SECTION_NAMES = {
-    0: "custom", 1: "type", 2: "import", 3: "function", 4: "table", 5: "memory",
-    6: "global", 7: "export", 8: "start", 9: "element", 10: "code", 11: "data",
+    0: "custom",
+    1: "type",
+    2: "import",
+    3: "function",
+    4: "table",
+    5: "memory",
+    6: "global",
+    7: "export",
+    8: "start",
+    9: "element",
+    10: "code",
+    11: "data",
     12: "data count",
 }
 
@@ -78,14 +88,14 @@ def sections(buf):
     while pos < len(buf):
         sid = buf[pos]
         size, body = leb(buf, pos + 1)
-        yield sid, buf[body:body + size], body - pos + size
+        yield sid, buf[body : body + size], body - pos + size
         pos = body + size
 
 
 def custom_name(body):
     """A custom section's name and the body after it."""
     n, pos = leb(body, 0)
-    return body[pos:pos + n].decode("utf-8", "replace"), body[pos + n:]
+    return body[pos : pos + n].decode("utf-8", "replace"), body[pos + n :]
 
 
 def code_sizes(body):
@@ -148,7 +158,7 @@ def function_names(body):
             for _ in range(count):
                 index, p = leb(rest, p)
                 n, p = leb(rest, p)
-                names[index] = rest[p:p + n].decode("utf-8", "replace")
+                names[index] = rest[p : p + n].decode("utf-8", "replace")
                 p += n
         pos = end
     return names
@@ -171,7 +181,7 @@ def crate_of(symbol):
     match = LEGACY.match(symbol)
     if match:
         pos = match.end()
-        first = symbol[pos:pos + int(match.group(1))]
+        first = symbol[pos : pos + int(match.group(1))]
         if first.startswith("_$LT$"):  # <Type as Trait>::f is the type's crate
             first = first[5:].split("..")[0]
         return first.split("$")[0] or "?"
@@ -179,11 +189,15 @@ def crate_of(symbol):
         match = V0_CRATE.search(symbol)
         if match:
             pos = match.end()
-            if symbol[pos:pos + 1] == "_":
+            if symbol[pos : pos + 1] == "_":
                 pos += 1
-            return symbol[pos:pos + int(match.group(1))]
+            return symbol[pos : pos + int(match.group(1))]
         return "?v0"
-    if "externref shim" in symbol or "multivalue shim" in symbol or symbol.startswith("__wb"):
+    if (
+        "externref shim" in symbol
+        or "multivalue shim" in symbol
+        or symbol.startswith("__wb")
+    ):
         return "wasm-bindgen shims"
     if symbol.startswith(("__rust", "__rdl", "__rg_", "rust_")):
         return "rust runtime"
@@ -242,7 +256,9 @@ def report(module, compare=None, top=25):
     total = sum(module.code)
     print(f"\ncode: {len(module.code):,} functions, {total:,} bytes of bodies")
     if not module.names:
-        print("no name section, so no crates: see the docstring for keeping it")
+        print(
+            "no name section, so no crates: see the docstring for keeping it"
+        )
         return
     crates, functions = module.by_crate()
     if compare is None:
@@ -254,12 +270,18 @@ def report(module, compare=None, top=25):
         print(f"\nby crate (code bytes): {compare.path} -> {module.path}")
         print(f"  {'crate':<36} {'before':>10} {'after':>10} {'delta':>10}")
         every = set(before) | set(crates)
-        for crate in sorted(every, key=lambda c: -(crates.get(c, 0) - before.get(c, 0))):
+        for crate in sorted(
+            every, key=lambda c: -(crates.get(c, 0) - before.get(c, 0))
+        ):
             b, a = before.get(crate, 0), crates.get(crate, 0)
             if abs(a - b) >= 1000 or a >= 20000:
                 print(f"  {crate:<36} {b:>10,} {a:>10,} {a - b:>+10,}")
-        print(f"  {'code':<36} {sum(compare.code):>10,} {total:>10,} {total - sum(compare.code):>+10,}")
-        print(f"  {'data section':<36} {compare.data:>10,} {module.data:>10,} {module.data - compare.data:>+10,}")
+        print(
+            f"  {'code':<36} {sum(compare.code):>10,} {total:>10,} {total - sum(compare.code):>+10,}"
+        )
+        print(
+            f"  {'data section':<36} {compare.data:>10,} {module.data:>10,} {module.data - compare.data:>+10,}"
+        )
     print(f"\nlargest functions ({top})")
     for size, symbol in sorted(functions, reverse=True)[:top]:
         print(f"  {size:>8,}  {symbol[:120]}")
@@ -268,6 +290,7 @@ def report(module, compare=None, top=25):
 def self_test():
     """A module built by hand: two imports (one a function), two functions,
     a name section naming them from two crates, and a data section."""
+
     def u(n):
         out = bytearray()
         while True:
@@ -287,21 +310,40 @@ def self_test():
         return u(len(b)) + b
 
     types = section(1, u(1) + b"\x60" + u(0) + u(0))  # one type: () -> ()
-    imports = section(2, u(2)
-                      + name("env") + name("f") + b"\x00" + u(0)          # a function import
-                      + name("env") + name("m") + b"\x02" + b"\x01" + u(1) + u(2))  # a memory with a max
+    imports = section(
+        2,
+        u(2)
+        + name("env")
+        + name("f")
+        + b"\x00"
+        + u(0)  # a function import
+        + name("env")
+        + name("m")
+        + b"\x02"
+        + b"\x01"
+        + u(1)
+        + u(2),
+    )  # a memory with a max
     funcs = section(3, u(2) + u(0) + u(0))
-    body_a = u(0) + b"\x0b"                  # no locals, end: 2 bytes, 1 of size
-    body_b = u(0) + b"\x01\x01\x01\x0b"      # 5 bytes, 1 of size
-    code = section(10, u(2) + u(len(body_a)) + body_a + u(len(body_b)) + body_b)
+    body_a = u(0) + b"\x0b"  # no locals, end: 2 bytes, 1 of size
+    body_b = u(0) + b"\x01\x01\x01\x0b"  # 5 bytes, 1 of size
+    code = section(
+        10, u(2) + u(len(body_a)) + body_a + u(len(body_b)) + body_b
+    )
     data = section(11, u(1) + u(0) + b"\x41\x00\x0b" + u(3) + b"abc")
-    fn_names = (u(2) + u(1) + name("remo_core[abc123]::parse")
-                + u(2) + name("_ZN6rustls3fmt17h0123456789abcdefE"))
+    fn_names = (
+        u(2)
+        + u(1)
+        + name("remo_core[abc123]::parse")
+        + u(2)
+        + name("_ZN6rustls3fmt17h0123456789abcdefE")
+    )
     names = section(0, name("name") + bytes([1]) + u(len(fn_names)) + fn_names)
     module = b"\0asm\x01\0\0\0" + types + imports + funcs + code + data + names
 
     import os
     import tempfile
+
     with tempfile.NamedTemporaryFile(suffix=".wasm", delete=False) as f:
         f.write(module)
     try:
@@ -315,26 +357,53 @@ def self_test():
     assert crates == {"remo_core": 3, "rustls": 6}, dict(crates)
     assert [s for s, _ in functions] == [3, 6]
     assert crate_of("_RNvCs1234_6webpki5parse") == "webpki"
-    assert crate_of("_ZN60_$LT$alloc..vec..Vec$LT$T$GT$$u20$as$u20$core..fmt..Debug$GT$3fmt17h0E") == "alloc"
+    assert (
+        crate_of(
+            "_ZN60_$LT$alloc..vec..Vec$LT$T$GT$$u20$as$u20$core..fmt..Debug$GT$3fmt17h0E"
+        )
+        == "alloc"
+    )
     assert crate_of("fiat_p256_mul") == "ring (C)"
-    assert crate_of("desk_new externref shim multivalue shim") == "wasm-bindgen shims"
+    assert (
+        crate_of("desk_new externref shim multivalue shim")
+        == "wasm-bindgen shims"
+    )
     assert crate_of("__divti3") == "other (C, compiler-rt, unnamed)"
     print("self-test ok")
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(description=" ".join(__doc__.split("\n\n")[0].split()))
+    parser = argparse.ArgumentParser(
+        description=" ".join(__doc__.split("\n\n")[0].split())
+    )
     parser.add_argument("wasm", nargs="?", help="the bundle to measure")
-    parser.add_argument("--compare", metavar="OLD", help="an earlier bundle, for the per-crate delta")
-    parser.add_argument("--top", type=int, default=25, help="how many of the largest functions to list")
-    parser.add_argument("--self-test", action="store_true", help="check the parser on a module built here")
+    parser.add_argument(
+        "--compare",
+        metavar="OLD",
+        help="an earlier bundle, for the per-crate delta",
+    )
+    parser.add_argument(
+        "--top",
+        type=int,
+        default=25,
+        help="how many of the largest functions to list",
+    )
+    parser.add_argument(
+        "--self-test",
+        action="store_true",
+        help="check the parser on a module built here",
+    )
     args = parser.parse_args(argv)
     if args.self_test:
         self_test()
         return 0
     if not args.wasm:
         parser.error("a .wasm file is needed")
-    report(Module(args.wasm), Module(args.compare) if args.compare else None, args.top)
+    report(
+        Module(args.wasm),
+        Module(args.compare) if args.compare else None,
+        args.top,
+    )
     return 0
 
 

@@ -7,6 +7,7 @@ anywhere:
 
     python3 -I docs/images/src/robot-saved/make.py
 """
+
 import importlib.util
 from pathlib import Path
 
@@ -17,7 +18,9 @@ WIDTH = 300
 
 
 def cutter():
-    spec = importlib.util.spec_from_file_location("robot_error", HERE.parent / "robot-error" / "make.py")
+    spec = importlib.util.spec_from_file_location(
+        "robot_error", HERE.parent / "robot-error" / "make.py"
+    )
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
