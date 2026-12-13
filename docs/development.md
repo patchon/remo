@@ -24,15 +24,17 @@ reasons behind them in `docs/design/` and `docs/audit/`.
 | shellcheck and ruff | Checking shell scripts and Python, as [code style for scripts](#code-style-for-scripts) describes. |
 | Headless Firefox | Only the browser tests, which are run by hand. |
 
-No system library is needed. Without `node` or `deno`, or without Python, the
-gate fails rather than skipping those tests.
+No system library is needed. Without `node` or `deno`, Python, shellcheck or
+ruff, the gate fails rather than skipping those checks.
 
 On Fedora 44 or 45:
 
 ```bash
-# The compilers, Rust and its wasm32 standard library, and the test runtimes
+# The compilers, Rust and its wasm32 standard library, the test runtimes
+# and the scripts' checkers
 $ > sudo dnf install git make gcc gcc-c++ clang lld cargo rustc rustfmt clippy \
-                     rust-std-static-wasm32-unknown-unknown nodejs python3
+                     rust-std-static-wasm32-unknown-unknown nodejs python3 \
+                     ShellCheck ruff
 
 # wasm-pack, into ~/.cargo/bin
 $ > cargo install --locked wasm-pack --version 0.15.0
@@ -47,8 +49,8 @@ On a Mac, with [rustup](https://rustup.rs/) and [Homebrew](https://brew.sh/):
 # Rust's wasm32 standard library
 $ > rustup target add wasm32-unknown-unknown
 
-# A clang that targets wasm32, and the test runtimes
-$ > brew install llvm node python
+# A clang that targets wasm32, the test runtimes and the scripts' checkers
+$ > brew install llvm node python shellcheck ruff
 
 # wasm-pack, into ~/.cargo/bin
 $ > cargo install --locked wasm-pack --version 0.15.0
@@ -140,19 +142,17 @@ checker passes:
   end of each line, and has a blank line above each comment.
 
 ```bash
-# On Fedora, the checkers
-$ > sudo dnf install ShellCheck ruff
+# Check every shell script and the Python, as the gate does
+$ > make lint_scripts
 
-# On a Mac
-$ > brew install shellcheck ruff
-
-# Check every shell script, with all of shellcheck's checks
-$ > shellcheck --enable=all container/entrypoint.sh tools/fuzz_run.sh .githooks/pre-commit remo-proxy/tests/fixtures/make-certs.sh
-
-# Format the Python, then lint it
+# Format the Python
 $ > ruff format
-$ > ruff check
 ```
+
+- `make lint`, and so `make check`, runs `make lint_scripts` first, and
+  fails if shellcheck or ruff is not installed.
+- A new shell script goes into `SHELL_SCRIPTS` in the Makefile. A test finds
+  every script by its first line and fails if one is missing from the list.
 
 ## A development server
 
@@ -187,8 +187,9 @@ $ > make check
 
 It runs:
 
-1. `cargo fmt --check`, clippy over every target with `-D warnings`, and
-   `cargo doc` with `RUSTDOCFLAGS=-D warnings`;
+1. shellcheck and ruff over the scripts, `cargo fmt --check`, clippy over
+   every target with `-D warnings`, and `cargo doc` with
+   `RUSTDOCFLAGS=-D warnings`;
 2. the Rust tests, the JavaScript tests, the tools' tests and the Makefile's
    own recipe tests;
 3. the two `wasm32-unknown-unknown` builds;
@@ -200,7 +201,7 @@ It runs:
 ### Running one part
 
 ```bash
-# Formatting, clippy and the doc build
+# The scripts' checkers, formatting, clippy and the doc build
 $ > make lint
 
 # The Rust, JavaScript and tools' tests

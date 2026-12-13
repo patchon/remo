@@ -119,12 +119,21 @@ class Scratch:
             "WASM_CC_PROBE=true",
         ]
 
-    def make(self, *args, tree=None):
-        """make in the tree, or in `tree`, the stubs first on PATH."""
+    def make(self, *args, tree=None, stubs_alone=False):
+        """make in the tree, or in `tree`, the stubs first on PATH, or with
+        `stubs_alone` the stubs alone, so that a program no stub stands for
+        is not there."""
         env = clean_env()
-        env["PATH"] = self.bin + os.pathsep + env.get("PATH", "")
+        env["PATH"] = self.bin
+        if not stubs_alone:
+            env["PATH"] += os.pathsep + clean_env().get("PATH", "")
         return subprocess.run(
-            ["make", "--no-print-directory", "-C", tree or self.tree]
+            [
+                shutil.which("make") or "make",
+                "--no-print-directory",
+                "-C",
+                tree or self.tree,
+            ]
             + list(args),
             env=env,
             capture_output=True,
@@ -906,6 +915,71 @@ class WasmBuild(unittest.TestCase):
         self.assertEqual(config_rustflags(evaluated), self.reaching_rustc(s))
 
 
+def tracked_shell_scripts():
+    """Every file git tracks here whose first line runs sh or bash, the
+    tree's shell scripts whatever their names."""
+    names = git(ROOT, "ls-files", "-z").split("\0")
+    scripts = []
+    for name in names:
+        path = os.path.join(ROOT, name)
+        if not name or not os.path.isfile(path):
+            continue
+        with open(path, "rb") as f:
+            first = f.readline()
+        if re.match(rb"#!\S*(/|env )(ba)?sh\b", first):
+            scripts.append(name)
+    return sorted(scripts)
+
+
+class ScriptStyle(unittest.TestCase):
+    """The scripts' style is part of the gate (CLAUDE.md, Working rules):
+    `make lint` holds every shell script to shellcheck with every optional
+    check on, and the Python to ruff's formatter and linter."""
+
+    def test_lint_checks_every_shell_script_and_the_python(self):
+        s = Scratch(self)
+        for name in ("cargo", "shellcheck", "ruff"):
+            s.stub(name)
+        result = s.make("lint")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        log = s.logged()
+        shellcheck = [
+            line.split() for line in log if line.startswith("shellcheck ")
+        ]
+        self.assertEqual(len(shellcheck), 1, log)
+        self.assertEqual(shellcheck[0][:2], ["shellcheck", "--enable=all"])
+        self.assertEqual(sorted(shellcheck[0][2:]), tracked_shell_scripts())
+        self.assertIn("ruff format --check --quiet", log)
+        self.assertIn("ruff check --quiet", log)
+
+    def test_the_tree_has_its_shell_scripts(self):
+        """The guard above finds scripts by their first line: it sees the
+        four the tree has, so it would see a fifth."""
+        self.assertEqual(
+            tracked_shell_scripts(),
+            [
+                ".githooks/pre-commit",
+                "container/entrypoint.sh",
+                "remo-proxy/tests/fixtures/make-certs.sh",
+                "tools/fuzz_run.sh",
+            ],
+        )
+
+    def test_a_missing_checker_fails_the_gate_and_says_how_to_get_it(self):
+        for present in ("shellcheck", "ruff"):
+            with self.subTest(present=present):
+                s = Scratch(self)
+                s.stub(present)
+                result = s.make("lint_scripts", stubs_alone=True)
+                self.assertNotEqual(result.returncode, 0)
+                missing = "ruff" if present == "shellcheck" else "shellcheck"
+                self.assertIn(
+                    "lint_scripts: %s not found" % missing, result.stderr
+                )
+                self.assertIn("dnf install ShellCheck ruff", result.stderr)
+                self.assertEqual(s.logged(), [])
+
+
 class Notices(unittest.TestCase):
     """RD-1 (docs/audit/2026-11-06-release-review/): the gate holds the
     committed third-party notices to Cargo.lock, through the tool's check
@@ -913,7 +987,14 @@ class Notices(unittest.TestCase):
 
     def test_the_gate_checks_the_notices_and_tests_the_tool(self):
         s = Scratch(self)
-        for name in ("cargo", "node", "python3", "cargo-sweep"):
+        for name in (
+            "cargo",
+            "node",
+            "python3",
+            "cargo-sweep",
+            "shellcheck",
+            "ruff",
+        ):
             s.stub(name)
         result = s.make(
             "check", "WASM_CC_PROBE=true", "SWEEP_ATIME_MOVES=true"
@@ -997,7 +1078,7 @@ class Sweep(unittest.TestCase):
         # sweep must not start before the last of them is. A twentieth of a
         # second is enough: a sweep started beside the steps, as before
         # R1-18's fix, is called before the first of them is done.
-        for name in ("cargo", "node", "python3"):
+        for name in ("cargo", "node", "python3", "shellcheck", "ruff"):
             s.stub(name, 'sleep 0.05; echo "done %s" >> "%s"' % (name, s.log))
         s.stub("cargo-sweep")
         result = s.make(

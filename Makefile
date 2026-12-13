@@ -1,4 +1,4 @@
-.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_decoders suite_lag suite_motion suite_record suite_view live_clipboard clean fmt lint test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
+.PHONY: image image_push check_timed all wasm proxy serve serve_debug serve_tls cert live_login live_capture gfx_oracle gfx_replay suite_replay suite_decoders suite_lag suite_motion suite_record suite_view live_clipboard clean fmt lint lint_scripts test test_rust test_js test_tools wasm_cc check_wasm check_fuzz notices check_notices sweep check preflight install uninstall fuzz fuzz_all fuzz_seed fuzz_list fuzz_image fuzz_image_rebuild fuzz_clean ci ci_image ci_image_rebuild ci_clean
 
 # cargo installs into $CARGO_HOME/bin; wasm-pack usually lives there too but
 # that directory is often not on PATH, which is the one manual step this
@@ -770,7 +770,24 @@ image_push:
 fmt:
 	cargo fmt --all
 
-lint:
+# The scripts' style (CLAUDE.md, Working rules): every shell script under
+# Google's Shell Style Guide, held by shellcheck with every optional check on,
+# and the Python under PEP 8, held by ruff as ruff.toml sets it, which names
+# its rules in full so that every release of ruff gives the same answer.
+# Either tool missing fails the gate rather than skipping it, as a missing
+# JavaScript runtime fails test_js.
+SHELL_SCRIPTS := .githooks/pre-commit container/entrypoint.sh \
+	remo-proxy/tests/fixtures/make-certs.sh tools/fuzz_run.sh
+
+lint_scripts:
+	@for tool in shellcheck ruff; do \
+	  command -v $$tool >/dev/null 2>&1 || { echo "lint_scripts: $$tool not found (dnf install ShellCheck ruff, or brew install shellcheck ruff)" >&2; exit 1; }; \
+	done
+	$(STEP) shellcheck --enable=all $(SHELL_SCRIPTS)
+	$(STEP) ruff format --check --quiet
+	$(STEP) ruff check --quiet
+
+lint: lint_scripts
 	$(STEP) cargo fmt --all --check
 	REMO_ALLOW_MISSING_ASSETS=1 $(STEP) cargo clippy --workspace --all-targets -- -D warnings
 # remo-tls and the proxy each with the features it ships with: one
