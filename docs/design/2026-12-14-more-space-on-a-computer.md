@@ -94,6 +94,10 @@ testhost, gnome-remote-desktop 51.0 with an NVIDIA RTX 4070 Ti:
 - So with the browser maximized on a display 3440 pixels wide, every amount
   is past 4096 and none is H.264 there; with the browser half that width,
   as the maintainer's was that day, every amount is within it.
+- **remo caps no desktop at 4096** (decided 2026-12-14, the maintainer's
+  word): the bound is this server's encoder's, not RDP's or remo's, and a
+  cap would take the larger amounts away where they were asked for. If the
+  picture is slow past it, that is measured then.
 
 ## 4. Measured
 

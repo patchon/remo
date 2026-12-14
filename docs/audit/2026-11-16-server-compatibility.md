@@ -1033,6 +1033,8 @@ core skips.
   confirmation (MS-RDPEA 2.2.3.8) among it, crosses behind megabytes of
   text. gnome-remote-desktop's tone is whole in the same check. A way to
   look at is in `ideas.md` (slices paced by what the socket still holds).
+  Left as it is (2026-12-14, the maintainer's word): it shows only for a
+  paste of megabytes over a slow upload.
 
 - **SC-37. On xrdp a text that takes over about a second to upload is
   pasted as nothing. Open.** Found the same way, on Debian 13's xrdp
@@ -1041,7 +1043,8 @@ core skips.
   with no cap a text of 4 MB is whole in 0.46 s. The same with and without
   SC-35's workaround. Whether the wait that gives up is xrdp's or the
   application's was not read. SC-35's way does not reach it as built: it
-  keeps the last chunk only for a text four seconds late.
+  keeps the last chunk only for a text four seconds late. Left as it is
+  (2026-12-14, the maintainer's word), as SC-36.
 
 - **SC-40. Windows drops presses sent just after it says a desktop's new
   size. Windows' own doing; the page waits it out on a touch screen.**
