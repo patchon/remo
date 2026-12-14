@@ -19692,7 +19692,7 @@ pageRun('Desktop size offers what can run: Use all screens hidden where it canno
   const { ALL_SCREENS, TWO_MONITORS } = await import('./store.mjs');
   // docs/design/2026-10-29-screens-choices.md, the maintainer's ask of
   // 2026-10-29.
-  const row = (run, list, value) => run.el(list).children.find((r) => r.children[0].value === value);
+  const row = (run, list, value) => choiceRows(run.el(list)).find((r) => r.children[0].value === value);
   const open = (run) => { run.el('optionsBtn').dispatch('click'); return run; };
   const one = open(await runPage(text, { oneScreen: true, connections: [savedEntry({})], lastUsed: 1 }));
   eq([row(one, 'displayChoices', ALL_SCREENS).hidden, row(one, 'displayChoices', TWO_MONITORS).hidden], [true, false],
@@ -19728,10 +19728,10 @@ pageRun('Desktop size offers what can run: Use all screens hidden where it canno
   const live = await oneWindowLive(text, '1280 × 800');
   live.el('settingsBtn').dispatch('click');
   eq([row(live, 'sizeChoices', TWO_MONITORS).hidden, row(live, 'sizeChoices', ALL_SCREENS).hidden], [true, true], 'one desktop: neither');
-  eq(live.el('sizeChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
-     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, a little more space',
-      'Fit to browser window, some more space', 'Fit to browser window, more space'],
-     "the sizes, Fit and a computer's three amounts of more space (docs/design/2026-12-14-more-space-on-a-computer.md)");
+  eq(choiceRows(live.el('sizeChoices')).filter((r) => !r.hidden).map((r) => r.children[0].value),
+     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window'],
+     "the sizes and Fit, whose amounts of more space are the More space row's (docs/design/2026-12-14-more-space-on-a-computer.md, 9)");
+  eq(live.el('sessMoreSpaceRow').hidden, true, 'a row shown only while Fit runs');
   // A session of two monitors shows the one it runs, checked, the list off.
   const split = await oneWindowLive(text, TWO_MONITORS);
   split.el('settingsBtn').dispatch('click');
@@ -19739,6 +19739,11 @@ pageRun('Desktop size offers what can run: Use all screens hidden where it canno
   eq([running.hidden, running.children[0].checked, running.children[0].disabled, row(split, 'sizeChoices', ALL_SCREENS).hidden],
      [false, true, true, true], 'two monitors: shown and checked, the list off, Use all screens hidden');
 });
+
+/// A list of choices' own rows, one a choice: its labels, leaving out a
+/// control that stands after a choice's row (Desktop size's More space row
+/// after Fit's; docs/design/2026-12-14-more-space-on-a-computer.md, 9).
+function choiceRows(box) { return box.children.filter((r) => r.tagName === 'LABEL'); }
 
 /// The line a list of choices draws under a row (choiceList's subtitle), or
 /// '' where it shows none.
@@ -19748,7 +19753,7 @@ pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size
   const { TWO_MONITORS } = await import('./store.mjs');
   // docs/design/2026-10-26-island.md, On a phone (step 8, 2026-10-29).
   // A phone has no Window Management API, so no Use all screens either.
-  const row = (run, value) => run.el('displayChoices').children.find((r) => r.children[0].value === value);
+  const row = (run, value) => choiceRows(run.el('displayChoices')).find((r) => r.children[0].value === value);
   const open = (run) => { run.el('optionsBtn').dispatch('click'); return run; };
   const desk = open(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
   eq([desk.el('navKeyboard').hidden, row(desk, TWO_MONITORS).hidden, desk.el('twoMonitorsHelpLine').hidden], [false, false, false],
@@ -19774,23 +19779,48 @@ pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size
   // 8; the maintainer's of 2026-12-09, where two were offered for a day),
   // and a computer's three amounts, each with a line under it saying what
   // everything shrinks to (docs/design/2026-12-14-more-space-on-a-computer.md).
-  eq(phone.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
-     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space'],
-     'the sizes, Fit and Fit with more space');
-  const roomyRows = (run) => run.el('displayChoices').children.filter((r) => !r.hidden && /more space/.test(r.children[0].value))
-    .map((r) => [r.children[0].value, rowLine(r)]);
+  // Fit is one row, and how much more space a row under the list says
+  // while Fit is chosen (the same design, 9).
+  const sizesAndFit = ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window'];
+  for (const [run, listed] of [[desk, [...sizesAndFit, TWO_MONITORS, 'Use all screens']], [phone, sizesAndFit]]) {
+    eq(choiceRows(run.el('displayChoices')).filter((r) => !r.hidden).map((r) => r.children[0].value), listed,
+       'the sizes and Fit once, then the layouts where this screen has them');
+    eq(run.el('moreSpaceRow').hidden, true, 'no More space row while a size is chosen');
+    const fit = row(run, 'Fit to browser window').children[0];
+    fit.checked = true;
+    fit.dispatch('change');
+    eq([run.el('display').value, run.el('moreSpaceRow').hidden, run.el('moreSpace').value],
+       ['Fit to browser window', false, 'Fit to browser window'], 'Fit chosen: the row, at None');
+  }
+  // Straight after Fit's row, in the list, as a control of Fit's own.
+  const after = (run) => { const all = run.el('displayChoices').children; return all[all.indexOf(row(run, 'Fit to browser window')) + 1]; };
+  eq([after(desk).id, after(phone).id], ['moreSpaceRow', 'moreSpaceRow'], "the row stands straight after Fit's");
+  eq(/\.boxed > \.choices > \.subrow \{ border-top: 0;/.test(text), true, 'with no line between them');
+  const roomy = (run) => run.el('moreSpaceChoices').children.map((b) => [b.textContent, b.title]);
   // The page runs at a ratio of 2, where more space is the display's own
   // pixels and the two others, asked in steps of 25 %, a little past them.
-  eq(roomyRows(desk), [['Fit to browser window, a little more space', 'Everything at 80 % of its size and softer on this screen'],
-                       ['Fit to browser window, some more space', 'Everything at two thirds of its size and softer on this screen'],
-                       ['Fit to browser window, more space', 'Everything at half its size']],
-     'a computer: three amounts, each saying what everything shrinks to, and whether that is softer on this screen');
-  eq(roomyRows(phone), [['Fit to browser window, more space', '']], 'a touch screen: its one, with no line');
+  eq(roomy(desk), [['None', 'The desktop is the size of this window'],
+                   ['A little', 'Everything at 80 % of its size and softer on this screen'],
+                   ['Some', 'Everything at two thirds of its size and softer on this screen'],
+                   ['More', 'Everything at half its size']],
+     'a computer: None and three amounts, each saying what everything shrinks to, and whether that is softer on this screen');
+  eq(roomy(phone), [['None', 'The desktop has the shape of this screen'], ['More', 'Everything at half its size, and a pinch zooms in']],
+     'a touch screen: None and its one');
+  eq(desk.el('moreSpaceLine').textContent, 'The desktop is the size of this window', "the row's line is the amount chosen's");
+  desk.el('moreSpaceChoices').children[3].dispatch('click');
+  eq([desk.el('display').value, row(desk, 'Fit to browser window').children[0].checked, desk.el('moreSpaceLine').textContent,
+      desk.el('moreSpaceChoices').children.map((b) => b.getAttribute('aria-pressed'))],
+     ['Fit to browser window, more space', true, 'Everything at half its size', ['false', 'false', 'false', 'true']],
+     "a pick is the card's choice, Fit's row still chosen");
+  const other = row(desk, '1920 × 1080').children[0];
+  other.checked = true;
+  other.dispatch('change');
+  eq([desk.el('display').value, desk.el('moreSpaceRow').hidden], ['1920 × 1080', true], 'another size: the row goes');
   eq([phone.el('moreSpaceHelpLine').hidden, desk.el('moreSpaceHelpLine').hidden, phone.el('deskMoreSpaceHelpLine').hidden, desk.el('deskMoreSpaceHelpLine').hidden],
      [false, true, true, false], "and the ? says what they are, each screen's in its own words");
-  eq(text.includes('<p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>'),
+  eq(text.includes('<p id="moreSpaceHelpLine" hidden>Under Fit to browser window, More space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>'),
      true, 'in the page\'s words');
-  eq(text.includes('<p id="deskMoreSpaceHelpLine">With a little more, some more or more space, the desktop is a quarter, a half or twice as wide and as tall as this window, and all of it is shown in the window. More of the desktop fits, and everything on it is smaller. On a high-resolution screen text stays sharp as long as this screen has pixels to spare, and is softer past that. It is more for the remote desktop to draw and send, and for this computer to decode.</p>'),
+  eq(text.includes('<p id="deskMoreSpaceHelpLine">Under Fit to browser window, More space makes the desktop larger than this window, and all of it is shown in the window: a quarter larger each way with A little, half again with Some and twice with More. More of the desktop fits, and everything on it is smaller. On a high-resolution screen text stays sharp as long as this screen has pixels to spare, and is softer past that. It is more for the remote desktop to draw and send, and for this computer to decode.</p>'),
      true, "a computer's, in the page's words");
   eq(/most space/.test(text), false, 'the choice that went is named nowhere on the page');
   // What Fit is, a computer's line or a touch screen's, where the desktop
@@ -24035,8 +24065,8 @@ pageRun('a list of choices stands for its select: drawn from it, and a pick is t
   const run = await runPage(text, { connections: [savedEntry({ display: '1280 × 800', clipboard: true })], lastUsed: 1 });
   const { el } = run;
   el('optionsBtn').dispatch('click');
-  const radios = (id) => el(id).children.map((row) => row.children[0]);
-  const labels = (id) => el(id).children.map((row) => row.children[1].children[0].textContent);
+  const radios = (id) => choiceRows(el(id)).map((row) => row.children[0]);
+  const labels = (id) => choiceRows(el(id)).map((row) => row.children[1].children[0].textContent);
   eq(labels('displayChoices'), el('display').options.map((o) => o.textContent), 'every option, in order');
   eq(radios('displayChoices').filter((r) => r.checked).map((r) => r.value), ['1280 × 800'], 'the select\'s value checked');
   eq(new Set(radios('displayChoices').map((r) => r.name)).size, 1, 'one group');
@@ -27686,7 +27716,7 @@ pageRun('Desktop size answers a pick in its own list: the row asked for says so,
   // what became of the pick (docs/design/2026-11-16-what-a-server-has-started.md, 2).
   const run = await barLive(text);
   const { el } = run;
-  const rows = () => el('sizeChoices').children.filter((r) => !r.hidden).map((r) => {
+  const rows = () => choiceRows(el('sizeChoices')).filter((r) => !r.hidden).map((r) => {
     const sub = r.children[1].children[1];
     return [r.children[0].value, r.children[0].checked, sub.hidden ? '' : sub.textContent, sub.dataset.kind || ''];
   });
@@ -27712,6 +27742,11 @@ pageRun('Desktop size answers a pick in its own list: the row asked for says so,
   // Its resize settles it: the control moves and no line is left.
   run.o.onResize(1440, 900, [{ x: 0, y: 0, width: 1440, height: 900 }]);
   eq([noted(), checked()], [[], ['1440 × 900']], 'answered: the size running, nothing under it');
+  // A request for an amount of more space is said under Fit's row, the row
+  // it is drawn as (docs/design/2026-12-14-more-space-on-a-computer.md, 9).
+  el('sizeSelect').value = 'Fit to browser window, some more space';
+  el('sizeSelect').dispatch('change');
+  eq([noted(), checked()], [[['Fit to browser window', false, store.SIZE_ASKING, 'asking']], ['1440 × 900']], "an amount's request, under Fit's row");
   // A size kept, then any resize: the line is about a desktop that is gone.
   el('sizeSelect').value = '1920 × 1080';
   el('sizeSelect').dispatch('change');
@@ -30696,10 +30731,13 @@ pageRun("on a touch screen Fit has this screen's shape and Fit with more space t
   // The list in a session offers the one with more space, and a pick asks
   // for it and is the connection's.
   el('settingsBtn').dispatch('click');
-  eq(el('sizeChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
-     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space']);
-  eq(el('sizeSelect').value, 'Fit to browser window', 'the one running');
-  choose(el, 'sizeSelect', 'Fit to browser window, more space');
+  const listed = el('sizeChoices').children.filter((r) => !r.hidden);
+  eq(listed.map((r) => r.id || r.children[0].value),
+     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'sessMoreSpaceRow'],
+     "the sizes and Fit, the More space row straight after Fit's");
+  eq([el('sizeSelect').value, el('sessMoreSpaceRow').hidden, el('sessMoreSpaceChoices').children.map((b) => b.textContent)],
+     ['Fit to browser window', false, ['None', 'More']], 'the one running, and under it None and More');
+  el('sessMoreSpaceChoices').children[1].dispatch('click');
   // Twice the window a side is shown at half its size: 1.3125 of the
   // display's pixels to one, the step of 125 %. Those are the pixels Fit
   // had at 175 %, 1120 x 2142, with everything on them drawn smaller.
@@ -30707,8 +30745,8 @@ pageRun("on a touch screen Fit has this screen's shape and Fit with more space t
   eq([more, storedEntries(run)[0].display], [[[1120, 2142, 125]], 'Fit to browser window, more space'], 'asked for, and kept with the connection');
   answer(1120, 2142);
   await waitOut(run, 400);
-  eq([looks(), el('sizeSelect').value], ['Scale=125 %, looks like 896 × 1714', 'Fit to browser window, more space'],
-     'twice the window a side, and the list names it once the remote desktop has it');
+  eq([looks(), el('sizeSelect').value, el('sessMoreSpace').value], ['Scale=125 %, looks like 896 × 1714', 'Fit to browser window, more space',
+      'Fit to browser window, more space'], 'twice the window a side, and the row names it once the remote desktop has it');
   eq([parseFloat(canvas.style.width), 857 - parseFloat(canvas.style.height) <= 1], [448, true], 'and it fills the screen as Fit does');
   asked();
   // The phone turned: the window's other shape, twice over, since the
@@ -30803,14 +30841,16 @@ pageRun("on a touch screen Fit has this screen's shape and Fit with more space t
   desk.el('settingsBtn').dispatch('click');
   const softer = ['Everything at 80 % of its size and softer on this screen', 'Everything at two thirds of its size and softer on this screen',
     'Everything at half its size and softer on this screen'];
-  eq(desk.el('sizeChoices').children.filter((r) => !r.hidden && /more space/.test(r.children[0].value)).map(rowLine), softer,
-     'in a session too: a display at 100 % has no pixels to spare');
+  const amountLines = (run) => run.el('sessMoreSpaceChoices').children.filter((b) => b.textContent !== 'None').map((b) => b.title);
+  eq([desk.el('sessMoreSpaceRow').hidden, desk.el('sessMoreSpace').value, desk.el('sessMoreSpaceLine').textContent],
+     [false, 'Fit to browser window, a little more space', softer[0]], 'the More space row names the amount running and what it does');
+  eq(amountLines(desk), softer, 'in a session too: a display at 100 % has no pixels to spare');
   choose(desk.el, 'sizeSelect', '1024 × 768');
   eq(desk.controller.sizes.splice(0), [[1024, 768, 100]]);
   desk.o.onResize(1024, 768, [{ x: 0, y: 0, width: 1024, height: 768 }]);
   eq([deskCanvas.style.width, deskCanvas.style.marginTop || ''], [undefined, ''], 'a fixed size at its own size, as ever');
-  eq(desk.el('sizeChoices').children.filter((r) => /more space/.test(r.children[0].value)).map(rowLine), softer,
-     'and each line stays under its row once a pick has settled: no note to be cleared');
+  eq([amountLines(desk), desk.el('sessMoreSpaceRow').hidden], [softer, true],
+     'and each line stays with its amount once a pick has settled, the row gone with Fit: no note to be cleared');
   // On a laptop's display of two pixels to one, more space is the window's
   // own device pixels at 100 %, pixel for pixel; some more space a quarter
   // more again, at 150 %, shown in them a little softer.
@@ -30825,9 +30865,9 @@ pageRun("on a touch screen Fit has this screen's shape and Fit with more space t
   // Its lines say so: only more space is pixel for pixel there, the other
   // two at the steps of 25 % a scale is asked in a little past the display's
   // pixels (docs/design/2026-12-14-more-space-on-a-computer.md, 6).
-  const lines = () => laptop.el('sizeChoices').children.filter((r) => !r.hidden && /more space/.test(r.children[0].value)).map(rowLine);
+  const lines = () => amountLines(laptop);
   eq(lines(), [softer[0], softer[1], 'Everything at half its size'], 'on a display at 200 %: more space is sharp, the two others softer');
-  choose(laptop.el, 'sizeSelect', 'Fit to browser window, some more space');
+  laptop.el('sessMoreSpaceChoices').children[2].dispatch('click');
   eq(laptop.controller.sizes.splice(0), [[3240, 2024, 150]], 'half again at 150 %, past the display\'s pixels');
   laptop.o.onResize(3240, 2024, [{ x: 0, y: 0, width: 3240, height: 2024 }]);
   // At 250 %, the window moved to another display or zoomed: the lines
@@ -32369,7 +32409,7 @@ pageRun('on a side edge the bar stands: its words are its controls’ names, sho
   // 3; the Island's In a session).
   el('settingsBtn').dispatch('click');
   eq(el('sessionWin').classList.contains('open'), true, 'open');
-  const rows = el('sizeChoices').children;
+  const rows = choiceRows(el('sizeChoices'));
   eq(rows.map((r) => r.children[0].checked).filter(Boolean).length, 1, 'the size running checked');
   const fit = rows.find((r) => r.children[1].textContent === 'Fit to browser window').children[0];
   fit.checked = true;
@@ -33667,7 +33707,7 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
   const run = await barLive(text);
   const { el } = run;
   el('settingsBtn').dispatch('click');
-  const radios = () => el('sizeChoices').children.map((r) => r.children[0]);
+  const radios = () => choiceRows(el('sizeChoices')).map((r) => r.children[0]);
   const before = radios();
   const running = el('sizeSelect').value;
   const next = before.find((r) => r.value !== running && !r.disabled);
@@ -33680,7 +33720,7 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
      'the same radios, the one that had the focus still in the list and focused');
   // Each row's title, the option's words; the row asked for has its line
   // under it since SC-13 (docs/design/2026-11-16-what-a-server-has-started.md, 2).
-  eq(el('sizeChoices').children.map((r) => r.children[1].children[0].textContent), el('sizeSelect').options.map((o) => o.textContent), 'their words the options\'');
+  eq(choiceRows(el('sizeChoices')).map((r) => r.children[1].children[0].textContent), el('sizeSelect').options.map((o) => o.textContent), 'their words the options\'');
   eq(next.parent.children[1].children[1].textContent, store.SIZE_ASKING, 'and the row asked for says so');
   // An option that changes its words or its state is set in place too.
   const option = el('sizeSelect').options.find((o) => o.value === next.value);
@@ -33717,7 +33757,7 @@ pageRun("Desktop size is the first group of Display, in a session its checked ch
   eq([sizeAt > 0 && sizeAt < pane.indexOf('id="displayChoices"'), pane.indexOf('id="displayChoices"') < pane.indexOf('id="sizeChoices"'),
       pane.indexOf('id="sizeChoices"') < pane.indexOf('id="densityRow"')], [true, true, true],
      'the first group of Display, both lists, then Use full resolution in its box');
-  const checked = el('sizeChoices').children.find((r) => r.children[0].checked);
+  const checked = choiceRows(el('sizeChoices')).find((r) => r.children[0].checked);
   eq(checked.children[1].textContent, running(), 'the size it runs at');
 });
 

@@ -445,20 +445,44 @@ export function moreSpaceHidden(choice, touch, chosen) {
   return smaller && touch === true && chosen !== true;
 }
 
-/// What a computer's Desktop size list says under an amount of more space:
-/// what everything on the desktop shrinks to, the effect for the person
-/// (docs/design/2026-12-14-more-space-on-a-computer.md, 2), and that it is
-/// softer on this screen where `shown`, how many of this screen's pixels
-/// show each of the desktop's at the density it would be asked at, is not
-/// pixel for pixel (`moreSpaceSoft`; the same design, 6). '' for every other
-/// choice, and for every choice on a touch screen (`touch`), whose list
-/// says nothing under its one.
+/// The row of Desktop size's list a choice is drawn as: Fit's for Fit and
+/// each amount of more space, which have no rows of their own, the More
+/// space row under the list saying which amount
+/// (docs/design/2026-12-14-more-space-on-a-computer.md, 9); every other
+/// choice its own.
+export function sizeRow(choice) {
+  return fitTimes(choice) === null ? choice : FIT_TO_WINDOW;
+}
+
+/// The More space row's choices in the order it shows them, each by the
+/// short name it shows, Fit itself being None (the same design, 9).
+export const MORE_SPACE_NAMES = new Map([
+  [FIT_TO_WINDOW, 'None'], [FIT_LITTLE_MORE_SPACE, 'A little'], [FIT_SOME_MORE_SPACE, 'Some'], [FIT_MORE_SPACE, 'More'],
+]);
+
+/// What the More space row offers where `chosen` is the choice running or
+/// made: all four on a computer, None and More on a touch screen (`touch`)
+/// with a computer's amount only while it is `chosen` (`moreSpaceHidden`).
+export function moreSpaceAmounts(touch, chosen) {
+  return [...MORE_SPACE_NAMES.keys()].filter((choice) => !moreSpaceHidden(choice, touch, choice === chosen));
+}
+
+/// What the More space row says under its title for the amount `choice`:
+/// what None's desktop is, the window's size on a computer and the
+/// screen's shape on a touch screen (`touch`), and for an amount what
+/// everything on the desktop shrinks to, the effect for the person
+/// (docs/design/2026-12-14-more-space-on-a-computer.md, 2 and 9), on a
+/// computer softer on this screen where `shown`, how many of this screen's
+/// pixels show each of the desktop's at the density it would be asked at,
+/// is not pixel for pixel (`moreSpaceSoft`; the same design, 6), and on a
+/// touch screen that a pinch zooms in. '' for every other choice.
 export function sizeLine(choice, touch, shown) {
-  if (touch === true) return '';
-  const soft = moreSpaceSoft(shown) ? ' and softer on this screen' : '';
+  const onTouch = touch === true;
+  if (choice === FIT_TO_WINDOW) return onTouch ? 'The desktop has the shape of this screen' : 'The desktop is the size of this window';
+  const soft = !onTouch && moreSpaceSoft(shown) ? ' and softer on this screen' : '';
   if (choice === FIT_LITTLE_MORE_SPACE) return 'Everything at 80 % of its size' + soft;
   if (choice === FIT_SOME_MORE_SPACE) return 'Everything at two thirds of its size' + soft;
-  if (choice === FIT_MORE_SPACE) return 'Everything at half its size' + soft;
+  if (choice === FIT_MORE_SPACE) return 'Everything at half its size' + (onTouch ? ', and a pinch zooms in' : soft);
   return '';
 }
 

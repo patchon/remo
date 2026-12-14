@@ -758,16 +758,41 @@ test("a touch screen is offered its one larger choice, and a computer all three"
   }
 });
 
-test("on a computer each amount of more space says under it what everything shrinks to", () => {
+test("the More space row says what the amount chosen does: everything shrunk on a computer, the screen's shape on a touch screen", () => {
   // The effect for the person (docs/design/2026-10-19-wording.md): what a
   // quarter more, half again and twice the window a side do to what is on
-  // the desktop. A touch screen's list says nothing under its one, as before.
-  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, false)),
-     ['Everything at 80 % of its size', 'Everything at two thirds of its size', 'Everything at half its size']);
-  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, true)), ['', '', '']);
-  for (const choice of [FIT_TO_WINDOW, '1280 × 800', SPLIT, store.ALL_SCREENS, undefined, null]) {
+  // the desktop, and what None is (docs/design/2026-12-14-more-space-on-a-computer.md, 9).
+  const amounts = [FIT_TO_WINDOW, store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE];
+  eq(amounts.map((c) => store.sizeLine(c, false)),
+     ['The desktop is the size of this window', 'Everything at 80 % of its size', 'Everything at two thirds of its size',
+      'Everything at half its size']);
+  eq(amounts.map((c) => store.sizeLine(c, true)),
+     ['The desktop has the shape of this screen', 'Everything at 80 % of its size', 'Everything at two thirds of its size',
+      'Everything at half its size, and a pinch zooms in'], 'a touch screen: its two, and the others where a connection has one');
+  for (const choice of ['1280 × 800', SPLIT, store.ALL_SCREENS, undefined, null]) {
     eq([store.sizeLine(choice, false), store.sizeLine(choice, true)], ['', ''], String(choice));
   }
+});
+
+test('Desktop size draws Fit and each amount of more space as one row, Fit\'s', () => {
+  for (const choice of [FIT_TO_WINDOW, store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE]) {
+    eq(store.sizeRow(choice), FIT_TO_WINDOW, choice);
+  }
+  for (const choice of [...store.FIXED_CHOICES, SPLIT, store.ALL_SCREENS]) eq(store.sizeRow(choice), choice, choice);
+});
+
+test('the More space row offers None and three amounts on a computer, None and More on a touch screen', () => {
+  // In the order shown, by their short names
+  // (docs/design/2026-12-14-more-space-on-a-computer.md, 9).
+  eq([...store.MORE_SPACE_NAMES], [[FIT_TO_WINDOW, 'None'], [store.FIT_LITTLE_MORE_SPACE, 'A little'],
+    [store.FIT_SOME_MORE_SPACE, 'Some'], [store.FIT_MORE_SPACE, 'More']]);
+  const all = [FIT_TO_WINDOW, store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE];
+  eq(store.moreSpaceAmounts(false, FIT_TO_WINDOW), all, 'a computer');
+  eq(store.moreSpaceAmounts(false, store.FIT_MORE_SPACE), all);
+  eq(store.moreSpaceAmounts(true, FIT_TO_WINDOW), [FIT_TO_WINDOW, store.FIT_MORE_SPACE], 'a touch screen');
+  // A connection that has a computer's amount keeps it offered, so the row
+  // never shows nothing chosen.
+  eq(store.moreSpaceAmounts(true, store.FIT_SOME_MORE_SPACE), [FIT_TO_WINDOW, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE]);
 });
 
 test('an amount of more space says it is softer where the screen shows its desktop shrunk or enlarged', () => {
@@ -785,8 +810,9 @@ test('an amount of more space says it is softer where the screen shows its deskt
   eq(lines(0.995), plain, 'a pixel short over a window, rounding alone, is no shrink');
   eq(lines(1 / 0.95), plain, 'enlarged by a twentieth, which the density steps take as sharp');
   eq(lines(1.6), softer, 'full resolution off at 200 %: enlarged, softer');
-  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, true, 0.5)), ['', ''], 'a touch screen says nothing');
-  eq(store.sizeLine(FIT_TO_WINDOW, false, 0.5), '', 'nor does any other choice');
+  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, true, 0.5)),
+     ['Everything at 80 % of its size', 'Everything at half its size, and a pinch zooms in'], 'a touch screen says nothing of it');
+  eq(store.sizeLine(FIT_TO_WINDOW, false, 0.5), 'The desktop is the size of this window', 'nor does None');
 });
 
 test('fit takes the viewport it is given', () => {

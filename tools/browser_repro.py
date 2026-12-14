@@ -1313,9 +1313,11 @@ def statistics_lines(groups):
 
 # The session window's Desktop size list as it is drawn: each choice shown,
 # whether it is the one checked (the size running), and the line under it
-# (docs/design/2026-11-16-what-a-server-has-started.md, 2).
+# (docs/design/2026-11-16-what-a-server-has-started.md, 2). A choice's row is
+# a label; the More space row under Fit's is not one
+# (docs/design/2026-12-14-more-space-on-a-computer.md, 9).
 SIZES_JS = """
-Array.from(document.querySelectorAll('#sizeChoices > .prow')).filter((row) => !row.hidden).map((row) => {
+Array.from(document.querySelectorAll('#sizeChoices > label.prow')).filter((row) => !row.hidden).map((row) => {
   const radio = row.querySelector('input[type="radio"]');
   const sub = row.querySelector('.subtitle');
   return { value: radio.value, checked: radio.checked, line: sub && !sub.hidden ? sub.textContent : '',

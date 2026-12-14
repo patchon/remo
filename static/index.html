@@ -848,6 +848,11 @@
     .boxed > :not([hidden]) ~ * { border-top: 1px solid var(--line); }
     /* A radiogroup inside a box: its rows divided as the box's are. */
     .boxed > .choices > * + * { border-top: 1px solid var(--line); }
+    /* A row under one of the list's choices, its own control for that
+       choice (Desktop size's More space under Fit): no line between them,
+       and its text where the choices' titles start, past the radio and its
+       gap (18 px and --s-3). */
+    .boxed > .choices > .subrow { border-top: 0; padding-top: 0; padding-left: calc(var(--row-x) + var(--s-6) + var(--s-1) + var(--s-0)); cursor: default; }
     /* A narrow box in a window's pane lays a row's text over its two
        choices, which then fill the row, the buttons equal; a popover's box
        sizes to its content and is no container
@@ -2888,15 +2893,31 @@
                      8), and a computer's three amounts
                      (docs/design/2026-12-14-more-space-on-a-computer.md),
                      each screen's in its own words. -->
-                <p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>
-                <p id="deskMoreSpaceHelpLine">With a little more, some more or more space, the desktop is a quarter, a half or twice as wide and as tall as this window, and all of it is shown in the window. More of the desktop fits, and everything on it is smaller. On a high-resolution screen text stays sharp as long as this screen has pixels to spare, and is softer past that. It is more for the remote desktop to draw and send, and for this computer to decode.</p>
+                <p id="moreSpaceHelpLine" hidden>Under Fit to browser window, More space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>
+                <p id="deskMoreSpaceHelpLine">Under Fit to browser window, More space makes the desktop larger than this window, and all of it is shown in the window: a quarter larger each way with A little, half again with Some and twice with More. More of the desktop fits, and everything on it is smaller. On a high-resolution screen text stays sharp as long as this screen has pixels to spare, and is softer past that. It is more for the remote desktop to draw and send, and for this computer to decode.</p>
                 <p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two, and the remote desktop gets a monitor for each half.</p>
               </div>
               <div class="boxed">
                 <!-- Before connecting the size to ask for; in a session the
                      size running, a pick asking for it (docs/design/2026-11-12-one-window.md). -->
                 <div class="choices" id="displayChoices" role="radiogroup" aria-label="Desktop size" data-when="card"></div>
+                <!-- How much more space Fit gives, shown while Fit is chosen:
+                     Fit is one row of the list, its amounts this row's, which
+                     the list puts straight after Fit's row
+                     (docs/design/2026-12-14-more-space-on-a-computer.md, 9).
+                     The card's list and the session's each have their own,
+                     as they have their own list. -->
+                <div class="prow subrow" id="moreSpaceRow" data-when="card" hidden>
+                  <span class="rowtext"><span class="title" id="moreSpaceTitle">More space</span>
+                    <span class="subtitle" id="moreSpaceLine"></span></span>
+                  <div class="seg" id="moreSpaceChoices" role="group" aria-labelledby="moreSpaceTitle"></div>
+                </div>
                 <div class="choices" id="sizeChoices" role="radiogroup" data-when="session" aria-label="Desktop size"></div>
+                <div class="prow subrow" id="sessMoreSpaceRow" data-when="session" hidden>
+                  <span class="rowtext"><span class="title" id="sessMoreSpaceTitle">More space</span>
+                    <span class="subtitle" id="sessMoreSpaceLine"></span></span>
+                  <div class="seg" id="sessMoreSpaceChoices" role="group" aria-labelledby="sessMoreSpaceTitle"></div>
+                </div>
                 <label class="prow" for="density" id="densityRow">
                   <span class="rowtext"><span class="title">Use full resolution</span>
                     <span class="subtitle" id="densityHint">Sharper text on high-resolution screens</span></span>
@@ -2905,6 +2926,8 @@
               </div>
               <select id="display" class="sel" hidden></select>
               <select id="sizeSelect" class="sel" hidden></select>
+              <select id="moreSpace" class="sel" hidden></select>
+              <select id="sessMoreSpace" class="sel" hidden></select>
               <!-- A computer's alone: whether the page shrinks a desktop with
                    more space itself, by Lanczos, in place of the browser's
                    own scaling, the person's to try
@@ -4125,7 +4148,7 @@
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
              decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
-             layoutChoiceInSession, twoMonitorsHidden, fitTimes, moreSpaceHidden, sizeLine, allScreensUnavailable, allScreensChoice,
+             layoutChoiceInSession, twoMonitorsHidden, fitTimes, FIT_TO_WINDOW, sizeRow, MORE_SPACE_NAMES, moreSpaceAmounts, sizeLine, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
@@ -9788,23 +9811,53 @@
         // bar can say why one is off without changing what it stands for.
         option.value = choice;
         option.textContent = choice;
-        // Use full resolution as it starts, on; each list draws its lines
-        // again by its own switch (showSizeLines, showSizeChoice).
-        showSizeLine(option, density);
+        // An amount of more space is drawn as Fit's row, the More space row
+        // under the list saying which (sizeRow, moreSpaceRow;
+        // docs/design/2026-12-14-more-space-on-a-computer.md, 9).
+        option.hidden = fitTimes(choice) > 1;
         select.appendChild(option);
       }
     }
-    /// An option's own line under its row, which choiceList draws from its
-    /// `data-sub`: on a computer what each amount of more space shrinks
-    /// everything to, and whether that is softer on this screen (sizeLine),
-    /// by the density `full` says, Use full resolution's for the list the
-    /// option is in; nothing for any other choice
-    /// (docs/design/2026-12-14-more-space-on-a-computer.md, 2 and 6).
-    function showSizeLine(option, full) {
-      const line = sizeLine(option.value, onTouchScreen, moreSpaceShown(option.value, full));
-      if (line) option.dataset.sub = line;
-      else delete option.dataset.sub;
-      delete option.dataset.subKind;
+    /// The More space row under a Desktop size list
+    /// (docs/design/2026-12-14-more-space-on-a-computer.md, 9): its
+    /// segmented choice drawn from `select`, the amounts offered
+    /// (moreSpaceAmounts) by their short names, each with its own line
+    /// (sizeLine, by the density `full` says, Use full resolution's for
+    /// that list; the same design, 2 and 6) as its button's tooltip; shown
+    /// while `choice`, the list's, is Fit's (sizeRow), the line under its
+    /// title the amount chosen's. A pick goes to `list` as one of its own
+    /// rows would, so the list's handler asks for it or stores it.
+    function moreSpaceRow(list, select, row, line, box) {
+      const draw = segChoice(select, box);
+      select.addEventListener('change', () => {
+        list.value = select.value;
+        list.dispatchEvent(new Event('change'));
+      });
+      return function show(choice, full) {
+        const amounts = moreSpaceAmounts(onTouchScreen, choice);
+        const options = Array.from(select.options);
+        if (options.length !== amounts.length || options.some((o, i) => o.value !== amounts[i])) {
+          select.textContent = '';
+          for (const amount of amounts) {
+            const option = document.createElement('option');
+            option.value = amount;
+            option.textContent = MORE_SPACE_NAMES.get(amount);
+            select.appendChild(option);
+          }
+        }
+        for (const option of select.options) {
+          const text = sizeLine(option.value, onTouchScreen, moreSpaceShown(option.value, full));
+          if (text) option.dataset.sub = text;
+          else delete option.dataset.sub;
+        }
+        const fit = sizeRow(choice) === FIT_TO_WINDOW;
+        select.value = fit ? choice : FIT_TO_WINDOW;
+        row.hidden = !fit;
+        const chosen = Array.from(select.options).find((o) => o.value === select.value);
+        const text = (chosen && chosen.dataset.sub) || '';
+        if (line.textContent !== text) line.textContent = text;
+        draw();
+      };
     }
     /// How many of this screen's pixels would show each of the desktop's
     /// with a computer's amount of more space `choice`, asked now as
@@ -9820,8 +9873,8 @@
       if (!Number.isFinite(needed) || needed <= 0) return null;
       return needed / (full ? densityFor(needed, null, looks) : 1);
     }
-    /// The lines under the amounts of more space drawn again, in the card's
-    /// list and the session's, as what they depend on changes: the window's
+    /// The More space rows' lines drawn again, the card's and the
+    /// session's, as what they depend on changes: the window's
     /// size and pixel ratio (a zoom, a move to another display) and Use full
     /// resolution, the card's own for its list and the session's for its.
     function showSizeLines() {
@@ -10211,7 +10264,11 @@
     // 3): the select's choices drawn from the select, which keeps the value,
     // off with it and saying why. A pick leaves the menu open, as the other
     // rows do.
-    const showSizeChoices = choiceList(sizeSel, document.getElementById('sizeChoices'), 'sizeChoice');
+    const sessMoreSpaceRowEl = document.getElementById('sessMoreSpaceRow');
+    const showSizeChoices = choiceList(sizeSel, document.getElementById('sizeChoices'), 'sizeChoice', sizeRow,
+      new Map([[FIT_TO_WINDOW, sessMoreSpaceRowEl]]));
+    const showSessMoreSpace = moreSpaceRow(sizeSel, document.getElementById('sessMoreSpace'), sessMoreSpaceRowEl,
+      document.getElementById('sessMoreSpaceLine'), document.getElementById('sessMoreSpaceChoices'));
     const barTwoMonitors = Array.from(sizeSel.options).find((o) => o.value === TWO_MONITORS);
     const barAllScreens = Array.from(sizeSel.options).find((o) => o.value === ALL_SCREENS);
     /// The choice in effect. What the control displays, always.
@@ -10287,26 +10344,23 @@
         option.hidden = offer.hidden;
         option.disabled = offer.disabled;
       }
-      // A computer's two smaller amounts of more space are not a touch
-      // screen's, but as the one running (moreSpaceHidden).
-      for (const option of sizeSel.options) {
-        if (fitTimes(option.value) > 1) option.hidden = moreSpaceHidden(option.value, onTouchScreen, option.value === sizeChoice);
-      }
-      // What became of a pick, under its own row: asked for, or kept by
-      // the remote desktop (sizeNotes; SC-13). choiceList draws an
-      // option's `data-sub` as its row's line.
+      // What became of a pick, under the row it is drawn as: asked for, or
+      // kept by the remote desktop (sizeNotes; SC-13), an amount of more
+      // space's under Fit's (sizeRow). choiceList draws an option's
+      // `data-sub` as its row's line.
       // A request of the page's own, a density's, is no pick.
       const note = sizeNotes(sizeAsked && !sizeAsked.quiet ? sizeAsked : null, sizeKept);
       for (const option of sizeSel.options) {
-        if (note && option.value === note.choice) {
+        if (note && option.value === sizeRow(note.choice)) {
           option.dataset.sub = note.text;
           option.dataset.subKind = note.kind;
         } else {
-          // Its own line, if it has one, where a note stood.
-          showSizeLine(option, sessionFull());
+          delete option.dataset.sub;
+          delete option.dataset.subKind;
         }
       }
       showSizeChoices();
+      showSessMoreSpace(sizeChoice, sessionFull());
     }
 
     sizeSel.addEventListener('change', () => {
@@ -10713,7 +10767,12 @@
     /// titles (docs/design/2026-10-19-one-field-card.md): a pick sets its
     /// value and fires its change, so every listener of the select runs as
     /// if it had been used. Returns the function that draws it again.
-    function choiceList(select, box, name) {
+    /// `rowFor` names the row a value is drawn as, where a list draws
+    /// several values as one row (Desktop size's Fit and its amounts of
+    /// more space, sizeRow); each its own row by default. `after` holds an
+    /// element to stand straight after a value's row, a control of that
+    /// choice's own (Desktop size's More space row).
+    function choiceList(select, box, name, rowFor = (value) => value, after = new Map()) {
       let rows = [];
       function build(option) {
         const row = document.createElement('label');
@@ -10750,7 +10809,11 @@
         if (rows.length !== options.length || rows.some((r, i) => r.radio.value !== options[i].value)) {
           box.textContent = '';
           rows = options.map(build);
-          for (const r of rows) box.appendChild(r.row);
+          for (const r of rows) {
+            box.appendChild(r.row);
+            const own = after.get(r.radio.value);
+            if (own) box.appendChild(own);
+          }
         }
         rows.forEach((r, i) => {
           const option = options[i];
@@ -10762,7 +10825,7 @@
           // size's `kept`, in the warning words' colour).
           const kind = (option.dataset && option.dataset.subKind) || '';
           if (kind) r.sub.dataset.kind = kind; else delete r.sub.dataset.kind;
-          r.radio.checked = option.value === select.value;
+          r.radio.checked = option.value === rowFor(select.value);
           // A disabled select, such as the session menu's Direction while it
           // waits for a login's report, is every choice disabled.
           r.radio.disabled = option.disabled || select.disabled;
@@ -11310,31 +11373,26 @@
     }
 
     fillDisplayChoices(displayEl);
-    const drawCardSizes = choiceList(displayEl, document.getElementById('displayChoices'), 'displayChoice');
-    // The card's lines under its amounts of more space go by its own Use
-    // full resolution, held aside while the window is the session's
-    // (holdCardControls), and are drawn again with the list (showSizeLine).
+    const moreSpaceRowEl = document.getElementById('moreSpaceRow');
+    const drawCardSizes = choiceList(displayEl, document.getElementById('displayChoices'), 'displayChoice', sizeRow,
+      new Map([[FIT_TO_WINDOW, moreSpaceRowEl]]));
+    const showCardMoreSpace = moreSpaceRow(displayEl, document.getElementById('moreSpace'), moreSpaceRowEl,
+      document.getElementById('moreSpaceLine'), document.getElementById('moreSpaceChoices'));
+    // The card's More space row goes by its own Use full resolution, held
+    // aside while the window is the session's (holdCardControls), and is
+    // drawn again with the list.
     drawDisplayChoices = () => {
-      if (!onTouchScreen) {
-        const full = cardHeld ? cardHeld.density : densityEl.checked;
-        for (const option of displayEl.options) {
-          if (fitTimes(option.value) > 1) showSizeLine(option, full);
-        }
-      }
       drawCardSizes();
+      showCardMoreSpace(displayEl.value, cardHeld ? cardHeld.density : densityEl.checked);
     };
     /// Two monitors left out of the card's Desktop size on a touch screen,
     /// unless it is the card's choice (twoMonitorsHidden; the Island's On a
-    /// phone), and out of its ? with it.
-    /// And a computer's two smaller amounts of more space left out of it on
-    /// a touch screen, unless one is the card's choice (moreSpaceHidden).
+    /// phone), and out of its ? with it. The More space row leaves out a
+    /// computer's two smaller amounts there the same way (moreSpaceAmounts).
     function offerTwoMonitors() {
       const option = Array.from(displayEl.options).find((o) => o.value === TWO_MONITORS);
       option.hidden = twoMonitorsHidden(onTouchScreen, displayEl.value === TWO_MONITORS);
       document.getElementById('twoMonitorsHelpLine').hidden = option.hidden;
-      for (const o of displayEl.options) {
-        if (fitTimes(o.value) > 1) o.hidden = moreSpaceHidden(o.value, onTouchScreen, displayEl.value === o.value);
-      }
       drawDisplayChoices();
     }
     displayEl.addEventListener('change', offerTwoMonitors);

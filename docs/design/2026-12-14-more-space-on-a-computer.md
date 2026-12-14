@@ -288,3 +288,27 @@ for Lanczos and make it up to the user if it wants to try it or not"):
   makes all the difference!". **It stays off by default** (decided the
   same day, the maintainer's word: opted in, since it is a little more work
   for the computer).
+
+## 9. One Fit row, and how much more space beside it
+
+The maintainer's word of 2026-12-14 evening, after trying the three: keep them all, and lay them out
+as is best for the person ("maybe a dropdown?"). The page has no native dropdown (every `<select>`
+hidden and drawn, `docs/design/2026-10-21-no-native-dropdowns.md`), and four rows of Fit in a list
+of nine read as four different sizes where they are one: the window's, in four amounts.
+
+- **Desktop size lists Fit to browser window once.** Its row is chosen for Fit and for each amount
+  of more space (`sizeRow` in `store.mjs`: the row a choice is drawn as), and the amounts have no
+  row of their own in either window's list. Choosing Fit's row from another size chooses Fit
+  itself, no more space.
+- **A row under the list says how much more space, while Fit is chosen**: `More space`, a
+  segmented choice of None, A little, Some and More (`MORE_SPACE_NAMES`; on a touch screen None and
+  More, `moreSpaceAmounts`, with a smaller amount only while it is the connection's), and under its
+  title what the chosen amount does (`sizeLine`): the size of this window for None, the screen's
+  shape on a touch screen, and for an amount what everything shrinks to, softer on this screen
+  where it is (section 6). Each button's tooltip is its own amount's line. Before connecting it sets
+  the connection's choice; in a session it asks for that desktop, as the list's rows do, and names
+  the amount running until a resize confirms another (the list's rule).
+- **What is stored does not change**: a connection's `display` is still one of the four Fit
+  choices, so a build before this one reads it as it did, and this one reads every older value.
+- A note on a request (`sizeNotes`: asking, or kept) stands under the row the request is drawn as,
+  so a request for an amount is said under Fit's.
