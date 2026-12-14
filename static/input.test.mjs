@@ -121,6 +121,112 @@ test('heldToStage holds a box over its stage by rounding alone to the stage, on 
   eq(input.heldToStage({ width: 1000.5, height: 900 }, { width: 1000, height: 700 }, 2), { width: 1000, height: 900 });
 });
 
+// ── Sharper shrinking (docs/design/2026-12-14-more-space-on-a-computer.md, 8) ──
+// Pillow 12.3.0's Image.resize(..., Image.LANCZOS) of one row of a mode L
+// image, made once with Python (a row of one height is resampled across
+// alone): the answer lanczosWeights is held to, applied in Pillow's own
+// fixed point (Resample.c: PRECISION_BITS 22, each weight rounded away from
+// zero, half added, shifted and clipped).
+const LANCZOS_ROW = [0, 0, 255, 255, 0, 10, 200, 30, 128, 128, 128, 0, 255, 0, 255, 40, 90, 250, 250, 3, 77];
+const PILLOW_LANCZOS = [
+  [21, 17, [0, 88, 255, 40, 36, 148, 63, 148, 91, 95, 131, 155, 88, 107, 255, 86, 43]],
+  [21, 14, [0, 189, 185, 3, 135, 83, 141, 73, 135, 147, 70, 215, 174, 28]],
+  [20, 10, [19, 218, 45, 105, 115, 95, 136, 105, 175, 151]],
+  [7, 5, [0, 155, 244, 0, 149]],
+  [3, 2, [0, 167]],
+];
+function pillowApply(row, w) {
+  const out = [];
+  for (let i = 0; i < w.starts.length; i++) {
+    let sum = 2 ** 21;
+    for (let k = 0; k < w.counts[i]; k++) {
+      const v = w.weights[i * w.taps + k] * 2 ** 22;
+      sum += row[w.starts[i] + k] * Math.trunc(v < 0 ? v - 0.5 : v + 0.5);
+    }
+    out.push(Math.min(255, Math.max(0, Math.floor(sum / 2 ** 22))));
+  }
+  return out;
+}
+test('lanczosWeights are Pillow\'s Lanczos: applied in its fixed point they give its row exactly', () => {
+  for (const [from, to, expected] of PILLOW_LANCZOS) {
+    const w = input.lanczosWeights(from, to);
+    eq(pillowApply(LANCZOS_ROW.slice(0, from), w), expected, from + ' into ' + to);
+  }
+});
+test('lanczosWeights applied in floating point, as the graphics card does, are within a level of Pillow', () => {
+  for (const [from, to, expected] of PILLOW_LANCZOS) {
+    const w = input.lanczosWeights(from, to);
+    const row = LANCZOS_ROW.slice(0, from);
+    for (let i = 0; i < to; i++) {
+      let sum = 0;
+      for (let k = 0; k < w.taps; k++) sum += (row[Math.min(from - 1, w.starts[i] + k)] || 0) * w.weights[i * w.taps + k];
+      const v = Math.min(255, Math.max(0, Math.round(sum)));
+      if (Math.abs(v - expected[i]) > 1) throw new Error(`${from} into ${to}, sample ${i}: ${v} against Pillow's ${expected[i]}`);
+    }
+  }
+});
+test('lanczosWeights read within the line, sum to one, and have room for every sample\'s taps', () => {
+  for (const [from, to] of [[4300, 3440], [5160, 3440], [6880, 3440], [1800, 1440], [8192, 300], [10, 10], [5, 9]]) {
+    const w = input.lanczosWeights(from, to);
+    // Pillow's: twice its support, rounded up, and one.
+    eq(w.taps, Math.ceil(3 * Math.max(1, from / to)) * 2 + 1, from + ' into ' + to + ': taps');
+    for (let i = 0; i < to; i++) {
+      if (w.starts[i] < 0 || w.counts[i] < 1 || w.counts[i] > w.taps || w.starts[i] + w.counts[i] > from) {
+        throw new Error(`${from} into ${to}, sample ${i}: reads ${w.starts[i]} for ${w.counts[i]}`);
+      }
+      let sum = 0;
+      for (let k = 0; k < w.taps; k++) {
+        const weight = w.weights[i * w.taps + k];
+        if (k >= w.counts[i] && weight !== 0) throw new Error(`${from} into ${to}, sample ${i}: a weight past its count`);
+        sum += weight;
+      }
+      if (Math.abs(sum - 1) > 1e-9) throw new Error(`${from} into ${to}, sample ${i}: weights sum to ${sum}`);
+    }
+  }
+  eq(input.lanczosWeights(0, 10), null);
+  eq(input.lanczosWeights(10, 0), null);
+  eq(input.lanczosWeights(10.5, 4), null);
+});
+test('lanczosRows lays each sample out as the graphics card reads it: where it starts, then its taps', () => {
+  const w = input.lanczosWeights(7, 5);
+  const rows = input.lanczosRows(w);
+  eq(rows instanceof Float32Array, true);
+  eq(rows.length, 5 * (w.taps + 1));
+  for (let i = 0; i < 5; i++) {
+    eq(rows[i * (w.taps + 1)], w.starts[i], 'sample ' + i + ' starts');
+    for (let k = 0; k < w.taps; k++) eq(rows[i * (w.taps + 1) + 1 + k], Math.fround(w.weights[i * w.taps + k]), `sample ${i} tap ${k}`);
+  }
+});
+test('sharpShrink shrinks a computer\'s desktop shown whole and larger than its box, in the display\'s pixels', () => {
+  const at = (over) => Object.assign({
+    on: true, touch: false, worker: true, fitted: true,
+    store: { width: 4300, height: 1800 }, box: { width: 3440, height: 1439.9 }, ratio: 1,
+  }, over);
+  // A little more space on the maintainer's display at 100 %.
+  eq(input.sharpShrink(at({})), { width: 3440, height: 1440 });
+  // At 200 % the box's CSS pixels are two of the display's.
+  eq(input.sharpShrink(at({ store: { width: 3008, height: 1880 }, box: { width: 1316.6, height: 822.8 }, ratio: 2 })), { width: 2633, height: 1646 });
+  // Larger on one side alone is shrunk there.
+  eq(input.sharpShrink(at({ store: { width: 3440, height: 1500 } })), { width: 3440, height: 1440 });
+});
+test('sharpShrink leaves the browser\'s scaling wherever it does not apply', () => {
+  const at = (over) => Object.assign({
+    on: true, touch: false, worker: true, fitted: true,
+    store: { width: 4300, height: 1800 }, box: { width: 3440, height: 1440 }, ratio: 1,
+  }, over);
+  eq(input.sharpShrink(at({ on: false })), null, 'switched off');
+  eq(input.sharpShrink(at({ on: 'true' })), null, 'only true is on');
+  eq(input.sharpShrink(at({ touch: true })), null, 'a touch screen, whose zoom enlarges the canvas');
+  eq(input.sharpShrink(at({ worker: false })), null, 'the page draws the picture itself');
+  eq(input.sharpShrink(at({ fitted: false })), null, 'a desktop not shown whole');
+  eq(input.sharpShrink(at({ store: { width: 3440, height: 1440 } })), null, 'pixel for pixel');
+  eq(input.sharpShrink(at({ store: { width: 1720, height: 720 } })), null, 'enlarged');
+  eq(input.sharpShrink(at({ store: { width: 0, height: 0 } })), null, 'no store yet');
+  eq(input.sharpShrink(at({ box: { width: 0, height: 0 } })), null, 'a stage not laid out');
+  eq(input.sharpShrink(at({ ratio: 0 })), null, 'no ratio');
+  eq(input.sharpShrink(at({ ratio: NaN })), null, 'a ratio that is no number');
+});
+
 test('heldToStage holds less than one CSS px plus one device pixel, and not that much', () => {
   for (const dpr of [0.8, 1, 1.1, 1.25, 2]) {
     const stage = { width: 1284.5454, height: 699.6 };
@@ -23044,7 +23150,7 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
   // fallback, drawn over at once.
   const heads = [...text.matchAll(/<h4 class="ghead"[^>]*>([^<]*?)(?: <button type="button" class="help"[^>]*><span aria-hidden="true">\?<\/span><\/button>)? <span class="scope"(?: data-conn="(card|session)")?>([^<]*)<\/span><\/h4>/g)]
     .map((m) => [m[1], m[2] || m[3]]);
-  eq(heads, [['Desktop size', 'card'], ['Zoom', 'Every connection'], ['Decoding', 'Every connection'], ['Use all screens', 'Every connection'], ['Sound', 'card'], ['Playback', 'card'],
+  eq(heads, [['Desktop size', 'card'], ['Shrinking', 'Every connection'], ['Zoom', 'Every connection'], ['Decoding', 'Every connection'], ['Use all screens', 'Every connection'], ['Sound', 'card'], ['Playback', 'card'],
     ['Sharing', 'card'], ['Direction', 'card'], ['Text from the remote desktop', 'card'],
     // Keyboard's first group, named for its keys under a topic named
     // Keyboard (the maintainer's ask of 2026-10-29).

@@ -22,7 +22,8 @@ it and carries its connection to the RDP server.
 - **Two monitors** in one window, or in Chrome and Edge a window on each of
   two screens; the desktop follows the window's size, at full resolution on a
   high-DPI screen if you want, or up to twice the window's size and shown
-  whole in it, for more room on the desktop.
+  whole in it, for more room on the desktop, shrunk by the browser or, if you
+  turn it on, by a sharper Lanczos filter of remo's own.
 - **The clipboard** both ways, per connection and off by default: text,
   images (PNG, JPEG, GIF, bitmaps) and files, a large copy streamed to disk;
   control characters removed from text that comes from the remote by default.

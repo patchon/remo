@@ -2905,6 +2905,22 @@
               </div>
               <select id="display" class="sel" hidden></select>
               <select id="sizeSelect" class="sel" hidden></select>
+              <!-- A computer's alone: whether the page shrinks a desktop with
+                   more space itself, by Lanczos, in place of the browser's
+                   own scaling, the person's to try
+                   (docs/design/2026-12-14-more-space-on-a-computer.md, 8).
+                   This browser's, acting at once. -->
+              <div id="sharpShrinkGroup">
+                <h4 class="ghead">Shrinking <span class="scope">Every connection</span></h4>
+                <div class="boxed">
+                  <label class="prow" for="sharpShrinkSwitch">
+                    <span class="rowtext"><span class="title">Sharper shrinking</span>
+                      <span class="subtitle">Shrinks a desktop with more space by a Lanczos filter, a little crisper and more work for the graphics card</span>
+                      <span class="subtitle warn" id="sharpShrinkNote" hidden>This browser could not run it, so the picture is shrunk as before. Logs says why.</span></span>
+                    <span class="toggle"><input type="checkbox" id="sharpShrinkSwitch" role="switch" /><span class="switch" aria-hidden="true"></span></span>
+                  </label>
+                </div>
+              </div>
               <!-- A touch screen's alone: whether a pinch may make the
                    desktop smaller than whole, and leave it so
                    (docs/design/2026-10-20-phone-step-3.md, A view made
@@ -4082,7 +4098,7 @@
     // clamp, wheel accumulator) live in input.mjs so input.test.mjs can
     // exercise them outside a browser; this file keeps the DOM wiring.
     import { keyEvents, keyId, pressFlags, SEQUENCE_KEYS, MODIFIER_KEYS, LOCK_KEYS, toggleFlags,
-             releaseHeldKeys, BUTTON_MAP, pointerChord, heldToStage, sessionTabTitle, faviconDataUrl, wheelRotations,
+             releaseHeldKeys, BUTTON_MAP, pointerChord, heldToStage, sharpShrink, sessionTabTitle, faviconDataUrl, wheelRotations,
              surfaceDecoders, clipToRects, framePixels, keepLastKeyframe, wasmPanicked, decoderWatch, DECODER_SILENT_MS, workerVideo, wsUrlFor, proxyTarget, backlogText, audioMarkerText,
              debounce, connectAttempts, companionFeatures, allScreensFlow, windowSchedule,
              layoutFollower, eitherClock,
@@ -7580,6 +7596,17 @@
     // Ask before disconnecting (docs/design/2026-10-22-bar-popovers.md, 7),
     // read at each press of Disconnect.
     prefSwitches('askDisconnect', ['askDisconnectSwitch']);
+    // Sharper shrinking (docs/design/2026-12-14-more-space-on-a-computer.md,
+    // 8), a computer's, acting at once: turned on, a worker that could not
+    // is asked again.
+    prefSwitches('sharpShrink', ['sharpShrinkSwitch'], () => {
+      if (prefs.sharpShrink) {
+        shrinkCannot = null;
+        shrinkRetry = true;
+        document.getElementById('sharpShrinkNote').hidden = true;
+      }
+      showCanvasBox();
+    });
     // Whether a pinch may make the desktop smaller than whole, a touch
     // screen's (docs/design/2026-10-20-phone-step-3.md, A view made
     // smaller), read at each pinch; turned off, a view under what the room
@@ -9958,6 +9985,14 @@
     // made at each Connect for one window and for A, and freed with its
     // session, as the Desk is in Use all screens, which has none.
     let oneCanvas = null;
+    // Sharper shrinking (docs/design/2026-12-14-more-space-on-a-computer.md,
+    // 8): the size the video worker was last told to shrink into, 'W x H',
+    // or '' for the browser's scaling, which a worker starts with; why the
+    // worker cannot, once it has said so; and whether the next word to it
+    // asks it to try again.
+    let shrinkSent = '';
+    let shrinkCannot = null;
+    let shrinkRetry = false;
 
     function freeOneCanvas() {
       if (oneCanvas) { try { oneCanvas.free(); } catch (_) { /* freed already */ } }
@@ -9998,7 +10033,17 @@
       const stage = onTouchScreen ? touchStage() : stageEl.getBoundingClientRect();
       const fitted = shownWhole() && stage.width > 0 && stage.height > 0
         ? oneCanvas.fitted(stage.width, stage.height) : undefined;
-      const box = fitted || heldToStage(shown, stageEl.getBoundingClientRect(), window.devicePixelRatio);
+      const held = fitted || heldToStage(shown, stageEl.getBoundingClientRect(), window.devicePixelRatio);
+      // Shrunk by the page (sharpShrink, the design's 8), the canvas has the
+      // box's size in the display's pixels, and its CSS size is exactly
+      // that, so the browser draws it pixel for pixel.
+      const ratio = window.devicePixelRatio || 1;
+      const sharp = sharpShrink({
+        on: prefs.sharpShrink, touch: onTouchScreen, worker: videoInWorker() && !shrinkCannot,
+        fitted: Boolean(fitted), store, box: held, ratio,
+      });
+      const box = sharp ? { width: sharp.width / ratio, height: sharp.height / ratio } : held;
+      sendShrink(sharp);
       // At any ratio but 1, below it too: 80% page zoom on a 1x display
       // asks for 0.8 device pixels a CSS px, and shown at its own size the
       // canvas filled 80% of what it was asked for. At 1, only a box held.
@@ -10014,6 +10059,15 @@
       // auto margins centre it. Any other desktop of a computer's starts at
       // the top, as ever.
       if (!onTouchScreen) {
+        if (sharp) {
+          // On whole display pixels, as the page's shrink is drawn: a box
+          // half a pixel off would be resampled by the browser again.
+          const whole = (v) => Math.round(v * ratio) / ratio;
+          canvas.style.marginLeft = Math.max(0, whole(stage.left + (stage.width - box.width) / 2) - stage.left) + 'px';
+          canvas.style.marginTop = Math.max(0, whole(stage.top + (stage.height - box.height) / 2) - stage.top) + 'px';
+          return;
+        }
+        canvas.style.marginLeft = '';
         canvas.style.marginTop = fitted ? Math.max(0, (stage.height - box.height) / 2) + 'px' : '';
         return;
       }
@@ -10050,6 +10104,34 @@
           showTouchView(clampView(touchView, touchBox(), touchRoom()));
         }
         touchBoxLaid = { width: box.width, height: box.height };
+      }
+    }
+
+    /// The video worker told what to shrink the desktop into, `sharp`
+    /// (sharpShrink's answer), or to leave it to the browser: only a change,
+    /// or a word asking it to try again.
+    function sendShrink(sharp) {
+      if (!videoInWorker()) return;
+      const said = sharp ? sharp.width + ' x ' + sharp.height : '';
+      if (said === shrinkSent && !shrinkRetry) return;
+      videoWorker.worker.postMessage({ type: 'shrink', width: sharp ? sharp.width : 0, height: sharp ? sharp.height : 0, retry: shrinkRetry });
+      shrinkSent = said;
+      shrinkRetry = false;
+    }
+
+    /// The worker's word on its shrink: a line in Logs at each change, and
+    /// where it cannot, why, under the switch too, the box laid out again
+    /// for the browser's scaling.
+    function shrinkSaid(m) {
+      if (m.state === 'failed') {
+        shrinkCannot = String(m.reason || 'it could not');
+        document.getElementById('sharpShrinkNote').hidden = false;
+        pageLog('warn', 'picture: not shrunk by the page, the browser scales it: ' + shrinkCannot);
+        showCanvasBox();
+      } else if (m.state === 'lanczos' && m.from && m.to) {
+        pageLog('info', `picture: shrunk by the page with Lanczos, ${m.from.width} x ${m.from.height} into ${m.to.width} x ${m.to.height}`);
+      } else if (m.state === 'browser' && m.from) {
+        pageLog('info', `picture: scaled by the browser, ${m.from.width} x ${m.from.height}`);
       }
     }
 
@@ -10588,6 +10670,7 @@
     // docs/design/2026-12-14-more-space-on-a-computer.md).
     document.getElementById('moreSpaceHelpLine').hidden = !onTouchScreen;
     document.getElementById('deskMoreSpaceHelpLine').hidden = onTouchScreen;
+    document.getElementById('sharpShrinkGroup').hidden = onTouchScreen;
 
     // ── The clipboard's settings ──────────────────────────────────────────────
     // Per connection, beside audio and density, since whether to trust a
@@ -13926,6 +14009,7 @@
     function videoWorkerMessage(w, m) {
       if (!m) return;
       if (m.type === 'batch') { for (const one of m.messages) videoWorkerMessage(w, one); return; }
+      if (m.type === 'shrink') { shrinkSaid(m); return; }
       if (m.type === 'ready') {
         w.able = Boolean(m.videoDecoder);
         pageLog('debug', 'video worker ready' + (m.videoDecoder ? '' : ', without a VideoDecoder, so the page decodes')
@@ -14169,6 +14253,8 @@
           if (offscreen) {
             videoWorker.transferred = true;
             videoWorker.worker.postMessage({ type: 'canvas', canvas: offscreen }, [offscreen]);
+            // A worker given its canvas scales by the browser's way until told.
+            shrinkSent = '';
             pageLog('info', 'video: decoded and drawn in a worker');
           }
         }

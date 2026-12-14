@@ -337,6 +337,89 @@ export function heldToStage(css, stage, dpr) {
   return { width: held(css.width, stage.width), height: held(css.height, stage.height) };
 }
 
+// ── Sharper shrinking (docs/design/2026-12-14-more-space-on-a-computer.md, 8) ──
+// The person's to try, off by default: the video worker shrinks a desktop
+// shown whole into its box with Lanczos-3 in WebGL 2, in place of the
+// browser's own scaling of a canvas larger than its box, which keeps less
+// of the fine contrast (the design, 7).
+
+/// Whether the page shrinks the desktop itself, and into what: the box's
+/// size in the display's pixels, which the canvas on the page then has, or
+/// null for the browser's own scaling. The switch on (only `true`), a
+/// computer (a touch screen's zoom enlarges the canvas with a transform, and
+/// would enlarge a picture shrunk to the box first), the picture drawn by
+/// the video worker, the desktop shown whole (`fitted`), and the box smaller
+/// than the store on a side; a desktop shown pixel for pixel or enlarged is
+/// left to the browser, which resamples nothing there.
+export function sharpShrink({ on, touch, worker, fitted, store, box, ratio }) {
+  if (on !== true || touch || !worker || !fitted || !store || !box) return null;
+  if (!(Number.isFinite(ratio) && ratio > 0)) return null;
+  if (!(store.width > 0 && store.height > 0 && box.width > 0 && box.height > 0)) return null;
+  const width = Math.max(1, Math.round(box.width * ratio));
+  const height = Math.max(1, Math.round(box.height * ratio));
+  if (width >= store.width && height >= store.height) return null;
+  return { width, height };
+}
+
+/// Lanczos-3, as Pillow's `lanczos_filter` (Resample.c): a sinc windowed by
+/// a sinc three times as wide, nothing at or past three.
+const LANCZOS_LOBES = 3;
+function sinc(x) {
+  if (x === 0) return 1;
+  const px = x * Math.PI;
+  return Math.sin(px) / px;
+}
+function lanczos3(x) {
+  return -LANCZOS_LOBES <= x && x < LANCZOS_LOBES ? sinc(x) * sinc(x / LANCZOS_LOBES) : 0;
+}
+
+/// The weights a line of `inSize` samples resampled to `outSize` gives each
+/// output sample, as Pillow's `precompute_coeffs` makes them (Resample.c,
+/// read in Pillow 12.3.0): the window stretched by the shrink, each sample's
+/// first input (`starts`) and how many it reads (`counts`), its weights
+/// normalised to sum to one, `taps` a sample with zeros past its count. The
+/// tests hold them to Pillow's own resize. Null for a size that is not a
+/// positive whole number.
+export function lanczosWeights(inSize, outSize) {
+  if (!(Number.isInteger(inSize) && inSize > 0 && Number.isInteger(outSize) && outSize > 0)) return null;
+  const scale = inSize / outSize;
+  const filterscale = Math.max(1, scale);
+  const support = LANCZOS_LOBES * filterscale;
+  const taps = Math.ceil(support) * 2 + 1;
+  const starts = new Int32Array(outSize);
+  const counts = new Int32Array(outSize);
+  const weights = new Float64Array(outSize * taps);
+  const ss = 1 / filterscale;
+  for (let i = 0; i < outSize; i++) {
+    const center = (i + 0.5) * scale;
+    // C's (int), which truncates toward zero, as Pillow rounds it.
+    const first = Math.max(0, Math.trunc(center - support + 0.5));
+    const count = Math.min(inSize, Math.trunc(center + support + 0.5)) - first;
+    let sum = 0;
+    for (let k = 0; k < count; k++) {
+      const w = lanczos3((k + first - center + 0.5) * ss);
+      weights[i * taps + k] = w;
+      sum += w;
+    }
+    if (sum !== 0) for (let k = 0; k < count; k++) weights[i * taps + k] /= sum;
+    starts[i] = first;
+    counts[i] = count;
+  }
+  return { taps, starts, counts, weights };
+}
+
+/// lanczosWeights as the shrink's shaders read them, a row of a float
+/// texture a sample: where it starts, then its `taps` weights.
+export function lanczosRows(w) {
+  const stride = w.taps + 1;
+  const rows = new Float32Array(w.starts.length * stride);
+  for (let i = 0; i < w.starts.length; i++) {
+    rows[i * stride] = w.starts[i];
+    for (let k = 0; k < w.taps; k++) rows[i * stride + 1 + k] = w.weights[i * w.taps + k];
+  }
+  return rows;
+}
+
 // The tab's title while a session runs: the connection's name, so several
 // sessions in browser tabs are told apart once the bar has tucked away (the
 // Island's "Later"). The plain title when no connection is named.

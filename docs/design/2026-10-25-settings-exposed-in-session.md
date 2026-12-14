@@ -71,6 +71,7 @@ group's chip says `This session` and which the card's window does not show.
 | Theme / Appearance | `theme` | browser, affects the view now | session window, Appearance | exposed |
 | Swap Alt and Meta | `swapAltMeta` | browser, affects keys now | session window, Keyboard | exposed |
 | Pinch to make the desktop smaller (a touch screen's, added 2026-12-08, `docs/design/2026-10-20-phone-step-3.md`, A view made smaller) | `pinchSmaller` | browser, read at each pinch | session window, Display, on a touch screen | exposed |
+| Sharper shrinking (a computer's, added 2026-12-14, `docs/design/2026-12-14-more-space-on-a-computer.md`, 8) | `sharpShrink` | browser, affects the picture now | session window, Display, on a computer | exposed |
 | Correct the § and < keys (added 2026-11-05, macOS alone, `docs/design/2026-11-05-mac-iso-keys.md`) | `fixIsoKeys` | browser, affects keys now | session window, Keyboard | exposed |
 | Session bar edge and place | `barEdge`, `barAlong` | browser, affects the bar now | drag the bar | exposed |
 | Use all screens' tab mode | `allScreensTab` | browser, read only at Connect | — | correct: Preferences only |

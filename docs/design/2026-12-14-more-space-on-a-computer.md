@@ -214,3 +214,77 @@ exact place, over the text of the user list. Edge energy is the mean of a
   draws on the GPU where headless Chrome draws in software, and what such a
   shrink costs a frame (a resampling pass over every picture, in WebGL or
   the wasm).
+
+## 8. Sharper shrinking, the person's to try
+
+Decided the same day (the maintainer's ask, after section 7: "add an option
+for Lanczos and make it up to the user if it wants to try it or not"):
+
+- **A switch of this browser's, off by default**: Display's Sharper
+  shrinking (`sharpShrink` in `remo.prefs`, stored only when on), on a
+  computer alone, since a touch screen's zoom enlarges the canvas with a
+  CSS transform and a picture shrunk to the box first would lose what the
+  zoom shows. It is this browser's because what it costs and what it gains
+  are this screen's and this graphics card's, as the Decoder is. It acts at
+  once, in a session too.
+- **Where it shrinks**: a computer's desktop shown whole (an amount of more
+  space), drawn by the video worker, and larger than its box in the
+  display's pixels on a side (`sharpShrink` in `input.mjs`, the one rule).
+  Anywhere else the browser scales the canvas as before, and a desktop
+  shown pixel for pixel is never resampled.
+- **What it does**: the worker draws every picture into a store of the
+  desktop's own pixels, as ever, and shrinks it into the canvas on the
+  page, which then has the box's size in the display's pixels, with
+  Lanczos-3 in WebGL 2: Pillow's resampling (`Resample.c`,
+  `precompute_coeffs` and `lanczos_filter`), a horizontal pass and then a
+  vertical one, each output sample's weights computed once a size by
+  `lanczosWeights` in `input.mjs` and held to Pillow's by its tests, and
+  the pass between them kept to 8 bits as Pillow keeps it. The box stands on
+  whole display pixels, its size the canvas's divided by the ratio, so the
+  browser draws the canvas pixel for pixel and adds no scaling of its own.
+  The shrink runs once an animation frame after a draw, in the frame of the
+  draw (a picture drawn in the worker's animation frame is shrunk in that
+  frame), never a frame later.
+- **What reads the picture reads the desktop's own pixels**: `remoPixels`,
+  `remoScreenshot` and every read of a kept picture are the store's, the
+  same with the switch on or off.
+- **Where it cannot**: a worker whose global has no WebGL 2, a context the
+  browser refuses or loses. The worker says why once, the page writes it
+  in Logs and under the switch, and the browser scales as before until the
+  switch is turned on again.
+- **Said in Logs**: each change between the page's shrink and the
+  browser's, with the sizes.
+- **Not a default**: section 7 found a fifth more fine contrast at a little
+  more space, a tenth at some more space and nothing at more space, in
+  headless Chrome; whether that is worth a resampling pass on this computer
+  is the person's to see.
+
+### Measured, 2026-12-14
+
+- **What the page shows is Pillow's Lanczos**: the lab's Fedora guest at
+  each amount, in headless Chrome at a display ratio of 1 with WebGL 2 on
+  SwiftShader (`--use-angle=swiftshader --enable-unsafe-swiftshader`; with
+  no flag headless Chrome gave the worker no WebGL 2, which the page said
+  once in Logs and scaled as before). Chrome's own screenshot of the page,
+  at the box, against Pillow 12.3.0's `resize(..., LANCZOS)` of the store:
+  every pixel equal but for one patch at the top, GNOME's clock, which moved
+  between the two screenshots, and a level of rounding in 1 pixel (some
+  more space) and 242 (more space). So the box stood on whole pixels and
+  the browser added no scaling of its own.
+- **Fine contrast** over the same text as section 7 (edge energy), the page
+  as it shows it: 10.64 against the browser's 9.38 at a little more space,
+  9.03 against 8.30 at some more space, 6.56 against 6.50 at more space.
+- **What it costs**, at the maintainer's display, 3440 x 1440 (stores of
+  4300 x 1800, 5160 x 2160 and 6880 x 2880), the worker's own shrink lifted
+  into a page, 120 shrinks in a row and one read at the end, three runs: on
+  testhost's RTX 4070 Ti through OpenGL (`--use-angle=gl-egl`) 0.83 to 1.06
+  ms a shrink, where a 2d `drawImage` of the same sizes is 0.10. Through
+  Vulkan in headless Chrome on Linux the 2d canvas itself was not on the
+  graphics card (a `drawImage` 40 to 76 ms), so those numbers say nothing.
+  Not measured: Chrome on Windows (Direct3D), a smaller graphics card, and
+  a moving picture's frame rate with it on.
+- **Tried by the maintainer** from Chrome on Windows, on their display of
+  3440 x 1440 at 100 %, on testhost's test build the same afternoon: "that
+  makes all the difference!". **It stays off by default** (decided the
+  same day, the maintainer's word: opted in, since it is a little more work
+  for the computer).

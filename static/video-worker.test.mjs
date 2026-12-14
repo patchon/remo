@@ -59,9 +59,36 @@ class FakeContext {
   putImageData(image, x, y) { this.ops.push(['putImageData', image.width, image.height, x, y, Array.from(image.data).slice(0, 4)]); }
   getImageData(x, y, w, h) { return { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(9) }; }
 }
+// WebGL 2 where a test says the global has it (G.webgl): every method a
+// recorder, every constant its own name, and the answers a working context
+// gives; G.glLost says the context was taken away.
+function fakeGL(canvas) {
+  const calls = [];
+  const answers = {
+    getShaderParameter: () => true, getProgramParameter: () => true, getParameter: () => 16384,
+    checkFramebufferStatus: () => 'FRAMEBUFFER_COMPLETE', isContextLost: () => G.glLost === true,
+    getUniformLocation: (_, name) => name,
+  };
+  return new Proxy({}, {
+    get(_, name) {
+      if (name === 'calls') return calls;
+      if (name === 'canvas') return canvas;
+      if (typeof name !== 'string' || name === 'then') return undefined;
+      if (/^[A-Z0-9_]+$/.test(name)) return name;
+      return (...args) => { calls.push([name, ...args]); return answers[name] ? answers[name](...args) : {}; };
+    },
+  });
+}
 class FakeOffscreenCanvas {
   constructor(width, height) { this.width = width; this.height = height; this.ctx = new FakeContext(this); G.readCanvases.push(this); }
-  getContext() { return this.ctx; }
+  getContext(type) {
+    if (type === 'webgl2') {
+      if (!G.webgl) return null;
+      if (!this.gl) { this.gl = fakeGL(this); G.gl = this.gl; }
+      return this.gl;
+    }
+    return this.ctx;
+  }
   convertToBlob(options) { return Promise.resolve({ type: options.type, size: this.width * this.height }); }
 }
 class FakeImageData {
@@ -113,7 +140,7 @@ const chunk = (frameId, data, extra = {}) => ({
 /// a test reads its own answers alone.
 async function fresh() {
   G.posted.length = 0; G.transfers.length = 0; G.frames.length = 0; G.decoders.length = 0; G.raf.length = 0;
-  G.copies.length = 0; G.noRgba = false;
+  G.copies.length = 0; G.noRgba = false; G.webgl = false; G.gl = null; G.glLost = false;
   const canvas = new FakeOffscreenCanvas(64, 64);
   send({ type: 'canvas', canvas });
   send({ type: 'start', generation: 7, config: { decoder: { optimizeForLatency: true, hardwareAcceleration: 'prefer-software' }, limit: 64, maxAgeMs: 1000 } });
@@ -267,6 +294,97 @@ test('counts, pixels and a screenshot are answered to their asker', async () => 
   await flush();
   eq(G.posted, [{ type: 'screenshot', id: 4, blob: { type: 'image/png', size: 64 * 64 } }]);
   void canvas;
+});
+
+// ── Sharper shrinking (docs/design/2026-12-14-more-space-on-a-computer.md, 8) ──
+const glDraws = () => (G.gl ? G.gl.calls.filter((c) => c[0] === 'drawArrays').length : 0);
+const shrunkOnto = (canvas) => canvas.ctx.ops.filter((op) => Array.isArray(op) && op[0] === 'drawImage' && op.length === 4);
+
+test("the page's shrink draws into a store of the desktop's own pixels and shrinks it into the canvas by two passes of Lanczos", async () => {
+  const canvas = await fresh();
+  G.webgl = true;
+  send({ type: 'size', width: 128, height: 96, carry: false });
+  send({ type: 'shrink', width: 100, height: 75 });
+  eq(await answers(), [{ type: 'shrink', state: 'lanczos', from: { width: 128, height: 96 }, to: { width: 100, height: 75 } }]);
+  eq([canvas.width, canvas.height], [100, 75], "the canvas on the page has the box's pixels");
+  eq(glDraws(), 2, 'shrunk at once, across and then down');
+  eq(shrunkOnto(canvas).length, 1, 'and drawn onto the canvas at its corner');
+  // Each pass's weights are lanczosWeights', a row a sample.
+  const uploads = G.gl.calls.filter((c) => c[0] === 'texImage2D' && c[3] === 'R32F');
+  const { lanczosWeights, lanczosRows } = await import('./input.mjs');
+  eq(uploads.map((c) => [c[4], c[5]]), [[lanczosWeights(128, 100).taps + 1, 100], [lanczosWeights(96, 75).taps + 1, 75]]);
+  eq(Array.from(uploads[0][9]), Array.from(lanczosRows(lanczosWeights(128, 100))));
+  const store = G.readCanvases.find((c) => c !== canvas && c.width === 128 && c.height === 96);
+  if (!store) throw new Error('no store of the desktop\'s own size');
+
+  // A bitmap goes to the store, and is shrunk at the next frame.
+  canvas.ctx.ops.length = 0;
+  send({ type: 'bitmap', x: 5, y: 6, width: 1, height: 1, data: new Uint8ClampedArray([1, 2, 3, 4]).buffer });
+  eq(store.ctx.ops.at(-1), ['putImageData', 1, 1, 5, 6, [1, 2, 3, 4]]);
+  eq(canvas.ctx.ops, [], 'nothing on the canvas until the frame');
+  refresh();
+  eq([glDraws(), shrunkOnto(canvas).length], [4, 1]);
+
+  // A picture drawn in a presenter's frame is shrunk in that frame.
+  canvas.ctx.ops.length = 0;
+  send({ type: 'chunk', generation: 7, chunk: chunk(11, KEYFRAME) });
+  G.decoders[0].answer(64, 64);
+  await answers();
+  refresh();
+  eq(store.ctx.ops.filter((op) => Array.isArray(op) && op[0] === 'drawImage' && op[1] === 'frame').length, 1, 'drawn into the store');
+  await flush();
+  eq([glDraws(), shrunkOnto(canvas).length, G.raf.length], [6, 1, 0], 'shrunk before the frame ends, no frame later');
+
+  // What reads the picture reads the desktop's own pixels.
+  send({ type: 'screenshot', id: 4 });
+  await flush();
+  eq(G.posted.find((m) => m.type === 'screenshot').blob.size, 128 * 96);
+});
+
+test("a shrink of 0 x 0 gives the browser its scaling back, the canvas the store's size and pixels", async () => {
+  const canvas = await fresh();
+  G.webgl = true;
+  send({ type: 'size', width: 128, height: 96, carry: false });
+  send({ type: 'shrink', width: 100, height: 75 });
+  await answers();
+  canvas.ctx.ops.length = 0;
+  send({ type: 'shrink', width: 0, height: 0 });
+  eq(await answers(), [{ type: 'shrink', state: 'browser', from: { width: 128, height: 96 }, to: null }]);
+  eq([canvas.width, canvas.height], [128, 96]);
+  eq(canvas.ctx.ops, [['drawImage', 'canvas', 0, 0]], "the store's pixels");
+  send({ type: 'bitmap', x: 1, y: 1, width: 1, height: 1, data: new Uint8ClampedArray([9, 9, 9, 9]).buffer });
+  eq(canvas.ctx.ops.at(-1), ['putImageData', 1, 1, 1, 1, [9, 9, 9, 9]], 'drawn on the canvas again');
+  refresh();
+  eq(glDraws(), 2, 'and shrunk no more');
+});
+
+test('a worker with no WebGL 2 says so once, keeps the browser\'s scaling, and tries again only when asked', async () => {
+  const canvas = await fresh();
+  send({ type: 'size', width: 128, height: 96, carry: false });
+  send({ type: 'shrink', width: 100, height: 75 });
+  eq(await answers(), [{ type: 'shrink', state: 'failed', reason: 'this browser gives the video worker no WebGL 2' }]);
+  eq([canvas.width, canvas.height], [128, 96]);
+  send({ type: 'shrink', width: 100, height: 75 });
+  eq(await answers(), [], 'not said again, nor tried');
+  G.webgl = true;
+  send({ type: 'shrink', width: 100, height: 75 });
+  eq(await answers(), [], 'nor tried for the page laying the box out again');
+  send({ type: 'shrink', width: 100, height: 75, retry: true });
+  eq((await answers()).map((m) => m.state), ['lanczos'], 'the switch turned on again tries again');
+  eq([canvas.width, canvas.height], [100, 75]);
+});
+
+test('a graphics context the browser takes away ends the shrink, said once, the store back on the canvas', async () => {
+  const canvas = await fresh();
+  G.webgl = true;
+  send({ type: 'size', width: 128, height: 96, carry: false });
+  send({ type: 'shrink', width: 100, height: 75 });
+  await answers();
+  G.glLost = true;
+  send({ type: 'bitmap', x: 1, y: 1, width: 1, height: 1, data: new Uint8ClampedArray([9, 9, 9, 9]).buffer });
+  refresh();
+  eq(await answers(), [{ type: 'shrink', state: 'failed', reason: 'the browser took the graphics context away' }]);
+  eq([canvas.width, canvas.height], [128, 96]);
 });
 
 for (const [name, fn] of tests) {
