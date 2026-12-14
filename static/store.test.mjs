@@ -2843,9 +2843,12 @@ test('sizeNotes: the row asked for says it is asked for, then that the remote de
   // (docs/design/2026-11-16-what-a-server-has-started.md, 2).
   const asked = { choice: '1920 × 1080', width: 3840, height: 2160, scale: 200, ratio: 2 };
   const kept = { choice: 'Fit to browser window', width: 3600, height: 2018, scale: 200, ratio: 2 };
-  eq(store.sizeNotes(asked, null), { choice: '1920 × 1080', text: 'Asking the remote desktop for this size', kind: 'asking' });
-  eq(store.sizeNotes(null, kept), { choice: 'Fit to browser window', text: 'The remote desktop kept its size', kind: 'kept' });
-  eq(store.sizeNotes(asked, kept), { choice: '1920 × 1080', text: store.SIZE_ASKING, kind: 'asking' }, 'a request under way is the news');
+  // Its words at the row's end, short, and the whole sentence for its
+  // tooltip and a screen reader (the maintainer's ask of 2026-12-14: a
+  // line under the title moved the list).
+  eq(store.sizeNotes(asked, null), { choice: '1920 × 1080', text: 'Asking the remote desktop for this size', short: 'Asking', kind: 'asking' });
+  eq(store.sizeNotes(null, kept), { choice: 'Fit to browser window', text: 'The remote desktop kept its size', short: 'Kept its size', kind: 'kept' });
+  eq(store.sizeNotes(asked, kept), { choice: '1920 × 1080', text: store.SIZE_ASKING, short: store.SIZE_ASKING_SHORT, kind: 'asking' }, 'a request under way is the news');
   eq(store.sizeNotes(null, null), null);
   eq(store.sizeNotes(undefined, undefined), null);
   for (const odd of [{}, { choice: 7 }, 'Fit to browser window', 3, []]) {
@@ -2855,6 +2858,9 @@ test('sizeNotes: the row asked for says it is asked for, then that the remote de
   // capital, no full stop, the remote desktop by its one name.
   for (const line of [store.SIZE_ASKING, store.SIZE_KEPT]) {
     eq([/^[A-Z]/.test(line), /[.…]$/.test(line), line.includes('remote desktop'), line.includes('server')], [true, false, true, false], line);
+  }
+  for (const short of [store.SIZE_ASKING_SHORT, store.SIZE_KEPT_SHORT]) {
+    eq([/^[A-Z]/.test(short), /[.…]$/.test(short), short.length <= 13], [true, false, true], short);
   }
 });
 

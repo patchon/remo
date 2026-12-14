@@ -2522,9 +2522,19 @@
     .choices input[type="radio"] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex-shrink: 0; cursor: inherit; }
     .choices .prow:has(input:disabled) { cursor: default; }
     .choices .prow:has(input:disabled) .title { color: var(--muted); }
-    /* A choice's line that says the remote desktop did otherwise (Desktop
-       size's kept size, SC-13): the warning words' colour, held to 4.5:1. */
-    .choices .subtitle[data-kind="kept"] { color: var(--warn-text); }
+    /* A note at a choice's row end, on the title's line and never one of
+       its own, so the list does not move as it comes and goes (Desktop
+       size's, SC-13; the maintainer's ask of 2026-12-14). Asking shows
+       beside a turning ring and only once 300 ms have gone with no answer,
+       so a quick resize shows nothing; a size kept is in the warning words'
+       colour, held to 4.5:1. */
+    .choices .rownote { flex: none; display: inline-flex; align-items: center; gap: var(--s-1); font-size: var(--t-xs); color: var(--muted); white-space: nowrap; }
+    .choices .rownote[hidden] { display: none; }
+    .choices .rownote[data-kind="asking"] { animation: rownoteIn var(--quick) var(--ease) 300ms both; }
+    .choices .rownote[data-kind="kept"] { color: var(--warn-text); }
+    .rowspin { width: 10px; height: 10px; border-radius: 50%; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: spin 0.8s linear infinite; }
+    .rownote:not([data-kind="asking"]) .rowspin { display: none; }
+    @keyframes rownoteIn { from { opacity: 0; } to { opacity: 1; } }
     /* ── Motion ───────────────────────────────────────────────────────────── */
     /* The window grows out of the card, a step smaller and faded to in place
        (docs/design/2026-10-26-island.md), over --open: the page's dialogs
@@ -2706,6 +2716,10 @@
       :is(.prow, .ghead, .boxed, .choices, .menuNote) { transition: none; }
       /* The spinner stands still; Connect's words say it is working. */
       .spinner { animation: none; border-color: var(--on-accent); border-top-color: transparent; }
+      /* A list's Asking keeps its moment's wait, and comes at once after it;
+         its ring stands still. */
+      .choices .rownote[data-kind="asking"] { animation-duration: 1ms; }
+      .rowspin { animation: none; }
       /* The loading view's words change in place, it goes at once, and
          remo stands still. */
       #loadingStage > span, #loadingWhim > span { transition: none; }
@@ -10344,19 +10358,21 @@
         option.hidden = offer.hidden;
         option.disabled = offer.disabled;
       }
-      // What became of a pick, under the row it is drawn as: asked for, or
-      // kept by the remote desktop (sizeNotes; SC-13), an amount of more
-      // space's under Fit's (sizeRow). choiceList draws an option's
-      // `data-sub` as its row's line.
+      // What became of a pick, at the end of the row it is drawn as: asked
+      // for, or kept by the remote desktop (sizeNotes; SC-13), an amount of
+      // more space's at Fit's (sizeRow). choiceList draws an option's
+      // `data-note` at its row's end.
       // A request of the page's own, a density's, is no pick.
       const note = sizeNotes(sizeAsked && !sizeAsked.quiet ? sizeAsked : null, sizeKept);
       for (const option of sizeSel.options) {
         if (note && option.value === sizeRow(note.choice)) {
-          option.dataset.sub = note.text;
-          option.dataset.subKind = note.kind;
+          option.dataset.note = note.short;
+          option.dataset.noteSaid = note.text;
+          option.dataset.noteKind = note.kind;
         } else {
-          delete option.dataset.sub;
-          delete option.dataset.subKind;
+          delete option.dataset.note;
+          delete option.dataset.noteSaid;
+          delete option.dataset.noteKind;
         }
       }
       showSizeChoices();
@@ -10789,14 +10805,30 @@
         // says what each choice does (Typing's modes).
         const sub = document.createElement('span');
         sub.className = 'subtitle';
-        text.append(title, sub);
-        row.append(radio, text);
+        // An option's note, its `data-note`, at the row's end, never on a
+        // line of its own, so that the list does not move as it comes and
+        // goes (Desktop size's `Asking`; the maintainer's ask of
+        // 2026-12-14): its short words beside a turning ring while it says
+        // something is under way, its sentence (`data-note-said`) the
+        // tooltip and, unseen, part of the row's words for a screen reader.
+        const said = document.createElement('span');
+        said.className = 'unseen';
+        text.append(title, sub, said);
+        const note = document.createElement('span');
+        note.className = 'rownote';
+        note.setAttribute('aria-hidden', 'true');
+        note.hidden = true;
+        const spin = document.createElement('span');
+        spin.className = 'rowspin';
+        const words = document.createElement('span');
+        note.append(spin, words);
+        row.append(radio, text, note);
         radio.addEventListener('change', () => {
           if (!radio.checked) return;
           select.value = radio.value;
           select.dispatchEvent(new Event('change'));
         });
-        return { row, radio, title, sub };
+        return { row, radio, title, sub, said, note, words };
       }
       // Drawn in place: the radios are kept and set, and built anew only
       // for other options, since a handler that puts the control back at
@@ -10821,10 +10853,17 @@
           const line = (option.dataset && option.dataset.sub) || '';
           if (r.sub.textContent !== line) r.sub.textContent = line;
           r.sub.hidden = !line;
-          // What kind of line it is, where its list colours one (Desktop
-          // size's `kept`, in the warning words' colour).
-          const kind = (option.dataset && option.dataset.subKind) || '';
-          if (kind) r.sub.dataset.kind = kind; else delete r.sub.dataset.kind;
+          // The note, and its kind, which its style reads (Desktop size's
+          // `asking`, shown after a moment, and `kept`, in the warning
+          // words' colour).
+          const note = (option.dataset && option.dataset.note) || '';
+          const noteSaid = note ? (option.dataset.noteSaid || note) : '';
+          const kind = note ? (option.dataset.noteKind || '') : '';
+          if (r.words.textContent !== note) r.words.textContent = note;
+          if (r.said.textContent !== noteSaid) r.said.textContent = noteSaid;
+          if (noteSaid) r.note.title = noteSaid; else r.note.removeAttribute('title');
+          if (kind) r.note.dataset.kind = kind; else delete r.note.dataset.kind;
+          r.note.hidden = !note;
           r.radio.checked = option.value === rowFor(select.value);
           // A disabled select, such as the session menu's Direction while it
           // waits for a login's report, is every choice disabled.

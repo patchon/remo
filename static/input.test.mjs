@@ -27716,24 +27716,32 @@ pageRun('Desktop size answers a pick in its own list: the row asked for says so,
   // what became of the pick (docs/design/2026-11-16-what-a-server-has-started.md, 2).
   const run = await barLive(text);
   const { el } = run;
+  // The note stands at the row's end, its short words shown, its sentence
+  // the tooltip and the row's words for a screen reader; never a line
+  // under the title, which moved the list (the maintainer's ask of
+  // 2026-12-14).
+  const lines = [];
   const rows = () => choiceRows(el('sizeChoices')).filter((r) => !r.hidden).map((r) => {
-    const sub = r.children[1].children[1];
-    return [r.children[0].value, r.children[0].checked, sub.hidden ? '' : sub.textContent, sub.dataset.kind || ''];
+    const [, text, note] = r.children;
+    const [, sub, said] = text.children;
+    if (!sub.hidden) lines.push(r.children[0].value);
+    if (!note.hidden) eq([note.getAttribute('aria-hidden'), said.textContent, said.className], ['true', note.title, 'unseen'], 'one sentence for both');
+    return [r.children[0].value, r.children[0].checked, note.hidden ? '' : note.title, note.dataset.kind || '',
+            note.hidden ? '' : note.children[1].textContent];
   });
-  // A row's note, not a computer's own line under each amount of more
-  // space (sizeLine; docs/design/2026-12-14-more-space-on-a-computer.md).
-  const noted = () => rows().filter((r) => r[2] !== '' && !r[2].startsWith('Everything at '));
+  const noted = () => rows().filter((r) => r[2] !== '').map((r) => r.slice(0, 4));
+  const shown = () => rows().filter((r) => r[2] !== '').map((r) => r[4]);
   const checked = () => rows().filter((r) => r[1]).map((r) => r[0]);
   eq([noted(), checked()], [[], ['1280 × 800']], 'nothing asked: no line, the size running checked');
   el('sizeSelect').value = '1920 × 1080';
   el('sizeSelect').dispatch('change');
-  eq([noted(), checked()], [[['1920 × 1080', false, store.SIZE_ASKING, 'asking']], ['1280 × 800']],
+  eq([noted(), checked(), shown()], [[['1920 × 1080', false, store.SIZE_ASKING, 'asking']], ['1280 × 800'], ['Asking']],
      'at once: the row asked for says so, the control still naming the size running');
   await waitOut(run, 4999);
   eq(noted(), [['1920 × 1080', false, store.SIZE_ASKING, 'asking']], 'for as long as the page waits');
   await waitOut(run, 1);
-  eq([noted(), checked(), el('sessionStatus').textContent],
-     [[['1920 × 1080', false, store.SIZE_KEPT, 'kept']], ['1280 × 800'], 'The server kept 1280 × 800'],
+  eq([noted(), checked(), el('sessionStatus').textContent, shown()],
+     [[['1920 × 1080', false, store.SIZE_KEPT, 'kept']], ['1280 × 800'], 'The server kept 1280 × 800', ['Kept its size']],
      'no resize came: that row says the remote desktop kept its size, with the bar\'s notice');
   // A newer pick takes the line with it.
   el('sizeSelect').value = '1440 × 900';
@@ -27760,8 +27768,14 @@ pageRun('Desktop size answers a pick in its own list: the row asked for says so,
   eq(noted().map((r) => r[3]), ['asking']);
   el('disconnectBtn').dispatch('click');
   eq(noted(), [], 'gone with the session');
-  // The line is the warning words' colour only once the size was kept.
-  eq(/color:\s*var\(--warn-text\)/.test(cssRule(text, '.choices .subtitle[data-kind="kept"]')), true);
+  eq(lines, [], 'no row ever had a line under its title, so nothing moved');
+  // The note is the warning words' colour only once the size was kept, and
+  // its asking shows only once 300 ms have gone with no resize, so that a
+  // quick answer shows nothing at all, under reduced motion too.
+  eq(/color:\s*var\(--warn-text\)/.test(cssRule(text, '.choices .rownote[data-kind="kept"]')), true);
+  eq(/animation:\s*rownoteIn var\(--quick\) var\(--ease\) 300ms both/.test(cssRule(text, '.choices .rownote[data-kind="asking"]')), true);
+  eq(/\.choices \.rownote\[data-kind="asking"\] \{ animation-duration: 1ms; \}/.test(text), true);
+  eq(/white-space:\s*nowrap/.test(cssRule(text, '.choices .rownote')), true, 'on one line');
 });
 
 pageRun('a notice brings a tucked bar out, news does not, and an open menu or a waiting reconnect holds it', async (text) => {
@@ -30969,7 +30983,7 @@ pageRun("on a touch screen Use full resolution asks for the desktop with this sc
   eq(asked(), [], 'not before the picture has settled');
   await waitOut(run, 1);
   eq(asked(), [[1920, 3672, 300]], 'the same desktop with the pixels of the zoom, within a 4K screen');
-  eq([el('sessionStatus').textContent, el('sizeChoices').children.some((r) => /Asking the remote desktop/.test(r.dataset.sub || ''))], [said, false],
+  eq([el('sessionStatus').textContent, choiceRows(el('sizeChoices')).some((r) => !r.children[2].hidden)], [said, false],
      'said nowhere: not on the bar, not on the list of sizes');
   // A tap meanwhile waits for the answer: the server changes to the new
   // desktop at a moment the page cannot see, and a press sent now could be
@@ -33721,7 +33735,7 @@ pageRun('the lists of choices redraw in place: a pick the handler puts back keep
   // Each row's title, the option's words; the row asked for has its line
   // under it since SC-13 (docs/design/2026-11-16-what-a-server-has-started.md, 2).
   eq(choiceRows(el('sizeChoices')).map((r) => r.children[1].children[0].textContent), el('sizeSelect').options.map((o) => o.textContent), 'their words the options\'');
-  eq(next.parent.children[1].children[1].textContent, store.SIZE_ASKING, 'and the row asked for says so');
+  eq([next.parent.children[2].title, next.parent.children[2].hidden], [store.SIZE_ASKING, false], 'and the row asked for says so');
   // An option that changes its words or its state is set in place too.
   const option = el('sizeSelect').options.find((o) => o.value === next.value);
   option.textContent = 'Something else';

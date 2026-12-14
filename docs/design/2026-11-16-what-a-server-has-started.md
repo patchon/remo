@@ -109,6 +109,29 @@ notice and wrote a line in Logs. A person looking at the list saw nothing.
 Use full resolution asks through the same request, so its change shows the
 same two lines under the running choice.
 
+**Revised 2026-12-14, the maintainer's ask:** the line under a row's title
+made the row a line taller as it came and went, and every row under it moved
+with each pick. So the note stands at the row's end, on the title's line, and
+never takes a line of its own (`choiceList`'s `data-note`):
+
+- While a size is asked for, `Asking` beside a turning ring, in the muted
+  colour, shown only once 300 ms have gone with no resize. A server that
+  answers within that shows nothing at all (Windows says its new desktop in
+  30 to 60 ms, SC-40); where the answer takes longer, as gnome-remote-desktop's
+  0.4 to 0.8 s in the density spike of 2026-12-08, `Asking` shows for the
+  rest of the wait, and xrdp's sign-in window, which drops the request, says
+  it until the wait ends.
+- When the wait ends with no resize, `Kept its size`, in the warning words'
+  colour.
+- Each note's whole sentence, `Asking the remote desktop for this size` and
+  `The remote desktop kept its size`, is its tooltip and, unseen, part of the
+  row's words for a screen reader; the shown words are hidden from one.
+- Under reduced motion the ring stands still and the 300 ms still pass before
+  `Asking` shows.
+- Measured in Chrome at 1280 x 900 and as a phone at 360 x 740: every choice's
+  row keeps its height of 42 px with a note in it, and `Fit to browser window`
+  with `Kept its size` fits on one line on the phone.
+
 ## 3. The clipboard waits until the server starts it
 
 Core already holds every offer back until Monitor Ready

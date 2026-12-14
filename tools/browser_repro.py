@@ -1312,16 +1312,18 @@ def statistics_lines(groups):
 
 
 # The session window's Desktop size list as it is drawn: each choice shown,
-# whether it is the one checked (the size running), and the line under it
+# whether it is the one checked (the size running), and the note at its row's
+# end, as its whole sentence, with the note's kind
 # (docs/design/2026-11-16-what-a-server-has-started.md, 2). A choice's row is
 # a label; the More space row under Fit's is not one
 # (docs/design/2026-12-14-more-space-on-a-computer.md, 9).
 SIZES_JS = """
 Array.from(document.querySelectorAll('#sizeChoices > label.prow')).filter((row) => !row.hidden).map((row) => {
   const radio = row.querySelector('input[type="radio"]');
-  const sub = row.querySelector('.subtitle');
-  return { value: radio.value, checked: radio.checked, line: sub && !sub.hidden ? sub.textContent : '',
-           kind: sub && sub.dataset.kind ? sub.dataset.kind : '' };
+  const note = row.querySelector('.rownote');
+  const shown = note && !note.hidden;
+  return { value: radio.value, checked: radio.checked, line: shown ? note.title : '',
+           kind: shown && note.dataset.kind ? note.dataset.kind : '' };
 })
 """
 
@@ -1340,7 +1342,7 @@ def pick_size_js(choice):
 
 def size_lines(rows):
     """The Desktop size list as lines: a choice a line, the one checked
-    marked, with the line under it and that line's kind.
+    marked, with the note at its row's end and that note's kind.
 
     >>> size_lines([{'value': '1280 x 800', 'checked': True, 'line': '', 'kind': ''},
     ...             {'value': '1920 x 1080', 'checked': False,
