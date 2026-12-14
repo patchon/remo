@@ -19623,7 +19623,9 @@ pageRun('Desktop size offers what can run: Use all screens hidden where it canno
   live.el('settingsBtn').dispatch('click');
   eq([row(live, 'sizeChoices', TWO_MONITORS).hidden, row(live, 'sizeChoices', ALL_SCREENS).hidden], [true, true], 'one desktop: neither');
   eq(live.el('sizeChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
-     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window'], 'the sizes and Fit');
+     ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, a little more space',
+      'Fit to browser window, some more space', 'Fit to browser window, more space'],
+     "the sizes, Fit and a computer's three amounts of more space (docs/design/2026-12-14-more-space-on-a-computer.md)");
   // A session of two monitors shows the one it runs, checked, the list off.
   const split = await oneWindowLive(text, TWO_MONITORS);
   split.el('settingsBtn').dispatch('click');
@@ -19631,6 +19633,10 @@ pageRun('Desktop size offers what can run: Use all screens hidden where it canno
   eq([running.hidden, running.children[0].checked, running.children[0].disabled, row(split, 'sizeChoices', ALL_SCREENS).hidden],
      [false, true, true, true], 'two monitors: shown and checked, the list off, Use all screens hidden');
 });
+
+/// The line a list of choices draws under a row (choiceList's subtitle), or
+/// '' where it shows none.
+const rowLine = (r) => { const sub = r.children[1].children[1]; return sub.hidden ? '' : sub.textContent; };
 
 pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size no Two monitors unless it is the one chosen, and its ? a phone's sizes", async (text) => {
   const { TWO_MONITORS } = await import('./store.mjs');
@@ -19657,18 +19663,29 @@ pageRun("On a touch screen the card's window has no Keyboard topic, Desktop size
   eq([phone.el('density').disabled, phone.el('densityHint').textContent],
      [false, 'Sharper text, also when you zoom in'], 'the switch applies there, and its line says what it does');
   eq(text.includes('<p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two'), true, 'its own paragraph');
-  // And Fit with more space, a touch screen's own
+  // And Fit with more space, the one larger choice a touch screen has
   // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 7 and
-  // 8), which a computer is not offered: one larger choice, the
-  // maintainer's of 2026-12-09, where two were offered for a day.
+  // 8; the maintainer's of 2026-12-09, where two were offered for a day),
+  // and a computer's three amounts, each with a line under it saying what
+  // everything shrinks to (docs/design/2026-12-14-more-space-on-a-computer.md).
   eq(phone.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value),
      ['1024 × 768', '1280 × 800', '1440 × 900', '1920 × 1080', 'Fit to browser window', 'Fit to browser window, more space'],
      'the sizes, Fit and Fit with more space');
-  eq(desk.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value).filter((v) => /more space|most space/.test(v)), [],
-     'a computer: no Fit with more space');
-  eq([phone.el('moreSpaceHelpLine').hidden, desk.el('moreSpaceHelpLine').hidden], [false, true], 'and the ? says what it is where it is offered');
+  const roomyRows = (run) => run.el('displayChoices').children.filter((r) => !r.hidden && /more space/.test(r.children[0].value))
+    .map((r) => [r.children[0].value, rowLine(r)]);
+  // The page runs at a ratio of 2, where more space is the display's own
+  // pixels and the two others, asked in steps of 25 %, a little past them.
+  eq(roomyRows(desk), [['Fit to browser window, a little more space', 'Everything at 80 % of its size and softer on this screen'],
+                       ['Fit to browser window, some more space', 'Everything at two thirds of its size and softer on this screen'],
+                       ['Fit to browser window, more space', 'Everything at half its size']],
+     'a computer: three amounts, each saying what everything shrinks to, and whether that is softer on this screen');
+  eq(roomyRows(phone), [['Fit to browser window, more space', '']], 'a touch screen: its one, with no line');
+  eq([phone.el('moreSpaceHelpLine').hidden, desk.el('moreSpaceHelpLine').hidden, phone.el('deskMoreSpaceHelpLine').hidden, desk.el('deskMoreSpaceHelpLine').hidden],
+     [false, true, true, false], "and the ? says what they are, each screen's in its own words");
   eq(text.includes('<p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>'),
      true, 'in the page\'s words');
+  eq(text.includes('<p id="deskMoreSpaceHelpLine">With a little more, some more or more space, the desktop is a quarter, a half or twice as wide and as tall as this window, and all of it is shown in the window. More of the desktop fits, and everything on it is smaller. On a high-resolution screen text stays sharp as long as this screen has pixels to spare, and is softer past that. It is more for the remote desktop to draw and send, and for this computer to decode.</p>'),
+     true, "a computer's, in the page's words");
   eq(/most space/.test(text), false, 'the choice that went is named nowhere on the page');
   // What Fit is, a computer's line or a touch screen's, where the desktop
   // has the screen's shape (the same design, 8).
@@ -24875,12 +24892,20 @@ pageRun('one window and two monitors in it, run: the desktop asked for at Connec
     await oneWindowLive(text, choice, run);
     return run;
   };
-  const asked = (run) => run.wasm.filter(([call]) => call === 'desktop_pixels');
+  // The lines under a computer's amounts of more space each measure what
+  // that desktop would look like, at a ratio of 1 (moreSpaceShown), the
+  // window a quarter, a half or twice over: no desktop asked for, and the
+  // only other calls there may be.
+  const asked = (run) => run.wasm.filter(([call, , , r]) => call === 'desktop_pixels' && r !== 1);
+  const lineCalls = (run) => run.wasm.filter(([call, , , r]) => call === 'desktop_pixels' && r === 1);
+  const anAmount = ([, width, height]) => [[1800, 1130], [1285, 700]].some(([w, h]) => [1.25, 1.5, 2]
+    .some((times) => Math.abs(width - w * times) <= 1 && Math.abs(height - h * times) <= 1));
   for (const [choice, css, size] of [['Fit to browser window', [1285, 700], [1712, 932]],
                                      ['1920 × 1080', [1920, 1080], [2560, 1440]]]) {
     const run = await live(choice);
     eq([asked(run), [run.o.width, run.o.height, run.o.scale], run.o.monitors],
        [[['desktop_pixels', ...css, ratio]], [...size, 133], null], choice);
+    eq(lineCalls(run).filter((c) => !anAmount(c)), [], choice + ': every other call an amount of more space measured');
     eq(run.wasm.filter(([call]) => call === 'layout_desktop'), [], choice + ': no layout');
   }
   const run = await live(TWO_MONITORS);
@@ -27559,7 +27584,9 @@ pageRun('Desktop size answers a pick in its own list: the row asked for says so,
     const sub = r.children[1].children[1];
     return [r.children[0].value, r.children[0].checked, sub.hidden ? '' : sub.textContent, sub.dataset.kind || ''];
   });
-  const noted = () => rows().filter((r) => r[2] !== '');
+  // A row's note, not a computer's own line under each amount of more
+  // space (sizeLine; docs/design/2026-12-14-more-space-on-a-computer.md).
+  const noted = () => rows().filter((r) => r[2] !== '' && !r[2].startsWith('Everything at '));
   const checked = () => rows().filter((r) => r[1]).map((r) => r[0]);
   eq([noted(), checked()], [[], ['1280 × 800']], 'nothing asked: no line, the size running checked');
   el('sizeSelect').value = '1920 × 1080';
@@ -30629,27 +30656,93 @@ pageRun("on a touch screen Fit has this screen's shape and Fit with more space t
   await waitOut(run, 300);
   eq(asked(), [[1120, 2142, 175]], 'upright again: its own shape asked for');
 
-  // A computer is not offered more space, but runs it where a connection
-  // has it: the window twice over, which scrolls there, and the picture is
-  // never stretched to the window while a resize is followed.
-  const desk = await runPage(text, { connections: [savedEntry({ display: 'Fit to browser window, more space' })], lastUsed: 1 });
-  Object.assign(desk.tab, { innerWidth: 1000, innerHeight: 700 });
-  const shown = desk.el('displayChoices').children.filter((r) => !r.hidden).map((r) => r.children[0].value);
-  eq([shown.includes('Fit to browser window, more space'), desk.el('moreSpaceHelpLine').hidden],
-     [true, false], 'the one chosen shows, with its line in the ?');
-  await oneWindowLive(text, 'Fit to browser window, more space', desk);
-  const stage = [desk.o.width / 2, desk.o.height / 2];
-  eq([Number.isInteger(stage[0]), Number.isInteger(stage[1]), desk.o.width > 1000], [true, true, true], 'twice the stage: ' + [desk.o.width, desk.o.height]);
+  // A computer is offered more space in three amounts
+  // (docs/design/2026-12-14-more-space-on-a-computer.md): each the window's
+  // shape that many times over, asked at the density it is shown with,
+  // shown whole and centred in the stage, never scrolled, and followed
+  // with no stretch while a resize is under way.
+  const desk = await runPage(text, { connections: [savedEntry({ display: 'Fit to browser window, a little more space' })], lastUsed: 1 });
+  Object.assign(desk.tab, { innerWidth: 1000, innerHeight: 700, devicePixelRatio: 1 });
+  desk.el('canvasWrapper').rect = { left: 0, top: 0, width: 1000, height: 700 };
+  await oneWindowLive(text, 'Fit to browser window, a little more space', desk);
+  // A quarter more of a window of 1000 x 700, even sides, at 100 % on a
+  // display at 100 %, which has no pixels to spare.
+  eq([desk.o.width, desk.o.height, desk.o.scale], [1250, 874, 100], 'at Connect: a quarter more each way');
   const deskCanvas = desk.el('rdp-canvas');
-  desk.o.onResize(desk.o.width, desk.o.height, [{ x: 0, y: 0, width: desk.o.width, height: desk.o.height }]);
+  const deskLooks = () => desk.tab.remoStatistics().find((g) => g.title === 'Display').rows.map((r) => r.key + '=' + r.value)[1];
+  desk.o.onResize(1250, 874, [{ x: 0, y: 0, width: 1250, height: 874 }]);
+  eq([deskCanvas.width, deskCanvas.height, deskCanvas.style.width, deskCanvas.style.height, deskCanvas.style.marginTop],
+     [1250, 874, '1000px', '699px', '0.5px'], 'its pixels, shown whole in the stage and centred in it');
+  eq(deskLooks(), 'Scale=100 %, looks like 1250 × 874', "Statistics' Display says it");
+  // A press lands on the desktop pixel under it: the box's middle is the
+  // desktop's.
+  deskCanvas.rect = { left: 0, top: 0.5, width: 1000, height: 699 };
+  desk.controller.wire.splice(0);
+  deskCanvas.dispatch('pointerdown', mouse({ button: 0, buttons: 1, clientX: 500, clientY: 350 }));
+  eq(desk.controller.wire.filter(([call]) => call === 'mouse_button').map((w) => w.slice(1)), [[1, true, 625, 436]], 'the press at its share of the desktop');
+  deskCanvas.dispatch('pointerup', mouse({ button: 0, buttons: 0, clientX: 500, clientY: 350 }));
+  // The window wider: the picture fitted into it as it is, not stretched
+  // over it, and the window as it then is asked for, a quarter more.
   desk.tab.innerWidth = 1100;
-  desk.el('canvasWrapper').rect = { left: 0, top: 44, width: 1100, height: stage[1] };
+  desk.el('canvasWrapper').rect = { left: 0, top: 0, width: 1100, height: 700 };
   desk.tab.dispatch('resize');
-  eq(deskCanvas.style.width === '1100px', false, 'not stretched to the stage: ' + deskCanvas.style.width);
+  eq([deskCanvas.style.width, deskCanvas.style.height], ['1001px', '700px'], 'fitted, not stretched to the stage');
   desk.clock.now += 300;
   desk.tab.runTimers();
-  eq(desk.controller.sizes.map((s) => s[0]), [desk.o.width / 1000 * 1100], 'and the window as it now is, twice over, is asked for');
-  eq(desk.o.width / 1000 * 1100, 1100 * 2 * desk.tab.devicePixelRatio, "in the display's pixels");
+  eq(desk.controller.sizes.splice(0), [[1374, 874, 100]], 'and the window as it now is, a quarter more, is asked for');
+  desk.o.onResize(1374, 874, [{ x: 0, y: 0, width: 1374, height: 874 }]);
+  eq([deskCanvas.style.width, deskCanvas.style.height, deskLooks()], ['1100px', '699px', 'Scale=100 %, looks like 1374 × 874'], 'and shown whole once it comes');
+  // The list in the session offers the three, each with its line, and a
+  // fixed size is shown at its own size again, nothing held in the middle.
+  desk.el('settingsBtn').dispatch('click');
+  const softer = ['Everything at 80 % of its size and softer on this screen', 'Everything at two thirds of its size and softer on this screen',
+    'Everything at half its size and softer on this screen'];
+  eq(desk.el('sizeChoices').children.filter((r) => !r.hidden && /more space/.test(r.children[0].value)).map(rowLine), softer,
+     'in a session too: a display at 100 % has no pixels to spare');
+  choose(desk.el, 'sizeSelect', '1024 × 768');
+  eq(desk.controller.sizes.splice(0), [[1024, 768, 100]]);
+  desk.o.onResize(1024, 768, [{ x: 0, y: 0, width: 1024, height: 768 }]);
+  eq([deskCanvas.style.width, deskCanvas.style.marginTop || ''], [undefined, ''], 'a fixed size at its own size, as ever');
+  eq(desk.el('sizeChoices').children.filter((r) => /more space/.test(r.children[0].value)).map(rowLine), softer,
+     'and each line stays under its row once a pick has settled: no note to be cleared');
+  // On a laptop's display of two pixels to one, more space is the window's
+  // own device pixels at 100 %, pixel for pixel; some more space a quarter
+  // more again, at 150 %, shown in them a little softer.
+  const laptop = await runPage(text, { connections: [savedEntry({ display: 'Fit to browser window, more space' })], lastUsed: 1 });
+  Object.assign(laptop.tab, { innerWidth: 1440, innerHeight: 900, devicePixelRatio: 2 });
+  laptop.el('canvasWrapper').rect = { left: 0, top: 0, width: 1440, height: 900 };
+  await oneWindowLive(text, 'Fit to browser window, more space', laptop);
+  eq([laptop.o.width, laptop.o.height, laptop.o.scale], [2880, 1800, 100], 'twice the window at 100 %: the display\'s own pixels');
+  laptop.o.onResize(2880, 1800, [{ x: 0, y: 0, width: 2880, height: 1800 }]);
+  eq([laptop.el('rdp-canvas').style.width, laptop.el('rdp-canvas').style.height], ['1440px', '900px'], 'shown in the window, a pixel of the desktop to each of the display\'s');
+  laptop.el('settingsBtn').dispatch('click');
+  // Its lines say so: only more space is pixel for pixel there, the other
+  // two at the steps of 25 % a scale is asked in a little past the display's
+  // pixels (docs/design/2026-12-14-more-space-on-a-computer.md, 6).
+  const lines = () => laptop.el('sizeChoices').children.filter((r) => !r.hidden && /more space/.test(r.children[0].value)).map(rowLine);
+  eq(lines(), [softer[0], softer[1], 'Everything at half its size'], 'on a display at 200 %: more space is sharp, the two others softer');
+  choose(laptop.el, 'sizeSelect', 'Fit to browser window, some more space');
+  eq(laptop.controller.sizes.splice(0), [[3240, 2024, 150]], 'half again at 150 %, past the display\'s pixels');
+  laptop.o.onResize(3240, 2024, [{ x: 0, y: 0, width: 3240, height: 2024 }]);
+  // At 250 %, the window moved to another display or zoomed: the lines
+  // follow the ratio, a quarter more at 200 % being the display's pixels.
+  Object.assign(laptop.tab, { innerWidth: 1152, innerHeight: 720, devicePixelRatio: 2.5 });
+  laptop.el('canvasWrapper').rect = { left: 0, top: 0, width: 1152, height: 720 };
+  laptop.tab.dispatch('resize');
+  eq(lines(), ['Everything at 80 % of its size', softer[1], 'Everything at half its size'],
+     'at 250 %: a little more space at 200 % and more space at 125 % are the display\'s pixels, some more space at 175 % past them');
+  laptop.clock.now += 300;
+  laptop.tab.runTimers();
+  laptop.controller.sizes.splice(0);
+  // And with Use full resolution off every amount is asked at 100 % and
+  // enlarged into the display's pixels.
+  laptop.el('density').checked = false;
+  laptop.el('density').dispatch('change');
+  const unscaled = laptop.controller.sizes.splice(0);
+  eq(unscaled, [[1728, 1080, 100]], 'some more space asked again at 100 %');
+  // Answered, as the row says it is asking until then.
+  laptop.o.onResize(1728, 1080, [{ x: 0, y: 0, width: 1728, height: 1080 }]);
+  eq(lines(), softer, 'full resolution off: every amount enlarged, softer');
   // A computer's Fit is its window as it is, each side held to the floor:
   // a desktop larger than its window only scrolls there.
   const narrow = await runPage(text);

@@ -387,14 +387,26 @@ export function allScreensTabHint(mac) {
 export const FIT_TO_WINDOW = 'Fit to browser window';
 
 /// The window's shape with more of the desktop on it: twice the window a
-/// side (`fitTimes`). A touch screen's choice (`moreSpaceHidden`), where a
-/// desktop is shown whole and scaled to fit, so a larger one is more on the
-/// screen with everything smaller, and a pinch zooms in
+/// side (`fitTimes`). A touch screen's one larger choice, where a desktop
+/// is shown whole and scaled to fit, so a larger one is more on the screen
+/// with everything smaller, and a pinch zooms in
 /// (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 7 and 8;
 /// the maintainer's ask of 2026-12-08, and their choice of one larger
-/// choice the day after). A build from before it reads a connection stored
-/// with it as `DEFAULT_DISPLAY`, as it reads any choice it does not offer.
+/// choice the day after), and the largest of a computer's three, shown whole
+/// there too (docs/design/2026-12-14-more-space-on-a-computer.md). A build
+/// from before it reads a connection stored with it as `DEFAULT_DISPLAY`,
+/// as it reads any choice it does not offer.
 export const FIT_MORE_SPACE = 'Fit to browser window, more space';
+
+/// A computer's two smaller amounts of more space, a quarter more and half
+/// again the window a side (`fitTimes`), offered beside `FIT_MORE_SPACE`
+/// for the maintainer to try and keep what suits
+/// (docs/design/2026-12-14-more-space-on-a-computer.md, the maintainer's
+/// ask of 2026-12-14). A touch screen is not offered them
+/// (`moreSpaceHidden`). A build from before them reads a connection stored
+/// with either as `DEFAULT_DISPLAY`.
+export const FIT_LITTLE_MORE_SPACE = 'Fit to browser window, a little more space';
+export const FIT_SOME_MORE_SPACE = 'Fit to browser window, some more space';
 
 /// A choice offered once under a name that went, by the choice that asks
 /// for the same desktop now (`normaliseDisplay`). For the one day both were
@@ -405,21 +417,56 @@ export const FIT_MORE_SPACE = 'Fit to browser window, more space';
 const DISPLAY_RENAMED = new Map([['Fit to browser window, most space', FIT_MORE_SPACE]]);
 
 /// How many times the window, a side, the desktop `choice` asks for is: 1
-/// for Fit, 2 for Fit with more space, and `null` for a choice that is not
-/// the window's. What makes a choice follow the window (`followsWindow`) is
-/// that this is a number.
+/// for Fit, 1.25, 1.5 and 2 for its amounts of more space, and `null` for a
+/// choice that is not the window's. What makes a choice follow the window
+/// (`followsWindow`) is that this is a number, and what makes a computer
+/// show its desktop whole in the window is that it is over 1.
 export function fitTimes(choice) {
   if (choice === FIT_TO_WINDOW) return 1;
+  if (choice === FIT_LITTLE_MORE_SPACE) return 1.25;
+  if (choice === FIT_SOME_MORE_SPACE) return 1.5;
   if (choice === FIT_MORE_SPACE) return 2;
   return null;
 }
 
-/// Whether Desktop size leaves Fit with more space out: everywhere but on
-/// a touch screen (`touch`), since a computer shows a desktop at its own
-/// size and one larger than its window only scrolls there, unless it is
-/// the choice made (`chosen`), so the list never shows nothing chosen.
-export function moreSpaceHidden(touch, chosen) {
-  return touch !== true && chosen !== true;
+/// Whether Desktop size leaves `choice` out: a computer's two smaller
+/// amounts of more space on a touch screen (`touch`), which has its one,
+/// `FIT_MORE_SPACE`, unless the amount is the choice made (`chosen`), so the
+/// list never shows nothing chosen. A computer is offered all three
+/// (docs/design/2026-12-14-more-space-on-a-computer.md), and every other
+/// choice is not this rule's.
+export function moreSpaceHidden(choice, touch, chosen) {
+  const smaller = choice === FIT_LITTLE_MORE_SPACE || choice === FIT_SOME_MORE_SPACE;
+  return smaller && touch === true && chosen !== true;
+}
+
+/// What a computer's Desktop size list says under an amount of more space:
+/// what everything on the desktop shrinks to, the effect for the person
+/// (docs/design/2026-12-14-more-space-on-a-computer.md, 2), and that it is
+/// softer on this screen where `shown`, how many of this screen's pixels
+/// show each of the desktop's at the density it would be asked at, is not
+/// pixel for pixel (`moreSpaceSoft`; the same design, 6). '' for every other
+/// choice, and for every choice on a touch screen (`touch`), whose list
+/// says nothing under its one.
+export function sizeLine(choice, touch, shown) {
+  if (touch === true) return '';
+  const soft = moreSpaceSoft(shown) ? ' and softer on this screen' : '';
+  if (choice === FIT_LITTLE_MORE_SPACE) return 'Everything at 80 % of its size' + soft;
+  if (choice === FIT_SOME_MORE_SPACE) return 'Everything at two thirds of its size' + soft;
+  if (choice === FIT_MORE_SPACE) return 'Everything at half its size' + soft;
+  return '';
+}
+
+/// A desktop shrunk by more than a hundredth to fit, which a pixel short
+/// over a window's width is not, is softer: a line or a letter's stroke of
+/// one pixel drawn in less than one cannot stay sharp. So is one enlarged by
+/// more than the twentieth the density steps take as sharp
+/// (`DENSE_ENOUGH`), as with Use full resolution off on a high-resolution
+/// screen. A `shown` that is not a number claims nothing.
+const SHRUNK_SOFT = 0.99;
+function moreSpaceSoft(shown) {
+  if (typeof shown !== 'number' || !Number.isFinite(shown) || shown <= 0) return false;
+  return shown < SHRUNK_SOFT || shown > 1 / DENSE_ENOUGH + 1e-9;
 }
 
 /// Split the browser window at its centre into two remote monitors, sent at
@@ -448,9 +495,11 @@ export const DEFAULT_DISPLAY = '1280 × 800';
 export const FIXED_CHOICES = ['1024 × 768', DEFAULT_DISPLAY, '1440 × 900', '1920 × 1080'];
 
 /// What the Display control offers, in the order it offers it: the fixed
-/// sizes, then those that are not a size: Fit and Fit with more space,
-/// which are the window's, then `TWO_MONITORS` and after it `ALL_SCREENS`.
-export const DISPLAY_CHOICES = [...FIXED_CHOICES, FIT_TO_WINDOW, FIT_MORE_SPACE, TWO_MONITORS, ALL_SCREENS];
+/// sizes, then those that are not a size: Fit and its amounts of more
+/// space, smallest first, which are the window's, then `TWO_MONITORS` and
+/// after it `ALL_SCREENS`.
+export const DISPLAY_CHOICES = [...FIXED_CHOICES, FIT_TO_WINDOW, FIT_LITTLE_MORE_SPACE, FIT_SOME_MORE_SPACE,
+  FIT_MORE_SPACE, TWO_MONITORS, ALL_SCREENS];
 
 /// A stored choice, or `DEFAULT_DISPLAY` for anything this build does not
 /// offer: a hand-edited value, or a size an older version of the list had.
@@ -963,8 +1012,8 @@ export function standingWrite({ line, now, shown, clipboard }) {
   return null;
 }
 
-/// Whether the desktop follows the browser window: `FIT_TO_WINDOW` or
-/// `FIT_MORE_SPACE` chosen (`fitTimes`), in a session whose size
+/// Whether the desktop follows the browser window: `FIT_TO_WINDOW` or an
+/// amount of more space chosen (`fitTimes`), in a session whose size
 /// the page may change. Following is a one-monitor request after every
 /// drag, and the canvas the resize handler stretches to the window would
 /// stay stretched with no request to answer it.

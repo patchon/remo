@@ -2884,9 +2884,12 @@
                      8). -->
                 <p id="fitHelpLine">Fit to browser window makes the desktop the size of this window, and changes it when the window changes size.</p>
                 <p id="touchFitHelpLine" hidden>Fit to browser window gives the desktop the shape of this screen, so it fills the screen. Turn the screen, and the desktop changes with it.</p>
-                <!-- A touch screen's larger one, where it is offered
-                     (moreSpaceHidden; the same design, 7 and 8). -->
+                <!-- A touch screen's larger one (the same design, 7 and
+                     8), and a computer's three amounts
+                     (docs/design/2026-12-14-more-space-on-a-computer.md),
+                     each screen's in its own words. -->
                 <p id="moreSpaceHelpLine" hidden>Fit to browser window, more space makes the desktop twice as wide and as tall as this screen. More of the desktop fits, and everything on it is smaller. Pinch to zoom in.</p>
+                <p id="deskMoreSpaceHelpLine">With a little more, some more or more space, the desktop is a quarter, a half or twice as wide and as tall as this window, and all of it is shown in the window. More of the desktop fits, and everything on it is smaller. On a high-resolution screen text stays sharp as long as this screen has pixels to spare, and is softer past that. It is more for the remote desktop to draw and send, and for this computer to decode.</p>
                 <p id="twoMonitorsHelpLine">Two monitors in this window splits the window in two, and the remote desktop gets a monitor for each half.</p>
               </div>
               <div class="boxed">
@@ -4106,7 +4109,7 @@
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
              decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
-             layoutChoiceInSession, twoMonitorsHidden, fitTimes, moreSpaceHidden, allScreensUnavailable, allScreensChoice,
+             layoutChoiceInSession, twoMonitorsHidden, fitTimes, moreSpaceHidden, sizeLine, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
     import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
@@ -9758,8 +9761,51 @@
         // bar can say why one is off without changing what it stands for.
         option.value = choice;
         option.textContent = choice;
+        // Use full resolution as it starts, on; each list draws its lines
+        // again by its own switch (showSizeLines, showSizeChoice).
+        showSizeLine(option, density);
         select.appendChild(option);
       }
+    }
+    /// An option's own line under its row, which choiceList draws from its
+    /// `data-sub`: on a computer what each amount of more space shrinks
+    /// everything to, and whether that is softer on this screen (sizeLine),
+    /// by the density `full` says, Use full resolution's for the list the
+    /// option is in; nothing for any other choice
+    /// (docs/design/2026-12-14-more-space-on-a-computer.md, 2 and 6).
+    function showSizeLine(option, full) {
+      const line = sizeLine(option.value, onTouchScreen, moreSpaceShown(option.value, full));
+      if (line) option.dataset.sub = line;
+      else delete option.dataset.sub;
+      delete option.dataset.subKind;
+    }
+    /// How many of this screen's pixels would show each of the desktop's
+    /// with a computer's amount of more space `choice`, asked now as
+    /// desktopFor asks it, whole in the window, at the density `full` gives
+    /// it (densityFor over core's desktop_density, as touchDensity measures
+    /// a desktop not there yet), or at 1 with it off. null for any other
+    /// choice and on a touch screen.
+    function moreSpaceShown(choice, full) {
+      if (onTouchScreen || !(fitTimes(choice) > 1)) return null;
+      const viewport = stageViewport();
+      const looks = displaySize(choice, viewport, 1, desktop_pixels, true);
+      const needed = desktop_density(looks.width, looks.height, viewport.width, viewport.height, window.devicePixelRatio || 1, 1);
+      if (!Number.isFinite(needed) || needed <= 0) return null;
+      return needed / (full ? densityFor(needed, null, looks) : 1);
+    }
+    /// The lines under the amounts of more space drawn again, in the card's
+    /// list and the session's, as what they depend on changes: the window's
+    /// size and pixel ratio (a zoom, a move to another display) and Use full
+    /// resolution, the card's own for its list and the session's for its.
+    function showSizeLines() {
+      if (onTouchScreen) return;
+      drawDisplayChoices();
+      showSizeChoice();
+    }
+    /// Use full resolution as the session's list reads it: the session's
+    /// while one runs, the card's switch before.
+    function sessionFull() {
+      return controller ? density : densityEl.checked;
     }
 
     // Whether this session asks for the desktop in the display's own pixels.
@@ -9791,8 +9837,9 @@
 
     // What the desktop on a touch screen's canvas looks like, `{ width,
     // height }`, the size its choice names: its store is that at
-    // desktopRatio pixels to each. null where the page does not know (a
-    // size the server chose itself, a computer's desktop).
+    // desktopRatio pixels to each; and a computer's with more space
+    // (shownWhole). null where the page does not know (a size the server
+    // chose itself, any other desktop of a computer's).
     let desktopLooks = null;
 
     // How wide the window was, in CSS px, when a desktop was last asked
@@ -9830,7 +9877,9 @@
     function touchDensity(looks) {
       if (!density) return 1;
       const same = controller !== null && oneCanvas !== null && sameLooks(desktopLooks, looks);
-      const room = same ? touchStage() : stageViewport();
+      // A computer's room is the window, which the stage is, the bar
+      // floating over it: no keyboard holds any of it (touchStage).
+      const room = same && onTouchScreen ? touchStage() : stageViewport();
       // A view under whole, which a pinch makes of a picture taller than
       // the room over the phone's keys (wholeZoom), counts as whole: it
       // lasts only as long as the keyboard, and a desktop asked with fewer
@@ -9875,7 +9924,11 @@
       // desktop is shown whole and scaled to fit, so one of the window's
       // shape fills the screen
       // (docs/design/2026-12-08-a-zoom-of-the-desktops-own-pixels.md, 8).
-      if (onTouchScreen && choice !== TWO_MONITORS && choice !== ALL_SCREENS) {
+      //
+      // A computer's more space is the same desktop: the window's shape that
+      // many times over, asked at the density it is shown with whole, the
+      // screen's own pixels first (docs/design/2026-12-14-more-space-on-a-computer.md).
+      if ((onTouchScreen && choice !== TWO_MONITORS && choice !== ALL_SCREENS) || fitTimes(choice) > 1) {
         const whole = displaySize(choice, viewport, 1, desktop_pixels, true);
         return { ...denseDesktop({ width: whole.width, height: whole.height }), windowWidth: viewport.width };
       }
@@ -9940,9 +9993,10 @@
       pointerAtRatio();
       // On a touch screen the whole desktop, fitted into its room, the stage
       // no taller than a keyboard found it (touchStage), by core's
-      // letterbox; a stage not laid out yet fits nothing.
+      // letterbox; and on a computer a desktop with more space, fitted into
+      // the stage (shownWhole); a stage not laid out yet fits nothing.
       const stage = onTouchScreen ? touchStage() : stageEl.getBoundingClientRect();
-      const fitted = onTouchScreen && stage.width > 0 && stage.height > 0
+      const fitted = shownWhole() && stage.width > 0 && stage.height > 0
         ? oneCanvas.fitted(stage.width, stage.height) : undefined;
       const box = fitted || heldToStage(shown, stageEl.getBoundingClientRect(), window.devicePixelRatio);
       // At any ratio but 1, below it too: 80% page zoom on a 1x display
@@ -9954,6 +10008,14 @@
       } else {
         canvas.style.removeProperty('width');
         canvas.style.removeProperty('height');
+      }
+      // A computer's desktop with more space stands in the stage's middle,
+      // by its own margin as a touch screen's does; across, the canvas's
+      // auto margins centre it. Any other desktop of a computer's starts at
+      // the top, as ever.
+      if (!onTouchScreen) {
+        canvas.style.marginTop = fitted ? Math.max(0, (stage.height - box.height) / 2) + 'px' : '';
+        return;
       }
       // A new desktop, or a room of another width, is shown whole, in the
       // room it has: over the keyboard's row while that is open, where
@@ -9989,6 +10051,17 @@
         }
         touchBoxLaid = { width: box.width, height: box.height };
       }
+    }
+
+    /// Whether the desktop on the canvas is shown whole in its room, scaled
+    /// to fit: every desktop on a touch screen
+    /// (docs/design/2026-10-20-phone-step-1.md), and on a computer one with
+    /// more space, which is larger than the window and would otherwise only
+    /// scroll (fitTimes over 1; docs/design/2026-12-14-more-space-on-a-computer.md).
+    /// By the choice running, which a resize settles before it sizes the
+    /// canvas (sizeSettled).
+    function shownWhole() {
+      return onTouchScreen || fitTimes(sizeChoice) > 1;
     }
 
     // Give the canvas `target` a store of `width` x `height`, and draw what
@@ -10132,10 +10205,10 @@
         option.hidden = offer.hidden;
         option.disabled = offer.disabled;
       }
-      // Fit with more space is a touch screen's, and elsewhere only the
-      // one running (moreSpaceHidden).
+      // A computer's two smaller amounts of more space are not a touch
+      // screen's, but as the one running (moreSpaceHidden).
       for (const option of sizeSel.options) {
-        if (fitTimes(option.value) > 1) option.hidden = moreSpaceHidden(onTouchScreen, option.value === sizeChoice);
+        if (fitTimes(option.value) > 1) option.hidden = moreSpaceHidden(option.value, onTouchScreen, option.value === sizeChoice);
       }
       // What became of a pick, under its own row: asked for, or kept by
       // the remote desktop (sizeNotes; SC-13). choiceList draws an
@@ -10147,8 +10220,8 @@
           option.dataset.sub = note.text;
           option.dataset.subKind = note.kind;
         } else {
-          delete option.dataset.sub;
-          delete option.dataset.subKind;
+          // Its own line, if it has one, where a note stood.
+          showSizeLine(option, sessionFull());
         }
       }
       showSizeChoices();
@@ -10510,6 +10583,11 @@
     // And what Fit to browser window is there: the screen's shape.
     document.getElementById('fitHelpLine').hidden = onTouchScreen;
     document.getElementById('touchFitHelpLine').hidden = !onTouchScreen;
+    // And what more space is, on a touch screen and on a computer, each
+    // offering it whatever the connection has chosen (moreSpaceHidden;
+    // docs/design/2026-12-14-more-space-on-a-computer.md).
+    document.getElementById('moreSpaceHelpLine').hidden = !onTouchScreen;
+    document.getElementById('deskMoreSpaceHelpLine').hidden = onTouchScreen;
 
     // ── The clipboard's settings ──────────────────────────────────────────────
     // Per connection, beside audio and density, since whether to trust a
@@ -10970,6 +11048,12 @@
     }
     audioEl.addEventListener('change', showSoundSettings);
     rememberSoundEl.addEventListener('change', showSoundSettings);
+    // Whether an amount of more space is softer on this screen goes by Use
+    // full resolution, and by the window's pixel ratio, which a zoom or a
+    // move to another display changes with its size
+    // (docs/design/2026-12-14-more-space-on-a-computer.md, 6).
+    densityEl.addEventListener('change', showSizeLines);
+    window.addEventListener('resize', showSizeLines);
     // Use all screens' group, about that Desktop size alone, shows while it
     // is the one chosen (the maintainer, 2026-10-27), where the browser has
     // what it needs, read once: a browser has getScreenDetails or not for
@@ -11143,20 +11227,31 @@
     }
 
     fillDisplayChoices(displayEl);
-    drawDisplayChoices = choiceList(displayEl, document.getElementById('displayChoices'), 'displayChoice');
+    const drawCardSizes = choiceList(displayEl, document.getElementById('displayChoices'), 'displayChoice');
+    // The card's lines under its amounts of more space go by its own Use
+    // full resolution, held aside while the window is the session's
+    // (holdCardControls), and are drawn again with the list (showSizeLine).
+    drawDisplayChoices = () => {
+      if (!onTouchScreen) {
+        const full = cardHeld ? cardHeld.density : densityEl.checked;
+        for (const option of displayEl.options) {
+          if (fitTimes(option.value) > 1) showSizeLine(option, full);
+        }
+      }
+      drawCardSizes();
+    };
     /// Two monitors left out of the card's Desktop size on a touch screen,
     /// unless it is the card's choice (twoMonitorsHidden; the Island's On a
     /// phone), and out of its ? with it.
-    /// And Fit with more space left out of it everywhere but on a touch
-    /// screen, unless it is the card's choice (moreSpaceHidden), its line of
-    /// the ? shown while either is offered.
+    /// And a computer's two smaller amounts of more space left out of it on
+    /// a touch screen, unless one is the card's choice (moreSpaceHidden).
     function offerTwoMonitors() {
       const option = Array.from(displayEl.options).find((o) => o.value === TWO_MONITORS);
       option.hidden = twoMonitorsHidden(onTouchScreen, displayEl.value === TWO_MONITORS);
       document.getElementById('twoMonitorsHelpLine').hidden = option.hidden;
-      const roomy = Array.from(displayEl.options).filter((o) => fitTimes(o.value) > 1);
-      for (const o of roomy) o.hidden = moreSpaceHidden(onTouchScreen, displayEl.value === o.value);
-      document.getElementById('moreSpaceHelpLine').hidden = roomy.every((o) => o.hidden);
+      for (const o of displayEl.options) {
+        if (fitTimes(o.value) > 1) o.hidden = moreSpaceHidden(o.value, onTouchScreen, displayEl.value === o.value);
+      }
       drawDisplayChoices();
     }
     displayEl.addEventListener('change', offerTwoMonitors);

@@ -21,7 +21,8 @@ it and carries its connection to the RDP server.
   path, decoded by remo itself.
 - **Two monitors** in one window, or in Chrome and Edge a window on each of
   two screens; the desktop follows the window's size, at full resolution on a
-  high-DPI screen if you want.
+  high-DPI screen if you want, or up to twice the window's size and shown
+  whole in it, for more room on the desktop.
 - **The clipboard** both ways, per connection and off by default: text,
   images (PNG, JPEG, GIF, bitmaps) and files, a large copy streamed to disk;
   control characters removed from text that comes from the remote by default.

@@ -615,7 +615,7 @@ test('every fixed choice parses to the pair it names', () => {
     eq(pixels.calls, [[w, h, 1]], choice + ': core is asked about the pair, not the viewport');
   }
   eq(DISPLAY_CHOICES.filter((c) => !store.FIXED_CHOICES.includes(c)),
-     [FIT_TO_WINDOW, store.FIT_MORE_SPACE, SPLIT, store.ALL_SCREENS]);
+     [FIT_TO_WINDOW, store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE, SPLIT, store.ALL_SCREENS]);
 });
 
 test("Fit with more space is the window's shape with twice the window a side of desktop on it", () => {
@@ -627,6 +627,9 @@ test("Fit with more space is the window's shape with twice the window a side of 
   eq('FIT_MOST_SPACE' in store, false, 'one larger choice, not two');
   eq([FIT_TO_WINDOW, store.FIT_MORE_SPACE, 'Fit to browser window, most space', '1280 × 800', SPLIT, store.ALL_SCREENS, undefined, null, 7].map(store.fitTimes),
      [1, 2, null, null, null, null, null, null, null], 'how many times the window a side, null for a choice that is not the window');
+  // And a computer's two smaller amounts
+  // (docs/design/2026-12-14-more-space-on-a-computer.md, 2).
+  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE].map(store.fitTimes), [1.25, 1.5]);
   const phone = { width: 448, height: 857 };
   const more = asIs();
   eq(displaySize(store.FIT_MORE_SPACE, phone, 1, more), { width: 896, height: 1714, scale: 100 }, 'more space');
@@ -696,13 +699,81 @@ test("on a touch screen Fit keeps the window's shape where the smallest desktop 
   eq(displaySize(FIT_TO_WINDOW, null, 1, asIs(), true), { width: 1280, height: 800, scale: 100 });
 });
 
-test("Fit with more space is offered on a touch screen, and elsewhere only as the one chosen", () => {
-  // A computer shows a desktop at its own size, so one larger than the
-  // window only scrolls there. Chosen, it shows, so the list never shows
-  // nothing chosen.
-  eq([store.moreSpaceHidden(true, false), store.moreSpaceHidden(true, true)], [false, false], 'a touch screen');
-  eq([store.moreSpaceHidden(false, false), store.moreSpaceHidden(false, true)], [true, false], 'anywhere else');
-  eq(store.moreSpaceHidden(undefined, false), true);
+test("a computer is offered three amounts of more space after Fit, each the window's shape that many times over", () => {
+  // docs/design/2026-12-14-more-space-on-a-computer.md (the maintainer's ask
+  // of 2026-12-14): a quarter more, half again and twice the window a side,
+  // the last the phone's own, for the maintainer to try and keep what suits.
+  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE],
+     ['Fit to browser window, a little more space', 'Fit to browser window, some more space']);
+  const at = (choice) => DISPLAY_CHOICES.indexOf(choice);
+  eq([at(store.FIT_LITTLE_MORE_SPACE), at(store.FIT_SOME_MORE_SPACE), at(store.FIT_MORE_SPACE), at(SPLIT)],
+     [at(FIT_TO_WINDOW) + 1, at(FIT_TO_WINDOW) + 2, at(FIT_TO_WINDOW) + 3, at(FIT_TO_WINDOW) + 4], 'after Fit, smallest first');
+  // Half the maintainer's display of 2026-12-14, 3440 x 1440 at 100 %, as
+  // their browser window was, and the whole of it.
+  const half = { width: 1720, height: 1300 };
+  eq(displaySize(store.FIT_LITTLE_MORE_SPACE, half, 1, asIs()), { width: 2150, height: 1624, scale: 100 }, 'a quarter more, even sides');
+  eq(displaySize(store.FIT_SOME_MORE_SPACE, half, 1, asIs()), { width: 2580, height: 1950, scale: 100 }, 'half again');
+  eq(displaySize(store.FIT_MORE_SPACE, half, 1, asIs()), { width: 3440, height: 2600, scale: 100 }, 'twice');
+  const whole = { width: 3440, height: 1300 };
+  eq(displaySize(store.FIT_LITTLE_MORE_SPACE, whole, 1, asIs()), { width: 4300, height: 1624, scale: 100 }, 'the whole display, past 4096 across');
+  // A window under the smallest desktop keeps its shape, as on a phone.
+  eq(displaySize(store.FIT_LITTLE_MORE_SPACE, { width: 400, height: 300 }, 1, asIs()), { width: 640, height: 480, scale: 100 });
+  // It is the window's, as Fit is, and no size is named by it.
+  for (const choice of [store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE]) {
+    eq(followsWindow(choice, null), true, choice);
+    eq(normaliseDisplay(choice), choice, 'a stored one is kept: ' + choice);
+  }
+  eq(displayChoiceFor(2150, 1624), null);
+});
+
+test("a touch screen is offered its one larger choice, and a computer all three", () => {
+  // The phone's more space stays its one (docs/design/2026-12-08-a-zoom-of-
+  // the-desktops-own-pixels.md, 8); a computer has the two smaller amounts
+  // beside it (docs/design/2026-12-14-more-space-on-a-computer.md). A choice
+  // a connection has shows wherever it is, so the list never shows nothing
+  // chosen.
+  const smaller = [store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE];
+  for (const choice of smaller) {
+    eq([store.moreSpaceHidden(choice, true, false), store.moreSpaceHidden(choice, true, true)], [true, false], 'a touch screen: ' + choice);
+    eq([store.moreSpaceHidden(choice, false, false), store.moreSpaceHidden(choice, false, true)], [false, false], 'a computer: ' + choice);
+  }
+  eq([store.moreSpaceHidden(store.FIT_MORE_SPACE, true, false), store.moreSpaceHidden(store.FIT_MORE_SPACE, false, false)], [false, false], 'more space on both');
+  eq(store.moreSpaceHidden(store.FIT_LITTLE_MORE_SPACE, undefined, false), false, 'unsaid is a computer');
+  // Every other choice is not this rule's to hide.
+  for (const choice of [FIT_TO_WINDOW, '1280 × 800', SPLIT, store.ALL_SCREENS]) {
+    eq([store.moreSpaceHidden(choice, true, false), store.moreSpaceHidden(choice, false, false)], [false, false], choice);
+  }
+});
+
+test("on a computer each amount of more space says under it what everything shrinks to", () => {
+  // The effect for the person (docs/design/2026-10-19-wording.md): what a
+  // quarter more, half again and twice the window a side do to what is on
+  // the desktop. A touch screen's list says nothing under its one, as before.
+  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, false)),
+     ['Everything at 80 % of its size', 'Everything at two thirds of its size', 'Everything at half its size']);
+  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, true)), ['', '', '']);
+  for (const choice of [FIT_TO_WINDOW, '1280 × 800', SPLIT, store.ALL_SCREENS, undefined, null]) {
+    eq([store.sizeLine(choice, false), store.sizeLine(choice, true)], ['', ''], String(choice));
+  }
+});
+
+test('an amount of more space says it is softer where the screen shows its desktop shrunk or enlarged', () => {
+  // `shown` is how many of this screen's pixels show each of the desktop's
+  // (the maintainer's ask of 2026-12-14, after a display at 100 % showed
+  // every amount soft: docs/design/2026-12-14-more-space-on-a-computer.md, 6).
+  const lines = (shown) => [store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, false, shown));
+  const plain = ['Everything at 80 % of its size', 'Everything at two thirds of its size', 'Everything at half its size'];
+  const softer = plain.map((line) => line + ' and softer on this screen');
+  eq(lines(1), plain, 'a pixel of the screen to each of the desktop\'s: pixel for pixel');
+  eq(lines(undefined), plain, 'nothing known: nothing claimed');
+  eq(lines(null), plain);
+  eq(lines(0.8), softer, 'a display at 100 % a quarter more: each pixel shrunk to 0.8');
+  eq(lines(0.914), softer, 'a display at 200 % a quarter more at 175 %: shrunk a little, still softer');
+  eq(lines(0.995), plain, 'a pixel short over a window, rounding alone, is no shrink');
+  eq(lines(1 / 0.95), plain, 'enlarged by a twentieth, which the density steps take as sharp');
+  eq(lines(1.6), softer, 'full resolution off at 200 %: enlarged, softer');
+  eq([store.FIT_LITTLE_MORE_SPACE, store.FIT_MORE_SPACE].map((c) => store.sizeLine(c, true, 0.5)), ['', ''], 'a touch screen says nothing');
+  eq(store.sizeLine(FIT_TO_WINDOW, false, 0.5), '', 'nor does any other choice');
 });
 
 test('fit takes the viewport it is given', () => {
@@ -2933,8 +3004,10 @@ test('a ratio goes with every choice, fixed ones included', () => {
 test('a ratio of one asks for each choice as it reads', () => {
   // The whole guarantee for an ordinary display: core's rule at 1 is the
   // identity, and the page adds nothing but its policy, which every fixed
-  // choice and this viewport already meet.
-  const vp = { width: 1600, height: 900 };
+  // choice and this viewport already meet, at each amount of more space
+  // too: 896 a quarter more is 1120, where 900 would be 1125, which the
+  // policy's even sides make 1124.
+  const vp = { width: 1600, height: 896 };
   for (const choice of DISPLAY_CHOICES) {
     const pixels = asIs();
     const size = displaySize(choice, vp, 1, pixels);
@@ -3024,9 +3097,9 @@ test('in a session Desktop size lists two monitors and use all screens only as t
 });
 
 test('the desktop follows the window only as one desktop with Fit chosen', () => {
-  // Fit, or Fit with more space: each is the window's, so a phone turned
-  // asks for its new shape.
-  for (const fit of [FIT_TO_WINDOW, store.FIT_MORE_SPACE]) {
+  // Fit, or Fit with more space in any amount: each is the window's, so a
+  // phone turned asks for its new shape.
+  for (const fit of [FIT_TO_WINDOW, store.FIT_LITTLE_MORE_SPACE, store.FIT_SOME_MORE_SPACE, store.FIT_MORE_SPACE]) {
     eq(followsWindow(fit, null), true, fit);
     eq(followsWindow(fit, ONE_MONITOR), true, fit);
     // Following the window is a one-monitor request per drag, and the
@@ -3395,9 +3468,9 @@ test('two monitors in this window is offered after Fit', () => {
   // So the card, the saved-connections dialog and the session bar, which
   // all fill from this list, offer it like any other choice.
   eq(SPLIT, 'Two monitors in this window');
-  // After Fit and Fit with more space, which are the window's too.
+  // After Fit and its amounts of more space, which are the window's too.
   eq(DISPLAY_CHOICES.indexOf(SPLIT), DISPLAY_CHOICES.indexOf(store.FIT_MORE_SPACE) + 1);
-  eq(DISPLAY_CHOICES.indexOf(store.FIT_MORE_SPACE), DISPLAY_CHOICES.indexOf(FIT_TO_WINDOW) + 1);
+  eq(DISPLAY_CHOICES.indexOf(store.FIT_LITTLE_MORE_SPACE), DISPLAY_CHOICES.indexOf(FIT_TO_WINDOW) + 1);
   eq(DISPLAY_CHOICES.filter((c) => c === SPLIT).length, 1);
 });
 
