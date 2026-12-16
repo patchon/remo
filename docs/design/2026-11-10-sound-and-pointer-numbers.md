@@ -123,6 +123,8 @@ Statistics' Input gains, after the keyboard's rows:
 - **Moves sent**: the moves sent and their rate: every `pointermove` is one
   Input PDU, so a mouse polling at 1000 Hz sends a thousand a second.
 - **Wheel steps sent**: the wheel events sent, either way.
+- **Presses sent** (2026-12-16, section 13): the button presses sent, any
+  button, and how long ago the last went, `57, the last 1.2 s ago`.
 - **Last gesture**, on a touch screen alone: the gesture `touchGestures` last
   decided (`Tap`, `Double tap`, `Drag`, `Hold, a right click`, `Two-finger
   tap, a right click`, `Pinch`, `Two-finger drag`), which it names through a
@@ -306,6 +308,23 @@ Decided 2026-11-10, the maintainer's asks:
   `AGPL-3.0-or-later and GPL-3.0-only`, the whole sentence its title; the
   notices' line short enough for one row; About's lines under a heading in
   line with it, as a heading keeps a hairline in from its box's edge.
+
+## 13. Presses sent
+
+Decided 2026-12-16, the maintainer's yes after a click on the remote
+desktop's taskbar did nothing at all and a second, later, worked. Their
+Statistics, sent right after, said the page held no button and handled
+no pointer event late, the round trip 4 to 13 ms and nothing queued, but
+not whether the press had left the page: Input counted moves and wheel
+steps and no button. So Input says **Presses sent**, every press
+`pointerSend.button` sends, whichever button and from whichever view,
+and how long ago the last went, to a tenth of a second under a minute,
+which a Send of Statistics made just after a click that did nothing
+reads as that click: the count and an age of a second or two say it
+left the page, and the place to look is the remote desktop's side.
+Counted from go-live, as the moves are. The stream's line every 5 s
+carries the count (`presses 57`), so two lines say how many went
+between them; it never gives way.
 
 ## Checks
 

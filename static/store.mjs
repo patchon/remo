@@ -2627,8 +2627,8 @@ function levelText(left, right, channels) {
 
 /// Statistics' pointer rows, when the page hands the pointer's numbers:
 /// the buttons held, where the last move went on the desktop, the events
-/// handled late, the moves (and their rate) and wheel steps sent, and on a
-/// touch screen, where `gesture` is given, the last gesture.
+/// handled late, the moves (and their rate), wheel steps and presses sent,
+/// and on a touch screen, where `gesture` is given, the last gesture.
 function pointerRows(pointer, rates) {
   if (!pointer || typeof pointer !== 'object' || Array.isArray(pointer)) return [];
   const moves = count(pointer.moves);
@@ -2638,9 +2638,21 @@ function pointerRows(pointer, rates) {
     row('Pointer handled late', lateKeysText(pointer.late)),
     row('Moves sent', rates && moves !== '—' && Number.isFinite(rates.moves) ? `${moves}, ${Math.round(rates.moves)} a second` : moves),
     row('Wheel steps sent', count(pointer.wheel)),
+    row('Presses sent', pressesText(pointer.presses, pointer.lastPressAgoMs)),
   ];
   if ('gesture' in pointer) rows.push(row('Last gesture', typeof pointer.gesture === 'string' && pointer.gesture ? pointer.gesture : 'None yet'));
   return rows;
+}
+
+/// The button presses sent and how long ago the last went, to a tenth of a
+/// second under a minute (docs/design/2026-11-10-sound-and-pointer-numbers.md,
+/// 13): a Send of Statistics just after a click that did nothing reads it
+/// as that click, which a count alone would not say.
+function pressesText(presses, agoMs) {
+  if (!Number.isInteger(presses) || presses < 0) return '—';
+  if (!presses || typeof agoMs !== 'number' || !Number.isFinite(agoMs) || agoMs < 0) return String(presses);
+  const ago = agoMs < 60_000 ? `${(Math.floor(agoMs / 100) / 10).toFixed(1)} s` : formatDuration(agoMs);
+  return `${presses}, the last ${ago} ago`;
 }
 
 /// Where the last move went: the desktop's pixel, and the desktop it is on
@@ -2737,6 +2749,11 @@ function streamLineWith(state, rates, { reasons, more, path }) {
   if (r && Number.isFinite(r.in)) parts.push('received ' + formatBytes(r.in) + ' a second');
   if (r && Number.isFinite(r.out)) parts.push('sent ' + formatBytes(r.out) + ' a second');
   if (Number.isFinite(Number(s.queuedBytes)) && s.queuedBytes !== undefined && s.queuedBytes !== null) parts.push('queued ' + formatBytes(s.queuedBytes));
+  // Two lines say how many presses went between them, so a click that did
+  // nothing can be found in the stream
+  // (docs/design/2026-11-10-sound-and-pointer-numbers.md, 13).
+  const presses = s.pointer && typeof s.pointer === 'object' ? s.pointer.presses : undefined;
+  if (Number.isInteger(presses) && presses >= 0) parts.push(`presses ${presses}`);
   // It crosses in the stream with the picture, so it says how far behind
   // the connection is (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 4).
   const proxy = path ? roundTripRows(s.pathRoundTrip, null)[0] : undefined;

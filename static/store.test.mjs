@@ -2598,24 +2598,55 @@ test("Statistics' Sound says the target, how late sound came, the longest gap, t
 
 /// The pointer's numbers as the page hands them to Statistics' Input.
 function pointerState(over) {
-  return Object.assign({ held: [], x: 812, y: 440, width: 2560, height: 1440, late: { count: 0, longestMs: 0 }, moves: 4210, wheel: 36 }, over || {});
+  return Object.assign({ held: [], x: 812, y: 440, width: 2560, height: 1440, late: { count: 0, longestMs: 0 }, moves: 4210, wheel: 36,
+    presses: 57, lastPressAgoMs: 1234 }, over || {});
 }
 
 test("Statistics' Input has the pointer's rows after the keyboard's, and a touch screen's last gesture", () => {
   const input = (over, rates) => rowsOf(statisticsGroups(liveState({ pointer: pointerState(over) }), rates), 'Input');
   const keys = ['Held keys=0', 'Unmapped key codes=none', 'Keys handled late=0', 'Typing=Whole key presses'];
-  eq(input(), [...keys, 'Held buttons=none', 'Pointer=812, 440 on 2560 × 1440', 'Pointer handled late=0', 'Moves sent=4210', 'Wheel steps sent=36']);
+  eq(input(), [...keys, 'Held buttons=none', 'Pointer=812, 440 on 2560 × 1440', 'Pointer handled late=0', 'Moves sent=4210', 'Wheel steps sent=36',
+    'Presses sent=57, the last 1.2 s ago']);
   eq(input({ held: ['left', 'right'] })[4], 'Held buttons=left, right');
   eq(input({ late: { count: 2, longestMs: 140.6 } })[6], 'Pointer handled late=2, longest 141 ms');
   eq(input({}, { in: 0, out: 0, pictures: 0, moves: 119.6 })[7], 'Moves sent=4210, 120 a second');
   eq(input({ width: undefined, height: undefined })[5], 'Pointer=812, 440', 'no desktop yet');
   eq(input({ x: undefined, y: undefined })[5], 'Pointer=—', 'no move yet');
   // A touch screen's: `gesture` given, null before the first.
-  eq(input({ gesture: null }).slice(9), ['Last gesture=None yet']);
-  eq(input({ gesture: 'Double tap' }).slice(9), ['Last gesture=Double tap']);
+  eq(input({ gesture: null }).slice(10), ['Last gesture=None yet']);
+  eq(input({ gesture: 'Double tap' }).slice(10), ['Last gesture=Double tap']);
   eq(rowsOf(statisticsGroups(liveState({ pointer: {} })), 'Input').slice(4),
-     ['Held buttons=—', 'Pointer=—', 'Pointer handled late=—', 'Moves sent=—', 'Wheel steps sent=—'], 'nothing measured');
+     ['Held buttons=—', 'Pointer=—', 'Pointer handled late=—', 'Moves sent=—', 'Wheel steps sent=—', 'Presses sent=—'], 'nothing measured');
   eq(rowsOf(statisticsGroups(liveState()), 'Input'), keys, 'no pointer handed: the keyboard\'s alone, as before');
+});
+
+test("Statistics' Presses sent says how long ago the last press left the page, to a tenth of a second under a minute", () => {
+  // docs/design/2026-11-10-sound-and-pointer-numbers.md, 13: a Send just
+  // after a click that did nothing says whether that click left the page.
+  const presses = (over) => rowsOf(statisticsGroups(liveState({ pointer: pointerState(over) })), 'Input')[9];
+  eq(presses(), 'Presses sent=57, the last 1.2 s ago');
+  eq(presses({ lastPressAgoMs: 40 }), 'Presses sent=57, the last 0.0 s ago', 'just now');
+  eq(presses({ lastPressAgoMs: 59_949 }), 'Presses sent=57, the last 59.9 s ago');
+  eq(presses({ lastPressAgoMs: 125_400 }), 'Presses sent=57, the last 2m 5s ago', 'past a minute, as a duration');
+  eq(presses({ presses: 0, lastPressAgoMs: null }), 'Presses sent=0', 'none yet: no age');
+  for (const age of [null, undefined, -5, NaN, 'x']) eq(presses({ lastPressAgoMs: age }), 'Presses sent=57', `an age not known: ${age}`);
+  for (const n of [undefined, null, -1, 1.5, 'x']) eq(presses({ presses: n }), 'Presses sent=—', `a count not known: ${n}`);
+});
+
+test("streamLine says the presses sent, which never give way", () => {
+  // The same section: two lines say how many presses went between them.
+  eq(store.streamLine(liveState({ pointer: pointerState() }), { in: 1536, out: 120, pictures: 23.6 }),
+     'stats: 312 shown, 24 a second; decode 6.4 ms; received 1.5 KiB a second; sent 120 B a second; queued 0 B; presses 57');
+  eq(store.streamLine(liveState({ pointer: pointerState({ presses: 0 }) })), 'stats: 312 shown; decode 6.4 ms; queued 0 B; presses 0', 'a nought is a number');
+  eq(store.streamLine(liveState({ pointer: pointerState({ presses: undefined }) })), 'stats: 312 shown; decode 6.4 ms; queued 0 B', 'not known, left out');
+  eq(store.streamLine(liveState({ pointer: pointerState(), sound: soundState() })),
+     'stats: 312 shown; decode 6.4 ms; queued 0 B; presses 57; '
+     + 'sound 3000 played; dropped 3: 2 to catch up, 1 held by the browser; ran dry 1; buffered 142 ms; target 150 ms; late up to 40 ms',
+     'before the sound');
+  const bytes = (t) => new TextEncoder().encode(t).length;
+  const long = store.streamLine(liveState({ frames: 99999999, dropped: 99999999, decodeMs: 9999.99, queuedBytes: 2 ** 40,
+    pointer: pointerState({ presses: 99999999 }), sound: soundState() }), { in: 2 ** 40, out: 2 ** 40, pictures: 9999 });
+  eq([bytes(long) <= store.DEBUG_LINE_BYTES, long.includes('; presses 99999999')], [true, true], 'never over a line, and still there');
 });
 
 test('a bigint byte total is a byte total', () => {

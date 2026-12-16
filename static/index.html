@@ -14553,12 +14553,14 @@
         levelL: m.levelL, levelR: m.levelR };
     }
     /// Statistics' pointer rows: the buttons held, where the last move went
-    /// on the desktop, the events handled late, the moves and wheel steps
-    /// sent, and on a touch screen the last gesture.
+    /// on the desktop, the events handled late, the moves, wheel steps and
+    /// presses sent and how long ago the last press went, and on a touch
+    /// screen the last gesture.
     function pointerNumbers() {
       const numbers = { held: [...pointerMeter.held].sort((a, b) => a - b).map((b) => BUTTON_NAMES[b] || `button ${b}`),
         x: pointerMeter.x, y: pointerMeter.y, width: debugState.width, height: debugState.height,
-        late: latePointer, moves: pointerMeter.moves, wheel: pointerMeter.wheel };
+        late: latePointer, moves: pointerMeter.moves, wheel: pointerMeter.wheel, presses: pointerMeter.presses,
+        lastPressAgoMs: pointerMeter.pressAt === undefined ? null : performance.now() - pointerMeter.pressAt };
       if (onTouchScreen) numbers.gesture = lastGesture;
       return numbers;
     }
@@ -15552,9 +15554,11 @@
     // call to it.
     /// The remote desktop's names for the buttons BUTTON_MAP sends.
     const BUTTON_NAMES = { 1: 'left', 2: 'right', 3: 'middle', 4: 'back', 5: 'forward' };
-    const pointerMeter = { moves: 0, wheel: 0, x: undefined, y: undefined, held: new Set() };
+    // `presses` and `pressAt`, the last press's performance.now(), say whether
+    // a click that did nothing left the page (the same design, 13).
+    const pointerMeter = { moves: 0, wheel: 0, presses: 0, pressAt: undefined, x: undefined, y: undefined, held: new Set() };
     function pointerMeterReset() {
-      Object.assign(pointerMeter, { moves: 0, wheel: 0, x: undefined, y: undefined });
+      Object.assign(pointerMeter, { moves: 0, wheel: 0, presses: 0, pressAt: undefined, x: undefined, y: undefined });
       pointerMeter.held.clear();
       latePointer.count = 0;
       latePointer.longestMs = 0;
@@ -15577,6 +15581,8 @@
         pointerMeter.y = y;
         if (!down) { pointerMeter.held.delete(button); return; }
         pointerMeter.held.add(button);
+        pointerMeter.presses++;
+        pointerMeter.pressAt = performance.now();
         monitorClick(Number.isFinite(at) ? at : performance.now());
       },
       wheel(rotation) {
