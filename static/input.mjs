@@ -4705,10 +4705,20 @@ export function soundPlan(state, now, block, whole) {
   // judged by that, a queue right for the clumps would be filled while they
   // come and then shed when they end. Off, it is judged as it was.
   const level = whole ? lead + (delay - least) : lead;
-  if (level > (s.shedding ? target : target + (AUDIO_SHED_MS - AUDIO_LOOKAHEAD_MS) / 1000)) return drop('shed', { shedding: true });
+  // But nothing is shed or caught up while what is queued is itself under
+  // the target (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md,
+  // 6): sound the server never sent, a hole it does not make up, leaves
+  // every block after it as late as the hole was long for the window's 20 s,
+  // and a queue of 170 ms after a hole of 1.1 s, taken for 1.27 s, was shed
+  // block after block until it ran dry, six blocks in seven, for as long.
+  // Behind a stall the clump fills what is queued first, and what is over
+  // the target is shed then. Off, the target is the lookahead and the level
+  // the lead, so this changes nothing there.
+  const over = lead > target;
+  if (over && level > (s.shedding ? target : target + (AUDIO_SHED_MS - AUDIO_LOOKAHEAD_MS) / 1000)) return drop('shed', { shedding: true });
   s.shedding = false;
   // Caught up from AUDIO_CATCH_UP_MS over the target until back at it.
-  const catching = Boolean(whole) && (level > target + AUDIO_CATCH_UP_MS / 1000 || (s.overSince !== null && level > target));
+  const catching = Boolean(whole) && over && (level > target + AUDIO_CATCH_UP_MS / 1000 || (s.overSince !== null && level > target));
   // Filled whenever under a target late sound raised, a block 2 % slower
   // at a time, the target being the least the queue keeps: a target that
   // rose with no dry queue (a stall the queue rode out, but later than any

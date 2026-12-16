@@ -92,6 +92,15 @@ counted, not faults. `--fixed-lead` turns Keep sound whole off, whose gaps
 are not faded, and the check has to fail by it; `--proxy BINARY` checks
 another build's proxy and page, such as the one before a change.
 
+`sound --hole` is the tone with the guest's own sound stopped for 1.5 s
+three seconds in (the stage's `sound-hole`; docs/design/2026-12-03-sound-
+whole-on-a-shaky-connection.md, 6): gnome-remote-desktop sends nothing for
+silence and never makes it up, so every block after it comes as late as
+the hole was long. **The hole is one gap of about its length**, every block
+that came is played and none at another speed; the page before
+2026-12-16's change shed six blocks in seven after it, and has to fail
+(`--proxy`).
+
 `sizes` signs in, has the guest's browser show the stage's `sizes` scene,
 and then asks for each desktop size the page offers, from its session
 window's Desktop size, as a person would. The scene draws, in the screen's
@@ -861,20 +870,66 @@ def stalled_tone_faults(sounded, seconds, during):
     return faults
 
 
-def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz, stalls=0, gaps_allowed=False):
+def hole_tone_faults(sounded, seconds, hole_ms, during, dropped, changed):
+    """What is wrong with a tone of `seconds` whose guest stopped its own
+    sound for `hole_ms` three seconds in and then went on, the server having
+    nothing of it to send meanwhile (docs/design/2026-12-03-sound-whole-on-a-
+    shaky-connection.md, 6): `sounded` the seconds of it the page played,
+    end to end with no gap between, `during` the gaps between the blocks
+    played in ms, `dropped` the blocks that came and were not played, and
+    `changed` those played at another speed. The hole is one gap of about
+    its length, and nothing else is lost or played otherwise: the page's
+    rule as it stood took the blocks after a hole for late ones and shed six
+    in seven.
+
+    >>> hole_tone_faults(10.02, 10, 1500, [1520.0], 0, 0)
+    []
+    >>> hole_tone_faults(6.8, 10, 1500, [1530.2, 85.0, 90.1], 160, 0)
+    ['3.2 s of the tone was not played', '3 gaps in what was played, where the hole alone may leave one, the longest 1530 ms', '160 blocks came and were not played']
+    >>> hole_tone_faults(10.0, 10, 1500, [1100.0], 0, 12)
+    ['the gap was 1100 ms for a hole of 1500 ms', '12 blocks played at another speed']
+    >>> hole_tone_faults(10.0, 10, 1500, [], 0, 0)[0]
+    'no gap where the guest stopped its sound for 1500 ms: the server sent something for it, so there was no hole'
+    """
+    faults = []
+    if sounded < seconds - 0.1:
+        faults.append(f'{round(seconds - sounded, 1)} s of the tone was not played')
+    if not during:
+        faults.append(f'no gap where the guest stopped its sound for {hole_ms:g} ms: '
+                      'the server sent something for it, so there was no hole')
+    elif len(during) > 1:
+        faults.append(f'{len(during)} gaps in what was played, where the hole alone may leave one, '
+                      f'the longest {round(max(during))} ms')
+    elif abs(during[0] - hole_ms) > 250:
+        faults.append(f'the gap was {round(during[0])} ms for a hole of {hole_ms:g} ms')
+    if dropped:
+        faults.append(f'{dropped} blocks came and were not played')
+    if changed:
+        faults.append(f'{changed} blocks played at another speed')
+    return faults
+
+
+def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz, stalls=0, gaps_allowed=False,
+                 hole_ms=0, came=0):
     """What is wrong with what the page played, as samples a side and the
     blocks they came in: `seconds` of `left_hz` on the left and `right_hz` on
     the right, each side its own tone, with no gap; through `stalls`, held
     to stalled_tone_faults' rule instead of no gap. With `gaps_allowed` (a
     downlink a burst of pictures fills ahead of the sound), the gaps and
     what was not played are what the check measures, not faults: how the
-    sound goes into and out of each gap is held instead (output_gaps)."""
+    sound goes into and out of each gap is held instead (output_gaps). With
+    `hole_ms`, the guest stopped its sound for that long, held to
+    hole_tone_faults' rule, `came` the blocks that reached the page's
+    player, played or not."""
     span = loud_span([max(abs(a), abs(b)) for a, b in zip(left, right)])
     if not span:
         return [f'nothing sounded: the page played {len(blocks)} blocks']
     faults = []
     sounded = (span[1] - span[0]) / rate
-    if stalls:
+    if hole_ms:
+        changed = sum(1 for b in blocks if len(b) > 3 and b[3] and b[3] != 1)
+        faults += hole_tone_faults(sounded, seconds, hole_ms, gaps(blocks), max(0, came - len(blocks)), changed)
+    elif stalls:
         faults += stalled_tone_faults(sounded, seconds, gaps(blocks))
     elif not gaps_allowed and abs(sounded - seconds) > 0.3:
         faults.append(f'a tone of {seconds} s sounded for {round(sounded, 1)} s')
@@ -887,7 +942,7 @@ def sound_faults(left, right, rate, blocks, seconds, left_hz, right_hz, stalls=0
                           f"and {round(cross * 100)} % at {other} Hz, the {whose} side's")
     # The gaps while it sounded: a block that starts within the tone.
     during = gaps(blocks)
-    if during and not faults and not stalls and not gaps_allowed:
+    if during and not faults and not stalls and not gaps_allowed and not hole_ms:
         faults.append('{} gap{} in what was played, the longest {} ms'.format(
             len(during), '' if len(during) == 1 else 's', max(during)))
     return faults
@@ -1821,6 +1876,12 @@ def sound_check(args, out):
             # scene's default, which a guest's starter takes no other option than `seconds` for.
             ready = live.open('sound-burst', audio=True, before_load=taps, down_kbit=args.down_kbit,
                               query={'lines': args.burst_lines} if args.burst_lines != 100 else None)
+        elif args.hole:
+            # The ten seconds' tone with a hole of the scene's own length three seconds in.
+            ready = live.open('sound-hole', audio=True, before_load=taps, down_kbit=args.down_kbit)
+            if not ready.get('hole'):
+                raise RuntimeError('the scene said no hole')
+            report['hole_ms'] = ready['hole']
         else:
             live.open('sound', audio=True, before_load=taps, down_kbit=args.down_kbit)
         page, stage = live.page, live.stage
@@ -1950,7 +2011,8 @@ def sound_check(args, out):
         report['statistics'] = [g for g in page.evaluate('window.remoStatistics()') if g.get('title') == 'Sound']
         report['faults'] += sound_faults(left, right, took['rate'] or 1, blocks, playing['seconds'],
                                          playing['left'], playing['right'], stalls=3 if stalling else 0,
-                                         gaps_allowed=bursting and args.down_kbit > 0)
+                                         gaps_allowed=bursting and args.down_kbit > 0,
+                                         hole_ms=report.get('hole_ms', 0), came=len(took.get('came', [])))
         # What the browser played at its output, the context that played the most: each gap faded
         # out and in, and no dip where the sound went on.
         kept = page.evaluate(OUTPUT_TAKE_JS) or []
@@ -3951,6 +4013,12 @@ def main():
     snd.add_argument('--fixed-lead', action='store_true',
                      help="with --stall-ms or --burst, turn Keep sound whole off for the session from the session "
                           "window, whose gaps are not faded: the check's own check, which has to fail")
+    snd.add_argument('--hole', action='store_true',
+                     help="play a tone of ten seconds whose sound the guest stops for 1.5 s three seconds in, the "
+                          'server having nothing of it to send meanwhile (the stage\'s sound-hole): the hole has to '
+                          'be one gap of its length, with no block thrown away or played at another speed '
+                          '(docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 6); its own check is '
+                          '--proxy with the build before 2026-12-16\'s change')
     snd.add_argument('--burst', action='store_true',
                      help="play a tone of ten seconds and scroll the window three seconds into it, as a terminal "
                           'printing about 100 pasted lines does: the picture has to come to the scroll\'s last frame '

@@ -54,6 +54,9 @@
 const params = new URLSearchParams(location.search);
 const sceneName = params.get('scene') || 'scroll-video';
 const t0 = performance.now();
+// How long the `sound-hole` scene's own sound stops, in the middle of the 1 to 2 s a page took
+// for lateness past its target's ceiling before 2026-12-16.
+const SOUND_HOLE_MS = 1500;
 
 // What the scene did, told to the harness that serves this page. A scene never waits on it.
 // Each is numbered, since two said close together can arrive the other way round.
@@ -178,7 +181,7 @@ function textCrc(text) {
 
 // The sound scenes' page: at the first press on it (a browser plays nothing before one),
 // `seconds` of 440 Hz on the left and 880 Hz on the right.
-function tonePage(root, seconds, words) {
+function tonePage(root, seconds, words, hole = 0) {
   root.append(el('main', null, el('div', null,
     el('h1', { textContent: 'remo stage: sound' }),
     el('div', { className: 'meta', textContent: words }))));
@@ -202,6 +205,21 @@ function tonePage(root, seconds, words) {
     });
     tones[0].onended = () => say('silent');
     say('playing', { seconds, left: 440, right: 880, rate: ctx.sampleRate });
+    // With a `hole`, the guest's own sound stops for that many ms three seconds into the tone
+    // and then goes on where it stopped: the context suspended, so the tone loses nothing of its
+    // length and the server has nothing of it to send meanwhile, as when a video site's player
+    // stops between clips (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 6).
+    // `hole` says when it stopped and `resumed` when it went on.
+    if (hole > 0) {
+      setTimeout(async () => {
+        await ctx.suspend();
+        say('hole', { ms: hole });
+        setTimeout(async () => {
+          await ctx.resume();
+          say('resumed');
+        }, hole);
+      }, 3200);
+    }
   });
 }
 
@@ -941,6 +959,18 @@ const SCENES = {
   async sound(root) {
     tonePage(root, 3, 'A press plays 440 Hz on the left and 880 Hz on the right for three seconds.');
     say('ready', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio, focus: document.hasFocus() });
+    await wait(Number(params.get('seconds') || 60) * 1000);
+  },
+
+  // The same tone for ten seconds, its sound stopped for 1.5 s three seconds in and then going
+  // on: a hole the server has nothing to send for, which a client is to play as one gap and
+  // nothing else lost (docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 6). The
+  // hole's length is the scene's own, since a guest's starter takes no option but `seconds`.
+  async 'sound-hole'(root) {
+    tonePage(root, 10, 'A press plays 440 Hz on the left and 880 Hz on the right for ten seconds, '
+      + 'with a silence of 1.5 s three seconds in.', SOUND_HOLE_MS);
+    say('ready', { width: innerWidth, height: innerHeight, ratio: devicePixelRatio, focus: document.hasFocus(),
+                   hole: SOUND_HOLE_MS });
     await wait(Number(params.get('seconds') || 60) * 1000);
   },
 

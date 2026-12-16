@@ -9221,6 +9221,12 @@ function audioRun(blocks, arrive, { whole = false, quiet = () => false } = {}) {
   const leads = [], targets = [];
   for (let k = 0; k < blocks; k++) {
     const now = arrive(k * d);
+    // A block that never comes (`arrive` answers null): a hole in the sound.
+    if (now === null) {
+      leads.push(NaN);
+      targets.push(NaN);
+      continue;
+    }
     const a = input.soundPlan(state, now, { duration: d, quiet: quiet(k) }, whole);
     state = a.state;
     const drop = a.at === null;
@@ -9241,7 +9247,7 @@ function audioRun(blocks, arrive, { whole = false, quiet = () => false } = {}) {
   const at = (s) => Number(leads[Math.round(s / d)].toFixed(3));
   const target = (s) => Number(targets[Math.round(s / d)].toFixed(3));
   return { leads, at, target, dropped, splices, overlaps, shed, quietDrops, dries, gapMs: Math.round(gapMs), faster,
-    most: leads.slice(1).reduce((a, b) => Math.max(a, b), -Infinity) };
+    most: leads.slice(1).filter(Number.isFinite).reduce((a, b) => Math.max(a, b), -Infinity) };
 }
 
 test('soundPlan brings the sound back in step after a stall, and never plays it over itself (R2-13)', () => {
@@ -9364,6 +9370,48 @@ test('kept whole, a stall past what is kept is shed back to the target, and a si
   // one splice.
   run = audioRun(6000, stall(60, 3), { whole: true });
   eq([run.target(65), run.most <= 0.3 + 0.02 + 1e-9, run.gapMs], [0.15, true, 0]);
+});
+
+// docs/design/2026-12-03-sound-whole-on-a-shaky-connection.md, 6: the
+// maintainer's Facebook video of 2026-12-16, whose sound chopped for
+// seconds: 27 blocks played in 4 s, each after a dry queue, and 160 shed,
+// every one of them on time, after a hole of over a second.
+
+test('kept whole, nothing is shed or caught up while what is queued is itself under the target', () => {
+  // Sound came 1.1 s late within the window, so the target is at its
+  // ceiling of a second, and this block came 1.1 s late itself: as a block
+  // on time finds it, 1.27 s queued, but 170 ms is. Played, not shed.
+  const late = { late: [[9, 0, 1.1]], streamAt: 8.9 };
+  let a = input.soundPlan(onTime(10, 10.17, late), 10, { duration: 0.02 }, true);
+  eq([input.soundTarget(a.state, 10, true), a.drop, Number(a.at.toFixed(6)), a.rate], [1, null, 10.17, 1]);
+  // Nor a quiet block dropped to catch up, nor a loud one played faster:
+  // 0.9 s late itself into 170 ms, 1.07 s as a block on time finds it.
+  const lesser = { late: [[9, 0, 1.1]], streamAt: 9.1, overSince: 5 };
+  a = input.soundPlan(onTime(10, 10.17, lesser), 10, { duration: 0.02, quiet: true }, true);
+  eq([a.drop, a.rate], [null, 1]);
+  a = input.soundPlan(onTime(10, 10.17, lesser), 10, { duration: 0.02, quiet: false }, true);
+  eq([a.drop, a.rate], [null, 1]);
+  // What is queued over the target is shed and caught up as before: 1.2 s
+  // queued is shed, 1.08 s on time catches a quiet block up.
+  a = input.soundPlan(onTime(10, 11.2, late), 10, { duration: 0.02 }, true);
+  eq(a.drop, 'shed');
+  a = input.soundPlan(onTime(10, 11.08, { late: [[9, 0, 1.1]] }), 10, { duration: 0.02, quiet: true }, true);
+  eq(a.drop, 'quiet');
+});
+
+test('kept whole, a hole in the sound, a stretch the server never sends, costs one gap and nothing shed, dropped or played faster', () => {
+  // Blocks on time but those made in [60, 60 + s), which never come.
+  const hole = (from, s) => (made) => (made >= from && made < from + s ? null : made);
+  for (const s of [0.3, 0.6, 0.95, 1, 1.1, 1.5, 1.9]) {
+    for (const [name, quiet] of [['loud', () => false], ['a quiet block in ten', (k) => k % 10 === 0]]) {
+      const on = audioRun(4500, hole(60, s), { whole: true, quiet });
+      eq([on.dries, Math.abs(on.gapMs - s * 1000) <= 20, on.shed, on.quietDrops, on.faster, on.overlaps], [1, true, 0, 0, 0, 0],
+         `${s} s, ${name}: ${on.dries} gaps, ${on.gapMs} ms of silence, ${on.shed} shed, ${on.quietDrops} quiet dropped, ${on.faster} at another rate`);
+      // The fixed lead, as ever: the one gap.
+      const off = audioRun(4500, hole(60, s), { quiet });
+      eq([off.dries, off.shed], [1, 0], `${s} s, ${name}, off`);
+    }
+  }
 });
 
 /// WebCodecs' AudioDecoder and EncodedAudioChunk as opusPlayer is given

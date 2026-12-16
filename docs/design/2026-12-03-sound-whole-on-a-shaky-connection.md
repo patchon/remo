@@ -196,6 +196,86 @@ shape found it); judged as a block on time finds it, with a fill from 30 ms
 under, 12; with the target the least the queue keeps, 0, and the traced
 burst's replay at 3 gaps and no block dropped.
 
+## 6. Sound that never comes (2026-12-16)
+
+The maintainer's sound chopped for seconds at a time while a Facebook
+video played on testhost, from the Mac on the LAN, the picture whole and the
+network quiet. Their Statistics, sent to the proxy's journal as it
+happened, said what the page did: in 4 s it got about 4 s of sound, on
+time, played 27 blocks, each after the queue had run dry, and shed 160 to
+catch up, the target at its ceiling of a second and sound arriving late up
+to 1071 ms. Nothing in the connection was late: the round trip to the
+proxy was 3 ms and nothing was queued.
+
+What it was: a hole in the sound, a stretch the remote desktop's side
+never sent and never made up, read as sound that came late. How late a
+block came is its delay against the stream's own time, the blocks before
+it end to end, over the least late of the window; after a hole every block
+comes as late as the hole was long, for the window's 20 s, though each
+comes at its pace. The queue was judged as a block on time finds it, its
+lead and how late it came together (section 2), so a queue of 170 ms after
+a hole of 1.1 s was taken for 1.27 s, over a target of a second: shed,
+block after block, until it ran dry; the next block started the lookahead
+ahead, and the six after it were shed again. Run over arrival times with a
+hole and nothing else, the rule as it stood (blocks of 20 ms, `Keep sound
+whole` on):
+
+| Hole | Gaps in the 30 s after | Shed | Played 2 % faster |
+|---|---|---|---|
+| 0.3 to 0.9 s | 1 | 0 | 204 |
+| 0.95 s | 3 (18 with a quiet block in ten, 2.7 s of silence) | 0 | 510 |
+| 1.0 s | 80 | 414 | 255 |
+| 1.05 to 1.9 s | 136 to 142, about 16 s of silence | 719 to 755 | 0 |
+| past 2 s | a pause, no gap | 0 | 0 |
+
+With the setting off each costs one gap. A stall, its sound handed over
+in a clump when it ends, is what section 2 was made for and costs what it
+did.
+
+The rule: **nothing is shed or caught up while what is queued is itself
+under the target.** Judged as a block on time finds it, a queue over its
+target is shed or caught up only while its lead alone is over the target
+too. Behind a stall the clump fills what is queued, and what is over the
+target is then shed as before, the same amount, at the clump's newest
+end rather than its oldest; after a hole nothing comes to fill it, and the
+blocks play at their pace from the gap's end. Every hole above, of 0.1 to
+1.9 s, then costs one gap, the hole itself, and nothing shed, dropped in
+quiet stretches or played faster, with or without quiet blocks; every run
+of section 2 and section 5 as before. What it leaves: for the window's
+20 s after a hole, Statistics says sound arrives as late as the hole was
+long and a target grown to it, which the queue is not filled to, since a
+block on time finds it over the target.
+
+Where the holes come from, read in gnome-remote-desktop 51.0's
+`grd-rdp-dvc-audio-playback.c` and not measured on testhost: it sends nothing
+for captured sound that is all zeros or whose stream's volume mutes it
+(`is_audio_data_empty`, `does_volume_mute_audio`), past what finishes a
+block already begun, and nothing makes the stretch up later; after
+`MAX_IDLING_TIME_US_OPUS` (10 s) of it the stream is let go. So a video
+whose sound is digital silence for a second or two, between clips or in a
+quiet moment, is a hole of that length on the wire, and one under 2 s is
+no pause to the page. It also drops what it captured that waited over
+50 ms to be encoded (`MAX_LOCAL_FRAMES_LIFETIME_US`), a hole as well;
+testhost's PipeWire showed no error for its capture or for Chrome while the
+maintainer's sound chopped. The page has to keep its sound whole through a
+hole whatever made it, and the lab's check makes one the first way: the
+stage's `sound-hole` scene suspends its own AudioContext for 1.5 s three
+seconds into its tone, which gnome-remote-desktop then has nothing but
+zeros of to send.
+
+Measured on the lab's gnome-remote-desktop 51.0 guest the same evening
+(`live.py sound --hole`, four runs): the guest's silence of 1.5 s was a
+hole of 1520 to 1563 ms in what the page got, its Statistics saying sound
+arriving late by up to 1545 to 1561 ms, as the maintainer's had said
+1071. With the build before this change the page played 204 of the 504
+blocks that came, 4.1 s of the ten seconds' tone, with the hole and then
+55 gaps of 108 ms, one block played between each: the maintainer's chop.
+With it, every block that came played (504 of 504, 500 of 500), one gap,
+none dropped and none played at another speed; and the stall check of
+section 2 (`--stall-ms 400`) and the burst of
+`docs/design/2026-12-11-a-paste-that-cuts-the-sound.md` pass as before,
+the stall's `--fixed-lead` failing as it has to.
+
 ## Checks
 
 - `make test_js`: `soundPlan` with the setting off is the fixed lead value
@@ -210,10 +290,14 @@ burst's replay at 3 gaps and no block dropped.
   one gap wherever the stalls fall among them, and the fixed lead more;
   a queue under a raised target is filled 2 % slower, and not for a long
   block's margin alone; a stall past a second is shed back to the target and one past 2 s
-  as before; a server clock 100 ppm fast is caught up with no cut. The
-  fade's ramp. The entry's `soundWhole`; the row's group, a session's
-  switch acting at once and stored; the page playing the late blocks, the
-  first faded in, Statistics' rows and the stream's line within 300 bytes.
+  as before; a server clock 100 ppm fast is caught up with no cut;
+  nothing is shed or caught up while what is queued is under the target,
+  and a hole of 0.3 to 1.9 s, loud or with a quiet block in ten, costs one
+  gap of its length and nothing shed, dropped or played faster (section
+  6; both failed on the rule before it). The fade's ramp. The entry's
+  `soundWhole`; the row's group, a session's switch acting at once and
+  stored; the page playing the late blocks, the first faded in,
+  Statistics' rows and the stream's line within 300 bytes.
 - The replay of section 2 over the traced burst, a script outside the
   tree over the maintainer's own arrival times (times alone, no sound).
 - The suite's live sound check through the relay's stalls (`live.py sound
@@ -222,6 +306,11 @@ burst's replay at 3 gaps and no block dropped.
   of the tone played and a gap at the first stall alone; with
   `--fixed-lead`, the setting turned off from the session window, it has
   to fail.
+- The same check over a hole (`live.py sound --hole`, the stage's
+  `sound-hole` scene, section 6): a tone of ten seconds whose guest stops
+  its sound for 1.5 s three seconds in, played as one gap of about its
+  length, every block that came played, none at another speed; with
+  `--proxy` the build before 2026-12-16's change, it has to fail.
 - On testhost's deployment, the maintainer's session through Cloudflare with
   the picture moving: Ran dry and Blocks dropped barely move after a
   burst's first seconds, the Target and Arriving late say what the
