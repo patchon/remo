@@ -6122,6 +6122,90 @@ test("reconnectLines: the loading view's two lines, what happened over what happ
   eq(input.reconnectLine({ delayMs: 2000, attempt: 2, of: 8 }, 1006), input.reconnectLines({ delayMs: 2000, attempt: 2, of: 8 }, 1006).join('. '), 'the bar\'s line is the two joined');
 });
 
+// ── A sign-in that runs out ────────────────────────────────────────────────
+// docs/design/2026-12-17-a-sign-in-that-runs-out.md: a socket a gateway's
+// sign-in refuses fails as one a network refuses, so the page asks the
+// proxy's address for proxy.json without following redirects.
+
+test('neverOpened: the wasm\'s words for a socket that closed or errored before it opened, and nothing else', () => {
+  for (const t of ['websocket error before open', 'Connection failed: websocket closed before open',
+                   'reconnect after server redirection failed: websocket error before open']) {
+    eq(input.neverOpened(t), true, t);
+  }
+  for (const t of ['waiting for the proxy to open the connection', 'RDP event error: IO error: websocket closed with code 1006 (abnormal closure)',
+                   '', null, undefined, 7]) {
+    eq(input.neverOpened(t), false, String(t));
+  }
+});
+
+test('readProxyInfo reads the proxy\'s own proxy.json and nothing else, and parseProxyInfo is built on it', () => {
+  eq(input.readProxyInfo('{"debugLines":true}'), { debugLines: true });
+  eq(input.readProxyInfo('{"debugLines":false}'), { debugLines: false });
+  for (const t of ['{}', '[]', 'null', '{"debugLines":"yes"}', '<!doctype html><title>Sign in</title>', '', 'x', null]) {
+    eq(input.readProxyInfo(t), null, String(t));
+  }
+});
+
+test('gatewayAnswer: a redirect or a 401 is a sign-in asked for, the proxy\'s file is the proxy, a failed fetch is unreachable', () => {
+  // Measured 2026-12-17 against Cloudflare Access with no sign-in: an opaque
+  // redirect for fetch(..., { redirect: 'manual' }) (the design, 2).
+  eq(input.gatewayAnswer({ type: 'opaqueredirect', status: 0, body: '' }), 'sign-in', 'an opaque redirect');
+  eq(input.gatewayAnswer({ type: 'basic', status: 401, body: '' }), 'sign-in', 'HTTP authentication asked for (a gateway\'s basic auth)');
+  eq(input.gatewayAnswer({ type: 'basic', status: 200, body: '{"debugLines":true}' }), 'proxy');
+  eq(input.gatewayAnswer({ type: 'basic', status: 200, body: '{"debugLines":false}' }), 'proxy');
+  eq(input.gatewayAnswer({ rejected: true }), 'unreachable', 'a fetch that failed or timed out');
+  eq(input.gatewayAnswer(null), 'unreachable', 'no answer at all');
+  // A refusal of a person signed in asks for nothing a sign-in gives.
+  eq(input.gatewayAnswer({ type: 'basic', status: 403, body: 'Forbidden' }), 'other', 'a 403');
+  eq(input.gatewayAnswer({ type: 'basic', status: 200, body: '<!doctype html><title>Sign in</title>' }), 'other', 'a page of something else');
+  eq(input.gatewayAnswer({ type: 'basic', status: 502, body: '' }), 'other', 'a gateway that cannot reach the proxy');
+  eq(input.gatewayAnswer({ type: 'basic', status: 404, body: '' }), 'other');
+});
+
+test('signInProbeDelay: often while shown, the hidden pace on a computer, never hidden on a touch screen or offline', () => {
+  eq(input.signInProbeDelay({ hidden: false, touch: false, online: true }), input.SIGN_IN_PROBE_MS);
+  eq(input.signInProbeDelay({ hidden: false, touch: true, online: true }), input.SIGN_IN_PROBE_MS, 'a touch screen shown');
+  eq(input.signInProbeDelay({ hidden: true, touch: false, online: true }), input.RECONNECT_HIDDEN_MS);
+  eq(input.signInProbeDelay({ hidden: true, touch: true, online: true }), null, 'held until shown');
+  eq(input.signInProbeDelay({ hidden: false, touch: false, online: false }), null, 'held until online');
+  eq(input.signInProbeDelay({ hidden: true, touch: false, online: false }), null);
+  eq(input.SIGN_IN_PROBE_MS, 3000);
+  eq(input.SIGN_IN_PROBE_TIMEOUT_MS, 5000);
+});
+
+test('signInLines: what the wait says, what happened over what to do, and the bar\'s line is the two joined', () => {
+  eq(input.signInLines(), ['Your sign-in has run out', 'Sign in again, and this page reconnects by itself']);
+  eq(input.signInLine(), 'Your sign-in has run out. Sign in again, and this page reconnects by itself');
+  input.signInLines().push('x');
+  eq(input.signInLines().length, 2, 'a fresh list each time');
+});
+
+test('a Connect from the card that found a sign-in asked for says so, and to reload', () => {
+  const text = input.signInEnded('websocket error before open');
+  eq(text, 'websocket error before open; the address of the proxy asked for a sign-in');
+  eq(input.explainFailure(text), { title: 'Your sign-in has run out', hint: 'Reload the page to sign in again, then connect.', failed: true });
+  eq(input.cardBox('Connection failed: ' + text),
+     { kind: 'failed', title: 'Your sign-in has run out', hint: 'Reload the page to sign in again, then connect.', details: true });
+  // Without the answer the words stay what they were.
+  eq(input.explainFailure('websocket error before open').title, "The proxy couldn't be reached");
+});
+
+test('signedInHere and withoutSignedIn: a page opened by Sign in again knows it, and drops the word from its address', () => {
+  for (const q of ['?signed-in', '?signed-in=1', '?log=debug&signed-in']) eq(input.signedInHere(q), true, q);
+  for (const q of ['', '?', '?signedin', '?log=debug', null, undefined]) eq(input.signedInHere(q), false, String(q));
+  eq(input.withoutSignedIn('?signed-in'), '');
+  eq(input.withoutSignedIn('?log=debug&signed-in'), '?log=debug');
+  eq(input.withoutSignedIn('?signed-in&decoder=prefer-hardware'), '?decoder=prefer-hardware');
+  eq(input.withoutSignedIn('?log=debug'), '?log=debug');
+  eq(input.withoutSignedIn(''), '');
+  eq(input.SIGN_IN_CHANNEL, 'remo-sign-in');
+});
+
+test('the card of a page opened by Sign in again says, plain, that the other tab reconnects', () => {
+  eq(input.cardBox(input.SIGNED_IN_SAID),
+     { kind: 'said', title: "You're signed in again", hint: 'The remo tab you came from reconnects by itself. This tab can be closed.', details: false });
+});
+
 // ── Details: every step, and what went wrong ──────────────────────────────
 // docs/design/2026-10-19-connect-details.md. The texts below are the layers'
 // own spellings, each held to its crate's source by a guard there.
@@ -7308,6 +7392,16 @@ test('endNote says how long the connection was up, how it ended, the page and th
      'the connection before ended after 42 s: no reason given; page hidden, offline; back after 3 attempts, 1.6 min later');
   eq(input.endNote({ upMs: 2 * 3600 * 1000 + 1554000, text: 'closed', hidden: false, online: true, attempts: 0, backMs: 30 * 60000 }),
      'the connection before ended after 2.4 h: closed; page visible, online; back by a new Connect, 30.0 min later');
+});
+
+test('endNote says a reconnect that waited for a sign-in', () => {
+  // docs/design/2026-12-17-a-sign-in-that-runs-out.md, 3: the proxy's log
+  // tells a sign-in from a network.
+  const base = { upMs: 1554000, text: 'websocket closed abnormally (code 1006)', hidden: true, online: true, backMs: 960000 };
+  eq(input.endNote({ ...base, attempts: 6, signIn: true }),
+     'the connection before ended after 25.9 min: websocket closed abnormally (code 1006); page hidden, online; back after 6 attempts and a sign-in, 16.0 min later');
+  eq(input.endNote({ ...base, attempts: 1, signIn: true }).includes('back after 1 attempt and a sign-in,'), true);
+  eq(input.endNote({ ...base, attempts: 6 }).includes('back after 6 attempts, 16.0 min later'), true, 'without it, as before');
 });
 
 test('endNote ends with the video numbers of a session that showed a picture', () => {
@@ -18293,6 +18387,10 @@ async function runPage(text, how = {}) {
       if (how.notices === 'missing') return Promise.resolve({ ok: false, status: 404, text: () => Promise.resolve('not found') });
       return Promise.resolve({ ok: true, text: () => Promise.resolve(how.notices) });
     }
+    // What answers at the proxy's address for a run that says (`run.gateway`,
+    // a response's `{ type, status, text }`): a sign-in in front of it, or
+    // the proxy (docs/design/2026-12-17-a-sign-in-that-runs-out.md).
+    if (url === 'proxy.json' && run.gateway) return Promise.resolve(run.gateway);
     if (url === 'proxy.json') {
       return how.proxy === undefined ? Promise.reject(new TypeError('Failed to fetch'))
         : Promise.resolve({ ok: true, text: () => Promise.resolve(how.proxy) });
@@ -18317,6 +18415,19 @@ async function runPage(text, how = {}) {
       },
     };
   }
+  // BroadcastChannel (HTML 9.5): what the page posts (`run.broadcasts`, its
+  // channel's name and the message) and the channels it holds open
+  // (`run.channels`), which a run speaks on as another page would
+  // (`hearOnChannel`).
+  run.broadcasts = [];
+  run.channels = [];
+  globals.BroadcastChannel = class {
+    constructor(name) { this.name = name; this.onmessage = null; run.channels.push(this); }
+    postMessage(data) { run.broadcasts.push([this.name, data]); }
+    close() { run.channels = run.channels.filter((c) => c !== this); }
+  };
+  // The window's history where the run brings one (`how.history`).
+  if (how.history) tab.history = how.history;
   tab.navigator = globals.navigator;
   const modules = { './pkg/rdp_wasm.js': fakeWasm(run), './input.mjs': input, './store.mjs': store, './devices.mjs': fakeDevices(run) };
   const bindings = {};
@@ -27098,6 +27209,114 @@ pageRun('a reconnect whose socket never opens waits for the next delay, the prox
   eq([run.el('session').hidden, run.el('sessionStatus').textContent], [false, 'Connection lost. Reconnecting in 2 s, attempt 2 of 8']);
 });
 
+// ── A sign-in that runs out (docs/design/2026-12-17-a-sign-in-that-runs-out.md)
+
+/// What a gateway answers a page whose sign-in has run out, as measured
+/// against Cloudflare Access (an opaque redirect), and the proxy's own file.
+const SIGN_IN_ASKED_ANSWER = { type: 'opaqueredirect', status: 0, ok: false, text: () => Promise.resolve('') };
+const PROXY_ANSWER = { type: 'basic', status: 200, ok: true, text: () => Promise.resolve('{"debugLines":false}') };
+
+/// A message on the BroadcastChannel `name`, as another page posts it.
+function hearOnChannel(run, name, data) {
+  for (const c of run.channels) if (c.name === name && typeof c.onmessage === 'function') c.onmessage({ data });
+}
+
+pageRun("a reconnect whose proxy's address asks for a sign-in waits for it, counting nothing and never giving up, and rejoins once it answers", async (text) => {
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
+  const token = new Uint8Array([67, 111, 111, 107]);
+  run.controller.token = token;
+  const first = run.connects.length;
+  run.o.onStatus('closed', LOST_1006);
+  await waitOut(run, 1000);
+  eq(run.connects.length, first + 1, 'the first attempt');
+  run.gateway = SIGN_IN_ASKED_ANSWER;
+  run.pending.reject('websocket error before open');
+  await flush();
+  eq([run.el('loading').hidden, run.el('loading').dataset.signIn, run.el('sessionStatus').textContent],
+     [false, 'true', 'Your sign-in has run out. Sign in again, and this page reconnects by itself'], 'the view says it, with its link');
+  eq(run.el('session').hidden, false, 'the session view stays');
+  // Three minutes of asks, past the eight attempts' two: nothing attempted,
+  // nothing given up.
+  const asked = () => run.fetched.filter((u) => u === 'proxy.json').length;
+  const before = asked();
+  for (let i = 0; i < 60; i++) await waitOut(run, input.SIGN_IN_PROBE_MS);
+  eq([run.connects.length, run.el('session').hidden, asked() - before], [first + 1, false, 60], 'an ask every 3 s, no attempt, no card');
+  // A page that signed in says so; still asked for one, the wait goes on.
+  hearOnChannel(run, input.SIGN_IN_CHANNEL, { kind: 'signed-in' });
+  await flush();
+  eq(run.connects.length, first + 1, 'still a sign-in: no attempt');
+  // Signed in: the next word from a page that did sends the attempt at once,
+  // with the lost session's token, the link gone.
+  run.gateway = PROXY_ANSWER;
+  hearOnChannel(run, input.SIGN_IN_CHANNEL, { kind: 'signed-in' });
+  await flush();
+  eq(run.connects.length, first + 2, 'the attempt goes at once');
+  eq([run.connects[first + 1].rejoin, run.el('loading').dataset.signIn, run.channels.length], [token, 'false', 0],
+     'it rejoins, the link gone, the channel closed');
+  run.controller = fakeController();
+  run.pending.resolve(run.controller);
+  await flush();
+  eq(run.el('sessionStatus').textContent, 'Reconnected');
+  eq(run.controller.notes.length, 1);
+  eq(run.controller.notes[0].includes('; back after 1 attempt and a sign-in, '), true, 'the note says the way back waited for a sign-in: ' + run.controller.notes[0]);
+});
+
+pageRun('a reconnect that waits for a sign-in asks at once when the page shows again, and a lost attempt after it counts as before', async (text) => {
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
+  const first = run.connects.length;
+  run.o.onStatus('closed', LOST_1006);
+  await waitOut(run, 1000);
+  run.gateway = SIGN_IN_ASKED_ANSWER;
+  run.pending.reject('websocket error before open');
+  await flush();
+  run.gateway = PROXY_ANSWER;
+  run.doc.dispatch('visibilitychange');
+  await flush();
+  eq(run.connects.length, first + 2, 'shown again: asked, and the attempt went');
+  await failAttempt(run, 'websocket closed with code 1006 (abnormal closure)');
+  eq(run.el('sessionStatus').textContent, 'Connection lost (code 1006). Reconnecting in 2 s, attempt 2 of 8', 'the attempt that found the sign-in did not count');
+});
+
+pageRun("a reconnect whose socket never opens at an address that answers as the proxy, or not at all, waits for its next delay as before", async (text) => {
+  for (const gateway of [PROXY_ANSWER, null, { type: 'basic', status: 403, ok: false, text: () => Promise.resolve('Forbidden') }]) {
+    const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
+    run.o.onStatus('closed', LOST_1006);
+    await waitOut(run, 1000);
+    run.gateway = gateway;
+    run.pending.reject('websocket error before open');
+    await flush();
+    eq([run.el('sessionStatus').textContent, run.el('loading').dataset.signIn !== 'true'],
+       ['Connection lost. Reconnecting in 2 s, attempt 2 of 8', true], JSON.stringify(gateway && gateway.status));
+  }
+});
+
+pageRun('a Connect from the card whose socket never opens, at an address that asks for a sign-in, says the sign-in ran out and to reload', async (text) => {
+  const run = await runPage(text, { connections: [savedEntry({})], lastUsed: 1 });
+  run.gateway = SIGN_IN_ASKED_ANSWER;
+  await connectCard(run);
+  run.pending.reject('websocket error before open');
+  await flush();
+  eq([run.el('status').textContent, run.el('msgTitle').textContent, run.el('msgHint').textContent],
+     ['Connection failed: websocket error before open; the address of the proxy asked for a sign-in',
+      'Your sign-in has run out', 'Reload the page to sign in again, then connect.']);
+  // An address that answers as the proxy: the failure as it was.
+  run.gateway = PROXY_ANSWER;
+  await connectCard(run);
+  run.pending.reject('websocket error before open');
+  await flush();
+  eq([run.el('status').textContent, run.el('msgTitle').textContent], ['Connection failed: websocket error before open', "The proxy couldn't be reached"]);
+});
+
+pageRun('a page opened by Sign in again says so, tells the page that waits, takes the word out of its address and connects nothing', async (text) => {
+  const replaced = [];
+  const run = await runPage(text, { search: '?signed-in', history: { state: null, replaceState(state, title, url) { replaced.push(url); }, pushState() {}, back() {} } });
+  eq([run.el('status').textContent, run.el('msgTitle').textContent, run.el('msgHint').textContent],
+     [input.SIGNED_IN_SAID, "You're signed in again", 'The remo tab you came from reconnects by itself. This tab can be closed.']);
+  eq(run.broadcasts, [[input.SIGN_IN_CHANNEL, { kind: 'signed-in' }]], 'the page that waits is told');
+  eq([run.channels.length, replaced.length, replaced[0].includes('signed-in')], [0, 1, false], 'its channel closed, the word gone from the address');
+  eq(run.connects.length, 0, 'nothing connected');
+});
+
 pageRun('the page gives up after the last attempt and says how many it made', async (text) => {
   const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
   run.o.onStatus('closed', LOST_1006);
@@ -30347,8 +30566,8 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
   // docs/design/2026-10-30-connect-progress.md.
   // remo flies in place of the spinner
   // (docs/design/2026-11-11-remo-flying-while-connecting.md).
-  eq(/<div id="loading" hidden>\s*<img id="loadingRobot" src="robot-flying\.webp" width="379" height="291" alt="" aria-hidden="true" \/>\s*<img id="loadingReconnect" src="robot-reconnecting\.webp" width="354" height="309" alt="" aria-hidden="true" \/>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
-     'remo flying, decoration; the stage as a polite live region, the whimsy hidden from a screen reader');
+  eq(/<div id="loading" hidden>\s*<img id="loadingRobot" src="robot-flying\.webp" width="379" height="291" alt="" aria-hidden="true" \/>\s*<img id="loadingReconnect" src="robot-reconnecting\.webp" width="354" height="309" alt="" aria-hidden="true" \/>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<!--[^]*?-->\s*<a id="loadingSignIn" class="primary" href="\?signed-in" target="_blank" rel="noopener">Sign in again<\/a>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
+     'remo flying, decoration; the stage as a polite live region, a sign-in\'s link under it (docs/design/2026-12-17-a-sign-in-that-runs-out.md), the whimsy hidden from a screen reader');
   const flying = styleRules(text).find(([sel]) => sel === '#loadingRobot');
   eq([Boolean(flying) && /animation:\s*remoFly/.test(flying[1]), /@keyframes remoFly/.test(text),
       styleRules(text).some(([sel, d]) => sel === '#loading[data-stuck="true"] #loadingRobot' && /animation:\s*none/.test(d))], [true, true, true],
@@ -39225,6 +39444,32 @@ function offerWiring(html) {
   return missing;
 }
 const OFFER_WIRING_GUARD = "index.html hands a paste's hold its offer's place and marks a paste made while automatic mode reads";
+
+/// What index.html must keep of the sign-in rule
+/// (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 3): the probe asks
+/// for proxy.json without following a redirect, which is what tells a
+/// sign-in from a network, never cached and never for ever; the link opens
+/// the page with ?signed-in in a new tab with no opener; a page that waits
+/// listens on the channel a page that signed in posts on. Each missing
+/// piece, as words.
+function signInWiring(html) {
+  const code = pageCode(html);
+  const missing = [];
+  const ask = functionBody(code, 'askGateway');
+  if (!/\bfetch\(\s*'proxy\.json'\s*,\s*\{[^}]*\bredirect:\s*'manual'/.test(ask)) missing.push("askGateway fetches 'proxy.json' with redirect: 'manual'");
+  if (!/\bcache:\s*'no-store'/.test(ask)) missing.push("askGateway's fetch is never answered from a cache (cache: 'no-store')");
+  if (!/\bsignal:\s*AbortSignal\.timeout\(\s*SIGN_IN_PROBE_TIMEOUT_MS\s*\)/.test(ask)) missing.push('askGateway gives up after SIGN_IN_PROBE_TIMEOUT_MS');
+  const link = html.match(/<a\b[^>]*\bid="loadingSignIn"[^>]*>/);
+  if (!link || !/\bhref="\?signed-in"/.test(link[0]) || !/\btarget="_blank"/.test(link[0]) || !/\brel="noopener"/.test(link[0])) {
+    missing.push('the loading view links Sign in again to ?signed-in in a new tab with no opener');
+  }
+  // The page that waits listens, and the page that signed in posts.
+  if ((code.match(/\bnew BroadcastChannel\(\s*SIGN_IN_CHANNEL\s*\)/g) || []).length < 2) {
+    missing.push('the waiting page listens, and the signed-in page posts, on the BroadcastChannel SIGN_IN_CHANNEL');
+  }
+  return missing;
+}
+const SIGN_IN_GUARD = 'index.html asks proxy.json without following a redirect, and links a sign-in in a new tab';
 const MARKER_GUARD = "the bar's speaker and clipboard button send the person only to places the page has";
 
 /// Every tag in `html` that could send a form's fields somewhere: a
@@ -39399,6 +39644,21 @@ else {
     ]) {
       eq(page.text.includes(from), true, 'the page has ' + from);
       eq(offerWiring(page.text.replace(from, to)).length, 1, 'caught: ' + to);
+    }
+  });
+  test(SIGN_IN_GUARD, () => {
+    eq(signInWiring(page.text), []);
+    // Each piece it holds, undone, is caught.
+    for (const [from, to] of [
+      ["redirect: 'manual', cache: 'no-store'", "redirect: 'follow', cache: 'no-store'"],
+      ["redirect: 'manual', cache: 'no-store'", "redirect: 'manual', cache: 'default'"],
+      ['signal: AbortSignal.timeout(SIGN_IN_PROBE_TIMEOUT_MS)', 'signal: undefined'],
+      ['rel="noopener">Sign in again', 'rel="opener">Sign in again'],
+      ['href="?signed-in" target="_blank"', 'href="?signed-in"'],
+      ['new BroadcastChannel(SIGN_IN_CHANNEL)', 'new BroadcastChannel("remo")'],
+    ]) {
+      eq(page.text.includes(from), true, 'the page has ' + from);
+      eq(signInWiring(page.text.replace(from, to)).length >= 1, true, 'caught: ' + to);
     }
   });
   test(MARKER_GUARD, () => eq(markerPlaces(page.text), []));

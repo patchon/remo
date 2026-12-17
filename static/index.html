@@ -385,6 +385,12 @@
        stands by in his place, still: the countdown under it says what is
        happening (docs/design/2026-11-11-remo-flying-while-connecting.md). */
     #loadingReconnect { width: auto; height: 86px; }
+    /* A reconnect waiting for a sign-in: its link, the one thing in the view
+       that takes a press, and no whimsy while the person has something to do
+       (docs/design/2026-12-17-a-sign-in-that-runs-out.md). */
+    #loadingSignIn { pointer-events: auto; display: inline-flex; align-items: center; text-decoration: none; }
+    #loading:not([data-sign-in="true"]) #loadingSignIn { display: none; }
+    #loading[data-sign-in="true"] #loadingWhim { visibility: hidden; }
     #loading:not([data-mode="reconnect"]) #loadingReconnect { display: none; }
     #loading[data-mode="reconnect"] #loadingRobot { display: none; }
     /* Each line is a box that clips, its words a span inside: a change adds
@@ -4083,6 +4089,10 @@
       <img id="loadingRobot" src="robot-flying.webp" width="379" height="291" alt="" aria-hidden="true" />
       <img id="loadingReconnect" src="robot-reconnecting.webp" width="354" height="309" alt="" aria-hidden="true" />
       <p id="loadingStage" role="status" aria-live="polite"></p>
+      <!-- While a reconnect waits for a sign-in in front of the proxy: the
+           page itself in a new tab, which the gateway takes through its
+           sign-in and back (docs/design/2026-12-17-a-sign-in-that-runs-out.md). -->
+      <a id="loadingSignIn" class="primary" href="?signed-in" target="_blank" rel="noopener">Sign in again</a>
       <p id="loadingWhim" aria-hidden="true"></p>
     </div>
   </div>
@@ -4172,7 +4182,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, neverOpened, gatewayAnswer, signInProbeDelay, signInLines, signInLine, signInEnded, SIGN_IN_PROBE_TIMEOUT_MS, SIGN_IN_CHANNEL, signedInHere, withoutSignedIn, SIGNED_IN_SAID, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
              clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, soundPlan, soundPlanFresh, soundTarget, soundLateMs, fadeIn, fadeOutAt, fadeOutCancelled, soundGapLine, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
@@ -14820,8 +14830,10 @@
     /// Wait `plan.delayMs`, then connect again as the card stands, saying
     /// so on the bar, whose Disconnect stops it. The session view stays up.
     function waitToReconnect(plan, text) {
-      // The unseen tries made for this loss go on counting through each wait.
+      // The unseen tries made for this loss go on counting through each
+      // wait, and whether its way back waited for a sign-in.
       const tries = reconnecting ? reconnecting.tries : 0;
+      const signedIn = Boolean(reconnecting && reconnecting.signedIn);
       stopReconnecting();
       const timer = window.setTimeout(() => {
         if (!reconnecting || reconnecting.timer !== timer) return;
@@ -14831,7 +14843,7 @@
         if (!reconnectNow('timer')) { reconnecting.held = true; return; }
         reconnectAttempt();
       }, plan.delayMs);
-      reconnecting = { attempt: plan.attempt, of: plan.of, timer, held: false, unseen: false, tries };
+      reconnecting = { attempt: plan.attempt, of: plan.of, timer, held: false, unseen: false, tries, signedIn };
       // The bar says what is happening, and Disconnect is how to stop it.
       bar.hold('reconnect', true);
       sayOnBar(reconnectLine(plan, closeCodeIn(text)));
@@ -14866,6 +14878,8 @@
     /// connects at once at `cause` where reconnectGoes says so; one already
     /// connecting is left be.
     function reconnectAtOnce(cause, why) {
+      // A wait for a sign-in asks first, and attempts only once it is over.
+      if (reconnecting && reconnecting.signIn === true) { signInAtOnce(); return; }
       if (!reconnecting || (reconnecting.timer === null && !reconnecting.held)) return;
       if (!reconnectNow(cause)) return;
       if (reconnecting.timer !== null) window.clearTimeout(reconnecting.timer);
@@ -14884,8 +14898,125 @@
     function stopReconnecting() {
       if (reconnecting && reconnecting.timer !== null) window.clearTimeout(reconnecting.timer);
       reconnecting = null;
+      endSignInWait();
       bar.hold('reconnect', false);
     }
+
+    /// The next attempt after one that failed with `text` (its end's
+    /// `status` as onStatus gave it), or the card where none is left. An
+    /// attempt begun on a hidden page that is lost again does not count
+    /// (reconnectPlan's unseen).
+    function afterLostAttempt(text, status) {
+      const made = reconnecting.attempt;
+      const plan = reconnectPlan({ enabled: sessionSettings.reconnect, allScreens: false, text, status, attempt: made,
+                                   unseen: reconnecting.unseen, hidden: document.hidden === true, tries: reconnecting.tries });
+      if (plan.again) { waitToReconnect(plan, text); return; }
+      stopReconnecting();
+      if (plan.gaveUp) step('warn', 'page', `gave up reconnecting after ${made} attempts`);
+      endSteps(text);
+      showLogin('Connection failed: ' + text + (plan.gaveUp ? `; gave up reconnecting after ${made} attempts` : ''));
+    }
+
+    // ── A sign-in that runs out (docs/design/2026-12-17-a-sign-in-that-runs-out.md)
+    // A gateway in front of the proxy whose sign-in has run out refuses every
+    // new socket as a network that is down refuses it, and only the person
+    // can sign in again; so the reconnect asks the proxy's address, and while
+    // it asks for a sign-in waits for them, counting nothing, until it
+    // answers otherwise.
+
+    /// What answers at the proxy's address now (gatewayAnswer): its own
+    /// proxy.json asked for without following a redirect (Fetch 4.4, redirect
+    /// mode "manual"), which a sign-in in front of it answers with a
+    /// redirect and a network that is down with nothing, never from a cache,
+    /// and given SIGN_IN_PROBE_TIMEOUT_MS. It reaches the gateway, never the
+    /// server.
+    async function askGateway() {
+      let result;
+      try {
+        const r = await fetch('proxy.json', { redirect: 'manual', cache: 'no-store', signal: AbortSignal.timeout(SIGN_IN_PROBE_TIMEOUT_MS) });
+        result = { type: r.type, status: r.status, body: r.status === 200 ? await r.text() : '' };
+      } catch (_) {
+        result = { rejected: true };
+      }
+      return gatewayAnswer(result);
+    }
+
+    /// The channel a page opened by Sign in again posts on, open while a
+    /// reconnect waits for a sign-in (HTML 9.5), or null.
+    let signInChannel = null;
+
+    /// The reconnect waits for the person to sign in again: the attempt that
+    /// found it, and none while it lasts, counts; the loading view says it
+    /// with its link, the bar once as a notice, Logs once what answered; and
+    /// it asks again on its own pace (signInProbeDelay) and at once when the
+    /// page shows, gets the focus, is online again or hears that a page
+    /// signed in. It never gives up by itself: only the person can sign in.
+    function waitForSignIn(text) {
+      const first = reconnecting.signIn !== true;
+      reconnecting.signIn = true;
+      // The way back waited for a sign-in, which the next note says.
+      reconnecting.signedIn = true;
+      if (first) {
+        if (text) step('warn', 'page', text);
+        step('warn', 'page', 'the address of the proxy asked for a sign-in: waiting for one, no attempt counted');
+        if (typeof BroadcastChannel === 'function' && !signInChannel) {
+          signInChannel = new BroadcastChannel(SIGN_IN_CHANNEL);
+          signInChannel.onmessage = (e) => { if (e.data && e.data.kind === 'signed-in') signInAtOnce(); };
+        }
+        loadingEl.dataset.signIn = 'true';
+        sayOnBar(signInLine(), 'notice');
+        showLoading(signInLines().join('\n'));
+      }
+      askAgainForSignIn();
+    }
+
+    /// The next ask while the wait lasts, on its pace, or held for the page
+    /// to show or the browser to be online again.
+    function askAgainForSignIn() {
+      if (reconnecting.timer !== null) window.clearTimeout(reconnecting.timer);
+      const delay = signInProbeDelay({ hidden: document.hidden === true, touch: onTouchScreen, online: navigator.onLine !== false });
+      reconnecting.held = delay === null;
+      if (delay === null) { reconnecting.timer = null; return; }
+      const timer = window.setTimeout(() => {
+        if (!reconnecting || reconnecting.timer !== timer) return;
+        reconnecting.timer = null;
+        askForSignIn();
+      }, delay);
+      reconnecting.timer = timer;
+    }
+
+    /// One ask: still a sign-in, the wait goes on; anything else ends it and
+    /// the attempt goes at once, with the lost session's token.
+    async function askForSignIn() {
+      const lost = reconnecting;
+      if (!lost || lost.signIn !== true || lost.asking === true) return;
+      lost.asking = true;
+      const answer = await askGateway();
+      lost.asking = false;
+      if (reconnecting !== lost) return;
+      if (answer === 'sign-in') { askAgainForSignIn(); return; }
+      endSignInWait();
+      step('info', 'page', 'the address of the proxy answers again: reconnecting now');
+      reconnectAttempt();
+    }
+
+    /// An ask now, where a reconnect waits for a sign-in and none is under way.
+    function signInAtOnce() {
+      if (!reconnecting || reconnecting.signIn !== true || reconnecting.asking === true) return;
+      if (reconnecting.timer !== null) window.clearTimeout(reconnecting.timer);
+      reconnecting.timer = null;
+      reconnecting.held = false;
+      askForSignIn();
+    }
+
+    /// The wait over: its link gone from the view, its channel closed.
+    function endSignInWait() {
+      if (reconnecting) reconnecting.signIn = false;
+      loadingEl.dataset.signIn = 'false';
+      if (signInChannel) { signInChannel.close(); signInChannel = null; }
+    }
+    // Back at the page after a sign-in elsewhere.
+    window.addEventListener('focus', () => signInAtOnce());
 
     /// A reconnect waiting or connecting keeps the session view, and the
     /// desktop's canvas the focus, with no controller to send to: what the
@@ -15356,7 +15487,8 @@
           if (decoderRestartPending) restartVideo();
           // The proxy's journal hears how the connection before ended.
           if (lastEnd) {
-            const note = endNote({ ...lastEnd, attempts: reconnecting ? reconnecting.attempt : 0, backMs: Date.now() - lastEnd.at });
+            const note = endNote({ ...lastEnd, attempts: reconnecting ? reconnecting.attempt : 0, backMs: Date.now() - lastEnd.at,
+                                  signIn: Boolean(reconnecting && reconnecting.signedIn) });
             try { c.note(note); } catch (_) { /* no socket to send it on */ }
             lastEnd = null;
           }
@@ -15433,19 +15565,36 @@
               step('info', 'page', 'the lost session could not be rejoined; connecting afresh');
               if (made < reconnecting.of) { waitToReconnect({ again: true, delayMs: 0, attempt: made + 1, of: reconnecting.of }, text); return; }
             }
-            // An attempt begun on a hidden page that is lost again does not
-            // count (reconnectPlan's unseen).
-            const plan = reconnectPlan({ enabled: sessionSettings.reconnect, allScreens: false, text, status, attempt: made,
-                                         unseen: reconnecting.unseen, hidden: document.hidden === true, tries: reconnecting.tries });
-            if (plan.again) { waitToReconnect(plan, text); return; }
-            stopReconnecting();
-            if (plan.gaveUp) step('warn', 'page', `gave up reconnecting after ${made} attempts`);
-            endSteps(text);
-            showLogin('Connection failed: ' + text + (plan.gaveUp ? `; gave up reconnecting after ${made} attempts` : ''));
+            // A socket that never opened is a network not back, or a
+            // sign-in in front of the proxy that ran out, which the browser
+            // tells apart for no one: what answers at the proxy's address
+            // says (docs/design/2026-12-17-a-sign-in-that-runs-out.md).
+            if (neverOpened(text)) {
+              const lost = reconnecting;
+              askGateway().then((answer) => {
+                if (reconnecting !== lost) return;
+                if (answer === 'sign-in') { waitForSignIn(text); return; }
+                afterLostAttempt(text, status);
+              });
+              return;
+            }
+            afterLostAttempt(text, status);
             return;
           }
           endSteps(String(err));
-          sayOnCard('Connection failed: ' + err);
+          const said = 'Connection failed: ' + err;
+          sayOnCard(said);
+          // The same question for a Connect from the card, whose box then
+          // says to reload; the answer replaces the failure only while the
+          // card still says it. Not in Use all screens, whose flow says its
+          // own failures.
+          if (!windows && neverOpened(String(err))) {
+            askGateway().then((answer) => {
+              if (answer !== 'sign-in' || statusEl.textContent !== said) return;
+              step('warn', 'page', 'the address of the proxy asked for a sign-in');
+              sayOnCard('Connection failed: ' + signInEnded(String(err)));
+            });
+          }
         },
       });
     }
@@ -20310,6 +20459,21 @@
       // 2; R1-52 in docs/audit/2026-11-06-release-review/).
       if (fileOffer && fileOffer.saving) streamStopped(fileOffer.saving, true);
     });
+
+    // Opened by a waiting page's Sign in again, through the gateway's
+    // sign-in: say so, tell the page that waits, which asks at once, and
+    // take the word out of the address. It connects nothing: a Connect here
+    // would take the session from the page that waits
+    // (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 3).
+    if (signedInHere(location.search)) {
+      try { window.history.replaceState(window.history.state, '', location.pathname + withoutSignedIn(location.search) + location.hash); } catch (_) { /* kept */ }
+      if (typeof BroadcastChannel === 'function') {
+        const told = new BroadcastChannel(SIGN_IN_CHANNEL);
+        told.postMessage({ kind: 'signed-in' });
+        told.close();
+      }
+      sayOnCard(SIGNED_IN_SAID);
+    }
 
     // Started: the card is wired, and the first script's word for a page
     // that could not start, and the line for one without its style, are

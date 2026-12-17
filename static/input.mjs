@@ -1777,8 +1777,20 @@ export function connectionLost(text, status) {
   const code = closeCodeIn(t);
   if (code === 1006 || code === 1001) return true;
   if (code === 1011) return t.includes('server side failed');
-  if (t.includes('websocket error before open') || t.includes('websocket closed before open')) return true;
+  if (neverOpened(t)) return true;
   return t.includes('waiting for the proxy to open the connection');
+}
+
+/// Whether `text` is the wasm's words for a socket that closed or errored
+/// before it opened (`CLOSED_BEFORE_OPEN`, `ERROR_BEFORE_OPEN` in
+/// remo-wasm's socket.rs), which the browser gives no reason for: the
+/// proxy down or out of reach, or it or something in front of it refusing
+/// the upgrade, a sign-in among them (RFC 6455 4.1;
+/// docs/design/2026-12-17-a-sign-in-that-runs-out.md). Not the wasm's own
+/// timeout waiting for the open, which is no refusal.
+export function neverOpened(text) {
+  const t = typeof text === 'string' ? text : '';
+  return t.includes('websocket error before open') || t.includes('websocket closed before open');
 }
 
 /// The proxy's close when its dial to the server failed, refused or timed
@@ -1839,6 +1851,11 @@ const FAILURE_WORDS = [
     'Reload the page.'],
   [(t) => t.includes('waiting for the proxy to open the connection'), "The proxy didn't answer",
     'Check that it is running and that this browser can reach it.'],
+  // A socket that never opened, and the proxy's address then asked for a
+  // sign-in (askGateway's `sign-in`, signInEnded): the gateway in front of
+  // the proxy wants the person signed in again, which a reload does
+  // (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 3).
+  [(t) => t.includes(SIGN_IN_ASKED), 'Your sign-in has run out', 'Reload the page to sign in again, then connect.'],
   // The socket to the proxy failed or closed before it opened: the proxy
   // down or out of reach, or it or its gateway refused the upgrade (an
   // Origin it does not allow, a session ceiling). The browser gives the page
@@ -2001,6 +2018,9 @@ export function cardBox(text, kind) {
     };
   }
   if (t.startsWith('clipboard: ')) return { kind: 'said', title: 'Clipboard', hint: sentences(t.slice('clipboard: '.length)), details: false };
+  if (t === SIGNED_IN_SAID) {
+    return { kind: 'said', title: "You're signed in again", hint: 'The remo tab you came from reconnects by itself. This tab can be closed.', details: false };
+  }
   // An address the page cannot read (parseTarget, proxyTarget): their
   // words are already the page's, and no attempt was made.
   return { kind: 'failed', title: t, hint: '', details: false };
@@ -2796,11 +2816,14 @@ function videoPart(video, upMs) {
 /// end, `attempts` the automatic attempts back or 0 for a new Connect,
 /// `backMs` how long the way back took, `video` the session's video
 /// numbers: `{ frames, dropped, decodeMs, hint }`, M1's second step of
-/// docs/design/2026-10-30-test-automation.md). Never a password, a
+/// docs/design/2026-10-30-test-automation.md), `signIn` whether the way
+/// back waited for a sign-in in front of the proxy
+/// (docs/design/2026-12-17-a-sign-in-that-runs-out.md). Never a password, a
 /// clipboard's content or the user name: none is a part. Within
 /// NOTE_BYTES, the end's text, the one part of no fixed length, giving way.
-export function endNote({ upMs, text, hidden, online, attempts, backMs, video = null }) {
-  const back = attempts > 0 ? `back after ${attempts} attempt${attempts === 1 ? '' : 's'}` : 'back by a new Connect';
+export function endNote({ upMs, text, hidden, online, attempts, backMs, video = null, signIn = false }) {
+  const after = signIn === true ? ' and a sign-in' : '';
+  const back = attempts > 0 ? `back after ${attempts} attempt${attempts === 1 ? '' : 's'}${after}` : 'back by a new Connect';
   const head = `the connection before ended after ${noteSpan(upMs)}: `;
   const tail = `; page ${hidden ? 'hidden' : 'visible'}, ${online === false ? 'offline' : 'online'}; ${back}, ${noteSpan(backMs, true)} later`
     + videoPart(video, upMs);
@@ -3709,6 +3732,100 @@ export function reconnectGoes(cause, hidden, { touch = false, online = true, tri
   return touch !== true && online !== false && !(tries >= RECONNECT_HIDDEN_TRIES);
 }
 
+// ── A sign-in that runs out ─────────────────────────────────────────────────
+// docs/design/2026-12-17-a-sign-in-that-runs-out.md. A gateway in front of
+// the proxy (Cloudflare Access on the maintainer's, whose sign-in lasts a
+// day) answers a socket whose sign-in has run out with a redirect to its
+// sign-in page, which fails the handshake (RFC 6455 4.1) as a network that
+// is down fails it: 1006 and no reason, by the WebSockets standard's design.
+// So the page asks the proxy's address for its own small file without
+// following a redirect (Fetch 4.4, redirect mode "manual"), and a redirect
+// there, which no network that is down gives, is a sign-in asked for.
+
+/// How often a reconnect that waits for a sign-in asks again while the page
+/// shows, and how long it gives one ask before taking it for no answer.
+export const SIGN_IN_PROBE_MS = 3000;
+export const SIGN_IN_PROBE_TIMEOUT_MS = 5000;
+
+/// The proxy's own proxy.json, `{ debugLines }`, out of `text`, or null for
+/// anything else: the one reading of it, which store.mjs's parseProxyInfo
+/// is built on.
+export function readProxyInfo(text) {
+  let raw;
+  try { raw = JSON.parse(typeof text === 'string' ? text : ''); } catch (_) { return null; }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw) || typeof raw.debugLines !== 'boolean') return null;
+  return { debugLines: raw.debugLines };
+}
+
+/// What answered the page's ask for proxy.json (askGateway): `result` the
+/// response's `{ type, status, body }`, or `{ rejected: true }` for a fetch
+/// that failed or timed out. `sign-in` for an opaque redirect, a fetch with
+/// redirect mode "manual" meeting a redirect (measured against Cloudflare
+/// Access on 2026-12-17), or a 401, authentication asked for (RFC 9110
+/// 15.5.2: a gateway's basic auth); `proxy` for the proxy's own file;
+/// `unreachable` for no answer; `other` for anything else, a 403 among
+/// them, a refusal of someone signed in asking for nothing a sign-in gives.
+export function gatewayAnswer(result) {
+  if (!result || typeof result !== 'object' || result.rejected === true) return 'unreachable';
+  if (result.type === 'opaqueredirect' || result.status === 401) return 'sign-in';
+  if (result.status === 200 && readProxyInfo(result.body) !== null) return 'proxy';
+  return 'other';
+}
+
+/// When a reconnect that waits for a sign-in asks again: every
+/// SIGN_IN_PROBE_MS while the page shows, every RECONNECT_HIDDEN_MS while it
+/// is hidden on a computer, and not until the page shows on a touch screen
+/// (whose browser cuts a hidden tab's connections) or the browser is online
+/// again (null). An ask reaches the gateway alone, never the server.
+export function signInProbeDelay({ hidden, touch, online } = {}) {
+  if (online === false) return null;
+  if (hidden !== true) return SIGN_IN_PROBE_MS;
+  return touch === true ? null : RECONNECT_HIDDEN_MS;
+}
+
+/// What a reconnect that waits for a sign-in says, as two phrases, what
+/// happened and what to do: the loading view's two lines, over its link.
+export function signInLines() {
+  return ['Your sign-in has run out', 'Sign in again, and this page reconnects by itself'];
+}
+/// The bar's line for it: the two as sentences.
+export function signInLine() {
+  return signInLines().join('. ');
+}
+
+/// What the page adds to a Connect's failure when the proxy's address then
+/// asked for a sign-in, which the card's box reads (explainFailure).
+const SIGN_IN_ASKED = 'the address of the proxy asked for a sign-in';
+/// `text`, a failure whose socket never opened, with the answer after it.
+export function signInEnded(text) {
+  return `${typeof text === 'string' ? text : ''}; ${SIGN_IN_ASKED}`;
+}
+
+/// The BroadcastChannel (HTML 9.5) a page opened by Sign in again posts
+/// `{ kind: 'signed-in' }` on, which a page waiting for the sign-in hears as
+/// its cue to ask again at once.
+export const SIGN_IN_CHANNEL = 'remo-sign-in';
+/// The query word the loading view's link opens the page with.
+const SIGNED_IN = 'signed-in';
+/// Whether `search`, the page's `location.search`, says it was opened by
+/// Sign in again.
+export function signedInHere(search) {
+  if (typeof search !== 'string' || !search) return false;
+  return new URLSearchParams(search).has(SIGNED_IN);
+}
+/// `search` without the word, for the address the page then shows, '' when
+/// nothing is left.
+export function withoutSignedIn(search) {
+  if (typeof search !== 'string' || !search) return '';
+  const params = new URLSearchParams(search);
+  params.delete(SIGNED_IN);
+  const rest = params.toString();
+  return rest ? '?' + rest : '';
+}
+/// The status line of a page opened by Sign in again, which its card says
+/// plainly (cardBox).
+export const SIGNED_IN_SAID = 'signed in again: the remo tab you came from reconnects by itself';
+
 // ── A connection gone silent (R2-19, docs/audit/2026-11-06-release-review/) ─
 // A connection that dies with no FIN or RST reaching the browser (a laptop
 // woken on another network, an address that roamed) fires no close event
@@ -3953,8 +4070,7 @@ export function rejoinDropped(text, status) {
   const t = typeof text === 'string' ? text : '';
   const code = closeCodeIn(t);
   if (code === 1006 || code === 1001) return false;
-  return !(t.includes('websocket error before open') || t.includes('websocket closed before open')
-    || t.includes('waiting for the proxy to open the connection'));
+  return !(neverOpened(t) || t.includes('waiting for the proxy to open the connection'));
 }
 
 /// What the session bar says about audio, from three facts: whether the

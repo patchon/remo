@@ -9,7 +9,7 @@
 // user cannot see must never be what stops the page from loading.
 
 import {
-  backlogText, formatBytes, zoomed, ZOOM_ADVICE, SITE_BLOCKED, RESET_ADVICE, withResetAdvice,
+  backlogText, formatBytes, zoomed, ZOOM_ADVICE, SITE_BLOCKED, RESET_ADVICE, withResetAdvice, readProxyInfo,
   TAB_FULLSCREEN, normaliseAllScreensTab,
   CLIPBOARD_BOTH, CLIPBOARD_TO_REMOTE, CLIPBOARD_TO_LOCAL, CLIPBOARD_PAUSED, clipboardToLocal,
   CONTROLS_STRIP, CONTROLS_STRIP_BIDI, CONTROLS_KEEP, CLIPBOARD_MARKER_TITLE, CLIPBOARD_REFUSED_TITLE,
@@ -2222,11 +2222,12 @@ export function commitLink(version) {
 
 /// What the proxy takes from the page, from its proxy.json: whether it
 /// logs the page's debug lines, `true` alone meaning yes, so anything
-/// unreadable keeps the buttons that send them hidden.
+/// unreadable keeps the buttons that send them hidden. Read by input.mjs's
+/// readProxyInfo, the one reading of the file, which also tells the proxy's
+/// answer from a gateway's (gatewayAnswer).
 export function parseProxyInfo(text) {
-  let raw;
-  try { raw = JSON.parse(text); } catch (_) { return { debugLines: false }; }
-  return { debugLines: Boolean(raw) && typeof raw === 'object' && !Array.isArray(raw) && raw.debugLines === true };
+  const info = readProxyInfo(text);
+  return { debugLines: info !== null && info.debugLines === true };
 }
 
 /// What is said under the card's note: remo and the commit's first 8,
