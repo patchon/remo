@@ -4146,7 +4146,7 @@
     // The pure parts of the input layer (scancode table and flags, coordinate
     // clamp, wheel accumulator) live in input.mjs so input.test.mjs can
     // exercise them outside a browser; this file keeps the DOM wiring.
-    import { keyEvents, keyId, pressFlags, SEQUENCE_KEYS, MODIFIER_KEYS, LOCK_KEYS, toggleFlags,
+    import { keyEvents, keyId, pressFlags, SEQUENCE_KEYS, MODIFIER_KEYS, LOCK_KEYS, toggleFlags, modifierRecord, owedReleaseLine,
              releaseHeldKeys, BUTTON_MAP, pointerChord, heldToStage, sharpShrink, sessionTabTitle, faviconDataUrl, wheelRotations,
              surfaceDecoders, clipToRects, framePixels, keepLastKeyframe, wasmPanicked, decoderWatch, DECODER_SILENT_MS, workerVideo, wsUrlFor, proxyTarget, backlogText, audioMarkerText,
              debounce, connectAttempts, companionFeatures, allScreensFlow, windowSchedule,
@@ -15651,6 +15651,11 @@
     // when the matching keyup or pointerup never reaches the page (focus loss,
     // a pointer stream the browser took, the macOS Command quirk below).
     const heldKeys = new Map();
+    /// The modifier keys each window's view heard pressed, by the browser's
+    /// code, one window's as view 0: a release the browser never sent (a
+    /// Mac's Cmd+Shift+4) is let go at the next event that says the key is
+    /// up (letGoOwed, docs/design/2026-12-18-a-modifier-the-browser-never-let-go.md).
+    const modifiersHeard = modifierRecord();
     const pressedButtons = new Set();
     let lastMouse = { x: 0, y: 0 };
     /// Where the desktop was last pressed, each way a share of it, or null
@@ -15798,6 +15803,7 @@
     // word: the server that saw its keys pressed is gone.
     function resetInputState() {
       heldKeys.clear();
+      modifiersHeard.clear();
       pressedButtons.clear();
       pressedAt = null;
       wheelAcc.x = 0; wheelAcc.y = 0;
@@ -15997,7 +16003,25 @@
       tapTimer = { win, id };
     }
 
+    /// Before the one window handles event `e`: the release of every
+    /// modifier it pressed that `e` says is up, through the gates as the
+    /// keyup the browser never sent, and a line in Logs. `own` is the code
+    /// of `e` when it is a key event, whose own key is its to settle. A
+    /// Command the gate held back and never sent sends nothing: its owed
+    /// release must not be the bare tap that opens GNOME's Activities.
+    function letGoOwed(e, own) {
+      const owed = modifiersHeard.owed(0, e, own);
+      if (!owed.length) return;
+      const tapBefore = commandGate.tapPending();
+      for (const code of owed) {
+        pasteKeys.key(oneWindowGate({ view: 0, code, down: false, focused: true, meta: e.metaKey, at: e.timeStamp }));
+      }
+      if (!tapBefore && commandGate.tapPending()) commandGate.takeTap();
+      step('info', 'page', owedReleaseLine(owed));
+    }
+
     function releaseOneWindow() {
+      modifiersHeard.drop(0);
       pasteKeys.drop(0);
       if (altGr) altGr.drop(0);
       commandGate.drop(0);
@@ -16016,6 +16040,8 @@
       if (copyShared() && copyChord(e, isMac)) clipboardActions(clip, clip.writes.copy(0));
       else if (!paste && keyActivates(e.key)) clipboardGesture(0);
       if (!paste) e.preventDefault();
+      letGoOwed(e, e.code);
+      modifiersHeard.key(0, e.code, true);
       // Lock keys are not forwarded as scancodes: macOS Chrome fires keydown
       // when Caps Lock turns on and keyup when it turns off, which would leave
       // the server's lock state opposite to a Mac's after every second
@@ -16035,6 +16061,8 @@
       if (!controller) { cancelWhileReconnecting(e); return; }
       noteKeyLate(e, performance.now());
       e.preventDefault();
+      letGoOwed(e, e.code);
+      modifiersHeard.key(0, e.code, false);
       if (LOCK_KEYS.has(e.code)) { flushOneWindow(); syncLocks(e); return; }
       pasteKeys.key(oneWindowGate({ view: 0, code: physicalCode(e, false), down: false, focused: true, meta: e.metaKey, at: e.timeStamp }));
       if (oneWindowGated()) armTap(window);
@@ -18118,6 +18146,7 @@
       if (!e.isPrimary) return;
       notePointerLate(e, performance.now());
       e.preventDefault();
+      letGoOwed(e);
       canvas.focus();
       clipboardGesture(0);
       const btn = BUTTON_MAP[e.button];
@@ -18135,6 +18164,7 @@
       if (!e.isPrimary) return;
       notePointerLate(e, performance.now());
       if (historyButton(e)) e.preventDefault();
+      letGoOwed(e);
       const chord = pointerChord(e, canvas.hasPointerCapture(e.pointerId));
       const at = pointerCoords(e);
       if (chord && chord.down) { if (at) pressButton(chord.button, at, e); return; }
@@ -18153,6 +18183,7 @@
       if (!e.isPrimary) return;
       notePointerLate(e, performance.now());
       if (historyButton(e)) e.preventDefault();
+      letGoOwed(e);
       if (activatingPointer('pointerup', e.pointerType)) clipboardGesture(0);
       releaseButton(BUTTON_MAP[e.button], pointerCoords(e));
     });
@@ -18205,6 +18236,7 @@
     canvas.addEventListener('wheel', (e) => {
       if (!controller) { cancelWhileReconnecting(e); return; }
       e.preventDefault();
+      letGoOwed(e);
       flushOneWindow();
       // A page in CSS px, as the pixel deltas are: the canvas's store is in
       // device pixels, so at 2x a page counted twice its notches (BR-42).
@@ -20018,6 +20050,7 @@
       const i = inputView(view);
       if (i < 0) return;
       e.preventDefault();
+      letGoOwedView(i, e);
       view.canvas.focus();
       clipboardGesture(i);
       const button = BUTTON_MAP[e.button];
@@ -20057,6 +20090,7 @@
       if (historyButton(e)) e.preventDefault();
       const i = inputView(view);
       if (i < 0) return;
+      letGoOwedView(i, e);
       const at = viewPoint(i, e);
       const chord = pointerChord(e, view.canvas.hasPointerCapture(e.pointerId));
       if (chord) {
@@ -20084,6 +20118,7 @@
       if (historyButton(e)) e.preventDefault();
       const i = inputView(view);
       if (i < 0) return;
+      letGoOwedView(i, e);
       if (activatingPointer('pointerup', e.pointerType)) clipboardGesture(i);
       const button = BUTTON_MAP[e.button];
       if (!button) return;
@@ -20136,6 +20171,7 @@
       const i = inputView(view);
       if (i < 0) return;
       e.preventDefault();
+      letGoOwedView(i, e);
       const at = viewPoint(i, e);
       if (!at) return;
       flushCommand();
@@ -20174,6 +20210,8 @@
       if (i < 0) return;
       // The event's time is its own window's, as is the clock read here.
       noteKeyLate(e, view.doc.defaultView.performance.now());
+      letGoOwedView(i, e, e.code);
+      modifiersHeard.key(i, e.code, down);
       if (down && closesWindow(e, isMac)) {
         commandGate.drop(i);
         return;
@@ -20198,6 +20236,19 @@
       armTap(view.doc.defaultView);
     }
 
+    /// Before view `i` handles event `e`: the release of every modifier
+    /// that view pressed that `e` says is up, as in one window (letGoOwed).
+    function letGoOwedView(i, e, own) {
+      const owed = modifiersHeard.owed(i, e, own);
+      if (!owed.length) return;
+      const tapBefore = commandGate.tapPending();
+      pasteKeys.key(owed
+        .flatMap((code) => altGrKeys({ view: i, code, down: false, focused: true, meta: e.metaKey, at: e.timeStamp }))
+        .flatMap((k) => commandGate.key(k)));
+      if (!tapBefore && commandGate.tapPending()) commandGate.takeTap();
+      step('info', 'page', owedReleaseLine(owed));
+    }
+
     /// A view's keys, from `target`: the tab's from its view's canvas, as
     /// the one-window page's are, so the bar's controls keep theirs; the
     /// companion's from its document, where nothing else takes a key once
@@ -20217,6 +20268,7 @@
     /// that the release finds nothing of it held (the clipboard's "The
     /// window blurs first"); item 6's view taken away is this too.
     function releaseView(i) {
+      modifiersHeard.drop(i);
       pasteKeys.drop(i);
       if (altGr) altGr.drop(i);
       commandGate.drop(i);
@@ -20227,6 +20279,7 @@
     /// that holds it is over, or a redirected login is a new one on the
     /// server with nothing pressed.
     function forgetInput() {
+      modifiersHeard.clear();
       pasteKeys.clear();
       allScreensInput.clear();
       commandGate.clear();

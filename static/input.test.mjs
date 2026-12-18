@@ -1470,6 +1470,61 @@ function altGrOnClock() {
   };
 }
 
+// ── A modifier the browser never let go ────────────────────────────────────
+// docs/design/2026-12-18-a-modifier-the-browser-never-let-go.md.
+test("modifierRecord hands back, once, the modifiers an event says are up, the last pressed first", () => {
+  const r = input.modifierRecord();
+  r.key(0, 'MetaLeft', true);
+  r.key(0, 'ShiftLeft', true);
+  r.key(0, 'KeyA', true);
+  eq(r.owed(0, { metaKey: true, shiftKey: true }), [], 'still active');
+  eq(r.owed(0, {}), [], 'an event without the flags says nothing');
+  eq(r.owed(0, { metaKey: true, shiftKey: false }, 'ShiftLeft'), [], "the event's own key is the event's");
+  eq(r.owed(0, { metaKey: false, shiftKey: false }), ['ShiftLeft', 'MetaLeft'], 'the last pressed first; A is no modifier');
+  eq(r.owed(0, { metaKey: false, shiftKey: false }), [], 'once');
+  // A release heard forgets, and a flag that says a key is down presses nothing.
+  r.key(0, 'ControlLeft', true);
+  r.key(0, 'ControlLeft', false);
+  eq(r.owed(0, { ctrlKey: false }), []);
+  eq(r.owed(0, { ctrlKey: true, altKey: true }), []);
+  // Both Shifts down, one let go: the flag still says Shift.
+  r.key(0, 'ShiftLeft', true);
+  r.key(0, 'ShiftRight', true);
+  r.key(0, 'ShiftLeft', false);
+  eq(r.owed(0, { shiftKey: true }), []);
+  eq(r.owed(0, { shiftKey: false }), ['ShiftRight']);
+});
+
+test('modifierRecord keeps an Alt or Control key while the event says AltGraph, and keeps each view its own', () => {
+  const r = input.modifierRecord();
+  for (const code of ['ControlLeft', 'AltRight', 'AltLeft', 'ShiftLeft']) r.key(0, code, true);
+  const altGraph = (m) => m === 'AltGraph';
+  eq(r.owed(0, { ctrlKey: false, altKey: false, shiftKey: true, getModifierState: altGraph }), [],
+     "Windows' AltGr sets Control and Alt, Linux's AltGraph alone");
+  eq(r.owed(0, { ctrlKey: false, altKey: false, shiftKey: false, getModifierState: altGraph }), ['ShiftLeft'], 'Shift is not AltGraph');
+  eq(r.owed(0, { ctrlKey: false, altKey: false, getModifierState: () => false }), ['AltLeft', 'AltRight', 'ControlLeft']);
+  r.key(0, 'ShiftLeft', true);
+  r.key(1, 'ShiftLeft', true);
+  eq(r.owed(1, { shiftKey: true }), [], "view 1's own event");
+  eq(r.owed(0, { shiftKey: false }), ['ShiftLeft'], "view 0's Shift, not view 1's");
+  eq(r.owed(1, { shiftKey: false }), ['ShiftLeft']);
+  r.key(0, 'ShiftLeft', true);
+  r.key(1, 'ShiftLeft', true);
+  r.drop(0);
+  eq([r.owed(0, { shiftKey: false }), r.owed(1, { shiftKey: false })], [[], ['ShiftLeft']], 'drop(view) forgets that view alone');
+  r.key(0, 'MetaRight', true);
+  r.clear();
+  eq(r.owed(0, { metaKey: false }), [], 'clear() forgets every view');
+});
+
+test("owedReleaseLine names the keys let go, in the log's style", () => {
+  eq(input.owedReleaseLine(['ShiftLeft']), 'let go of ShiftLeft: the browser sent no release, and the next event said it was up');
+  eq(input.owedReleaseLine(['ShiftLeft', 'MetaLeft']),
+     'let go of ShiftLeft and MetaLeft: the browser sent no release, and the next event said they were up');
+  eq(input.owedReleaseLine(['ShiftLeft', 'AltLeft', 'MetaLeft']),
+     'let go of ShiftLeft, AltLeft and MetaLeft: the browser sent no release, and the next event said they were up');
+});
+
 // ── § and < on a Mac (docs/design/2026-11-05-mac-iso-keys.md) ─────────────
 test('isoKeysSwapped reads the two keys by what they type, as measured on an ISO Mac keyboard with the Swedish layout', () => {
   // Chrome 156 on an ISO Mac keyboard with the Swedish layout, 2026-11-05: < and > from the key
@@ -24639,6 +24694,116 @@ pageRun('a one-window session off Windows, run: a left Ctrl goes out at once, as
   const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { platform: 'Linux x86_64' }));
   run.el('rdp-canvas').dispatch('keydown', keyEvent('ControlLeft', { timeStamp: 100 }));
   eq(keysOf(wireOf(run)), [['key_down', 0, 0x1D]]);
+});
+
+// docs/design/2026-12-18-a-modifier-the-browser-never-let-go.md: on a Mac,
+// Cmd+Shift+4 hands the keyboard to macOS's screenshot, and Chrome hears
+// Command and Shift go down and is not told they came up. The remote
+// desktop then held Shift: Escape reached Ghostty as Shift+Escape, and a
+// click on Dash to Panel's entry was its Shift+click, which minimises.
+const OWED_LINE = (el) => detailLines(el).filter(([, source, line]) => source === 'page' && line.startsWith('let go of')).map(([, , line]) => line);
+pageRun("a one-window session on a Mac, run: a modifier whose release the browser never sent is let go before the next event that says it is up", async (text) => {
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, KEYS_AS_TYPED));
+  const canvas = run.el('rdp-canvas');
+  const at = { button: 0, buttons: 1, clientX: 100, clientY: 144 };
+  const calls = (wire) => wire.map((c) => c.slice(0, 3));
+  // Cmd+Shift+4: Command goes out at Shift's press, and the 4 is macOS's.
+  canvas.dispatch('keydown', keyEvent('MetaLeft', { metaKey: true }));
+  canvas.dispatch('keydown', keyEvent('ShiftLeft', { metaKey: true, shiftKey: true }));
+  eq(keysOf(wireOf(run)), [META, ['key_down', 0, 0x2A]]);
+  canvas.dispatch('pointermove', mouse({ clientX: 100, clientY: 144, metaKey: true, shiftKey: true }));
+  eq(keysOf(wireOf(run)), [], 'a move while both are down lets nothing go');
+  // The screenshot is over, and no keyup came: the next click says both are up.
+  canvas.dispatch('pointerdown', mouse({ ...at, metaKey: false, shiftKey: false }));
+  eq(calls(wireOf(run)), [['key_up', 0, 0x2A], META_UP, ['mouse_button', 1, true]], 'let go, the last pressed first, before the press');
+  canvas.dispatch('pointerup', mouse({ ...at, buttons: 0, metaKey: false, shiftKey: false }));
+  eq(calls(wireOf(run)), [['mouse_button', 1, false]], 'once');
+  eq(OWED_LINE(run.el), ['let go of ShiftLeft and MetaLeft: the browser sent no release, and the next event said they were up'], 'said in Logs');
+  // A key the same: Control's release goes before the key that says it is up.
+  canvas.dispatch('keydown', keyEvent('ControlLeft', { ctrlKey: true }));
+  canvas.dispatch('keydown', keyEvent('KeyA', { key: 'a', ctrlKey: false }));
+  canvas.dispatch('keyup', keyEvent('KeyA', { key: 'a', ctrlKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x1D], ['key_up', 0, 0x1D], ['key_down', 0, 0x1E], ['key_up', 0, 0x1E]], 'a key');
+  canvas.dispatch('keydown', keyEvent('AltLeft', { altKey: true }));
+  canvas.dispatch('keydown', keyEvent('KeyB', { key: 'b', altKey: true }));
+  canvas.dispatch('keyup', keyEvent('KeyB', { key: 'b', altKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x38], ['key_down', 0, 0x30], ['key_up', 0, 0x38], ['key_up', 0, 0x30]], 'a keyup');
+  // And a wheel.
+  canvas.dispatch('keydown', keyEvent('AltLeft', { altKey: true }));
+  canvas.dispatch('wheel', { clientX: 100, clientY: 144, deltaX: 0, deltaY: 50, deltaMode: 0, getModifierState: () => false, altKey: false });
+  eq(wireOf(run).map(([call]) => call).slice(0, 3), ['key_down', 'key_up', 'mouse_wheel'], 'a wheel');
+  // A key's own keyup is its release: one, not two.
+  canvas.dispatch('keydown', keyEvent('ShiftRight', { shiftKey: true }));
+  canvas.dispatch('keyup', keyEvent('ShiftRight', { shiftKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x36], ['key_up', 0, 0x36]], "a key's own release");
+  // An event without the flags says nothing, and a flag that says a key is
+  // down presses nothing.
+  canvas.dispatch('keydown', keyEvent('ShiftLeft', { shiftKey: true }));
+  canvas.dispatch('pointermove', mouse({ clientX: 110, clientY: 144 }));
+  canvas.dispatch('pointermove', mouse({ clientX: 120, clientY: 144, ctrlKey: true, shiftKey: true }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x2A]], 'nothing let go, nothing pressed');
+  canvas.dispatch('keyup', keyEvent('ShiftLeft', { shiftKey: false }));
+  eq(keysOf(wireOf(run)), [['key_up', 0, 0x2A]]);
+  eq(OWED_LINE(run.el).length, 4, 'a line each time');
+});
+
+pageRun("a one-window session on a Mac, run: a Command held back whose release the browser never sent is forgotten, with no Super tap", async (text) => {
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, KEYS_AS_TYPED));
+  const canvas = run.el('rdp-canvas');
+  canvas.dispatch('keydown', keyEvent('MetaLeft', { metaKey: true }));
+  eq(keysOf(wireOf(run)), [], 'held back, as a Cmd+Tab would leave it');
+  canvas.dispatch('pointermove', mouse({ clientX: 100, clientY: 144, metaKey: false }));
+  canvas.dispatch('keydown', keyEvent('KeyA', { key: 'a', metaKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x1E]], 'no Super, held or tapped: Activities stays shut and A is not Super+A');
+  eq(OWED_LINE(run.el), ['let go of MetaLeft: the browser sent no release, and the next event said it was up']);
+});
+
+pageRun("a one-window session on Windows, run: AltGr is not let go by the key it types, whose event says AltGraph alone", async (text) => {
+  const run = await oneWindowLive(text, '1280 × 800', await runPage(text, { platform: 'Win32', ...KEYS_AS_TYPED }));
+  const canvas = run.el('rdp-canvas');
+  const altGraph = (m) => m === 'AltGraph';
+  canvas.dispatch('keydown', keyEvent('ControlLeft', { timeStamp: 100, ctrlKey: true }));
+  canvas.dispatch('keydown', keyEvent('AltRight', { timeStamp: 100.3, key: 'AltGraph', ctrlKey: true, altKey: true, getModifierState: altGraph }));
+  canvas.dispatch('keydown', keyEvent('IntlBackslash', { timeStamp: 200, key: '|', ctrlKey: false, altKey: false, getModifierState: altGraph }));
+  canvas.dispatch('keyup', keyEvent('IntlBackslash', { timeStamp: 260, key: '|', ctrlKey: false, altKey: false, getModifierState: altGraph }));
+  canvas.dispatch('keyup', keyEvent('ControlLeft', { timeStamp: 300, ctrlKey: false, altKey: true, getModifierState: altGraph }));
+  canvas.dispatch('keyup', keyEvent('AltRight', { timeStamp: 300.4, key: 'AltGraph', ctrlKey: false, altKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0x100, 0x38], ['key_down', 0, 0x56], ['key_up', 0, 0x56], ['key_up', 0x100, 0x38]]);
+  eq(OWED_LINE(run.el), [], 'nothing owed');
+});
+
+pageRun("Use all screens, run: a modifier whose release the browser never sent is let go by the next event of the view it was pressed in", async (text) => {
+  const run = await cInputLive(text, null, KEYS_AS_TYPED);
+  const lgDoc = run.popup.doc;
+  const calls = (wire) => wire.map((c) => c.slice(0, 3));
+  run.tabView.dispatch('keydown', keyEvent('ShiftLeft', { shiftKey: true }));
+  lgDoc.dispatch('keydown', keyEvent('KeyA', { key: 'a', shiftKey: false }));
+  lgDoc.dispatch('keyup', keyEvent('KeyA', { key: 'a', shiftKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x2A], ['key_down', 0, 0x1E], ['key_up', 0, 0x1E]], "the companion's event says nothing of the tab's keys");
+  run.tabView.dispatch('pointerdown', mouse({ button: 0, buttons: 1, clientX: 100, clientY: 144, shiftKey: false }));
+  eq(calls(wireOf(run)), [['key_up', 0, 0x2A], ['mouse_button', 1, true]], "the tab's own press lets it go first");
+  run.tabView.dispatch('pointerup', mouse({ button: 0, buttons: 0, clientX: 100, clientY: 144, shiftKey: false }));
+  wireOf(run);
+  // The companion's keys: a key's press and a key's release.
+  lgDoc.dispatch('keydown', keyEvent('ShiftLeft', { shiftKey: true }));
+  lgDoc.dispatch('keydown', keyEvent('KeyB', { key: 'b', shiftKey: false }));
+  lgDoc.dispatch('keyup', keyEvent('KeyB', { key: 'b', shiftKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x2A], ['key_up', 0, 0x2A], ['key_down', 0, 0x30], ['key_up', 0, 0x30]], 'a press');
+  lgDoc.dispatch('keydown', keyEvent('AltLeft', { altKey: true }));
+  lgDoc.dispatch('keydown', keyEvent('KeyB', { key: 'b', altKey: true }));
+  lgDoc.dispatch('keyup', keyEvent('KeyB', { key: 'b', altKey: false }));
+  eq(keysOf(wireOf(run)), [['key_down', 0, 0x38], ['key_down', 0, 0x30], ['key_up', 0, 0x38], ['key_up', 0, 0x30]], 'a release');
+  // The companion's moves, presses, releases and wheel the same.
+  for (const [what, fire] of [
+    ['a move', () => run.lgView.dispatch('pointermove', mouse({ clientX: 200, clientY: 200, ctrlKey: false }))],
+    ['a release', () => run.lgView.dispatch('pointerup', mouse({ button: 0, buttons: 0, clientX: 200, clientY: 200, ctrlKey: false }))],
+    ['a wheel', () => run.lgView.dispatch('wheel', { clientX: 200, clientY: 200, deltaX: 0, deltaY: 50, deltaMode: 0, getModifierState: () => false, ctrlKey: false })],
+  ]) {
+    lgDoc.dispatch('keydown', keyEvent('ControlLeft', { ctrlKey: true }));
+    fire();
+    eq(keysOf(wireOf(run)), [['key_down', 0, 0x1D], ['key_up', 0, 0x1D]], what);
+  }
+  eq(OWED_LINE(run.el).length, 6, 'a line each time');
 });
 
 // docs/design/2026-11-05-mac-iso-keys.md: what Chrome 156 said on an

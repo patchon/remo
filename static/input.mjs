@@ -229,6 +229,78 @@ export const MODIFIER_KEYS = new Set(
   ['ShiftLeft', 'ShiftRight', 'ControlLeft', 'ControlRight',
    'AltLeft', 'AltRight', 'MetaLeft', 'MetaRight'].map(c => keyId(codeToRdp(c))));
 
+// ── A modifier the browser never let go ────────────────────────────────────
+// docs/design/2026-12-18-a-modifier-the-browser-never-let-go.md: on a Mac,
+// Cmd+Shift+4 hands the keyboard to macOS's screenshot, and Chrome hears
+// Command and Shift go down and is not told they came up, so the remote
+// desktop held Shift until it was next pressed. Every keyboard, mouse,
+// pointer and wheel event says which modifiers are active as it fires
+// (UI Events, the MouseEvent and KeyboardEvent interfaces), so the page
+// lets go of a modifier it pressed once an event says it is up.
+
+/// Each modifier key by the browser's code, and the flag of an event's that
+/// says it is active (UI Events: shiftKey, ctrlKey, altKey, metaKey).
+export const MODIFIER_FLAGS = new Map([
+  ['ShiftLeft', 'shiftKey'], ['ShiftRight', 'shiftKey'],
+  ['ControlLeft', 'ctrlKey'], ['ControlRight', 'ctrlKey'],
+  ['AltLeft', 'altKey'], ['AltRight', 'altKey'],
+  ['MetaLeft', 'metaKey'], ['MetaRight', 'metaKey'],
+]);
+
+/// The modifier keys each view heard pressed and not yet released, by the
+/// browser's code: `key(view, code, down)` at each key event, and
+/// `owed(view, e, own)` before an event of that view is handled, which
+/// hands back, the last pressed first, the keys event `e` says are up and
+/// forgets them, so that the page sends their releases as the keyups the
+/// browser owed. `own` is the code of `e` when it is a key event: its own
+/// key is the event's to settle, its keyup being the release itself.
+/// Only a flag that is `false` says a key is up, so an event without the
+/// flags says nothing. An Alt or Control key stays while the event says
+/// AltGraph is active: Windows' AltGr sets Control and Alt with it and
+/// Linux's AltGraph alone, and the key AltGr types must not let it go.
+/// `drop(view)` forgets a view's keys, as its blur lets them go;
+/// `clear()` forgets every view's.
+export function modifierRecord() {
+  const down = new Map();
+  return {
+    key(view, code, isDown) {
+      if (!MODIFIER_FLAGS.has(code)) return;
+      let codes = down.get(view);
+      if (isDown) {
+        if (!codes) down.set(view, codes = new Set());
+        codes.delete(code);
+        codes.add(code);
+      } else if (codes) {
+        codes.delete(code);
+        if (!codes.size) down.delete(view);
+      }
+    },
+    owed(view, e, own) {
+      const codes = down.get(view);
+      if (!codes || !e) return [];
+      const altGraph = typeof e.getModifierState === 'function' && e.getModifierState('AltGraph') === true;
+      const out = [];
+      for (const code of codes) {
+        if (code === own || e[MODIFIER_FLAGS.get(code)] !== false) continue;
+        if (altGraph && (code.startsWith('Alt') || code.startsWith('Control'))) continue;
+        out.push(code);
+      }
+      for (const code of out) codes.delete(code);
+      if (!codes.size) down.delete(view);
+      return out.reverse();
+    },
+    drop(view) { down.delete(view); },
+    clear() { down.clear(); },
+  };
+}
+
+/// The line Logs gets when the page lets go of the keys `codes` (owed's
+/// answer) for the browser.
+export function owedReleaseLine(codes) {
+  const names = codes.length > 1 ? codes.slice(0, -1).join(', ') + ' and ' + codes[codes.length - 1] : String(codes[0]);
+  return `let go of ${names}: the browser sent no release, and the next event said ${codes.length > 1 ? 'they were' : 'it was'} up`;
+}
+
 // Not forwarded as scancodes; their state travels in a TS_SYNC_EVENT.
 export const LOCK_KEYS = new Set(['CapsLock', 'NumLock', 'ScrollLock']);
 
