@@ -42,8 +42,9 @@ person lets go of Command and Shift, the release goes to the screenshot, and Chr
 told. Chrome's window keeps the focus, so no blur lets go either. The page then believes
 Shift is down, and so does the remote desktop, until Shift is next pressed and released.
 
-This is read from the code and the report. It is not measured on a Mac. The Logs line below
-is the measurement.
+This is read from the code and the report. It was not measured on a Mac before the change;
+the Logs line below is the measurement, and the maintainer's Mac gave it the same evening
+(section 4).
 
 ## 3. The rule
 
@@ -97,3 +98,6 @@ at that moment. Nothing waits, and no timer is involved.
   the desktop. Logs should have a `let go of ShiftLeft` line, naming MetaLeft too if Command's
   release was lost as well (Ghostty's modifier 2 says the remote desktop held Shift alone),
   and Escape in Ghostty should be plain Escape.
+  Seen by the maintainer on testhost's deployment the same evening: Logs said `let go of
+  ShiftLeft and MetaLeft: the browser sent no release, and the next event said they were up`,
+  twice. So Chrome on the Mac lost both releases, and its next event said both keys were up.
