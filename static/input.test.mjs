@@ -6557,20 +6557,30 @@ test("barWords: the bar's status line and the session's activity say the program
 test('connectLog keeps every line of an attempt with its time, source and level', () => {
   const log = input.connectLog({ limit: 4 });
   log.start(1000);
-  log.add('info', 'page', 'Connecting to rdp@testhost', 1000);
-  log.add('info', 'proxy', 'connected to 127.0.0.1:3389 in 2 ms', 1012.4);
+  // Each line keeps the wall clock's time as it came, `at`, beside its time
+  // since the log began (docs/design/2026-12-18-logs-time-of-day.md); a
+  // line given none has none.
+  const day = Date.UTC(2026, 11, 18, 15, 8, 6, 123);
+  log.add('info', 'page', 'Connecting to rdp@testhost', 1000, day);
+  log.add('info', 'proxy', 'connected to 127.0.0.1:3389 in 2 ms', 1012.4, day + 12);
   log.add('debug', 'core', '[X224] the server selected HYBRID', 1100);
   eq(log.lines(), [
-    { ms: 0, level: 'info', source: 'page', text: 'Connecting to rdp@testhost' },
-    { ms: 12, level: 'info', source: 'proxy', text: 'connected to 127.0.0.1:3389 in 2 ms' },
-    { ms: 100, level: 'debug', source: 'core', text: '[X224] the server selected HYBRID' },
+    { ms: 0, at: day, level: 'info', source: 'page', text: 'Connecting to rdp@testhost' },
+    { ms: 12, at: day + 12, level: 'info', source: 'proxy', text: 'connected to 127.0.0.1:3389 in 2 ms' },
+    { ms: 100, at: null, level: 'debug', source: 'core', text: '[X224] the server selected HYBRID' },
   ]);
+  // Copy writes each line with the time it is given, the time of day's
+  // where Logs shows that.
+  eq(log.asText((l) => input.formatClockTime(l.at, -60)).split('\n'),
+     ['16:08:06.123  page   info   Connecting to rdp@testhost', '16:08:06.135  proxy  info   connected to 127.0.0.1:3389 in 2 ms',
+      '  core   debug  [X224] the server selected HYBRID'], 'the words given, none for a line with no time of day');
+  eq(log.asText().split('\n')[1], '+0.012 s  proxy  info   connected to 127.0.0.1:3389 in 2 ms', 'by default the time since Connect');
   // The summary while connecting is the last line a person reads as a step:
   // a debug line is detail under it.
   eq(log.latest(), 'connected to 127.0.0.1:3389 in 2 ms');
   // A level or source it does not know is kept, as the plainest kind.
   log.add('trace', 'elsewhere', 'odd', 1200);
-  eq(log.lines()[3], { ms: 200, level: 'debug', source: 'page', text: 'odd' });
+  eq(log.lines()[3], { ms: 200, at: null, level: 'debug', source: 'page', text: 'odd' });
   // Past the limit the oldest after the first lines go, and the copy says
   // how many where they were.
   log.add('error', 'core', 'the end', 1300);
@@ -6578,7 +6588,9 @@ test('connectLog keeps every line of an attempt with its time, source and level'
   eq(log.dropped(), 1);
   eq(log.asText().split('\n')[1], '(1 line not kept)');
   eq(log.asText().split('\n').pop(), '+0.300 s  core   error  the end');
-  eq(log.last(), { ms: 300, level: 'error', source: 'core', text: 'the end' });
+  eq(log.last(), { ms: 300, at: null, level: 'error', source: 'core', text: 'the end' });
+  log.add('info', 'core', 'a time of day that is not one', 1400, 'noon');
+  eq(log.last().at, null, 'a time of day that is no number is none');
   // A new attempt starts over.
   log.start(5000);
   eq([log.lines(), log.dropped(), log.latest()], [[], 0, '']);
@@ -8266,6 +8278,29 @@ test('viewTransform is the CSS transform for a view of a box laid out at its cor
 test("edgeForArrow is the grip's arrow keys", () => {
   eq(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].map(input.edgeForArrow), ['top', 'bottom', 'left', 'right']);
   eq([input.edgeForArrow('Enter'), input.edgeForArrow('KeyW')], [null, null]);
+});
+
+test('formatClockTime is the time of day a Logs line came, local, 24 hours, to the millisecond', () => {
+  // docs/design/2026-12-18-logs-time-of-day.md. The offset is Date's
+  // getTimezoneOffset of the line's own moment: minutes behind UTC.
+  const at = Date.UTC(2026, 11, 18, 15, 8, 6, 123);
+  eq(input.formatClockTime(at, -60), '16:08:06.123', 'an hour ahead of UTC, as Central Europe in winter');
+  eq(input.formatClockTime(at, 0), '15:08:06.123');
+  eq(input.formatClockTime(Date.UTC(2026, 6, 1, 6, 5, 4, 0), -120), '08:05:04.000', 'summer time, a morning padded to two digits');
+  eq(input.formatClockTime(Date.UTC(2026, 11, 18, 23, 30, 0, 7), -60), '00:30:00.007', 'past midnight here, a millisecond padded to three');
+  eq(input.formatClockTime(Date.UTC(2026, 11, 18, 4, 0, 0, 0), 300), '23:00:00.000', 'behind UTC, the evening before');
+  eq(input.formatClockTime(Date.UTC(2026, 11, 18, 15, 30, 0, 0), -330), '21:00:00.000', 'an offset of half an hour');
+  eq(input.formatClockTime(at + 0.6, -60), '16:08:06.124', 'a fraction of a millisecond rounded');
+  eq([input.formatClockTime(NaN, 0), input.formatClockTime(undefined, 0), input.formatClockTime(null, 0)], ['', '', ''], 'no time of day, none');
+  eq(input.formatClockTime(at, NaN), '15:08:06.123', 'no offset read, UTC');
+});
+
+test("logTimeTitle names a Logs line's date and time of day, and its time since the log began", () => {
+  const at = Date.UTC(2026, 11, 18, 15, 8, 6, 123);
+  eq(input.logTimeTitle(12345, at, -60), '2026-12-18 16:08:06.123 (+12.345 s)');
+  eq(input.logTimeTitle(0, Date.UTC(2026, 11, 31, 23, 0, 0, 0), -60), '2027-01-01 00:00:00.000 (+0.000 s)', "the date is this computer's");
+  eq(input.logTimeTitle(0, Date.UTC(2026, 2, 1, 1, 0, 0, 0), 120), '2026-02-28 23:00:00.000 (+0.000 s)', 'and back over a month');
+  eq(input.logTimeTitle(5, null, 0), '+0.005 s', 'no time of day, the elapsed time alone');
 });
 
 test('formatStepTime is seconds since Connect, to the millisecond', () => {
@@ -18160,7 +18195,7 @@ async function runPage(text, how = {}) {
   // Logs' heading and tools, and its box's lines and hint, nested as the
   // markup has them, so Pop out's move of the two takes them along.
   for (const [parent, kids] of [['detailsTop', ['detailsFilter', 'detailsTools', 'detailsLevels']],
-    ['detailsTools', ['detailsCopy', 'detailsOrder', 'detailsWrap', 'detailsSend']], ['detailsBox', ['detailsScroll', 'detailsHint']],
+    ['detailsTools', ['detailsCopy', 'detailsClock', 'detailsOrder', 'detailsWrap', 'detailsSend']], ['detailsBox', ['detailsScroll', 'detailsHint']],
     ['detailsScroll', ['detailsLines']],
     // Statistics' two buttons in their span, which drawStatistics moves.
     ['paneStatistics', ['statsTools', 'statsBody']], ['statsTools', ['statsSend', 'statsStream']],
@@ -28775,11 +28810,18 @@ pageRun("Logs' tools are icons at its heading's end, outside the log: Copy, Newe
   // window on 2026-10-29 (docs/design/2026-10-29-one-log.md, step 4).
   const head = text.slice(text.indexOf('<div id="detailsTop">'), text.indexOf('<div class="boxed" id="detailsBox">'));
   const at = (id) => head.indexOf('id="' + id + '"');
-  eq([at('detailsTools') > 0, at('detailsCopy') < at('detailsOrder'), at('detailsOrder') < at('detailsWrap'), at('detailsWrap') < at('detailsSend')],
-     [true, true, true, true], "in the heading's row, outside the log, Copy, the arrows, Wrap lines, then Send");
-  for (const [id, label] of [['detailsCopy', 'Copy'], ['detailsOrder', 'Newest first'], ['detailsWrap', 'Wrap lines'], ['detailsSend', "Send to the server's log"]]) {
+  eq([at('detailsTools') > 0, at('detailsCopy') < at('detailsClock'), at('detailsClock') < at('detailsOrder'), at('detailsOrder') < at('detailsWrap'), at('detailsWrap') < at('detailsSend')],
+     [true, true, true, true, true], "in the heading's row, outside the log, Copy, the clock, the arrows, Wrap lines, then Send");
+  for (const [id, label] of [['detailsCopy', 'Copy'], ['detailsClock', 'Time of day'], ['detailsOrder', 'Newest first'], ['detailsWrap', 'Wrap lines'], ['detailsSend', "Send to the server's log"]]) {
     const button = new RegExp('<button type="button" id="' + id + '" class="logBtn"[^>]*aria-label="' + label + '"[^>]*>\\s*<svg');
     eq(button.test(head), true, id + ': an icon named ' + label);
+  }
+  // Hidden in the markup, and shown once the log has lines: the run's fake
+  // reads no hidden attribute, so this is read off the page.
+  const shown = functionBody(text, 'showDetailsCopy');
+  for (const id of ['detailsCopy', 'detailsClock', 'detailsOrder', 'detailsWrap']) {
+    eq([new RegExp('id="' + id + '"[^>]* hidden><svg').test(head), shown.includes(id + 'El.hidden = !any;')], [true, true],
+       id + ': hidden until the log has lines');
   }
   eq(['detailsPop', 'detailsAway'].filter((id) => text.includes(`id="${id}"`)), [], "Logs' own Pop out and its note are gone");
   const pop = text.slice(text.indexOf('id="sessPop"'), text.indexOf('</button>', text.indexOf('id="sessPop"')));
@@ -28894,6 +28936,54 @@ pageRun("Logs' long lines wrap until Wrap lines is off, then scroll sideways, an
      "one line each, this browser's");
   el('detailsWrap').dispatch('click');
   eq([el('detailsLines').dataset.wrap, 'debugWrap' in storedPrefs(run)], ['true', false], 'and back, stored no more');
+});
+
+pageRun("Logs' Time of day shows each line's time of day in place of its time since Connect, this browser's, the width, title, filter and Copy following", async (text) => {
+  // docs/design/2026-12-18-logs-time-of-day.md, the maintainer's ask of 2026-12-18.
+  const run = await barLive(text);
+  const { el } = run;
+  showInfo(el);
+  el('navLogs').dispatch('click');
+  // A line written at a moment of our own: the page reads Date.now() as each
+  // line comes, never the log's start plus the elapsed time.
+  const at = Date.UTC(2026, 11, 18, 15, 8, 6, 123);
+  const realNow = Date.now;
+  Date.now = () => at;
+  try { run.stepSink('info', 'core', 'the line to find'); } finally { Date.now = realNow; }
+  run.stepSink('info', 'core', 'a line of now');
+  const lines = el('detailsLines').children;
+  const li = lines.find((l) => l.children[3].textContent === 'the line to find');
+  const clock = input.formatClockTime(at, new Date(at).getTimezoneOffset());
+  const elapsed = li.children[0].textContent;
+  const widest = Math.max(...lines.map((l) => l.children[0].textContent.length));
+  eq([el('detailsClock').hidden, el('detailsClock').getAttribute('aria-pressed'), /^\+\d+\.\d{3} s$/.test(elapsed), el('detailsLines').style['--time-ch']],
+     [false, 'false', true, widest + 'ch'], 'off by default: the time since Connect, as before');
+  eq(li.children[0].title, input.logTimeTitle(Math.round((Number(elapsed.slice(1, -2)) * 1000)), at, new Date(at).getTimezoneOffset()),
+     "the title the line's date, time of day and elapsed time");
+  eq(li.children[0].title.includes(clock), true, 'the time of day there too');
+  el('detailsClock').dispatch('click');
+  eq([el('detailsClock').getAttribute('aria-pressed'), storedPrefs(run).debugClock, li.children[0].textContent, el('detailsLines').style['--time-ch']],
+     ['true', true, clock, '12ch'], "on: the time of day, this browser's, stored, the column its twelve characters");
+  eq(lines.every((l) => /^\d\d:\d\d:\d\d\.\d{3}$/.test(l.children[0].textContent)), true, 'every line');
+  eq(li.children[0].title.endsWith('(' + elapsed + ')'), true, 'the title still names the elapsed time');
+  run.stepSink('info', 'core', 'a line while it shows');
+  eq(/^\d\d:\d\d:\d\d\.\d{3}$/.test(lines.at(-1).children[0].textContent), true, 'a line that comes meanwhile shows its time of day');
+  // The filter reads the time as the column shows it.
+  el('detailsFilter').value = clock;
+  el('detailsFilter').dispatch('input');
+  eq([li.hidden, lines.filter((l) => !l.hidden).length], [false, 1], 'the time of day found');
+  run.tab.navigator.userActivation = { isActive: true };
+  let copied = '';
+  run.tab.navigator.clipboard = { writeText: (t) => { copied = t; return Promise.resolve(); } };
+  el('detailsCopy').dispatch('click');
+  await flush();
+  eq(copied.split('\n').find((l) => l.endsWith('the line to find')), clock + '  core   info   the line to find', 'Copy writes the time shown');
+  el('detailsClock').dispatch('click');
+  eq([el('detailsClock').getAttribute('aria-pressed'), 'debugClock' in storedPrefs(run), li.children[0].textContent, el('detailsLines').style['--time-ch']],
+     ['false', false, elapsed, widest + 'ch'], 'and back, stored no more, the column as wide as before');
+  eq(li.hidden, true, 'the filter applied again: the time of day is no longer what the line reads');
+  el('detailsFilter').value = '';
+  el('detailsFilter').dispatch('input');
 });
 
 /// The three topics of the session view, held: once popped out they are in
@@ -32985,7 +33075,7 @@ pageRun('on a touch screen the bar keeps its edge until the finger is 80 px from
   const pageLines = detailLines(el).filter(([, source]) => source === 'page').map(([, , line]) => line);
   eq(pageLines.at(-1), 'window 1800 × 1130 at 2x, bar left at 8,85 700 × 46', 'the bar moved: a line of the log says what the page sees');
   const copy = functionBody(text, 'copyDetails');
-  eq([/logWindow|windowLine/.test(copy), /steps\.asText\(\)/.test(copy)], [false, true], 'Copy copies the log as it is, writing nothing into it');
+  eq([/logWindow|windowLine/.test(copy), /steps\.asText\(logTime\)/.test(copy)], [false, true], 'Copy copies the log as it is, its times as the column shows them, writing nothing into it');
   // A change of the desktop's resolution writes it too.
   const before = detailLines(el).length;
   run.o.onResize(1024, 768, null);

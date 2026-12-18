@@ -106,7 +106,7 @@ export function defaultPrefs(mac) {
     v: PREFS_VERSION, theme: THEMES[0], lightDark: 'auto', swapAltMeta: false,
     allScreensTab: normaliseAllScreensTab(undefined, mac), lastUsed: null,
     barEdge: 'top', barAlong: 0.5, barTabAt: null, barTabSize: 'normal', barHints: 0, barMark: null, barHide: false, barWho: true, barOrder: null, barClipboard: 'files', askDisconnect: false, pinchSmaller: false, sharpShrink: false,
-    debugNewest: true, debugWrap: true, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
+    debugNewest: true, debugWrap: true, debugClock: false, decoder: DEFAULT_DECODER_HINT, monitorTipAll: true, fixIsoKeys: true,
     soundVisual: VISUALS[0].key, soundPresets: {}, topicSettings: SESSION_VIEWS.settings[0], topicSession: SESSION_VIEWS.session[0],
   };
 }
@@ -237,6 +237,9 @@ export function parsePrefs(text, mac) {
     // Logs' long lines wrapped unless switched off, one line each then
     // (the same day's).
     debugWrap: raw.debugWrap !== false,
+    // Logs' times as the time of day each line came, off unless switched on
+    // (docs/design/2026-12-18-logs-time-of-day.md).
+    debugClock: raw.debugClock === true,
     // The decoder this browser asks for (docs/design/2026-10-30-decoder-setting.md).
     decoder: normaliseDecoder(raw.decoder),
     // Monitor's crosshair and tooltip on every chart unless set to the chart
@@ -320,6 +323,7 @@ export function serialisePrefs(prefs, mac) {
   if (p.debugNewest === false) out.debugNewest = false;
   if (DECODER_HINTS.includes(p.decoder) && p.decoder !== DEFAULT_DECODER_HINT) out.decoder = p.decoder;
   if (p.debugWrap === false) out.debugWrap = false;
+  if (p.debugClock === true) out.debugClock = true;
   if (p.monitorTipAll === false) out.monitorTipAll = false;
   if (p.fixIsoKeys === false) out.fixIsoKeys = false;
   const visual = normaliseVisual(p.soundVisual);

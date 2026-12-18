@@ -3624,6 +3624,40 @@ export function formatStepTime(ms) {
   return '+' + (n / 1000).toFixed(3) + ' s';
 }
 
+/// The moment `at` (milliseconds since the epoch, Date.now()'s) as this
+/// computer's clock read it, `offset` minutes behind UTC (Date's
+/// getTimezoneOffset of that moment, so a line from before a change of
+/// summer time keeps its own): a Date whose UTC fields are the local ones,
+/// or null for no moment. A non-finite offset is UTC's.
+function localMoment(at, offset) {
+  if (typeof at !== 'number' || !Number.isFinite(at)) return null;
+  return new Date(Math.round(at) - (Number.isFinite(offset) ? offset : 0) * 60000);
+}
+
+/// `16:08:06.123`: the time of day a Logs line came, local, 24 hours, to
+/// the millisecond, or nothing for a line with no time of day
+/// (docs/design/2026-12-18-logs-time-of-day.md). One fixed form, not the
+/// browser's locale as Monitor's clock is: a line is read beside the
+/// proxy's journal, and needs its milliseconds.
+export function formatClockTime(at, offset) {
+  const t = localMoment(at, offset);
+  if (!t) return '';
+  return `${twoDigits(t.getUTCHours())}:${twoDigits(t.getUTCMinutes())}:${twoDigits(t.getUTCSeconds())}.`
+    + String(t.getUTCMilliseconds()).padStart(3, '0');
+}
+
+/// A Logs time's title: the line's date and time of day and its time since
+/// the log began, `2026-12-18 16:08:06.123 (+12.345 s)`, since the column
+/// shows one of the two and no date; the elapsed time alone for a line with
+/// no time of day.
+export function logTimeTitle(ms, at, offset) {
+  const elapsed = formatStepTime(ms);
+  const t = localMoment(at, offset);
+  if (!t) return elapsed;
+  const day = `${t.getUTCFullYear()}-${twoDigits(t.getUTCMonth() + 1)}-${twoDigits(t.getUTCDate())}`;
+  return `${day} ${formatClockTime(at, offset)} (${elapsed})`;
+}
+
 const STEP_LEVELS = LOG_LEVELS;
 const STEP_SOURCES = ['page', 'proxy', 'tls', 'core', 'wasm'];
 
@@ -3631,10 +3665,15 @@ const STEP_SOURCES = ['page', 'proxy', 'tls', 'core', 'wasm'];
 /// past it the oldest after the first `head` go and are counted, so a flood
 /// keeps both how it began and its latest lines (audit 2026-10-22, BUG-006).
 /// `start(t)` begins an attempt at time `t` (performance.now()'s),
-/// `add(level, source, text, t)` keeps a line, `last()` is the newest, and
+/// `add(level, source, text, t, at)` keeps a line with its time of day `at`
+/// (Date.now()'s, never the start plus the elapsed time, which a computer
+/// that slept moves apart; docs/design/2026-12-18-logs-time-of-day.md),
+/// `last()` is the newest, and
 /// `latest()` is the last line a person reads as a step (not a debug one),
 /// for the summary while connecting. `headLines()` is how many of the first
-/// lines are kept whatever comes, where the page marks what went. Pure: the
+/// lines are kept whatever comes, where the page marks what went.
+/// `asText(timeWords)` is the lines as Copy writes them, each with the time
+/// `timeWords(line)` gives, its time since Connect unless told. Pure: the
 /// page passes the times.
 export function connectLog({ limit = 2000, head = Math.floor(limit / 4) } = {}) {
   let origin = 0;
@@ -3643,9 +3682,10 @@ export function connectLog({ limit = 2000, head = Math.floor(limit / 4) } = {}) 
   const notKept = (n) => `(${n} line${n === 1 ? '' : 's'} not kept)`;
   return {
     start(t) { origin = Number.isFinite(t) ? t : 0; kept = []; dropped = 0; },
-    add(level, source, text, t) {
+    add(level, source, text, t, at) {
       kept.push({
         ms: Math.max(0, Math.round((Number.isFinite(t) ? t : origin) - origin)),
+        at: typeof at === 'number' && Number.isFinite(at) ? at : null,
         level: STEP_LEVELS.includes(level) ? level : 'debug',
         source: STEP_SOURCES.includes(source) ? source : 'page',
         text: String(text),
@@ -3661,8 +3701,8 @@ export function connectLog({ limit = 2000, head = Math.floor(limit / 4) } = {}) 
       for (let i = kept.length - 1; i >= 0; i--) if (kept[i].level !== 'debug') return kept[i].text;
       return '';
     },
-    asText() {
-      const out = kept.map((l) => `${formatStepTime(l.ms)}  ${l.source.padEnd(5)}  ${l.level.padEnd(5)}  ${l.text}`);
+    asText(timeWords = (l) => formatStepTime(l.ms)) {
+      const out = kept.map((l) => `${timeWords(l)}  ${l.source.padEnd(5)}  ${l.level.padEnd(5)}  ${l.text}`);
       if (dropped) out.splice(head, 0, notKept(dropped));
       return out.join('\n');
     },

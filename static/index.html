@@ -3646,7 +3646,10 @@
                   <button type="button" id="lvlError" class="lvl" data-level="error" aria-pressed="true" aria-label="Error lines" title="Show or hide the errors">E</button>
                 </span>
                 <!-- The log's tools, icons at its heading's end, outside the
-                     log (the maintainer's asks of 2026-10-28): Copy; the
+                     log (the maintainer's asks of 2026-10-28): Copy; each
+                     line's time of day in place of its time since Connect,
+                     this browser's (debugClock; docs/design/2026-12-18-logs-time-of-day.md),
+                     a clock; the
                      lines newest first, this browser's (debugNewest), its arrow
                      pointing the way they run; long
                      lines wrapped unless switched off, one line each then,
@@ -3656,6 +3659,7 @@
                 <input type="search" id="detailsFilter" placeholder="Filter" aria-label="Filter the log" autocomplete="off" spellcheck="false" hidden />
                 <span id="detailsTools" class="detailsBtns" hidden>
                   <button type="button" id="detailsCopy" class="logBtn" aria-label="Copy" title="Copy" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g class="sheets"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5V3.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3.5V9A1.5 1.5 0 0 0 4 10.5"/></g><path class="check" d="M3 8.5l3 3 7-7"/></svg></button>
+                  <button type="button" id="detailsClock" class="logBtn" aria-pressed="false" aria-label="Time of day" title="Show the time of day each line came, in place of the time since Connect" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/><path d="M8 4.75V8l2.25 1.5"/></svg></button>
                   <button type="button" id="detailsOrder" class="logBtn" aria-pressed="false" aria-label="Newest first" title="Newest first" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="lines" d="M8.5 4h5M8.5 8h5M8.5 12h5"/><path class="up" d="M4.5 13V3M2 5.5L4.5 3 7 5.5"/><path class="down" d="M4.5 3v10M2 10.5L4.5 13 7 10.5"/></svg></button>
                   <button type="button" id="detailsWrap" class="logBtn" aria-pressed="false" aria-label="Wrap lines" title="Wrap long lines" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4h11M2.5 8h9a2 2 0 0 1 0 4H8M9.5 10.5L8 12l1.5 1.5M2.5 12h3"/></svg></button>
                   <button type="button" id="detailsSend" class="logBtn" aria-pressed="false" aria-label="Send to the server's log" title="Send the window's size and where the bar lands to the server's log, for a bug report" hidden><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 9.5V12A1.5 1.5 0 0 0 4 13.5h8a1.5 1.5 0 0 0 1.5-1.5V9.5"/></svg></button>
@@ -4154,7 +4158,7 @@
              inputRecord, historyButton, metaGate, altGrGate, keyTapGate, isoKeys, isoLayoutSwapped, KEY_LATE_MS, windowsPlatform, TAP_GRACE_MS, SETTLE_QUIET_MS, macPlatform, TAB_WINDOW, TAB_FULLSCREEN,
              windowGeometry, tabPlacement, pointerSample, viewportCorner, PLACEMENT_OUTSIDE,
              ONE_SCREEN_ADVICE, sameWindow, zoomed, ZOOM_ADVICE, UNPLACED,
-             explainFailure, cardBox, barWords, connectLog, formatStepTime, tuckingBar,
+             explainFailure, cardBox, barWords, connectLog, formatStepTime, formatClockTime, logTimeTitle, tuckingBar,
              snapEdge, barShare, barFits, landingEdge, dropLine, barShowsLine, dragSpot, BAR_STICK_PX, visualView, shiftCss, barFloor, barViewTo, barGlides, translateOffset, windowLine, visibleArea, barPlacement, restStretch, inRect, edgeRest, barMenuUp, edgeForArrow, barStands, besideMenuTop, barTipLines, connTipLines, touchScreen, barTabPlace, barTabSize, browserLine, pageAbilityLines, onTabArrow, barTabPress, tabDragPlace, barAlongForTab, barHintText, barMarkShown, fullScreenKeys, fullScreenAsk, asksBeforeLeaving, audioMarkerIcon, clipboardMarkerIcon, clipboardButtonShown, audioMarkerTitle, sessionSoundLine, clipboardStateLine, menuAcross, barMenuBox, centredBox, carouselLeft, labelsTight, restingFrame, fadeToward, scrollbarRoom, windowOffset,
              FILES_COPIED_NOTICE, SAVED_URL_MS, CANCEL_BRINGING_WHY, CANCEL_SENDING_WHY, dragsFilesOut, fileNameShown, downloadUrlData, saveLink, stageDropEffect, filesWaiting, replacesRemoteFiles, bringOnOpen, bringRows, bringingView, crc32, zipStored, tarStored, streamsSaves, streamSave, STREAM_KEEPALIVE_MS, STREAM_START_MS, streamPulse, uploadProgress, sendingView, replacesUpload, filesDoneText, filesOverCapText, fileTimeOf, MAX_DOWNLOAD_HELD_BYTES,
              touchGestures, clampView, pinchView, panView, settleView, roomView, ZOOM_SMALL, viewOverKeys, placeShows, viewTransform,
@@ -7004,9 +7008,25 @@
     let stepsOn = false;
     /// How many of the log's dropped lines the list has dropped too.
     let stepsDropped = 0;
-    /// The widest time of the attempt's lines, in characters: the time's
-    /// column is as wide (--time-ch), so a time never wraps.
+    /// The widest time of the attempt's lines, in characters, since Connect
+    /// and as the time of day: the time's column is as wide as the times it
+    /// shows (--time-ch), so a time never wraps.
     let stepsTimeCh = 0;
+    let stepsClockCh = 0;
+    /// A line's time as the column shows it: its time of day while Time of
+    /// day is on (docs/design/2026-12-18-logs-time-of-day.md), else its time
+    /// since Connect. The offset is the line's own moment's, so a line from
+    /// before a change of summer time keeps its own.
+    function logTime(line) {
+      return prefs.debugClock === true ? formatClockTime(line.at, clockOffset(line.at)) : formatStepTime(line.ms);
+    }
+    function clockOffset(at) {
+      return Number.isFinite(at) ? new Date(at).getTimezoneOffset() : 0;
+    }
+    function showTimeWidth() {
+      const ch = prefs.debugClock === true ? stepsClockCh : stepsTimeCh;
+      if (ch) detailsLinesEl.style.setProperty('--time-ch', ch + 'ch');
+    }
 
     /// How many shown lines each source has: a narrow box leaves out the
     /// source's column while there is one, kept as lines come, are filtered
@@ -7057,7 +7077,9 @@
     /// carry what a server or a person typed.
     function step(level, source, text) {
       if (!stepsOn) return;
-      steps.add(level, source, text, performance.now());
+      // The time of day read now, never the start plus the elapsed time: a
+      // computer that slept moves the two apart.
+      steps.add(level, source, text, performance.now(), Date.now());
       const line = steps.last();
       // The log follows its newest line while scrolled to it: at the bottom,
       // or with Newest first at the top, where the newest comes anyway.
@@ -7065,17 +7087,26 @@
         && detailsScrollEl.scrollTop + detailsScrollEl.clientHeight >= detailsScrollEl.scrollHeight - 4;
       const li = document.createElement('li');
       li.className = line.level;
-      const time = formatStepTime(line.ms);
-      if (time.length > stepsTimeCh) {
-        stepsTimeCh = time.length;
-        detailsLinesEl.style.setProperty('--time-ch', stepsTimeCh + 'ch');
+      const widths = [formatStepTime(line.ms).length, formatClockTime(line.at, clockOffset(line.at)).length];
+      if (widths[0] > stepsTimeCh || widths[1] > stepsClockCh) {
+        stepsTimeCh = Math.max(stepsTimeCh, widths[0]);
+        stepsClockCh = Math.max(stepsClockCh, widths[1]);
+        showTimeWidth();
       }
-      for (const [cls, words] of [['t', time], ['s', line.source], ['l', levelMark(line.level)], ['x', line.text]]) {
+      for (const [cls, words] of [['t', logTime(line)], ['s', line.source], ['l', levelMark(line.level)], ['x', line.text]]) {
         const span = document.createElement('span');
         span.className = cls;
         span.textContent = words;
         // The letter read as its level's word.
         if (cls === 'l') { span.setAttribute('role', 'img'); span.setAttribute('aria-label', line.level); }
+        // The time keeps both of its forms, for Time of day to switch
+        // between, and names the other in its title with the date the
+        // column leaves out.
+        if (cls === 't') {
+          span.dataset.ms = String(line.ms);
+          if (line.at !== null) span.dataset.at = String(line.at);
+          span.title = logTimeTitle(line.ms, line.at, clockOffset(line.at));
+        }
         li.appendChild(span);
       }
       // A line arriving while the filter box is set or its level's chip is
@@ -7093,6 +7124,9 @@
         if (stepsDropped === 0) {
           gone.className = 'debug';
           for (const cell of [0, 1, 2]) gone.children[cell].textContent = '';
+          delete gone.children[0].dataset.ms;
+          delete gone.children[0].dataset.at;
+          gone.children[0].removeAttribute('title');
           gone.children[2].removeAttribute('role');
           gone.children[2].removeAttribute('aria-label');
         } else {
@@ -7198,6 +7232,7 @@
     function showDetailsCopy() {
       const any = detailsLinesEl.children.length > 0;
       detailsCopyEl.hidden = !any;
+      detailsClockEl.hidden = !any;
       detailsOrderEl.hidden = !any;
       detailsWrapEl.hidden = !any;
       detailsFilterEl.hidden = !any;
@@ -7230,6 +7265,7 @@
       countLogSources();
       stepsDropped = 0;
       stepsTimeCh = 0;
+      stepsClockCh = 0;
       sayOnCard('');
       stepsOn = true;
       stepIdentity();
@@ -7298,7 +7334,7 @@
       if (!activation || !activation.isActive) return;
       const clipboard = win.navigator.clipboard;
       if (!clipboard || typeof clipboard.writeText !== 'function') return;
-      clipboard.writeText(text === null ? steps.asText() : text).then(() => {
+      clipboard.writeText(text === null ? steps.asText(logTime) : text).then(() => {
         // This computer's clipboard is the newest copy now (remoteAhead).
         remoteCopySeen({ kind: 'local-copy' });
         saidForAMoment(button, 'Copied', label);
@@ -7316,6 +7352,27 @@
       }, 1500);
     }
     detailsCopyEl.addEventListener('click', () => copyDetails());
+    // Time of day, this browser's, off by default: each line's time of day
+    // in place of its time since Connect, every line written again from
+    // its cell's two forms, the column as wide as the form shown, and the
+    // filter, which reads the time as shown, applied again
+    // (docs/design/2026-12-18-logs-time-of-day.md).
+    const detailsClockEl = document.getElementById('detailsClock');
+    function showDetailsClock() {
+      detailsClockEl.setAttribute('aria-pressed', String(prefs.debugClock === true));
+      for (const li of detailsLinesEl.children) {
+        const cell = li.children[0];
+        if (!cell || cell.dataset.ms === undefined) continue;
+        const at = cell.dataset.at === undefined ? null : Number(cell.dataset.at);
+        cell.textContent = logTime({ ms: Number(cell.dataset.ms), at });
+      }
+      showTimeWidth();
+      applyLogFilter();
+    }
+    detailsClockEl.addEventListener('click', () => {
+      changePrefs({ debugClock: prefs.debugClock !== true });
+      showDetailsClock();
+    });
     // Newest first, this browser's: the column reversed, nothing reordered.
     const detailsOrderEl = document.getElementById('detailsOrder');
     function showDetailsOrder() {
@@ -7344,7 +7401,7 @@
     // docs/design/2026-11-13-logs-on-a-phone.md): a browser title never
     // shows for a finger. Every .logBtn and level chip, by its id, held, since
     // Pop out moves some into another document, where nothing is named.
-    const TOOL_BUTTONS = ['sessPop', 'connCopy', 'statsSend', 'statsStream', 'monTipAll', 'lvlDebug', 'lvlInfo', 'lvlWarn', 'lvlError', 'detailsCopy', 'detailsOrder', 'detailsWrap', 'detailsSend'];
+    const TOOL_BUTTONS = ['sessPop', 'connCopy', 'statsSend', 'statsStream', 'monTipAll', 'lvlDebug', 'lvlInfo', 'lvlWarn', 'lvlError', 'detailsCopy', 'detailsClock', 'detailsOrder', 'detailsWrap', 'detailsSend'];
     /// How far a finger may move and still be holding, the gestures' slop.
     const TOOL_SLOP_PX = 10;
     /// The card over the button, where the finger does not cover it, or
@@ -7482,6 +7539,7 @@
       navigator.keyboard.getLayoutMap().then((map) => isoKeyState.learn(isoLayoutSwapped(map), 'layout'),
         (err) => pageLog('debug', 'no keyboard layout map:', err));
     }
+    showDetailsClock();
     showDetailsOrder();
     showDetailsWrap();
     showMonTipAll();
