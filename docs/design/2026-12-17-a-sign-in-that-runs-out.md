@@ -88,11 +88,16 @@ spends nothing** (`waitForSignIn`):
 - the attempt that found it is not counted, nor is any made while it lasts,
   so the eight attempts are left for a network that is down, and the wait
   never gives up by itself: only the person can sign in;
-- the loading view says `Your sign-in has run out` over `Sign in again, and
-  this page reconnects by itself` (`signInLines`), the robot standing by
-  as for any reconnect, and under them a link, `Sign in again`, that opens
-  the page's own address with `?signed-in` in a new tab (`target="_blank"`,
-  `rel="noopener"`), which the gateway takes through its sign-in and back;
+- the loading view says `You seem to be signed out of your sign-in
+  provider` over `Sign in again, and this page reconnects by itself`
+  (`signInLines`), the robot standing by as for any reconnect, and under
+  them `Sign in again`, which opens the page's own address with `?signed-in`
+  in a popup window that closes itself once signed in (section 6), and where
+  the browser opens no popup in a new tab (the link's own `target="_blank"`,
+  `rel="noopener"`); the gateway takes either through its sign-in and back.
+  The words name no gateway: Cloudflare Access, a gateway's basic auth and
+  any other sign-in in front of the proxy are the person's sign-in provider,
+  and `seem` since the page reads a redirect, not the gateway's reason;
 - the bar says it once as a notice, and Logs once at `warn` what answered;
 - it asks again every `SIGN_IN_PROBE_MS` (3 s) while the page shows, every
   `RECONNECT_HIDDEN_MS` while it is hidden on a computer, not at all while
@@ -104,17 +109,20 @@ spends nothing** (`waitForSignIn`):
   2026-12-17; what becomes of it follows the reconnect's rules as before.
   Disconnect ends the wait as it ends any reconnect.
 
-**A page opened with `?signed-in` says it on the card and tells the others**
-(`signedInHere`): it says, plain, `You're signed in again` and `The remo tab
-you came from reconnects by itself. This tab can be closed.`, posts `{ kind:
-'signed-in' }` on the BroadcastChannel `remo-sign-in` (HTML 9.5), which a
-waiting page hears as its cue to ask at once, and takes `signed-in` out of its
-own address. It connects nothing: a Connect there would take the session from
-the tab that waits.
+**A page opened with `?signed-in` tells the others and closes itself**
+(`signedInHere`): it posts `{ kind: 'signed-in' }` on the BroadcastChannel
+`remo-sign-in` (HTML 9.5), which a waiting page hears as its cue to ask at
+once, and calls `window.close()`, which closes the popup Sign in again opened.
+Where the browser does not close it (a tab the link opened, which has been
+through the sign-in's pages, is not script-closable, HTML 7.2.2.1), it says,
+plain, `You're signed in again` and `The remo tab you came from reconnects by
+itself. This window can be closed.`, and takes `signed-in` out of its own
+address. It connects nothing: a Connect there would take the session from the
+tab that waits.
 
 **A Connect from the card whose socket never opened asks the same way**, and
-for `sign-in` the card's box says `Your sign-in has run out` and `Reload the
-page to sign in again, then connect.`: there is no session to keep, and a
+for `sign-in` the card's box says `You seem to be signed out of your sign-in
+provider` and `Reload the page to sign in again, then connect.`: there is no session to keep, and a
 reload goes through the sign-in and back. The card says the failure at once as
 before, and the answer replaces it only while the card still shows it.
 
@@ -161,7 +169,56 @@ gateway that redirects to a sign-in page or asks for HTTP authentication.
 
 - A gateway that answers a sign-in some other way (a 200 with its sign-in
   page at every address) is `other`, and the page reconnects as before.
-- A sign-in tab that closes itself: a page may close only a window a script
-  opened, or one with a single history entry (HTML 7.2.2.1, script-closable),
-  and the tab the link opens has been through the sign-in's pages, so it
-  says it can be closed.
+- A tab the link opens where the browser opened no popup does not close
+  itself: a page may close only a window a script opened, or one with a
+  single history entry (HTML 7.2.2.1, script-closable), and the tab has
+  been through the sign-in's pages, so it says it can be closed.
+
+## 6. A popup, and words for any sign-in (revised 2026-12-18)
+
+The maintainer tried it on 2026-12-18, with the remo application's tokens
+revoked at Cloudflare and the network cut for a moment, and it worked as
+written. They asked for two changes: words that name no particular sign-in,
+`something like "you seem to have been logged out from your external
+authentication provider - press the button to sign in again"`, and a popup in
+place of a new tab, which closes once signed in.
+
+**The words** are theirs in the page's vocabulary (`docs/design/2026-10-19-wording.md`:
+sign-in is the one word, so signed out and sign-in provider, not logged out
+and authentication provider), held within the stage line's two lines of 12 px
+at a phone's 92 % of its width (about 55 characters a line, so each of the
+two lines is one): `You seem to be signed out of your sign-in provider` and
+`Sign in again, and this page reconnects by itself`.
+
+**The popup** is opened by Sign in again's click, in its activation
+(`openSignIn`): `window.open('', SIGN_IN_WINDOW, signInFeatures(...))`, a
+window of 480 by 640 CSS px centred on the page's own (`signInFeatures`, held
+inside the screen it is on), its opener taken away before it is sent to
+`?signed-in` (`opener = null` on the still same-origin blank window, so
+nothing the sign-in's pages run can reach back to the page that waits, as
+`noopener` would give, while the page still learns whether the browser opened
+a window at all). Where it did, the link's own navigation is cancelled; where
+the browser opened none (a popup blocker), the link opens its new tab as
+before. Not in Use all screens, where no reconnect runs and an open() would be
+a second popup of the click (the C guard).
+
+**Measured in Chrome 161, 2026-12-18**, before it was built: a page on one
+origin opened a popup by a click, the popup went through a 302 to another
+origin's page sent with `Cross-Origin-Opener-Policy: same-origin`, as Google's
+sign-in pages are, and from there back to the first origin, which posted on a
+BroadcastChannel and called `window.close()`. Opened with its opener, with
+`opener = null` set at once and with `noopener`, the popup came back with no
+opener and a history of two, and each time `window.close()` closed it: a
+window opened by `window.open` stays script-closable (HTML 7.2.2.1) through
+the browsing context group switch COOP makes. Not measured: Cloudflare's and
+Google's own pages, which the maintainer's next sign-in will be.
+
+**Checked in the browser, 2026-12-18**, as on 2026-12-17 (headless Chrome 161,
+the check's own gateway in front of this tree's proxy, the lab's xrdp sign-in
+window): the view said the new two lines with Sign in again; the press opened
+one popup, which went through the gateway's sign-in, was back on the page and
+had closed itself 0.2 s after the press, and the tab that waited was back in
+the session 0.4 s after it, its note to the proxy `back after 1 attempt and a
+sign-in`; the card's Connect said `You seem to be signed out of your sign-in
+provider`. The longer line is about 285 px wide there, inside a phone's
+331.

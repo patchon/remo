@@ -6174,18 +6174,43 @@ test('signInProbeDelay: often while shown, the hidden pace on a computer, never 
 });
 
 test('signInLines: what the wait says, what happened over what to do, and the bar\'s line is the two joined', () => {
-  eq(input.signInLines(), ['Your sign-in has run out', 'Sign in again, and this page reconnects by itself']);
-  eq(input.signInLine(), 'Your sign-in has run out. Sign in again, and this page reconnects by itself');
+  // Words that name no gateway, `seem` since the page reads a redirect and
+  // not the gateway's reason (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 6).
+  eq(input.signInLines(), ['You seem to be signed out of your sign-in provider', 'Sign in again, and this page reconnects by itself']);
+  eq(input.signInLine(), 'You seem to be signed out of your sign-in provider. Sign in again, and this page reconnects by itself');
+  // Each a line of the stage's two at a phone's width: 92 % of 360 px at
+  // 12 px is about 55 characters.
+  for (const line of input.signInLines()) eq(line.length <= 52, true, line);
   input.signInLines().push('x');
   eq(input.signInLines().length, 2, 'a fresh list each time');
+});
+
+test('signInFeatures: a popup of 480 by 640 centred on the page\'s window, held inside the screen it is on', () => {
+  const screen = { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1080 };
+  eq(input.signInFeatures({ screenX: 100, screenY: 50, outerWidth: 1280, outerHeight: 800 }, screen),
+     'popup,width=480,height=640,left=500,top=130');
+  // A window at the screen's edge: the popup stays on the screen.
+  eq(input.signInFeatures({ screenX: 1700, screenY: 900, outerWidth: 400, outerHeight: 300 }, screen),
+     'popup,width=480,height=640,left=1440,top=440');
+  // A second screen to the left, of negative coordinates.
+  eq(input.signInFeatures({ screenX: -1800, screenY: 0, outerWidth: 1600, outerHeight: 1000 },
+                          { availLeft: -1920, availTop: 0, availWidth: 1920, availHeight: 1080 }),
+     'popup,width=480,height=640,left=-1240,top=180');
+  // A screen smaller than the popup: its corner.
+  eq(input.signInFeatures({ screenX: 0, screenY: 0, outerWidth: 360, outerHeight: 600 },
+                          { availLeft: 0, availTop: 0, availWidth: 360, availHeight: 600 }),
+     'popup,width=480,height=640,left=0,top=0');
+  // Nothing known: the size alone, the browser placing it.
+  eq(input.signInFeatures({}, undefined), 'popup,width=480,height=640');
+  eq(input.SIGN_IN_WINDOW, 'remoSignIn');
 });
 
 test('a Connect from the card that found a sign-in asked for says so, and to reload', () => {
   const text = input.signInEnded('websocket error before open');
   eq(text, 'websocket error before open; the address of the proxy asked for a sign-in');
-  eq(input.explainFailure(text), { title: 'Your sign-in has run out', hint: 'Reload the page to sign in again, then connect.', failed: true });
+  eq(input.explainFailure(text), { title: 'You seem to be signed out of your sign-in provider', hint: 'Reload the page to sign in again, then connect.', failed: true });
   eq(input.cardBox('Connection failed: ' + text),
-     { kind: 'failed', title: 'Your sign-in has run out', hint: 'Reload the page to sign in again, then connect.', details: true });
+     { kind: 'failed', title: 'You seem to be signed out of your sign-in provider', hint: 'Reload the page to sign in again, then connect.', details: true });
   // Without the answer the words stay what they were.
   eq(input.explainFailure('websocket error before open').title, "The proxy couldn't be reached");
 });
@@ -6199,11 +6224,13 @@ test('signedInHere and withoutSignedIn: a page opened by Sign in again knows it,
   eq(input.withoutSignedIn('?log=debug'), '?log=debug');
   eq(input.withoutSignedIn(''), '');
   eq(input.SIGN_IN_CHANNEL, 'remo-sign-in');
+  eq([input.SIGNED_IN_QUERY, input.signedInHere(input.SIGNED_IN_QUERY)], ['?signed-in', true], 'the address the popup opens is one the page knows');
 });
 
 test('the card of a page opened by Sign in again says, plain, that the other tab reconnects', () => {
+  // Seen only where the browser did not close it: a tab the link opened.
   eq(input.cardBox(input.SIGNED_IN_SAID),
-     { kind: 'said', title: "You're signed in again", hint: 'The remo tab you came from reconnects by itself. This tab can be closed.', details: false });
+     { kind: 'said', title: "You're signed in again", hint: 'The remo tab you came from reconnects by itself. This window can be closed.', details: false });
 });
 
 // ── Details: every step, and what went wrong ──────────────────────────────
@@ -15323,19 +15350,25 @@ const ALL_SCREENS_WIRING = [
   // Chrome's allowance covers one popup a click, so an open() on any name
   // the page holds a window under is a second: the companion's, in the
   // flow's openCompanion action, and at most Pop out's, in its own click
-  // (popOutSession), which opens nothing while Use all screens runs
-  // (docs/design/2026-10-29-one-log.md, step 4).
+  // (popOutSession), and Sign in again's, in its own (openSignIn), each of
+  // which opens nothing while Use all screens runs
+  // (docs/design/2026-10-29-one-log.md, step 4;
+  // docs/design/2026-12-17-a-sign-in-that-runs-out.md, 6).
   [(code, raw) => {
     const names = windowNames(code);
     const opens = [...raw.matchAll(/(?<![\w$.])window\s*\.\s*open\s*\(/g)]
       .map((m) => (caseLabel(raw, m.index) === 'openCompanion' ? 'companion' : (innermostFunction(raw, m.index) || { name: '' }).name));
-    const popOut = opens.filter((where) => where === 'popOutSession').length;
-    const fn = functions(raw).find((f) => f.name === 'popOutSession');
-    const held = popOut === 0 || (Boolean(fn) && /if\s*\(\s*inAllScreens\(\s*\)\s*\)\s*return\b/.test(raw.slice(fn.start, fn.end)));
-    return opens.filter((where) => where === 'companion').length === 1 && popOut <= 1 && opens.length === 1 + popOut && held
+    const ownClicks = ['popOutSession', 'openSignIn'];
+    const held = ownClicks.every((name) => {
+      const count = opens.filter((where) => where === name).length;
+      const fn = functions(raw).find((f) => f.name === name);
+      return count === 0 || (count === 1 && Boolean(fn) && /if\s*\(\s*inAllScreens\(\s*\)\s*\)\s*return\b/.test(raw.slice(fn.start, fn.end)));
+    });
+    const others = opens.filter((where) => where !== 'companion' && !ownClicks.includes(where)).length;
+    return opens.filter((where) => where === 'companion').length === 1 && others === 0 && held
       && countCalls(code, 'open') === 0 && countCalls(code, '(?:' + names + ')\\s*\\.\\s*open') === opens.length;
-  }, "window.open() is called once in the flow's openCompanion action and at most once in popOutSession, which opens nothing in "
-     + 'Use all screens (if (inAllScreens()) return), and no other open() on a window or bare'],
+  }, "window.open() is called once in the flow's openCompanion action and at most once each in popOutSession and openSignIn, "
+     + 'which open nothing in Use all screens (if (inAllScreens()) return), and no other open() on a window or bare'],
   [(code, raw) => {
     const at = [...raw.matchAll(/\bwindow\s*\.\s*open\(/g)].find((m) => caseLabel(raw, m.index) === 'openCompanion');
     const call = at && raw.slice(at.index).match(/^window\s*\.\s*open\(\s*(['"])\1\s*,\s*[^,()]+,\s*([\w$]+)\s*(\()?/);
@@ -18264,16 +18297,16 @@ async function runPage(text, how = {}) {
     // WebCodecs' video has none.
     VideoDecoder: how.noVideoDecoder ? undefined : fakeDecoders(run),
     EncodedVideoChunk: class { constructor(init) { Object.assign(this, init); } },
-    // A download's link: each blob URL made, the Blob it holds, and which
-    // are still alive.
-    URL: {
-      createObjectURL: (blob) => {
+    // The URL standard's own, and a download's link: each blob URL made,
+    // the Blob it holds, and which are still alive.
+    URL: class extends URL {
+      static createObjectURL(blob) {
         const url = `blob:http://localhost:8081/${run.blobs.made.length + 1}`;
         run.blobs.made.push(url);
         run.blobs.held[url] = blob;
         return url;
-      },
-      revokeObjectURL: (url) => { run.blobs.revoked.push(url); },
+      }
+      static revokeObjectURL(url) { run.blobs.revoked.push(url); }
     },
   };
   // No navigator.keyboard where the run says `firefox` or `keyboard: false`,
@@ -27233,7 +27266,7 @@ pageRun("a reconnect whose proxy's address asks for a sign-in waits for it, coun
   run.pending.reject('websocket error before open');
   await flush();
   eq([run.el('loading').hidden, run.el('loading').dataset.signIn, run.el('sessionStatus').textContent],
-     [false, 'true', 'Your sign-in has run out. Sign in again, and this page reconnects by itself'], 'the view says it, with its link');
+     [false, 'true', 'You seem to be signed out of your sign-in provider. Sign in again, and this page reconnects by itself'], 'the view says it, with its link');
   eq(run.el('session').hidden, false, 'the session view stays');
   // Three minutes of asks, past the eight attempts' two: nothing attempted,
   // nothing given up.
@@ -27298,7 +27331,7 @@ pageRun('a Connect from the card whose socket never opens, at an address that as
   await flush();
   eq([run.el('status').textContent, run.el('msgTitle').textContent, run.el('msgHint').textContent],
      ['Connection failed: websocket error before open; the address of the proxy asked for a sign-in',
-      'Your sign-in has run out', 'Reload the page to sign in again, then connect.']);
+      'You seem to be signed out of your sign-in provider', 'Reload the page to sign in again, then connect.']);
   // An address that answers as the proxy: the failure as it was.
   run.gateway = PROXY_ANSWER;
   await connectCard(run);
@@ -27307,14 +27340,47 @@ pageRun('a Connect from the card whose socket never opens, at an address that as
   eq([run.el('status').textContent, run.el('msgTitle').textContent], ['Connection failed: websocket error before open', "The proxy couldn't be reached"]);
 });
 
-pageRun('a page opened by Sign in again says so, tells the page that waits, takes the word out of its address and connects nothing', async (text) => {
+pageRun('a page opened by Sign in again tells the page that waits, closes itself, and where it stays says so, without the word in its address, connecting nothing', async (text) => {
   const replaced = [];
   const run = await runPage(text, { search: '?signed-in', history: { state: null, replaceState(state, title, url) { replaced.push(url); }, pushState() {}, back() {} } });
-  eq([run.el('status').textContent, run.el('msgTitle').textContent, run.el('msgHint').textContent],
-     [input.SIGNED_IN_SAID, "You're signed in again", 'The remo tab you came from reconnects by itself. This tab can be closed.']);
   eq(run.broadcasts, [[input.SIGN_IN_CHANNEL, { kind: 'signed-in' }]], 'the page that waits is told');
+  eq(run.tab.closed, true, 'it closed itself: a popup Sign in again opened goes');
+  // A browser that does not close it (a tab the link opened) leaves it
+  // showing what it says.
+  eq([run.el('status').textContent, run.el('msgTitle').textContent, run.el('msgHint').textContent],
+     [input.SIGNED_IN_SAID, "You're signed in again", 'The remo tab you came from reconnects by itself. This window can be closed.']);
   eq([run.channels.length, replaced.length, replaced[0].includes('signed-in')], [0, 1, false], 'its channel closed, the word gone from the address');
   eq(run.connects.length, 0, 'nothing connected');
+});
+
+pageRun('Sign in again opens a popup centred on the page, its opener taken away before it goes to the sign-in, and leaves the link its tab where the browser opened none', async (text) => {
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
+  run.o.onStatus('closed', LOST_1006);
+  await waitOut(run, 1000);
+  run.gateway = SIGN_IN_ASKED_ANSWER;
+  run.pending.reject('websocket error before open');
+  await flush();
+  eq(run.el('loading').dataset.signIn, 'true');
+  Object.assign(run.tab, { screenX: 100, screenY: 50, outerWidth: 1280, outerHeight: 800,
+                           screen: { availLeft: 0, availTop: 0, availWidth: 1920, availHeight: 1080 } });
+  const opened = [];
+  let popup = null;
+  run.tab.open = (url, name, features) => {
+    // The popup's own order of events: its opener when made, and where it
+    // was sent, with what its opener was then.
+    popup = { opener: run.tab, steps: [], location: {} };
+    Object.defineProperty(popup.location, 'href', { set(to) { popup.steps.push(['sent', to, popup.opener]); }, get() { return 'about:blank'; } });
+    opened.push({ url, name, features });
+    return popup;
+  };
+  const press = run.el('loadingSignIn').dispatch('click');
+  eq(opened, [{ url: '', name: 'remoSignIn', features: 'popup,width=480,height=640,left=500,top=130' }], 'a popup, named, centred on the page');
+  eq(popup.steps, [['sent', 'http://localhost:8081/?signed-in', null]], 'sent to the sign-in with no opener');
+  eq(press.defaultPrevented, true, "the link's own tab cancelled");
+  // No window: the link opens its tab.
+  run.tab.open = () => null;
+  eq(run.el('loadingSignIn').dispatch('click').defaultPrevented, false, 'a popup blocker: the link opens its new tab');
+  eq(run.connects.length > 0 && run.el('loading').dataset.signIn, 'true', 'still waiting for the sign-in');
 });
 
 pageRun('the page gives up after the last attempt and says how many it made', async (text) => {
@@ -39467,9 +39533,29 @@ function signInWiring(html) {
   if ((code.match(/\bnew BroadcastChannel\(\s*SIGN_IN_CHANNEL\s*\)/g) || []).length < 2) {
     missing.push('the waiting page listens, and the signed-in page posts, on the BroadcastChannel SIGN_IN_CHANNEL');
   }
+  // Sign in again opens a popup in its own click, takes its opener away
+  // before it goes anywhere, and cancels the link's tab only where a window
+  // opened (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 6).
+  const open = functionBody(code, 'openSignIn');
+  const opened = open.match(/\b(?:const|let)\s+([\w$]+)\s*=\s*window\.open\(\s*''\s*,\s*SIGN_IN_WINDOW\s*,\s*signInFeatures\(/);
+  if (!opened) {
+    missing.push("openSignIn opens window.open('', SIGN_IN_WINDOW, signInFeatures(...))");
+  } else {
+    const w = opened[1];
+    const severed = open.search(new RegExp('\\b' + w + '\\.opener\\s*=\\s*null'));
+    const sent = open.search(new RegExp('\\b' + w + '\\.location\\.(?:href\\s*=|replace\\()'));
+    if (severed < 0 || sent < 0 || severed > sent) missing.push('openSignIn takes the popup\'s opener away (opener = null) before it sends it to the sign-in');
+    if (!new RegExp('if\\s*\\(\\s*!\\s*' + w + '\\s*\\)\\s*return\\b').test(open) || !/\.preventDefault\(\s*\)/.test(open)) {
+      missing.push('openSignIn leaves the link its tab where no window opened, and cancels it where one did');
+    }
+  }
+  if (!/\bloadingSignInEl\.addEventListener\(\s*'click'\s*,\s*openSignIn\s*\)/.test(code)) missing.push("Sign in again's click opens the popup (addEventListener('click', openSignIn))");
+  // The page that signed in closes itself.
+  const signedIn = code.slice(code.search(/if\s*\(\s*signedInHere\(/));
+  if (!/^if\s*\(\s*signedInHere\([^]*?\bwindow\.close\(\s*\)/.test(signedIn.slice(0, 1500))) missing.push('the page that signed in closes itself (window.close())');
   return missing;
 }
-const SIGN_IN_GUARD = 'index.html asks proxy.json without following a redirect, and links a sign-in in a new tab';
+const SIGN_IN_GUARD = 'index.html asks proxy.json without following a redirect, and opens a sign-in in a popup that closes itself';
 const MARKER_GUARD = "the bar's speaker and clipboard button send the person only to places the page has";
 
 /// Every tag in `html` that could send a form's fields somewhere: a
@@ -39656,6 +39742,11 @@ else {
       ['rel="noopener">Sign in again', 'rel="opener">Sign in again'],
       ['href="?signed-in" target="_blank"', 'href="?signed-in"'],
       ['new BroadcastChannel(SIGN_IN_CHANNEL)', 'new BroadcastChannel("remo")'],
+      ["window.open('', SIGN_IN_WINDOW, signInFeatures(", "window.open('?signed-in', SIGN_IN_WINDOW, signInFeatures("],
+      ['popup.opener = null;', ''],
+      ['if (!popup) return;', ''],
+      ["loadingSignInEl.addEventListener('click', openSignIn)", "loadingSignInEl.addEventListener('click', () => {})"],
+      ['window.close();', ''],
     ]) {
       eq(page.text.includes(from), true, 'the page has ' + from);
       eq(signInWiring(page.text.replace(from, to)).length >= 1, true, 'caught: ' + to);

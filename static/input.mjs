@@ -1855,7 +1855,7 @@ const FAILURE_WORDS = [
   // sign-in (askGateway's `sign-in`, signInEnded): the gateway in front of
   // the proxy wants the person signed in again, which a reload does
   // (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 3).
-  [(t) => t.includes(SIGN_IN_ASKED), 'Your sign-in has run out', 'Reload the page to sign in again, then connect.'],
+  [(t) => t.includes(SIGN_IN_ASKED), 'You seem to be signed out of your sign-in provider', 'Reload the page to sign in again, then connect.'],
   // The socket to the proxy failed or closed before it opened: the proxy
   // down or out of reach, or it or its gateway refused the upgrade (an
   // Origin it does not allow, a session ceiling). The browser gives the page
@@ -2019,7 +2019,7 @@ export function cardBox(text, kind) {
   }
   if (t.startsWith('clipboard: ')) return { kind: 'said', title: 'Clipboard', hint: sentences(t.slice('clipboard: '.length)), details: false };
   if (t === SIGNED_IN_SAID) {
-    return { kind: 'said', title: "You're signed in again", hint: 'The remo tab you came from reconnects by itself. This tab can be closed.', details: false };
+    return { kind: 'said', title: "You're signed in again", hint: 'The remo tab you came from reconnects by itself. This window can be closed.', details: false };
   }
   // An address the page cannot read (parseTarget, proxyTarget): their
   // words are already the page's, and no attempt was made.
@@ -3784,13 +3784,43 @@ export function signInProbeDelay({ hidden, touch, online } = {}) {
 }
 
 /// What a reconnect that waits for a sign-in says, as two phrases, what
-/// happened and what to do: the loading view's two lines, over its link.
+/// happened and what to do: the loading view's two lines, over its button.
+/// They name no gateway (Cloudflare Access, a gateway's basic auth, any
+/// sign-in in front of the proxy is the person's sign-in provider), and say
+/// `seem`, since the page reads a redirect and not the gateway's reason;
+/// each fits one of the stage line's two at a phone's width
+/// (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 6).
 export function signInLines() {
-  return ['Your sign-in has run out', 'Sign in again, and this page reconnects by itself'];
+  return ['You seem to be signed out of your sign-in provider', 'Sign in again, and this page reconnects by itself'];
 }
 /// The bar's line for it: the two as sentences.
 export function signInLine() {
   return signInLines().join('. ');
+}
+
+/// The name of the window Sign in again opens, so a second press reuses it.
+export const SIGN_IN_WINDOW = 'remoSignIn';
+/// The popup's size, in CSS px: room for a sign-in provider's pages.
+const SIGN_IN_SIZE = { width: 480, height: 640 };
+/// The features Sign in again opens its window with (HTML 7.2.2.1, the
+/// `popup` feature and its size and place): a popup of SIGN_IN_SIZE centred
+/// on the page's window `win` (its screenX, screenY, outerWidth and
+/// outerHeight), held inside the screen `screen` it is on (availLeft,
+/// availTop, availWidth, availHeight, its corner where it is smaller); the
+/// size alone, placed by the browser, where either is unknown.
+export function signInFeatures(win, screen) {
+  const { width, height } = SIGN_IN_SIZE;
+  const size = `popup,width=${width},height=${height}`;
+  const w = win || {};
+  if (![w.screenX, w.screenY, w.outerWidth, w.outerHeight].every(Number.isFinite) || !(w.outerWidth > 0 && w.outerHeight > 0)) return size;
+  let left = Math.round(w.screenX + (w.outerWidth - width) / 2);
+  let top = Math.round(w.screenY + (w.outerHeight - height) / 2);
+  const sc = screen || {};
+  if ([sc.availLeft, sc.availTop, sc.availWidth, sc.availHeight].every(Number.isFinite)) {
+    left = Math.max(sc.availLeft, Math.min(left, sc.availLeft + sc.availWidth - width));
+    top = Math.max(sc.availTop, Math.min(top, sc.availTop + sc.availHeight - height));
+  }
+  return `${size},left=${left},top=${top}`;
 }
 
 /// What the page adds to a Connect's failure when the proxy's address then
@@ -3805,8 +3835,11 @@ export function signInEnded(text) {
 /// `{ kind: 'signed-in' }` on, which a page waiting for the sign-in hears as
 /// its cue to ask again at once.
 export const SIGN_IN_CHANNEL = 'remo-sign-in';
-/// The query word the loading view's link opens the page with.
+/// The query word the loading view's link opens the page with, and the
+/// address it opens (relative to the page's; the markup's href says the same,
+/// held by the sign-in guard).
 const SIGNED_IN = 'signed-in';
+export const SIGNED_IN_QUERY = '?' + SIGNED_IN;
 /// Whether `search`, the page's `location.search`, says it was opened by
 /// Sign in again.
 export function signedInHere(search) {

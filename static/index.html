@@ -4090,8 +4090,10 @@
       <img id="loadingReconnect" src="robot-reconnecting.webp" width="354" height="309" alt="" aria-hidden="true" />
       <p id="loadingStage" role="status" aria-live="polite"></p>
       <!-- While a reconnect waits for a sign-in in front of the proxy: the
-           page itself in a new tab, which the gateway takes through its
-           sign-in and back (docs/design/2026-12-17-a-sign-in-that-runs-out.md). -->
+           page itself in a popup the click opens (openSignIn), which the
+           gateway takes through its sign-in and back and which then closes
+           itself, or in a new tab where the browser opens no popup
+           (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 6). -->
       <a id="loadingSignIn" class="primary" href="?signed-in" target="_blank" rel="noopener">Sign in again</a>
       <p id="loadingWhim" aria-hidden="true"></p>
     </div>
@@ -4182,7 +4184,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, neverOpened, gatewayAnswer, signInProbeDelay, signInLines, signInLine, signInEnded, SIGN_IN_PROBE_TIMEOUT_MS, SIGN_IN_CHANNEL, signedInHere, withoutSignedIn, SIGNED_IN_SAID, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, neverOpened, gatewayAnswer, signInProbeDelay, signInLines, signInLine, signInEnded, SIGN_IN_PROBE_TIMEOUT_MS, SIGN_IN_CHANNEL, SIGN_IN_WINDOW, signInFeatures, SIGNED_IN_QUERY, signedInHere, withoutSignedIn, SIGNED_IN_SAID, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
              clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, soundPlan, soundPlanFresh, soundTarget, soundLateMs, fadeIn, fadeOutAt, fadeOutCancelled, soundGapLine, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
@@ -4270,6 +4272,7 @@
     // name); the page adds its own for the redirect and the first resize.
     const loadingEl = document.getElementById('loading');
     const loadingStageEl = document.getElementById('loadingStage');
+    const loadingSignInEl = document.getElementById('loadingSignIn');
     const loadingWhimEl = document.getElementById('loadingWhim');
     let loading = null;
     // Whether a picture has been drawn since the card last showed. A handover
@@ -15009,6 +15012,28 @@
       askForSignIn();
     }
 
+    /// Sign in again, pressed: the page's own address with `?signed-in` in a
+    /// popup centred on the page (signInFeatures), opened in the click's own
+    /// activation, whose opener is taken away while it is still this page's
+    /// blank window, before the sign-in's pages load, so nothing they run can
+    /// reach back to this page, as noopener would give, while the page still
+    /// learns whether a window opened. Where one did, the link's own new tab
+    /// is cancelled; where the browser opened none, the link opens it. The
+    /// popup closes itself once back (window.close(), which a window
+    /// window.open made may do after the sign-in's pages, Google's COOP
+    /// included: measured in Chrome 161, docs/design/2026-12-17-a-sign-in-that-runs-out.md, 6).
+    function openSignIn(e) {
+      // No reconnect runs in Use all screens, whose companion is the click's
+      // one popup there.
+      if (inAllScreens()) return;
+      const popup = window.open('', SIGN_IN_WINDOW, signInFeatures(window, window.screen));
+      if (!popup) return;
+      popup.opener = null;
+      popup.location.href = new URL(SIGNED_IN_QUERY, location.href).href;
+      e.preventDefault();
+    }
+    loadingSignInEl.addEventListener('click', openSignIn);
+
     /// The wait over: its link gone from the view, its channel closed.
     function endSignInWait() {
       if (reconnecting) reconnecting.signIn = false;
@@ -20461,17 +20486,20 @@
     });
 
     // Opened by a waiting page's Sign in again, through the gateway's
-    // sign-in: say so, tell the page that waits, which asks at once, and
-    // take the word out of the address. It connects nothing: a Connect here
-    // would take the session from the page that waits
-    // (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 3).
+    // sign-in: tell the page that waits, which asks at once, and close: the
+    // popup Sign in again opened goes. A browser that does not close it (a
+    // tab the link opened, not script-closable, HTML 7.2.2.1) shows it saying
+    // so, the word taken out of its address. It connects nothing: a Connect
+    // here would take the session from the page that waits
+    // (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 3 and 6).
     if (signedInHere(location.search)) {
-      try { window.history.replaceState(window.history.state, '', location.pathname + withoutSignedIn(location.search) + location.hash); } catch (_) { /* kept */ }
       if (typeof BroadcastChannel === 'function') {
         const told = new BroadcastChannel(SIGN_IN_CHANNEL);
         told.postMessage({ kind: 'signed-in' });
         told.close();
       }
+      window.close();
+      try { window.history.replaceState(window.history.state, '', location.pathname + withoutSignedIn(location.search) + location.hash); } catch (_) { /* kept */ }
       sayOnCard(SIGNED_IN_SAID);
     }
 
