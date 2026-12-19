@@ -24,8 +24,8 @@ MAC-04, MAC-06 and MAC-08 below describe as passing on a Mac were deleted with i
 was `split_pem_certificates`; read those entries as a record of what was found and
 fixed, and look for a test by name before assuming it still runs. The paused-clock rule MAC-06 produced stands in CLAUDE.md.
 
-Since, noted 2026-12-19: MAC-11 is open, three proxy tests that failed once each on a
-loaded Mac.
+Since, noted 2026-12-19: MAC-11, three proxy tests that failed now and then on a loaded
+Mac, is fixed in the tests; its two paused-clock causes are in the CLAUDE.md rule too.
 
 ## Why a Mac is different
 
@@ -454,9 +454,9 @@ loopback connection, kept open with its peer: nothing listens there, and the con
 socket matches only its own peer, so both systems answer with a reset, and the port is
 still the test's for its life.
 
-### MAC-11. Three proxy tests fail now and then on a loaded Mac (open)
+### MAC-11. Three proxy tests failed now and then on a loaded Mac (fixed)
 
-- [ ] Found 2026-12-19 on a MacBook Pro (10 cores, macOS 26.7.4, rustc 1.99.1),
+- [x] Found 2026-12-19 on a MacBook Pro (10 cores, macOS 26.7.4, rustc 1.99.1),
   with the proxy's code as at `d72aeba7`, unchanged since 2026-12-04, and a
   `make check` that passed on the same Mac on 2026-12-13. The load average was
   about 6 at the time, Spotlight indexing. Each test failed once and passed
@@ -467,20 +467,54 @@ still the test's for its life.
     its own and 6 of 6 with its binary.
   - `proxy_relay::a_message_past_the_bound_is_rejected`, in a second full
     `make check`: `expected the session to end, got None`, a clean end of
-    stream where the test expects the reset that the oversized frame, still
+    stream where the test expected the reset that the oversized frame, still
     unread when the relay drops the socket, makes.
   - `proxy_relay::relay_closes_after_idle_timeout`, in one of 6 runs of the
     `proxy_relay` binary alone: its paused clock's reading held to the idle
     deadline by `PausedClock::assert_within` (`tests/common/mod.rs`).
 
   A `cargo test --workspace --no-fail-fast` right after passed every binary.
+  Run 60 times each in a row on the same Mac, the three failed 8 times between
+  them (58.7, 59.9 and 87.3 s read for the stall, 602.105 s for the idle
+  relay); a load put on the Mac on purpose brought on none by itself.
 
-Not yet looked into. All three wait on loopback, two of them under a paused
-clock, which is MAC-06's ground: on a Mac loopback data is readable only after
-`send` returns, so a deadline and the bytes it waits for can come due in the
-same park. For the stalled response that would be a write that made progress
-as its 30 s came due, restarting `WRITE_STALL_TIMEOUT`, so that the cut came
-at 60 s; for the oversized message, the frame's bytes not yet in the relay's
-receive buffer when it dropped the socket, which then ended with a FIN. Both
-are guesses until each test's wait is read against that rule.
+Three causes, none the proxy's, each fixed in its test on 2026-12-19:
 
+- The oversized message. Once tungstenite refuses a frame over `MAX_WS_MESSAGE`
+  the relay lets the socket go with no closing handshake (Q3-04 of
+  `2026-11-06-release-review/`). Where the frame's bytes have all reached the
+  relay's receive buffer the drop sends a reset, which is what a page sees;
+  where they have not, which on a busy Mac they need not have, since loopback
+  delivers them after the write that sent them returns, the socket ends with
+  an ordinary FIN. Both are the end of stream the test is about, and it had
+  demanded the reset. It now takes either and refuses only a stream that stays
+  open.
+- The stalled response. `StallBounded` restarts its 30 s stall clock on any
+  write that makes progress, as it should. On macOS the kernel takes more of a
+  stalled write twice after the first write blocks: the writer's send buffer
+  grows, 146,988 to 343,596 bytes measured, about 60 ms in, as the bytes it
+  held cross to the client's receive buffer, which has a floor of 326,640
+  bytes whatever `SO_RCVBUF` asked for; and at BSD's first window probe,
+  `TCPTV_PERSMIN` of 5 s, the last 7,680 bytes that buffer has room for
+  cross, the writer learning of it by a delayed ACK 100 ms later. A test
+  that paused its clock before those read a 30 s stall restarted once or
+  twice. The test now lets the stall settle in real time before it pauses
+  (`settle_unread` in `tests/common`: on macOS 6 s from the request and then
+  until the unread count has stood still for 300 ms, read by a peek; on
+  Linux, which moves the bytes before the write returns, the stillness
+  alone), so the `proxy_http` binary takes 6 s on a Mac where it took a third
+  of a second.
+- The idle relay. When the 600 s idle deadline fires the relay closes the
+  target and arms `CLOSE_ANSWER_TIMEOUT`, 5 s, for the browser's answering
+  close (R4-01 of `2026-11-06-release-review/`). The test reads the
+  deadline's effect off the target's end of stream, which on a Mac arrives
+  after the close that made it returns, and a park meanwhile, with the 5 s
+  timer pending, auto-advances the paused clock toward it a slot of tokio's
+  wheel at a time, so the reading ran 2.1 s past a deadline `assert_within`
+  gives a millisecond. The test now holds the reading with that timer's room
+  past the deadline (`PausedClock::assert_within_then`), which still refuses
+  a deadline cut tenfold (`holds_nothing`).
+
+The paused-clock rule in CLAUDE.md gained the last two: a deadline the relay
+follows with a timer of its own is held with that timer's room, and a stall is
+let settle in real time before the pause.

@@ -1025,6 +1025,11 @@ async fn a_client_that_reads_no_response_gives_its_slot_back() {
         .write_all(b"GET /big.bin HTTP/1.1\r\nHost: test\r\n\r\n")
         .await
         .unwrap();
+    // The response has stalled only once the kernel has moved every byte it
+    // will: each one it still moves lets the proxy write more, which restarts
+    // the stall clock as progress should, and a test that paused before that
+    // read two or three stalls as one (MAC-11).
+    settle_unread(&mut stalled).await;
     // The queued connection's request is written now, while the clock still
     // runs, so that the last loopback step comes before the pause (MAC-06):
     // the kernel holds it in the backlog until the slot comes back.

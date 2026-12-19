@@ -1657,12 +1657,20 @@ async fn a_message_past_the_bound_is_rejected() {
         }
         other => panic!("expected a Close frame, got {other:?}"),
     }
-    // What follows it is a reset and not the end of a closing handshake:
-    // the frame that broke the session is still unread in the relay's
-    // receive buffer when it drops the socket, so the close frame above is
-    // the last thing that gets through.
-    let end = drain_to_end(&mut ws).await;
-    assert!(end.is_some(), "expected the session to end, got {end:?}");
+    // What follows it is the socket let go of, with no closing handshake: the
+    // relay cannot read past the frame that broke the session, so the close
+    // frame above is the last thing that gets through, and the stream ends
+    // at once. How it ends is the kernel's: a reset where the frame's bytes
+    // were still unread in the relay's receive buffer, which is what a page
+    // sees, or an ordinary end of stream where they had not yet arrived
+    // when the socket was dropped, which loopback on a busy Mac does now and
+    // then (MAC-11, docs/audit/2026-09-23-proxy-on-macos.md). Either is the
+    // end this test is about; what it refuses is a stream that stays open.
+    let ended = tokio::time::timeout(Duration::from_secs(5), drain_to_end(&mut ws)).await;
+    assert!(
+        ended.is_ok(),
+        "the stream stayed open after the close frame"
+    );
 }
 
 #[tokio::test]
@@ -1872,7 +1880,11 @@ async fn relay_closes_after_idle_timeout() {
     // Neither side moves a byte: the default idle timeout ends the relay.
     let eof = within_real(REAL_PATIENCE, read_to_eof(&mut srv)).await;
     assert_eq!(eof.expect("idle timeout fires"), b"");
-    clock.assert_within(RELAY_IDLE_DEADLINE, "idle relay");
+    // The target's end of stream is what says the deadline fired, and the
+    // relay arms its wait for the browser's close answer right behind it,
+    // which the paused clock may be stepped toward before that end is read
+    // (MAC-11).
+    clock.assert_within_then(RELAY_IDLE_DEADLINE, CLOSE_ANSWER_WAIT, "idle relay");
 }
 
 /// What each end of the session below asks the kernel to buffer: the

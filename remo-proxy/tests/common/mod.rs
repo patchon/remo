@@ -688,6 +688,9 @@ pub const RESPONSE_STALL_DEADLINE: Duration = Duration::from_secs(30);
 /// A relay with no byte moving and no --idle-timeout, `DEFAULT_IDLE_TIMEOUT`
 /// (PRX-06).
 pub const RELAY_IDLE_DEADLINE: Duration = Duration::from_secs(600);
+/// How long the relay waits for the browser's answer to a close of its own
+/// before it lets the socket go, `CLOSE_ANSWER_TIMEOUT` (R4-01).
+pub const CLOSE_ANSWER_WAIT: Duration = Duration::from_secs(5);
 
 /// How far past a deadline tokio may fire it: its timers run on whole
 /// milliseconds ("operates at millisecond granularity", `tokio::time::sleep`'s
@@ -759,6 +762,27 @@ impl PausedClock {
         }
     }
 
+    /// `assert_within` for a deadline whose effect the relay follows with a
+    /// timer of its own, `next_timer`, which the reading may run past the
+    /// deadline by: on macOS the bytes that carry the effect reach the test
+    /// after the write that sent them returns, and a runtime that parks
+    /// meanwhile, with that timer pending, steps the paused clock toward it,
+    /// a slot of tokio's wheel at a time. The idle relay read 602.105 s for
+    /// its 600 s, with the close-answer wait behind it (MAC-11,
+    /// docs/audit/2026-09-23-proxy-on-macos.md). A reading past the deadline
+    /// by more than the timer behind it is not the deadline's.
+    pub fn assert_within_then(&self, deadline: Duration, next_timer: Duration, what: &str) {
+        if let Some(fault) = holds_nothing(deadline, ARMED_BEFORE_THE_PAUSE.max(next_timer)) {
+            panic!("{what}: {fault}");
+        }
+        let elapsed = self.paused_at.elapsed();
+        if let Some(fault) = stepped_past_the_deadline(elapsed, deadline, next_timer)
+            .or_else(|| short_of_the_deadline(elapsed, deadline, ARMED_BEFORE_THE_PAUSE))
+        {
+            panic!("{what}: {fault}");
+        }
+    }
+
     /// Fail if the paused clock has moved past `deadline` since the pause,
     /// for an effect that may come before the deadline: the listener closes
     /// a connection that sends the whole HTTP/2 preface as soon as it has
@@ -779,6 +803,66 @@ pub fn past_the_deadline(elapsed: Duration, deadline: Duration) -> Option<String
              past the {deadline:?} deadline"
         )
     })
+}
+
+/// `past_the_deadline` for a deadline the relay follows with `next_timer`,
+/// which a paused clock on macOS may have been stepped toward before the
+/// deadline's effect was read (MAC-11).
+pub fn stepped_past_the_deadline(
+    elapsed: Duration,
+    deadline: Duration,
+    next_timer: Duration,
+) -> Option<String> {
+    (elapsed > deadline + next_timer + TIMER_GRAIN).then(|| {
+        format!(
+            "ended {elapsed:?} after the pause on the paused clock, past the \
+             {deadline:?} deadline by more than the {next_timer:?} timer the \
+             relay arms behind it"
+        )
+    })
+}
+
+/// Wait, in real time, until a response written to `client`, which reads
+/// nothing, has stalled for good: every byte the kernel will move has moved
+/// into the client's receive buffer, so the writer's own buffer is full and
+/// stays full. Until then the write has not stalled, and a stall clock that
+/// restarts on progress, as the proxy's does, restarts with each byte the
+/// kernel takes. On macOS it takes more twice after the first write blocks:
+/// loopback bytes leave the writer's buffer for the client's only after the
+/// write returns, and the writer's buffer grows to take more, at about
+/// 60 ms; and the first window probe, at BSD's `TCPTV_PERSMIN` of 5 s, moves
+/// the last 7,680 bytes the client's buffer has room for, of which the
+/// writer learns by a delayed ACK 100 ms later. A test that paused before
+/// those read two or three stalls as one (MAC-11,
+/// docs/audit/2026-09-23-proxy-on-macos.md). So on macOS this waits 6 s from
+/// its start, and then until the unread count has stood still for 300 ms;
+/// Linux moves the bytes before the write returns, so there the stillness
+/// alone is the stall. The clock has to be running: this sleeps on it.
+pub async fn settle_unread(client: &mut TcpStream) {
+    let floor = if cfg!(target_os = "macos") {
+        Duration::from_secs(6)
+    } else {
+        Duration::ZERO
+    };
+    let quiet = Duration::from_millis(300);
+    // Larger than any loopback receive buffer, so that the count is the
+    // kernel's and not this buffer's size.
+    let mut buf = vec![0u8; 1 << 20];
+    let started = std::time::Instant::now();
+    let (mut last, mut since) = (0usize, started);
+    loop {
+        let unread = client.peek(&mut buf).await.unwrap();
+        if unread != last {
+            (last, since) = (unread, std::time::Instant::now());
+        } else if since.elapsed() >= quiet && started.elapsed() >= floor {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(20),
+            "the write never settled: {unread} bytes unread"
+        );
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// What is wrong with a paused clock's reading of `elapsed`, once the effect
