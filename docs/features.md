@@ -39,10 +39,10 @@ can still offer to save it and fill it in for you.
 
 <img src="images/avatars/multiple-monitors.png" width="50" align="right" hspace="2" alt="">
 
-### Multiple monitors
+### Two monitors
 
-You can use multiple monitors in one window, or, in Chrome, across two
-screens with a window on each (Use all screens).
+You can give the remote desktop two monitors in one window, or, in Chrome,
+across two screens with a window on each (Use all screens).
 
 ### Fits your window
 
@@ -62,7 +62,7 @@ background worker in a one-window session. It decodes in software by default
 and in hardware as a setting, and goes back to software by itself if hardware
 decoding fails.
 
-### Works with servers that don’t send video
+### Works with servers that don't send video
 
 Some servers send each changed part of the screen as a picture instead, and
 remo-client decodes those itself: ClearCodec, Planar and RemoteFX Progressive
@@ -97,10 +97,9 @@ text, or 8 or 32 MiB if you raise the connection's **Largest text**.
 
 ### Your choice
 
-You decide whether a connection shares the clipboard, and which way:
-**both ways**, to the remote only, or **from it only**. Sharing can be
-paused during a session, and in Chrome it syncs without a key press, if you
-want.
+You decide whether a connection shares the clipboard, and which way: both
+ways, only to the remote desktop, or only from it. Sharing can be paused
+during a session, and in Chrome it syncs without a key press, if you want.
 
 ### Privacy
 
@@ -127,8 +126,8 @@ and paste while the clipboard is shared.
 
 ### § and < where they belong
 
-On a Mac keyboard with a key left of Z, such as a Swedish one, macOS names
-those two keys the wrong way round. If you want, remo-client corrects it, so
+On a Mac keyboard with a key left of Z, as most European ones have, macOS
+names those two keys the wrong way round. If you want, remo-client corrects it, so
 the remote desktop gets the key you press.
 
 ### No repeated letters on a slow or dropped connection

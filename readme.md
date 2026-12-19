@@ -85,7 +85,7 @@ computer. With remo you will only need a modern browser.
 
 <img src="docs/images/avatars/multiple-monitors.png" width="50" align="right" hspace="2" alt="">
 
-- Multiple monitors, in one window or, in Chrome, across two screens.
+- Two monitors, in one window or, in Chrome, across two screens.
 
 - Follows your window's size, at full resolution on a high-DPI screen.
 
