@@ -429,7 +429,11 @@ library is this crate's alone.
 - The browser puts ChaCha20-Poly1305 first among its ciphers, where `native`
   puts AES-256-GCM first, because ring's AES on wasm32 has no hardware path,
   and ChaCha20-Poly1305 decrypts five to seven times faster there.
-  gnome-remote-desktop follows the client's order.
+  gnome-remote-desktop follows the client's order. A Windows server picks
+  AES-GCM whatever the order, so the browser decrypts such a server's records
+  with its own Web Cryptography API wherever it has opened them ahead, and
+  ring takes the rest; the design is
+  [records decrypted by the browser](design/2026-11-20-records-decrypted-by-the-browser.md).
 - Every manifest that names rustls or tokio-rustls turns their default
   features off, since rustls's defaults turn aws-lc-rs on, and each client
   names its provider rather than using rustls's process-wide default, since
@@ -512,6 +516,7 @@ guards; this table says what each one refuses:
 
 `make check` is the gate before any change is done. It runs:
 
+- shellcheck and ruff over the scripts;
 - `cargo fmt`, and clippy over all targets with `-D warnings`;
 - `cargo doc` with `RUSTDOCFLAGS=-D warnings`, since neither clippy nor rustc
   checks the links in doc comments;
