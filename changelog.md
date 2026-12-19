@@ -2,7 +2,7 @@
 
 This file lists what each release of remo brings, newest first.
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-19)
 
 The first release of remo: Remote Desktop in the browser, made of
 remo-client, the app in the browser, and remo-proxy, the program that serves
@@ -75,6 +75,9 @@ it and carries its connection to the RDP server.
 - Each key goes pressed and released at once unless a connection chooses
   another way, so neither a delay nor a dropped connection can make the
   remote desktop repeat it.
+- A modifier key whose release the browser never reported, as after a Mac's
+  screenshot shortcut, is let go at the next event that says it is up, so
+  Shift does not stay pressed on the remote desktop.
 
 #### On a phone or tablet
 
@@ -89,6 +92,15 @@ it and carries its connection to the RDP server.
 - A lost connection reconnects by itself, back into the same session on
   gnome-remote-desktop, also from a tab in the background on a computer.
 - A line at the top of the window says when the connection is unstable.
+- When a sign-in in front of the proxy has run out, such as Cloudflare
+  Access's, the page says so and offers Sign in again rather than
+  reconnecting for ever.
+
+#### Seeing what is going on
+
+- Logs, Statistics and a live Monitor of the session in the session window,
+  which can pop out into a window of their own; Logs shows each line's time
+  since Connect or, if you choose, its time of day.
 
 #### The proxy
 

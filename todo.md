@@ -142,25 +142,3 @@ Actions minutes being spent, and `make ci` runs its Fedora job here in podman
 once both have passed on GitHub, when there are minutes again. The plan was
 the "CI" section of [documentation and project
 hygiene](docs/audit/2026-10-17-inventory-docs.md) (DC-10).
-
-## Release
-
-### The first release, 0.1.0
-
-See CLAUDE.md, Releases, and the release-readiness review of 2026-11-08.
-Done: the repository named in the manifests, About linking the build's
-commit, the licence texts and wording, the [changelog](changelog.md), `make
-image` and `make image_push` tagging `:<version>` on a release commit, the
-[security policy](security.md), the release check of 2026-11-21 ([a check
-before the first release](docs/audit/2026-11-21-release-check.md)), a signed
-`v0.1.0` tag, made 2026-11-22 (RC-9 of that check), and a Mac's `make check`,
-which passed on `e2b418f` on 2026-11-22. Left: the changelog's heading given
-the release's day (`0.1.0 (unreleased)` until then; its section brought up to
-master on 2026-12-09); the tag moved to the last commit before the release,
-since a commit after it leaves it behind; the image pushed from that commit
-(a token with `write:packages`), which replaces the registry's `:0.1.0` and
-`:latest` of 2026-11-09 (RC-9); the repository and the image's package made
-public, together. The maintainer's desk checks are done, by their word of
-2026-11-22: the deployed page is what they work in every day. No check in
-Safari or Firefox is owed (CLAUDE.md, Browser page). Nothing goes to
-crates.io: the crates stay `publish = false`.
