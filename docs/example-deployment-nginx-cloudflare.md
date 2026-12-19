@@ -3,8 +3,8 @@
 This page is a complete, step-by-step guide to setting up remo behind
 Cloudflare and nginx, so that you can reach your desktop from anywhere,
 signed in with your Google account. It is one way of putting remo behind a
-gateway; the proxy's documentation describes
-[what any gateway has to do](proxy.md#behind-an-auth-gateway).
+gateway; the [proxy reference](proxy.md#behind-an-auth-gateway) says what
+any gateway has to do.
 
 With this setup, you can reach your desktop in two ways:
 
@@ -181,6 +181,7 @@ These are the flags that matter for this setup:
 | `--listen 127.0.0.1:8081` | Only nginx can reach the proxy. |
 | `--allowed-origin https://rdp.example.com` | Only the page from your own name may open a session. |
 | `--trusted-proxy 127.0.0.1` | The proxy believes nginx's `X-Forwarded-For`, so its log names the person and not nginx. |
+| `--max-sessions 4`, `--max-sessions-per-client 3` | A home has few users, and one address holds at most three sessions, so a reconnecting tab cannot take every slot. |
 | `--keepalive-interval 30` | Cloudflare closes a WebSocket that has been silent for about 100 seconds, and a still desktop can be that quiet. |
 | `--idle-timeout 14400` | With the keepalive keeping the path open, a session ends after four hours with no data at all. |
 
