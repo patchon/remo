@@ -69,7 +69,7 @@ Status words:
 | UP-04 | FreeRDP | Progressive Reduce-Extrapolate: the first-level corner is clamped to 16 bits, so a whole corner is lost | To file (low) | SC-31 |
 | UP-05 | gnome-remote-desktop | Microphone source gives silence for a whole recording (suspend-on-idle race) | To file (draft ready) | SC-39 |
 | UP-06 | gnome-remote-desktop | Unicode keyboard events: `<` and `>` typed as `z` and `x`; surrogate pairs dropped | To file (#381 related) | `docs/design/2026-10-20-phone-step-3.md` |
-| UP-07 | gnome-remote-desktop | NVENC stream declares a non-square sample aspect ratio | To file | `docs/test-server.md` |
+| UP-07 | gnome-remote-desktop | NVENC stream declares a non-square sample aspect ratio | To file | `docs/testing/test-server.md` |
 | UP-08 | gnome-remote-desktop | Large Pointer updates sent whatever the client advertised | To file (low) | BUG-051 |
 | UP-09 | gnome-remote-desktop | Clipboard text beyond ASCII arrives as `\uXXXX` with WinPR 3.32.2 or later | Filed #389, #395; MR !455 open | SC-24 |
 | UP-10 | gnome-remote-desktop | 4 s deadline for a Format Data Response drops large or slow pastes | Feature request | SC-35 |
@@ -94,7 +94,7 @@ Status words:
 | UP-29 | librfxcodec | Reduce-Extrapolate encoder wraps the corner coefficient at 16 bits | To file | SC-31 |
 | UP-30 | Chromium | `VideoFrame.copyTo` with an odd rect offset on a 4:2:0 frame copies from the even corner, no TypeError | To file (search by hand first) | SC-20 |
 | UP-31 | Chromium | `VideoDecoder` ignores a configured `colorSpace` for a full-range H.264 stream with no colour description | To file (search by hand first) | SC-19 |
-| UP-32 | Chromium | Windows: a VideoFrame with a non-square display size is resampled twice when drawn | Needs investigation | `docs/test-server.md` |
+| UP-32 | Chromium | Windows: a VideoFrame with a non-square display size is resampled twice when drawn | Needs investigation | `docs/testing/test-server.md` |
 | UP-33 | Chromium | Windows: in a Document Picture-in-Picture window, the viewport scrollbar's hit area is offset | Needs investigation | `docs/design/2026-10-29-one-log.md` |
 | UP-34 | Chromium | macOS: H.264 under prefer-hardware gives no output and no error | Needs investigation | `docs/design/2026-10-30-decoder-setting.md` |
 | UP-35 | Edge (or Chromium) | A full-screen window at 150 % is sized in whole CSS pixels, one row past the screen | Needs investigation | SC-26 |
