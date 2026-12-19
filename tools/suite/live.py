@@ -2411,12 +2411,14 @@ def sound_check(args, out):
             # paste's alone (docs/design/2026-12-11-an-offer-sent-once.md).
             if not wait_until(
                 lambda: (
-                    offer_counts(statistics_row(page, "Clipboard", "Offers"))[
-                        "sent"
-                    ]
-                    or 0
-                )
-                >= 1,
+                    (
+                        offer_counts(
+                            statistics_row(page, "Clipboard", "Offers")
+                        )["sent"]
+                        or 0
+                    )
+                    >= 1
+                ),
                 10.0,
             ):
                 raise RuntimeError(
@@ -2558,8 +2560,10 @@ def sound_check(args, out):
                 ]
 
             wait_until(
-                lambda: burst_picture(shown(), began, ended)["caught_up_ms"]
-                is not None,
+                lambda: (
+                    burst_picture(shown(), began, ended)["caught_up_ms"]
+                    is not None
+                ),
                 max(
                     0.0,
                     still["heard_ms"] / 1000 + BURST_CAUGHT_UP_S - time.time(),
@@ -2803,15 +2807,17 @@ def input_check(args, out):
             live.press(x, y, button, args.shift)
             want = (i + 1) * 2
             if not stage.wait_for(
-                lambda said, want=want: len(
-                    [
-                        e
-                        for e in said
-                        if e.get("what") == "pointer"
-                        and e.get("type") != "dblclick"
-                    ]
-                )
-                >= want,
+                lambda said, want=want: (
+                    len(
+                        [
+                            e
+                            for e in said
+                            if e.get("what") == "pointer"
+                            and e.get("type") != "dblclick"
+                        ]
+                    )
+                    >= want
+                ),
                 SAID_WITHIN_S,
             ):
                 note(
@@ -2908,14 +2914,16 @@ def input_check(args, out):
             time.sleep(0.08)
         want = len(KEYS) * 2
         stage.wait_for(
-            lambda said: len(
-                [
-                    e
-                    for e in in_order(said, "key")
-                    if not str(e.get("code", "")).startswith("Shift")
-                ]
-            )
-            >= want,
+            lambda said: (
+                len(
+                    [
+                        e
+                        for e in in_order(said, "key")
+                        if not str(e.get("code", "")).startswith("Shift")
+                    ]
+                )
+                >= want
+            ),
             SAID_WITHIN_S,
         )
         report["faults"] += key_faults(
@@ -3448,8 +3456,9 @@ def clipboard_away(args, live, report, field):
         before = len(pastes())
         page.evaluate(KEYS_ALONE_JS)
         if not stage.wait_for(
-            lambda said: len([e for e in said if e.get("what") == "pasted"])
-            > before,
+            lambda said: (
+                len([e for e in said if e.get("what") == "pasted"]) > before
+            ),
             CLIPBOARD_WITHIN_S,
         ):
             return None
@@ -3504,8 +3513,9 @@ def clipboard_away(args, live, report, field):
     # The copy is offered once the login's clipboard has started: Statistics
     # counts it.
     offered = wait_until(
-        lambda: (br.offers_sent(page.evaluate(br.CLIPBOARD_STATE_JS)) or 0)
-        > 0,
+        lambda: (
+            (br.offers_sent(page.evaluate(br.CLIPBOARD_STATE_JS)) or 0) > 0
+        ),
         AWAY_OFFER_WITHIN_S,
     )
     report["away"] = {
@@ -3597,10 +3607,9 @@ def clipboard_check(args, out):
             br.local_clipboard(page, text)
             br.press_chord(page, ["Control"], "KeyV", ["paste"])
             if not stage.wait_for(
-                lambda said, n=pasted: len(
-                    [e for e in said if e.get("what") == "pasted"]
-                )
-                > n,
+                lambda said, n=pasted: (
+                    len([e for e in said if e.get("what") == "pasted"]) > n
+                ),
                 CLIPBOARD_WITHIN_S,
             ):
                 report["faults"].append(
@@ -3637,10 +3646,9 @@ def clipboard_check(args, out):
             )
             live.press(*copier)
             if not stage.wait_for(
-                lambda said, n=copied: len(
-                    [e for e in said if e.get("what") == "copied"]
-                )
-                > n,
+                lambda said, n=copied: (
+                    len([e for e in said if e.get("what") == "copied"]) > n
+                ),
                 SAID_WITHIN_S,
             ):
                 report["faults"].append(
@@ -3825,14 +3833,16 @@ def images_check(args, out):
         began = time.monotonic()
         br.press_chord(page, ["Control"], "KeyV", ["paste"])
         came = stage.wait_for(
-            lambda said: len(
-                [
-                    e
-                    for e in said
-                    if str(e.get("what", "")).startswith("pasted")
-                ]
-            )
-            > before,
+            lambda said: (
+                len(
+                    [
+                        e
+                        for e in said
+                        if str(e.get("what", "")).startswith("pasted")
+                    ]
+                )
+                > before
+            ),
             IMAGE_WITHIN_S,
         )
         # How long the picture took, and whether the page found it late for
@@ -3923,10 +3933,10 @@ def images_check(args, out):
         )
         live.press(*copier)
         if not stage.wait_for(
-            lambda said: len(
-                [e for e in said if e.get("what") == "copied-image"]
-            )
-            > copied,
+            lambda said: (
+                len([e for e in said if e.get("what") == "copied-image"])
+                > copied
+            ),
             SAID_WITHIN_S,
         ):
             report["faults"].append(
@@ -4162,14 +4172,16 @@ def files_check(args, out):
             # field got of the page's paste is said beside it, the guest's
             # browser's.
             stage.wait_for(
-                lambda said: len(
-                    [
-                        e
-                        for e in said
-                        if str(e.get("what", "")).startswith("pasted")
-                    ]
-                )
-                > before,
+                lambda said: (
+                    len(
+                        [
+                            e
+                            for e in said
+                            if str(e.get("what", "")).startswith("pasted")
+                        ]
+                    )
+                    > before
+                ),
                 CLIPBOARD_WITHIN_S,
             )
             pasted = [
@@ -4210,14 +4222,16 @@ def files_check(args, out):
                 )
         else:
             stage.wait_for(
-                lambda said: len(
-                    [
-                        e
-                        for e in said
-                        if str(e.get("what", "")).startswith("pasted")
-                    ]
-                )
-                >= before + len(sent),
+                lambda said: (
+                    len(
+                        [
+                            e
+                            for e in said
+                            if str(e.get("what", "")).startswith("pasted")
+                        ]
+                    )
+                    >= before + len(sent)
+                ),
                 FILES_WITHIN_S,
             )
             got = [
@@ -4885,8 +4899,10 @@ def screen_faults(lines, reach):
             "pixel": lambda f: f[3],
             "block": lambda f: f"a mean of {f[3]}",
             "bias": lambda f: f"{'red green blue'.split()[int(f[3])]} {f[4]}",
-            "shift": lambda f: f"moved ({f[3]}, {f[4]}), a mean of {f[5]} levels of luma off in place and "
-            f"{f[6]} moved",
+            "shift": lambda f: (
+                f"moved ({f[3]}, {f[4]}), a mean of {f[5]} levels of luma off in place and "
+                f"{f[6]} moved"
+            ),
         }[kind](first)
         out.append(
             f"{len(found)} {words.format(reach.get(kind))}, the first at {at}: {detail}"
@@ -5370,10 +5386,10 @@ def camera_check(args, out):
         ended = len(said_of("camera-ended"))
         report["unshared"] = share_device(page, "Share camera", False)
         if not stage.wait_for(
-            lambda said: len(
-                [e for e in said if e.get("what") == "camera-ended"]
-            )
-            > ended,
+            lambda said: (
+                len([e for e in said if e.get("what") == "camera-ended"])
+                > ended
+            ),
             CAMERA_OFF_WITHIN_S,
         ):
             report["faults"].append(
