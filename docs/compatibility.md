@@ -5,7 +5,7 @@ you can expect from each of them, and how to work around the issues that are
 known so far.
 
 If you are looking for the protocols, picture formats and ciphers that remo
-uses, you will find them in [protocols and formats](protocols.md).
+uses, you will find them in [protocols and formats](protocols-and-formats.md).
 
 ## Remote desktops
 

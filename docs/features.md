@@ -5,7 +5,7 @@ This page describes everything remo can do, grouped by area.
 How to use them is in the [client guide](client.md). Which servers and
 browsers each feature works with is in the
 [compatibility documentation](compatibility.md), and the protocols and
-formats behind them are in [protocols and formats](protocols.md).
+formats behind them are in [protocols and formats](protocols-and-formats.md).
 
 ## Secure
 
@@ -157,4 +157,4 @@ otherwise.
   board, that your browser can open with WebUSB.
 - Nothing is shared until you share it, and the session bar shows a mark
   while anything is
-  ([devices from this computer](protocols.md#devices-from-this-computer)).
+  ([devices from this computer](protocols-and-formats.md#devices-from-this-computer)).

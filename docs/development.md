@@ -231,8 +231,8 @@ $ > cargo test -p remo-core zgfx
 
 ### Checks against a real server
 
-Two checks need a real RDP server, so they are not part of the gate. Both
-are ignored tests in `remo-live`, which connects through `remo-tls`'s
+Three checks need a real RDP server, so they are not part of the gate. All
+three are ignored tests in `remo-live`, which connects through `remo-tls`'s
 `native` handshake and decodes no video.
 
 ```bash
@@ -241,9 +241,12 @@ $ > make live_login
 
 # Run core's clipboard against gnome-remote-desktop, as a test account
 $ > make live_clipboard
+
+# Record a real server's graphics channel, for the decoder checks
+$ > make live_capture
 ```
 
-`make live_login` reads these variables:
+`make live_login` and `make live_capture` read these variables:
 
 | Variable | What it is |
 |---|---|

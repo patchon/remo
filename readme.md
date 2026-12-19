@@ -243,7 +243,7 @@ For people running remo:
 - [compatibility](docs/compatibility.md): the servers and browsers remo works
   with, and workarounds for known issues
 - [security model](docs/security-model.md): what is protected, and what is not
-- [protocols and formats](docs/protocols.md): every specification, codec,
+- [protocols and formats](docs/protocols-and-formats.md): every specification, codec,
   sound and clipboard format, and TLS parameter
 
 For people working on remo:

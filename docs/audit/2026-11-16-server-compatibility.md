@@ -35,7 +35,7 @@ This is what predicts where a server other than grd will differ.
 | Security | Asks for TLS and CredSSP (NLA), RDSTLS on a redirected login alone. A server that selects neither TLS nor CredSSP (Standard RDP Security) is refused. | `client/login.rs`, `x224.rs` |
 | Sign-in without NLA | A server that selects plain TLS gets the user name and **no password**: the person signs in on the remote logon screen. | `client/login.rs` (SEC-01) |
 | Sign-in with NLA | NTLMv2 inside CredSSP, bound to the server's key. No Kerberos. | `protocol/nla/` |
-| TLS | 1.3 and 1.2, ECDHE with AEAD alone. Refused: CBC, static RSA and DHE suites, RSA keys under 2048 bits, P-521. | `docs/protocols.md`, TLS |
+| TLS | 1.3 and 1.2, ECDHE with AEAD alone. Refused: CBC, static RSA and DHE suites, RSA keys under 2048 bits, P-521. | `docs/protocols-and-formats.md`, TLS |
 | RDP version | Client Core Data says 10.2 (`0x00080007`), 32 bpp wanted, auto-detect, Status Info and Error Info PDUs supported. | `t125/gcc.rs` |
 | Licensing | A server that licenses at once is taken. One that sends a License Request or a Platform Challenge is **refused**: the client half of MS-RDPELE is not written. | `protocol/lic.rs` |
 | Graphics pipeline | Advertises 8.0, 8.1 with AVC420, 10, 10.1 to 10.7, H.264 allowed in every 10.x set. Decodes **H.264** (AVC420; AVC444's main view, at 4:2:0) and **uncompressed**. Does **not** decode ClearCodec, Planar, Alpha, Progressive or RemoteFX: their area stays as it was, said once in Logs. | `rdpgfx/pdu.rs`, `todo.md` |
@@ -1981,7 +1981,7 @@ core skips.
   test: it calls `remo_log::init()` first, as the proxy does.
 
 When the round is done the README's Compatibility table and
-`docs/protocols.md` say what was seen, server by server, and `todo.md`'s
+`docs/protocols-and-formats.md` say what was seen, server by server, and `todo.md`'s
 four items that waited for another server are updated or taken out.
 
 ## 10. The order of work
