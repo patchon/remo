@@ -13,9 +13,9 @@ the [compatibility documentation](compatibility.md).
 
 ### What you need
 
-- A browser. Chrome and Edge, on a computer or on Android, are the ones that
-  are built for and tested. Firefox and Safari should work, but are not
-  tested.
+- A browser. Chrome, on a computer or on Android, is the one remo is built
+  for and tested in. Edge runs the same engine and should work the same.
+  Firefox and Safari should work, but are not tested.
 - The address of remo, such as `https://remo.example:8443/`, from whoever
   runs the proxy. The page only works over `https://`, or on
   `http://localhost`.
@@ -51,8 +51,8 @@ under the computer's name, with its settings and without the password.
 - The card shows your most recent connections as chips, up to six on a
   computer and four on a phone. Click a chip to choose it, then type the
   password.
-- **All**, with the number of saved connections, opens the full list, where
-  you can rename and delete them, and search them once there are many.
+- **All**, shown once there are more connections than the card holds, opens
+  the full list, where you can rename, delete and search them.
 - The dot on a chip picks the connection's colour. The session bar wears
   that colour, so you can tell at a glance which computer a tab shows.
 
@@ -132,7 +132,7 @@ own information added.
   the Windows key, so the remote desktop's Alt shortcuts sit where a PC
   keyboard has them.
 - **Correct the § and < keys**, on a Mac, fixes the two keys macOS swaps on
-  keyboards with a key left of Z, such as Swedish ones.
+  keyboards with a key left of Z, as most European ones have.
 - **Typing** chooses how keys are sent. The section on
   [typing on a slow connection](#typing-on-a-slow-connection) explains the
   four choices.
@@ -245,7 +245,7 @@ settings, and it starts at the next sign-in.
   clipboard after one.
 - With **Sync automatically** on, in Chrome and Edge, every copy you make
   here goes to the remote desktop as you make it. On a phone or tablet
-  without a keyboard, that is the only way a copy made there reaches the
+  without a keyboard, that is the only way a copy made on it reaches the
   remote desktop.
 
 ### Files
@@ -297,6 +297,8 @@ A finger works the remote mouse:
 - With **Use full resolution** on, the remote desktop draws for your
   screen's pixels, and again for a zoom once you stop pinching, so text stays
   sharp.
+- **Pinch to make the desktop smaller**, in Display, lets a pinch shrink the
+  desktop to half its size and leave it so.
 
 ## When the connection drops
 
