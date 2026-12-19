@@ -7,25 +7,44 @@ The [container guide](container.md) walks through the container setup step
 by step, and the [configuration guide](configuration.md) describes the
 proxy's flags once remo runs.
 
-## Before you start: the RDP server
+## Before you start
 
-You are expected to have an RDP server up and running serving you a desktop.
+You need an RDP server up and running, serving you a desktop.
 
-If you use [gnome](https://www.gnome.org), you can enable RDP by going to
-* **Settings** → **System** → **Remote Desktop** → **Remote Login**,
-* Turn it on and set a user name and password of its own.
+On [gnome](https://www.gnome.org), turn on Remote Login:
 
-The credentials you set in the step above are the ones remo will ask you for.
-You then sign in to your real account at the login screen (when the RDP
-session is up and established). The server listens on port 3389 by default.
+1. Open **Settings** → **System** → **Remote Desktop** → **Remote Login**.
+2. Turn it on, and set a user name and password of its own.
 
-You can run remo in a container or as a standalone program. A container based
-setup is recommended for most people, since it doesn't require anything
-but a container runtime.
+Those are the credentials remo asks you for. Once the session is up, you sign
+in to your own account at GNOME's login screen.
+
+On Windows 11, and Windows 10, turn on Remote Desktop:
+
+1. Open **Settings** → **System** → **Remote Desktop**, and turn it on.
+2. Connect with the account's user name and password. A Microsoft account
+   uses its email address and password; a PIN does not work over Remote
+   Desktop.
+3. Add any user who is not an administrator under **Remote Desktop users**.
+
+On Windows Server, open **Server Manager** → **Local Server**, click
+**Remote Desktop**, and allow remote connections to this computer, with
+Network Level Authentication kept on. Then add users as on Windows 11.
+
+Windows makes itself a self-signed certificate, as gnome-remote-desktop does,
+so remo needs its pin. [Get the server's pin](#get-the-servers-pin) says how
+to read it off a first connection. Every server listens on port 3389 unless
+it was told otherwise.
+
+You can run remo in a container or as a standalone program. A container-based
+setup is recommended for most people, since it doesn't require anything but a
+container runtime.
 
 If you put remo on the internet, put a gateway in front of it, a reverse
 proxy that signs users in before anything reaches remo, since remo itself
-doesn't sign anybody in; see [deployment](../readme.md#deployment) for an example setup.
+doesn't sign anybody in. The
+[step-by-step guide to deploying with cloudflare and nginx](example-deployment-nginx-cloudflare.md)
+shows one way.
 
 No matter how you run it, you will need to do the [next step](#choose-how-the-browser-checks-the-rdp-server),
 and, if other machines will open remo, [open its port](#open-the-port).
@@ -34,14 +53,15 @@ and, if other machines will open remo, [open its port](#open-the-port).
 
 There are two certificates involved:
 
-1. One is remo-proxy's own HTTPS certificate, which your browser checks when it opens remo's address; the container and
-the standalone setup below make one for you.
+1. One is remo-proxy's own HTTPS certificate, which your browser checks when
+   it opens remo's address; the container and the standalone setup below make
+   one for you.
+2. The other is the RDP server's: remo-client checks it itself, inside the
+   encrypted connection, so nothing between your browser and the server can
+   pose as the server.
 
-2. The other is the RDP server's: remo-client checks it itself, inside the encrypted connection, so nothing
-between your browser and the server can pose as the server.
-
-This step is about the second.
-The proxy tells remo-client how to check, from its flags. Choose one:
+This step is about the second. The proxy tells remo-client how to check, from
+its flags. Choose one:
 
 | The RDP server's certificate | What to give remo | The catch |
 |---|---|---|
@@ -51,9 +71,9 @@ The proxy tells remo-client how to check, from its flags. Choose one:
 | Not checked at all, for a test on a network you trust | `--insecure-server-tls` | A man in the middle still cannot complete your sign-in, but it gets your user name and a response to your password it can try to crack offline. Every session says so, in the proxy's log and in remo-client's Logs. |
 
 The container's variables take a pin only. For a CA or no check, give
-`remo-proxy`'s own flags as the container's arguments (see
-[docs/container.md](container.md)), which replace its variables, the
-HTTPS certificate included, or run remo standalone.
+`remo-proxy`'s own flags as the container's arguments (see the
+[container guide](container.md)), which replace its variables, the HTTPS
+certificate included, or run remo standalone.
 
 The system's trust store is `SSL_CERT_FILE` or `SSL_CERT_DIR` when either is
 set, else the system's PEM bundle, read again for every session.
@@ -79,10 +99,13 @@ sha256//AbC...=
 > [!NOTE]
 > For Desktop Sharing instead of Remote Login, leave out both `sudo`s and
 > `--system`. For any other server, give the certificate's file to the first
-> `openssl` in place of the `grdctl` part: `openssl x509 -pubkey -noout -in cert.pem | ...`.
+> `openssl` in place of the `grdctl` part:
+> `openssl x509 -pubkey -noout -in cert.pem | ...`.
 
 > [!TIP]
-> You can also connect once and read the pin in remo-client's Logs: the refusal names it.
+> You can also start remo with any pin, such as the example above, connect
+> once, and read the real pin in remo-client's Logs: the refusal names it.
+> Then start remo again with that pin.
 
 ## Open the port
 
@@ -97,7 +120,8 @@ $ > sudo firewall-cmd --permanent --add-port=8443/tcp && sudo firewall-cmd --rel
 ```
 
 > [!TIP]
-> Fedora Workstation's firewall already lets it in.
+> On Fedora Workstation you can skip this: its firewall already allows ports
+> above 1024.
 
 ## Container
 
@@ -116,7 +140,7 @@ Then open `https://<this machine's name or address>:8443`. At its first
 start, remo makes itself a self-signed HTTPS certificate, naming the
 machine's name and addresses, and keeps it in the `remo` volume; the browser
 asks once whether to trust it. Connect to `<rdp-user>@127.0.0.1`, with the
-user name and password from [the rdp server](#before-you-start-the-rdp-server):
+user name and password from [before you start](#before-you-start):
 `127.0.0.1` is the server as remo reaches it, and the only one it lets
 through.
 
@@ -130,11 +154,11 @@ up to date, your own certificate, and giving `remo-proxy`'s flags directly.
 
 | Tool | Needed for |
 |---|---|
-| Rust 1.99 or newer: `cargo`, `rustc` | Everything. Fedora 44 packages 1.99 and Fedora 45 1.100; elsewhere rustup works. |
+| Rust 1.99 or newer: `cargo`, `rustc` | Everything. Fedora 44 and 45 package a new enough one; elsewhere rustup works. |
 | The `wasm32-unknown-unknown` standard library | remo-client. `rust-std-static-wasm32-unknown-unknown` on Fedora, or `rustup target add wasm32-unknown-unknown`. |
 | [wasm-pack](https://crates.io/crates/wasm-pack) 0.15 | remo-client. The Makefile finds it in `~/.cargo/bin` on its own. |
 | A clang that targets wasm32 | ring's C code in remo-client. Fedora's `clang` can; on macOS, `brew install llvm`, which the Makefile finds. |
-| `gcc`, `lld` | The proxy's own C code, and linking on x86_64 Linux |
+| `gcc`, `lld` | The C code in the proxy's TLS library, and linking on x86_64 Linux |
 | `git`, `make` | Fetching and building |
 | `openssl` | The pin and the HTTPS certificate below |
 
@@ -143,7 +167,7 @@ certificate in step 3: the binary carries remo-client inside it, and
 runs on any Linux of the same architecture with the glibc it was built
 against or newer.
 
-**1. Install the tools**
+### 1. Install the tools
 
 ```bash
 # On Fedora 44 or 45
@@ -153,7 +177,7 @@ $ > sudo dnf install git make gcc gcc-c++ clang lld openssl cargo \
 $ > cargo install --locked wasm-pack --version 0.15.0
 ```
 
-**2. Build and install**
+### 2. Build and install
 
 ```bash
 # Fetch the source
@@ -177,7 +201,7 @@ $ > sudo install -m 0755 target/release/remo-proxy /usr/local/bin/remo-proxy
 > `cargo build -p remo-proxy`, which fails on a clean tree: the Makefile is what
 > puts remo-client's files where the build embeds them.
 
-**3. An HTTPS certificate**
+### 3. An HTTPS certificate
 
 The browser client needs a secure origin, so remo-proxy serves HTTPS. A
 self-signed certificate naming this machine:
@@ -201,10 +225,11 @@ $ > sudo openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -d
 > If you have your own certificate, put it and its key in `/etc/remo/` as
 > `tls.crt` and `tls.key`, or point `--tls-cert` and `--tls-key` at them.
 
-**4. Run it as a service**
+### 4. Run it as a service
 
-The unit hands the certificate to the proxy through systemd's credentials, so the
-proxy runs as an unprivileged user of its own that cannot read `/etc/remo` itself.
+The unit hands the certificate to the proxy through systemd's credentials, so
+the proxy runs as an unprivileged user of its own that cannot read `/etc/remo`
+itself.
 Create the unit file, with your pin in place of the example:
 
 ```ini
