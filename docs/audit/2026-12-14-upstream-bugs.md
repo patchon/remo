@@ -110,6 +110,7 @@ Status words:
 | UP-45 | Fedora | freerdp 3.34.2-1.fc45 carries UP-01; ask for the revert | To file | the test host's FreeRDP hold |
 | UP-46 | Fedora | nodejs segfaults at `Intl.Segmenter` without nodejs-full-i18n | Filed RHBZ 2548696 (and older ones) | `tools/ci/Containerfile` |
 | UP-47 | SolidCraft | On X11, a stored window position is restored unchecked, off screen | Needs investigation | SC-44 |
+| UP-48 | gnome-remote-desktop | The system daemon aborts in `on_connection_timed_out` when a client closes an unauthenticated connection as the 30 s timeout fires | To file (draft ready) | SC-45 |
 
 The appendix lists what was looked at and not proposed.
 
@@ -737,6 +738,54 @@ The appendix lists what was looked at and not proposed.
 
 - **Workaround in remo:** trust by public-key pin (`--server-pin`), which ignores
   the CA flag and the name (`docs/design/2026-09-23-server-pinning.md`).
+
+### UP-48. The system daemon aborts on an assertion when a client closes an unauthenticated connection as its own connection timeout fires (SC-45)
+
+- **Where:** gitlab.gnome.org/GNOME/gnome-remote-desktop/-/issues
+- **Already reported:** not searched yet. Search `on_connection_timed_out`,
+  `dispatch_auth_timeout`, "assertion failed: (removed)" and `grd-rdp-server.c`
+  before filing.
+- **Status:** to file. Seen once, on 2026-12-19, while the host's GPU driver
+  was failing and the daemon had stopped answering connection requests, so
+  the race needs a daemon that is slow to answer; the assertion is reachable
+  whenever a client's close and the daemon's own timeout meet in one main-loop
+  turn. SC-45 of `2026-11-16-server-compatibility.md` has the finding.
+- **Report** (fill in the versions current at filing):
+
+> **Title:** System daemon aborts in on_connection_timed_out ("assertion failed: (removed)") when the client closes an unauthenticated connection at the moment the connection timeout fires
+>
+> **Versions**
+>
+> - gnome-remote-desktop 51.1 (Fedora 45, 51.1-1.fc45), remote login (system daemon, GDM, handover daemons)
+> - An RDP client whose sign-in deadline is 30 s, the same as the daemon's connection timeout
+>
+> **What happens**
+>
+> A client sent an X.224 Connection Request that the system daemon did not answer (the daemon was slow at the time: the host's GPU driver was failing and the handover daemons' encoders with it). 30 s later the client gave up and closed the socket; in the same moment the daemon's own connection timeout fired for that connection, and the daemon aborted:
+>
+> ```
+> gnome-remote-desktop-daemon[1994]: ERROR:../src/grd-rdp-server.c:592:on_connection_timed_out: assertion failed: (removed)
+> gnome-remote-desktop-daemon[1994]: Bail out! ERROR:../src/grd-rdp-server.c:592:on_connection_timed_out: assertion failed: (removed)
+> systemd-coredump[920603]: Process 1994 (gnome-remote-de) of user 969 terminated abnormally with signal 6/ABRT, processing...
+>   #5  on_connection_timed_out (gnome-remote-desktop-daemon + 0xb56a8)
+>   #10 dispatch_auth_timeout (gnome-remote-desktop-daemon + 0x7b4ea)
+>   #15 main (gnome-remote-desktop-daemon + 0x584cc)
+> ```
+>
+> Every handover daemon then logged `[DaemonHandover] org.gnome.RemoteDesktop name vanished`; systemd restarted the system daemon, which no longer knew the running desktop session's handover daemon, so the client's next sign-in was given a new GDM greeter instead of that session.
+>
+> **What I expected**
+>
+> A connection the client has closed is no longer in the list when its timeout fires, and the timeout callback finds it gone without asserting: either the close path cancels the pending timeout, or `on_connection_timed_out` tolerates a connection already removed.
+>
+> **How often**
+>
+> Once, under those conditions. The two deadlines being equal (30 s on both sides) makes the race likely whenever the daemon has not answered a request at all; a client with another deadline would meet it only by chance.
+
+- **Workaround in remo:** none yet. A sign-in deadline that does not coincide
+  with the daemon's 30 s would sidestep the race (SC-45 leaves it to the
+  maintainer): the daemon that answered nothing in 30 s was wedged in any
+  case, so the gain is the daemon's survival, not the login's.
 
 ---
 

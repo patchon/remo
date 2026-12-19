@@ -1275,8 +1275,9 @@ core skips.
   proxy's `--connect-timeout` help and `docs/proxy.md` name it) would
   sidestep the race, at the cost of the login's window; the daemon that did
   not answer in 30 s was wedged in any case, so the gain is small, and the
-  decision is the maintainer's. Worth an upstream report with the stack
-  (`on_connection_timed_out` from `dispatch_auth_timeout`).
+  decision is the maintainer's. The upstream report, with the stack
+  (`on_connection_timed_out` from `dispatch_auth_timeout`), is UP-48 of
+  `2026-12-14-upstream-bugs.md`.
 
 - **SC-34. A video on Windows stuttered where testhost's own desktop played
   it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
