@@ -1253,6 +1253,31 @@ core skips.
   was made on. No report of this was found among mutter's issues or the
   program's, by their titles, and none was made.
 
+- **SC-45. gnome-remote-desktop 51.1's system daemon aborts on an
+  assertion when a client closes an unauthenticated connection at the same
+  moment its own 30 s connection timeout fires, and remo's sign-in deadline
+  is 30 s too. Recorded; not worked around.** Seen on testhost on
+  2026-12-19 at 17:59:54, with the GPU's driver already failing (NVENC
+  dead, `ERRINFO_GRAPHICS_SUBSYSTEM_FAILED` at 17:59:03): the page's watch
+  ended the silent session, its first retry's X.224 Connection Request was
+  never answered by the system daemon, and 30 s on, at the page's
+  `CONNECT_TIMEOUT`, the page closed the socket while grd's auth timeout
+  fired for the same connection: `ERROR:../src/grd-rdp-server.c:592:
+  on_connection_timed_out: assertion failed: (removed)`, SIGABRT, a core
+  dump, `[DaemonHandover] org.gnome.RemoteDesktop name vanished` in every
+  handover daemon, and systemd started the daemon again; the second retry
+  was refused mid-restart and the third was sent to a new GDM greeter, the
+  restarted daemon no longer knowing the desktop's handover daemon. The
+  assertion needs the connection removed by the client's close in the same
+  main-loop turn as the timeout, which the two deadlines being equal makes
+  likely whenever the daemon has not answered the request at all. Open: a
+  deadline that does not coincide (the page's 30 s is WASM-14's, and the
+  proxy's `--connect-timeout` help and `docs/proxy.md` name it) would
+  sidestep the race, at the cost of the login's window; the daemon that did
+  not answer in 30 s was wedged in any case, so the gain is small, and the
+  decision is the maintainer's. Worth an upstream report with the stack
+  (`on_connection_timed_out` from `dispatch_auth_timeout`).
+
 - **SC-34. A video on Windows stuttered where testhost's own desktop played
   it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
   YouTube full screen on testhost's own desktop (gnome-remote-desktop, H.264
