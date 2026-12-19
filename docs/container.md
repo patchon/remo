@@ -15,7 +15,7 @@ computer as the remote desktop, which is the usual setup:
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
 flowchart LR
     browser(["Your browser"])
-    subgraph host ["The computer you connect to"]
+    subgraph host ["The remote computer"]
         direction LR
         remo("remo container")
         grd("gnome-remote-desktop")

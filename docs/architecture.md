@@ -28,16 +28,16 @@ seven crates:
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
 flowchart LR
     subgraph browser ["The browser"]
-        page("<b>The page</b><br/>static/index.html, input.mjs, store.mjs<br/>canvas, WebCodecs")
-        wasm("<b>remo-wasm</b><br/>WsTransport, RdpController,<br/>the session loop")
+        page("<b>The page</b><br/>index.html, input.mjs,<br/>store.mjs<br/>canvas, WebCodecs")
+        wasm("<b>remo-wasm</b><br/>WsTransport,<br/>RdpController,<br/>the session loop")
         page <--> wasm
     end
     subgraph proxyhost ["remo-proxy"]
-        ws("<b>/ws</b><br/>origin, allowlist, limits,<br/>certificate policy, first bytes,<br/>then a pipe")
+        ws("<b>/ws</b><br/>origin, allowlist,<br/>limits, certificate<br/>policy, first bytes,<br/>then a pipe")
     end
     core("<b>remo-core</b><br/>RdpSession#lt;T: Transport#gt;<br/>the whole RDP protocol")
     tlsc("<b>remo-tls</b><br/>the certificate check<br/>and its policy")
-    spki("<b>remo-spki</b><br/>reads a certificate's key")
+    spki("<b>remo-spki</b><br/>reads a<br/>certificate's key")
     logc("<b>remo-log</b><br/>the proxy's logger")
     server[("RDP server")]
 
@@ -128,25 +128,25 @@ arrives by where it came from:
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
 flowchart LR
-    rx(["Transport::recv_exact<br/>TPKT or fast-path framing"])
+    rx(["Transport::recv_exact<br/>TPKT or fast-path<br/>framing"])
     fp{"Fast-path<br/>update?"}
     fpu("Fast-path updates<br/>bitmaps, pointers")
-    mcs("MCS Send Data Indication<br/>by channel")
-    io("<b>I/O channel</b><br/>Deactivate All, Server Redirection,<br/>Set Error Info, Status Info")
+    mcs("MCS Send Data<br/>Indication, by channel")
+    io("<b>I/O channel</b><br/>Deactivate All,<br/>Server Redirection,<br/>Set Error Info,<br/>Status Info")
     msg("<b>Message channel</b><br/>auto-detect, heartbeats")
     snd("<b>rdpsnd</b><br/>RdpsndHandler")
-    dr("<b>rdpdr</b><br/>the start of device redirection,<br/>no device announced")
-    clip("<b>cliprdr</b><br/>CliprdrHandler: copy intent,<br/>clean-up, echo rule, size limit")
+    dr("<b>rdpdr</b><br/>the start of device<br/>redirection,<br/>no device announced")
+    clip("<b>cliprdr</b><br/>CliprdrHandler:<br/>copy intent, clean-up,<br/>echo rule, size limit")
     dvc("<b>drdynvc</b><br/>DrdynvcHandler")
-    gfx("<b>Graphics</b><br/>ZGFX, surfaces, cache, ClearCodec,<br/>Planar, Progressive, H.264")
-    devs("<b>Camera, microphone, USB</b><br/>CameraHub, AudioInput, UsbHub")
+    gfx("<b>Graphics</b><br/>ZGFX, surfaces, cache,<br/>ClearCodec, Planar,<br/>Progressive, H.264")
+    devs("<b>Camera, microphone<br/>and USB</b><br/>CameraHub, AudioInput,<br/>UsbHub")
 
-    evB["Bitmap · Painted · Pointer"]
-    evR["Deactivated · Ready · Redirect"]
+    evB["Bitmap · Painted ·<br/>Pointer"]
+    evR["Deactivated · Ready<br/>· Redirect"]
     evA["Audio · AudioAgreed"]
     evC["Clipboard"]
-    evG["Bitmap · Painted · H264Nal ·<br/>Pictures · PictureRead · Resize"]
-    evD["Camera · Microphone · Usb"]
+    evG["Bitmap · Painted ·<br/>H264Nal · Pictures ·<br/>PictureRead · Resize"]
+    evD["Camera · Microphone<br/>· Usb"]
 
     rx --> fp
     fp -- yes --> fpu --> evB

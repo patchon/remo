@@ -30,17 +30,17 @@ in this order:
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
 flowchart TB
-    request(["The browser asks for /ws"])
-    origin("Is the page's origin allowed?")
-    client("Does this client have a session to spare?")
-    slot("Is a session slot free?")
-    upgrade("The connection becomes a WebSocket")
-    build("Is the page from this build?")
+    request(["The browser<br/>asks for /ws"])
+    origin("Is the page's<br/>origin allowed?")
+    client("Does this client have<br/>a session to spare?")
+    slot("Is a session<br/>slot free?")
+    upgrade("The connection<br/>becomes a WebSocket")
+    build("Is the page<br/>from this build?")
     target("Is the target allowed,<br/>after looking it up?")
     dial("Connect to the target")
-    policy("Tell the browser how to<br/>check the server's certificate")
+    policy("Tell the browser<br/>how to check the<br/>server's certificate")
     shape("Do the first bytes look<br/>like RDP, each way?")
-    relay(["Relay the encrypted session, unread"])
+    relay(["Relay the encrypted<br/>session, unread"])
 
     r403["403"]
     r503a["503"]

@@ -17,11 +17,11 @@ With this setup, you can reach your desktop in two ways:
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
 flowchart TB
     remote(["<b>Browser, anywhere</b>"])
-    lan(["<b>Browser on your network</b>"])
+    lan(["<b>Browser on<br/>your network</b>"])
     edge("<b>Cloudflare</b><br/>TLS for rdp.example.com<br/>Access: sign-in with<br/>your identity provider")
 
-    subgraph host ["The computer you connect to"]
-        cfd("<b>cloudflared</b><br/>dials out, so no port is open<br/>checks the Access token")
+    subgraph host ["The remote computer"]
+        cfd("<b>cloudflared</b><br/>dials out, so<br/>no port is open<br/>checks the Access token")
         ngt("<b>nginx</b><br/>127.0.0.1:8091<br/>plain HTTP on loopback")
         ngl("<b>nginx</b><br/>0.0.0.0:443, TLS<br/>basic auth<br/>your network only")
         proxy("<b>remo container</b><br/>127.0.0.1:8081")
