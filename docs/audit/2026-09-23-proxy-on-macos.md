@@ -24,6 +24,9 @@ MAC-04, MAC-06 and MAC-08 below describe as passing on a Mac were deleted with i
 was `split_pem_certificates`; read those entries as a record of what was found and
 fixed, and look for a test by name before assuming it still runs. The paused-clock rule MAC-06 produced stands in CLAUDE.md.
 
+Since, noted 2026-12-19: MAC-11 is open, three proxy tests that failed once each on a
+loaded Mac.
+
 ## Why a Mac is different
 
 `native-tls` picks its backend by target, not by feature: on Apple targets it is
@@ -450,3 +453,34 @@ the dial waited out its deadline. Both tests now hold the port with the client e
 loopback connection, kept open with its peer: nothing listens there, and the connected
 socket matches only its own peer, so both systems answer with a reset, and the port is
 still the test's for its life.
+
+### MAC-11. Three proxy tests fail now and then on a loaded Mac (open)
+
+- [ ] Found 2026-12-19 on a MacBook Pro (10 cores, macOS 26.7.4, rustc 1.99.1),
+  with the proxy's code as at `d72aeba7`, unchanged since 2026-12-04, and a
+  `make check` that passed on the same Mac on 2026-12-13. The load average was
+  about 6 at the time, Spotlight indexing. Each test failed once and passed
+  every other time:
+  - `proxy_http::a_client_that_reads_no_response_gives_its_slot_back`, in a
+    full `make check`: `stalled response: ended 59.941s after the pause on
+    the paused clock, past the 30s deadline`. It then passed 5 runs of 5 on
+    its own and 6 of 6 with its binary.
+  - `proxy_relay::a_message_past_the_bound_is_rejected`, in a second full
+    `make check`: `expected the session to end, got None`, a clean end of
+    stream where the test expects the reset that the oversized frame, still
+    unread when the relay drops the socket, makes.
+  - `proxy_relay::relay_closes_after_idle_timeout`, in one of 6 runs of the
+    `proxy_relay` binary alone: its paused clock's reading held to the idle
+    deadline by `PausedClock::assert_within` (`tests/common/mod.rs`).
+
+  A `cargo test --workspace --no-fail-fast` right after passed every binary.
+
+Not yet looked into. All three wait on loopback, two of them under a paused
+clock, which is MAC-06's ground: on a Mac loopback data is readable only after
+`send` returns, so a deadline and the bytes it waits for can come due in the
+same park. For the stalled response that would be a write that made progress
+as its 30 s came due, restarting `WRITE_STALL_TIMEOUT`, so that the cut came
+at 60 s; for the oversized message, the frame's bytes not yet in the relay's
+receive buffer when it dropped the socket, which then ended with a FIN. Both
+are guesses until each test's wait is read against that rule.
+
