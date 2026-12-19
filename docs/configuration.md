@@ -52,7 +52,7 @@ first bytes each way look like RDP, so a rule without a port also reaches any
 other service in its range that answers the same way, and the proxy warns
 about each such rule at start-up.
 
-## remo-client's address parameters
+## Address parameters for remo-client
 
 Two parameters in remo's address change remo-client for one visit, for example
 `https://remo.example:8443/?log=debug`:
@@ -75,7 +75,7 @@ settings.
 The proxy writes its log to stderr, which systemd's journal and `podman logs`
 collect. Each line is
 
-```
+```text
 <UTC time, RFC 3339 to the millisecond> <LEVEL> <module>: <message>
 ```
 
@@ -104,7 +104,7 @@ moves the connection twice in one sign-in, and each move is a new
 WebSocket), a sign-out, and the proxy stopped. Run as
 `RUST_LOG=debug remo-proxy --listen 127.0.0.1:9620 --allow 127.0.0.1:3389 --server-pin sha256//AbC...=`:
 
-```
+```text
 2026-11-22T09:27:03.248Z INFO  remo_proxy: allowing target 127.0.0.1/32:3389
 2026-11-22T09:27:03.248Z INFO  remo_proxy: no --allowed-origin given: /ws accepts only an Origin equal to the Host the request was sent to
 2026-11-22T09:27:03.248Z INFO  remo_proxy: at most 512 concurrent connections and 64 sessions, each given 10s to reach its target and ended after 600s without data

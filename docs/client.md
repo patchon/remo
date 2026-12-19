@@ -336,7 +336,7 @@ On a computer, **Pop out** moves these four into a window of their own.
 
 Two parameters in remo's address turn on the browser console's log, or ask
 for a video decoder, for one visit. The
-[configuration guide](configuration.md#remo-clients-address-parameters)
+[configuration guide](configuration.md#address-parameters-for-remo-client)
 describes them.
 
 ## What stays in this browser
