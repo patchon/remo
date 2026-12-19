@@ -25,8 +25,8 @@ design.
    their encryption and sign you in. The proxy passes everything along but
    has no key to it, so it cannot see your password, your screen or your
    typing.
-6. From then on, you will interact with the remote computer through the
-   websocket.
+6. From then on, everything you do on the remote computer goes through that
+   WebSocket.
 
 ## Why the proxy cannot read your session
 
@@ -61,20 +61,20 @@ instead of the real one, and the real computer would refuse it.
 Everything after the RDP server's TLS handshake is protected: the password,
 every key, the picture, the sound and the clipboard.
 
-- The browser client does the RDP server's X.224 negotiation and TLS
-  handshake itself, over the WebSocket, so the TLS runs from the browser to
-  the server, and no hop between them can read it: not the proxy, a reverse
-  proxy, Cloudflare, or a TLS-inspecting middlebox.
+- In the browser, remo-client does the RDP server's X.224 negotiation and
+  TLS handshake itself, over the WebSocket, so the TLS runs from the browser
+  to the server, and no hop between them can read it: not the proxy, a
+  reverse proxy, Cloudflare, or a TLS-inspecting middlebox.
 - The password is only sent once CredSSP has succeeded, and CredSSP is bound
   to the server's key, so a hop that ends the TLS itself can neither complete
   a sign-in nor receive the password.
 - A server that does not ask for CredSSP gets no password, and you sign in
-  on its own logon screen.
+  in its own sign-in window.
 
 ## How the server is checked
 
-The browser client checks the server's certificate by a policy the proxy
-sends it, made from the proxy's flags: the system's trust store plus your own
+The certificate check in remo-client follows a policy the proxy sends it,
+made from the proxy's flags: the system's trust store plus your own
 certificate authorities, a pinned key, or, with `--insecure-server-tls`, only
 that the server holds the key of the certificate it shows (see
 [choose how the browser checks the rdp server](install.md#choose-how-the-browser-checks-the-rdp-server)).
@@ -99,10 +99,10 @@ that the server holds the key of the certificate it shows (see
 - Traffic analysis is not covered either: the target in `/ws?target=`, and
   the timing and sizes of messages, stay visible.
 
-## The proxy authenticates nobody
+## The proxy signs nobody in
 
 Whoever reaches `/ws` gets a session to any allowed target, with the
-credentials they type. Put the proxy behind a gateway that authenticates
+credentials they type. Put the proxy behind a gateway that signs users in on
 every path it serves, `/ws` included.
 
 ## Data from the server is untrusted
