@@ -181,7 +181,7 @@ computer.
 Running 13 first means the image delivered in 12 is never the one last
 offered. On the Swedish layout, `|` is AltGr and the key left of Z.
 
-### GNOME's quirks
+### Quirks of GNOME and macOS
 
 - A new session's first pointer move opens Activities. GNOME's pointer starts
   at (0, 0), in the top-left hot corner, and the first move out of it, from

@@ -60,8 +60,8 @@ directly and weakens SEC-01's rule, so it needs its own design.
 
 ### AVC444 v1 chroma frames are refused, not combined
 
-**gnome-remote-desktop never sends AVC444 to this client, so the test needs
-another server** (a Windows server that picks v1): measured 2026-11-02
+gnome-remote-desktop never sends AVC444 to this client, so the test needs
+another server (a Windows server that picks v1): measured 2026-11-02
 against grd 51.0 on testhost, a spike logging each WireToSurface1's codec id
 over a signed-in session with a flooded terminal saw 799 pictures, every one
 AVC420 (`0x000B`), none AVC444 (`0x000E`) or AVC444v2 (`0x000F`), though
