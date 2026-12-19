@@ -36,28 +36,35 @@ fn run(args: &[&str]) -> (Option<i32>, String, String) {
     )
 }
 
-/// The proxy reference's Options block, the text inside its fence.
+/// The configuration guide's flags table, as the first cell of each of its
+/// rows, one a line, without its backticks: `--allow <HOST[:PORT]>`, `-h`,
+/// and the bold group names, which no flag starts with.
 fn readme_options_block() -> String {
-    let readme =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/proxy.md")).unwrap();
-    let options = readme
-        .split("\n## Options")
+    let guide = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../docs/configuration.md"
+    ))
+    .unwrap();
+    let table = guide
+        .split("\n## The proxy's flags")
         .nth(1)
-        .expect("docs/proxy.md has an Options block");
-    options
-        .split("```")
-        .nth(1)
-        .expect("the Options block is fenced")
-        .to_owned()
+        .and_then(|rest| rest.split("\n## ").next())
+        .expect("docs/configuration.md has the proxy's flags table");
+    table
+        .lines()
+        .filter(|line| line.starts_with('|'))
+        .filter_map(|row| row.split('|').nth(1))
+        .map(|cell| cell.trim().replace('`', ""))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Whether `text` lists `flag` as an entry of its own: a line that starts,
 /// after the spaces clap indents its entries with, with the flag, or with
-/// names it is joined to by `/` (the README's `--tls-cert/--tls-key`) or a
-/// comma (clap's `-h, --help`). Found anywhere else it is not an entry:
-/// `--allow` starts `--allow-cidr` and `--allowed-origin`, and
-/// `--max-sessions` starts `--max-sessions-per-client` and is named in the
-/// help of two other flags.
+/// names it is joined to by `/` or a comma (clap's `-h, --help`). Found
+/// anywhere else it is not an entry: `--allow` starts `--allow-cidr` and
+/// `--allowed-origin`, and `--max-sessions` starts
+/// `--max-sessions-per-client` and is named in the help of two other flags.
 fn lists_flag(text: &str, flag: &str) -> bool {
     text.lines().any(|line| {
         line.trim_start()
@@ -92,15 +99,15 @@ fn a_flag_is_listed_only_by_its_own_entry() {
         &without(&help, "--max-sessions <N>"),
         "--max-sessions"
     ));
-    // The README's two flags on one line, and clap's flag that ends its line.
-    assert!(lists_flag(&block, "--tls-key"), "{block}");
+    // A flag whose cell is its name alone, and clap's flag that ends its line.
+    assert!(lists_flag(&block, "--insecure-server-tls"), "{block}");
     assert!(lists_flag(&help, "--insecure-server-tls"), "{help}");
 }
 
-/// Every flag `Args` declares is in `--help` and in the proxy reference's Options
-/// block: derived from clap, not written by hand, since a hand list missed
-/// three flags and the README went without `--log-browser-debug` for two
-/// days with nothing reading it (TEST-001, DOC-010,
+/// Every flag `Args` declares is in `--help` and in the configuration guide's
+/// flags table: derived from clap, not written by hand, since a hand list
+/// missed three flags and the docs went without `--log-browser-debug` for
+/// two days with nothing reading it (TEST-001, DOC-010,
 /// docs/audit/2026-10-30-full-review/).
 #[test]
 fn help_and_the_readme_list_every_flag() {
@@ -118,7 +125,7 @@ fn help_and_the_readme_list_every_flag() {
         assert!(lists_flag(&stdout, flag), "help lacks {flag}:\n{stdout}");
         assert!(
             lists_flag(&block, flag),
-            "docs/proxy.md's Options block lacks {flag}:\n{block}"
+            "docs/configuration.md's flags table lacks {flag}:\n{block}"
         );
     }
     assert!(

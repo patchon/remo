@@ -1727,31 +1727,38 @@ mod connect {
     fn the_caps_are_the_numbers_the_readme_names() {
         // The caps are read through their constants everywhere else, so a
         // changed product (cargo-mutants' `*` to `+`, 2026-10-30) moved every
-        // test with it and the README alone was wrong. The literals here,
-        // and the Options block of docs/proxy.md naming each.
+        // test with it and the docs alone were wrong. The literals here, and
+        // the flags table of docs/configuration.md, each flag's row naming
+        // its cap or its default.
         assert_eq!(MAX_IDLE_TIMEOUT_SECS, 604_800, "7 days");
         assert_eq!(MAX_KEEPALIVE_INTERVAL_SECS, 3_600, "an hour");
         assert_eq!(MAX_CONNECT_TIMEOUT_SECS, 300, "5 minutes");
         assert_eq!(MAX_SESSION_DURATION_SECS, 2_592_000, "30 days");
         assert_eq!(DEFAULT_CONNECT_TIMEOUT, Duration::from_secs(10));
         assert_eq!(DEFAULT_IDLE_TIMEOUT, Duration::from_secs(600), "10 minutes");
-        let readme =
-            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/proxy.md"))
-                .unwrap();
-        let block = readme
-            .split("\n## Options")
+        let guide = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../docs/configuration.md"
+        ))
+        .unwrap();
+        let table = guide
+            .split("\n## The proxy's flags")
             .nth(1)
-            .and_then(|rest| rest.split("```").nth(1))
-            .expect("docs/proxy.md's Options block");
-        for number in [
-            "604800",
-            "3600",
-            "300",
-            "2592000",
-            "default: 10",
-            "default: 600",
+            .and_then(|rest| rest.split("\n## ").next())
+            .expect("docs/configuration.md's flags table");
+        for (flag, says) in [
+            ("--idle-timeout", "| `600` |"),
+            ("--idle-timeout", "604800"),
+            ("--keepalive-interval", "3600"),
+            ("--connect-timeout", "| `10` |"),
+            ("--connect-timeout", "300"),
+            ("--max-session-duration", "2592000"),
         ] {
-            assert!(block.contains(number), "the Options block lacks {number}");
+            let row = table
+                .lines()
+                .find(|line| line.starts_with(&format!("| `{flag}")))
+                .unwrap_or_else(|| panic!("the flags table has no row for {flag}"));
+            assert!(row.contains(says), "the {flag} row lacks {says:?}: {row}");
         }
     }
 
