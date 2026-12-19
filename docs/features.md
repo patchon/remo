@@ -47,10 +47,12 @@ screens with a window on each (Use all screens).
 ### Fits your window
 
 The remote desktop follows your window as you resize it, or stays at a size
-you choose. On high-DPI screens it can use the full resolution, with the
-remote's scale set to match. On a phone or tablet that follows a pinch too:
-zoom in, and a remote desktop that takes the scale (Windows, GNOME on Fedora)
-draws itself again for the pixels you now see.
+you choose. With more space it can be up to twice the window's size each
+way, shown whole in it, so more fits on it. On high-DPI screens it can use
+the full resolution, with the remote's scale set to match. On a phone or
+tablet that follows a pinch too: zoom in, and a remote desktop that takes
+the scale (Windows, GNOME on Fedora) draws itself again for the pixels you
+now see.
 
 ### Smooth video
 

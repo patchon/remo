@@ -79,8 +79,15 @@ own information added.
 - **Use all screens**, offered in Chrome and Edge on a computer with two
   screens, gives the remote desktop both, with a window of its own on the
   second screen.
+- **More space**, under the list while Fit is chosen, makes the desktop
+  larger than the window and shows it whole, so more fits on it: **A
+  little**, **Some** or **More** shrink everything to 80 %, two thirds or
+  half. On a phone or tablet it offers **More** alone.
 - **Use full resolution** gives a high-resolution screen sharp text. It sends
   more pixels, so turn it off on a slow connection.
+- **Sharper shrinking**, on a computer, shrinks a desktop with more space by
+  a sharper filter of its own, at the cost of a little more work for the
+  graphics card.
 - **Decoder** asks the browser for a software or a hardware video decoder.
   The browser decides in the end, and the page falls back to software when
   hardware shows nothing.
@@ -285,8 +292,8 @@ A finger works the remote mouse:
   keys over it: Esc, Tab, Ctrl, Alt, the Windows key, the arrows, and Hide.
 - As the keyboard opens, the picture moves so that the place you last tapped
   stays in view.
-- **Fit to browser window** gives the desktop your screen's shape, and **Fit
-  to browser window, more space** fits twice as much on it, smaller.
+- **Fit to browser window** gives the desktop your screen's shape, and **More
+  space** fits twice as much on it, smaller.
 - With **Use full resolution** on, the remote desktop draws for your
   screen's pixels, and again for a zoom once you stop pinching, so text stays
   sharp.
@@ -304,6 +311,10 @@ A finger works the remote mouse:
 - When the remote desktop ends the session itself, for example because you
   signed in somewhere else, the card says why, and the page does not
   reconnect.
+- When remo sits behind a sign-in, such as Cloudflare Access, and that
+  sign-in runs out, the page says you seem to be signed out of your sign-in
+  provider. **Sign in again** opens the sign-in in a small window, and the
+  session comes back once you have signed in.
 
 ## Seeing what is going on
 
@@ -316,7 +327,8 @@ During a session, the settings window has a Session info group:
   input and the clipboard.
 - **Monitor** draws the last minute of them as live charts.
 - **Logs** lists every line of the last attempt and of the session, which
-  you can filter by level and copy.
+  you can filter by level and copy. **Time of day** shows when each line came
+  in place of the time since you pressed Connect.
 
 On a computer, **Pop out** moves these four into a window of their own.
 
