@@ -138,12 +138,12 @@ server does differently.
 - On gnome-remote-desktop a shared microphone can be silent for a whole
   recording, the server's own doing; a PipeWire setting on the server
   removes it (see the [compatibility documentation](docs/compatibility.md)).
-- Not supported: drive, printer and smart card redirection, RemoteApp, RD
-  Gateway and Kerberos sign-in.
 - On a slow downlink, a burst of pictures from gnome-remote-desktop, such as
   a terminal printing a long paste, can hold the sound up by a second: the
   sound waits behind the pictures in the one connection. Its gaps fade, and
   the picture is never held back for the sound.
+- Not supported: drive, printer and smart card redirection, RemoteApp, RD
+  Gateway and Kerberos sign-in.
 - The container image is built for x86_64.
 
 ### Licence
