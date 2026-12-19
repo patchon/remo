@@ -15,6 +15,7 @@
   <a href="#configuration">Configuration</a> ·
   <a href="#deployment">Deployment</a> ·
   <a href="#security-model">Security model</a> ·
+  <a href="#documentation">Documentation</a> ·
   <a href="#development">Development</a>
 </p>
 
@@ -22,8 +23,8 @@
 
 ## What is remo
 
-With remo, you can use other computers' desktops from a web browser, as long
-as those computers offer remote access over [rdp, the remote desktop protocol](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/5073f4ed-1e93-45e1-b039-6e30c385867c).
+With remo, you can connect to any supported [rdp](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/5073f4ed-1e93-45e1-b039-6e30c385867c)
+server directly from your browser.
 
 Normally you would need a remote desktop client, such as [windows' remote
 desktop connection](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/how-to-use-remote-desktop) or [remmina](https://remmina.org/), and use it to connect straight to the other
@@ -47,14 +48,13 @@ computer. With remo you will only need a modern browser.
   install. The [client guide](docs/client.md) shows how to use it.
 - A small program, **remo-proxy**, that runs next to the computer you
   connect to. It hands your browser remo-client, then carries its connection
-  to the remote computer, since a web page cannot open that connection
-  itself. Read [how the proxy works](docs/proxy.md#how-the-proxy-works) for
-  the details.
+  to the remote computer (where the RDP server is running), since a web page
+  cannot open that connection itself. Read
+  [how the proxy works](docs/proxy.md#how-the-proxy-works) for the details.
 - Encrypted from your browser all the way to the remote computer. The proxy,
   and anything in front of it, carries your session without being able to
   read it.
-- A client for the Remote Desktop already built into Windows and Linux:
-  gnome-remote-desktop, xrdp and Windows.
+- Works with Windows Remote Desktop, GNOME Remote Desktop and xrdp.
 
 ### What it is not
 
@@ -262,10 +262,11 @@ For people working on remo:
 You are more than welcome to contribute to remo.
 
 To start developing on remo I recommend using [claude](https://claude.ai),
-but if you want to do development by yourself, the below should get you started:
+but if you want to do development by yourself, the commands below should get
+you started:
 
 ```bash
-# The gate: formatting, clippy, docs, the native and JavaScript tests, the wasm32 builds and the fuzz crate
+# The gate: lint, every test, the wasm32 builds and the fuzz crate's checks
 $ > make check
 
 # Build and serve on http://localhost:8081, allowing the server on this computer
