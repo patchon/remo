@@ -308,20 +308,26 @@ none of basic authentication's Safari exception. The cookie's `SameSite`
 setting does not get in the way either: the upgrade is a same-site request
 from the page, which `Lax` and `Strict` both send cookies on.
 
-Two things follow from the upgrade being a WebSocket handshake rather than a
-page load:
+Several things follow from the upgrade being a WebSocket handshake rather
+than a page load:
 
 - A handshake cannot follow a sign-in redirect. The browser fails the
   connection on any status but `101`, a `302` to the identity provider
-  included, and the page never sees the status: it shows
-  `Connection failed: websocket closed before open`, and the reason is in the
-  gateway's log. So let the page's routes redirect to the sign-in, and answer
-  a `/ws` request without a valid session with `401` or `403`. An expired
-  session then shows up at the next Connect as that message, and reloading
-  the page signs the user in again. A running session is not cut when its
-  cookie expires, since the gateway only checks at the upgrade, but a
-  redirected sign-in, which gnome-remote-desktop makes a few seconds after
-  the first, is a new upgrade and needs a valid cookie.
+  included, and the page never sees the status. So let the page's routes
+  redirect to the sign-in, and answer a `/ws` request without a valid
+  session with `401` or `403`.
+- When a connection fails before it opens, the page asks the proxy's address
+  for `/proxy.json` without following redirects. A redirect or a `401` there
+  means the sign-in has run out. A Connect from the card then says the user
+  seems to be signed out and should reload the page. A session that is
+  reconnecting offers **Sign in again**, which signs in in a small window and
+  then reconnects by itself. A `403`, or a `/proxy.json` the gateway lets
+  through unchecked, reads as an ordinary failed connection. In the example
+  below, `/proxy.json` is one of the page's routes, so it redirects.
+- A running session is not cut when its cookie expires, since the gateway
+  only checks at the upgrade. A redirected sign-in, which
+  gnome-remote-desktop makes a few seconds after the first, is a new upgrade
+  and needs a valid cookie.
 - The proxy reads no identity. `X-Forwarded-User`, `Remote-User`,
   `X-Auth-Request-Email` and the like are ignored. Whether the signed-in user
   may open a session, and to which target, is decided at the gateway, and the
