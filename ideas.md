@@ -417,7 +417,53 @@ be `live.py density`, shown to see a fault by a flag that sends a held tap at
 once. It needs a guest that takes a scale (Fedora's GNOME, Windows), and
 Ubuntu's GNOME fails it by its own doing (SC-41).
 
-- **The sound back in step sooner after a burst.** With Keep sound whole on, sound that came late behind a burst of pictures stays late for the target's window of 20 s and then comes back 10 ms a second, up to 105 s from the ceiling of 1000 ms (`docs/design/2026-12-11-a-paste-that-cuts-the-sound.md`, 7.5; left as it is at the maintainer's word of 2026-12-12). It is the page's own choice and no server's: what follows was read or computed on 2026-12-11, none of it built, run in a browser or listened to. (1) Let the target fall 20 ms a second, which today's catch-up of 2 % can follow: about 62 s from the ceiling by arithmetic, the sound 2 % fast (34 cents sharp) for the whole of it. (2) Faster still, replayed that morning over modelled arrival times by a script outside the tree, against 59.6 s for today's rule on the same times: 30 ms a second with a catch-up of 4 %, 34 to 36 s; a window of 10 s, 21 to 24 s; 5 % and 50 ms a second, 15.3 s; each 68 to 84 cents sharp where today's is 34; one splice back, 6.5 s with a jump that is heard. (3) A catch-up that keeps the pitch, one pitch period taken out of each 30 ms or so with a cross-fade, as WebRTC's NetEQ does (BSD; about 100 ms a second by its own comment): 850 ms in under 10 s with no pitch step, for new signal code, a pitch search and a cross-fade, that gains less on music with no clear period. (4) A target that forgets a lone burst, NetEQ's way: the 95th percentile of the lateness with a half-life of about 20 s, in place of the worst of the last 20 s. What every one of them costs: a second burst within the minute cuts from its start again, which the held target spares today, and a paste is often followed by another. Smaller things from the same reading, for the gaps and not the lag: a restart lead that backs off while the queue runs dry again and again (150, 300, 600 ms), so that a burst is three or four gaps and not 7 to 16, the same silence in all, to be judged by ear on the lab's burst check; a restart that counts the blocks already received and not yet decoded, about 80 ms less silence a clean stall; and a tail of 60 to 100 ms that repeats the block's last pitch period at a falling level, in place of the 10 ms fade out. Looked at and not worth it: Opus's own concealment (WebCodecs has no call for it, and an empty packet fails `AudioDecoder`, so it needs libopus in wasm), a ready-made stretcher (230 to 650 kB more on every visit, about 100 ms of delay and an AudioWorklet), and a media element (each underflow a dead stop and a longer queue). A change is held by `live.py sound --burst --down-kbit` and `--stall-ms` (The test suite), each shown to see a fault first.
+### The sound back in step sooner after a burst
+
+With Keep sound whole on, sound that came late behind a burst of pictures
+stays late for the target's window of 20 s and then comes back 10 ms a second,
+up to 105 s from the ceiling of 1000 ms ([a paste that cuts the
+sound](docs/design/2026-12-11-a-paste-that-cuts-the-sound.md), 7.5; left as it
+is at the maintainer's word of 2026-12-12). It is the page's own choice and no
+server's: what follows was read or computed on 2026-12-11, none of it built,
+run in a browser or listened to.
+
+1. Let the target fall 20 ms a second, which today's catch-up of 2 % can
+   follow: about 62 s from the ceiling by arithmetic, the sound 2 % fast (34
+   cents sharp) for the whole of it.
+2. Faster still, replayed that morning over modelled arrival times by a script
+   outside the tree, against 59.6 s for today's rule on the same times: 30 ms
+   a second with a catch-up of 4 %, 34 to 36 s; a window of 10 s, 21 to 24 s;
+   5 % and 50 ms a second, 15.3 s; each 68 to 84 cents sharp where today's is
+   34; one splice back, 6.5 s with a jump that is heard.
+3. A catch-up that keeps the pitch, one pitch period taken out of each 30 ms
+   or so with a cross-fade, as WebRTC's NetEQ does (BSD; about 100 ms a second
+   by its own comment): 850 ms in under 10 s with no pitch step, for new
+   signal code, a pitch search and a cross-fade, that gains less on music with
+   no clear period.
+4. A target that forgets a lone burst, NetEQ's way: the 95th percentile of the
+   lateness with a half-life of about 20 s, in place of the worst of the last
+   20 s.
+
+What every one of them costs: a second burst within the minute cuts from its
+start again, which the held target spares today, and a paste is often followed
+by another.
+
+Smaller things from the same reading, for the gaps and not the lag: a restart
+lead that backs off while the queue runs dry again and again (150, 300, 600
+ms), so that a burst is three or four gaps and not 7 to 16, the same silence
+in all, to be judged by ear on the lab's burst check; a restart that counts
+the blocks already received and not yet decoded, about 80 ms less silence a
+clean stall; and a tail of 60 to 100 ms that repeats the block's last pitch
+period at a falling level, in place of the 10 ms fade out.
+
+Looked at and not worth it: Opus's own concealment (WebCodecs has no call for
+it, and an empty packet fails `AudioDecoder`, so it needs libopus in wasm), a
+ready-made stretcher (230 to 650 kB more on every visit, about 100 ms of delay
+and an AudioWorklet), and a media element (each underflow a dead stop and a
+longer queue).
+
+A change is held by `live.py sound --burst --down-kbit` and `--stall-ms` (The
+test suite), each shown to see a fault first.
 
 ## Test server
 
