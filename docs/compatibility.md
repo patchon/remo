@@ -5,7 +5,7 @@ you can expect from each of them, and how to work around the issues that are
 known so far.
 
 If you are looking for the protocols, picture formats and ciphers that remo
-uses, you will find them in [protocols.md](protocols.md).
+uses, you will find them in [protocols and formats](protocols.md).
 
 ## Remote desktops
 
@@ -233,4 +233,5 @@ Edge:
   mice and disks. Webcams and microphones go as a camera and a microphone
   instead.
 - RemoteApp, RD Gateway and Kerberos sign-in.
-- Remote Desktop licensing (see [windows](#remote-desktop-licensing-is-refused)).
+- Remote Desktop licensing,
+  [described above](#remote-desktop-licensing-is-refused).
