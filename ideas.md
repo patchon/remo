@@ -287,26 +287,6 @@ readme's "Choose how the browser checks the RDP server"). What is known:
 ## Browser page
 
 
-### A wake check when the page is shown again
-
-Opening a laptop's lid finds the session's connection in one of three
-states: dead (a reset comes at the first send, the reconnect follows at
-once), alive, or half dead, alive on the server's side but in TCP
-retransmission backoff after the sleep, so that the page's own bytes go up
-and nothing comes down for up to two minutes ([the reconnect
-design](docs/design/2026-10-19-reconnect.md), What a closed lid showed).
-Since 2026-12-19 the silence watch finds the third case 20 s after the page
-is shown. A wake check would find it in a few seconds: when the page is shown
-again, or a tick comes much later than the one before it (the page was
-suspended), send a ping and take no pong and no byte within 3 s as lost,
-rejoining at once. A new rule with a threshold: it goes into CLAUDE.md and a
-design note first and is measured in the lab (a hidden reconnect, then a
-one-way stall of the downlink through `tools/netem_relay.py`). Beside it, a
-decision: whether a hidden page should reconnect again once a connection it
-made hidden has died hidden, which is what a sleeping computer's brief wakes
-do, nine sign-ins an afternoon, each re-creating GNOME's virtual monitor; the
-2026-11-25 ask (a tab in the background on a desktop, the network back) is
-served by the first.
 ### The session in a worker, so that nothing the page does is heard
 
 The maintainer's choice of 2026-11-23, as the proper fix where the paste work

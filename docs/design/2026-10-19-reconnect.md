@@ -267,7 +267,7 @@ timers once a minute, so a login made during a 45-second wake produced at
 most one reading. Since 2026-12-19 the path's cadence is armed by the first
 ping ([a round trip of our own](2026-11-17-a-round-trip-of-our-own.md), 4),
 so at lid-open the picture greys after 3 s and the connection is rejoined
-after 20 s. Not done, and in [ideas](../../ideas.md): a wake check that would
+after 20 s. Not done, and on [the todo list](../../todo.md) since 2026-12-20: a wake check that would
 bring lid-open to a few seconds, and whether a hidden page should reconnect
 again once a connection it made hidden has died hidden.
 
