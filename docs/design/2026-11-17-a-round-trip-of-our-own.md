@@ -102,11 +102,21 @@ Two measurements, each named for what it is.
    (`typingFeed` in `store.mjs`, in front of `autoTyping`, whose rule
    stands).
 4. **The watch for a silent connection has a third cadence.** A
-   connection whose pings were answered on three readings and that then
-   hears no answer and no byte for 3 s is quiet, and for 20 s is lost,
-   whatever the server. The server's own cadences (unprompted requests,
-   heartbeats) stay, judged apart by what the server sends alone, since
-   the proxy answers a ping while the server behind it is gone.
+   connection the page has pinged and that then hears no answer and no
+   byte for 3 s is quiet, and for 20 s is lost, whatever the server. The
+   server's own cadences (unprompted requests, heartbeats) stay, judged
+   apart by what the server sends alone, since the proxy answers a ping
+   while the server behind it is gone. Until 2026-12-19 the path's
+   cadence was armed as the server's are, by answers on three readings;
+   it is armed by the first ping since, because the proxy that served the
+   page answers every ping, so there is no burst to tell a cadence from,
+   and because a login made while the page was hidden has had its
+   readings a minute apart or none (Chrome's intensive throttling), so a
+   watch armed by readings never armed for it and a connection half dead
+   when the lid was opened went unjudged for the minute or two until TCP
+   gave it up ([the reconnect design](2026-10-19-reconnect.md), A page in
+   the background). The path's silence is counted from the first ping,
+   not before it.
 
 ## Not done
 

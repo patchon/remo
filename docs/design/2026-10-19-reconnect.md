@@ -241,6 +241,36 @@ Checked by `live.py reconnect --hidden` (the page told it is hidden before
 the cut, and back while it still is), with `--hidden-offline` as its own
 check, which has to fail.
 
+### What a closed lid showed (2026-12-19)
+
+The maintainer's MacBook, lid closed for hours with a session open, is not
+simply asleep: macOS wakes it briefly every quarter hour or so (hourly at
+night), and at each wake the hidden page found its socket dead and
+reconnected in a second, nine sign-ins in an afternoon in testhost's
+journal, each re-creating GNOME's virtual monitor; the Mac slept again
+within a minute, and nginx's TCP gave the connection up about 16 minutes
+later ("browser side ended, no close frame"). Opening the lid then found the
+connection made at the last wake alive on testhost but in TCP retransmission
+backoff, Linux doubling the retry interval up to two minutes while the Mac
+slept: the Mac's own segments were acknowledged, so the mouse moves reached
+GNOME, but nothing came down until testhost's backed-off retransmit fired, a
+minute or two of a black picture with no reaction. Read off the page's Logs
+(a sign-in at 17:13:48 while hidden, three clipboard lists gnome-remote-desktop
+sent at 17:15:28 and 17:15:33, by its own timeouts, delivered at 17:16:14)
+and testhost's journal. Before 2026-11-26 a closed lid made no sessions and
+opening it fired one fresh connection at once, which is the behaviour the
+maintainer remembered.
+
+The silence watch said nothing because its path cadence armed only after
+answers on three readings, and a page hidden for over five minutes gets its
+timers once a minute, so a login made during a 45-second wake produced at
+most one reading. Since 2026-12-19 the path's cadence is armed by the first
+ping ([a round trip of our own](2026-11-17-a-round-trip-of-our-own.md), 4),
+so at lid-open the picture greys after 3 s and the connection is rejoined
+after 20 s. Not done, and in [ideas](../../ideas.md): a wake check that would
+bring lid-open to a few seconds, and whether a hidden page should reconnect
+again once a connection it made hidden has died hidden.
+
 ## A copy made on the way back (2026-12-04)
 
 The maintainer, from the phone: text copied in another app and pasted on

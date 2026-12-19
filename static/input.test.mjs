@@ -6021,9 +6021,12 @@ test("linkWatch takes the proxy's answers to the page's pings for a cadence of t
   let s = null;
   let at = 1000;
   let bytes = 0, answers = 0, asked = 0, unprompted = 0;
+  // Whether the page has pinged this connection: a ping waiting or one
+  // answered (path_waiting_ms(), path_round_trips()).
+  let pinged = true;
   const tick = (watching = true) => {
     at += 500;
-    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, unprompted, answers, watching });
+    const r = input.linkWatch(s, { at, bytesIn: BigInt(bytes), requests: asked, unprompted, answers, pinged, watching });
     s = r.state;
     return r;
   };
@@ -6046,12 +6049,29 @@ test("linkWatch takes the proxy's answers to the page's pings for a cadence of t
   ticks(5, answered);
   eq(ticks(100, nothing, false).some((r) => r.quiet || r.lost), false);
   eq(ticks(40, nothing).findIndex((r) => r.lost), 39, 'watched again: 20 s from then');
-  // Answers on two readings alone arm nothing: a proxy that answers none
-  // (an older build) leaves the watch to the server's cadences.
+  // The path's cadence is armed by the page's first ping, not by answers on
+  // three readings: the proxy that served the page answers every ping, so
+  // the one thing an unanswered first ping can mean is a connection that
+  // carries nothing. Until the page has pinged (a login's first readings,
+  // before the handshake) the path arms nothing.
   s = null;
+  answers = 0; asked = 0; unprompted = 0;
+  pinged = false;
   tick();
-  ticks(2, answered);
-  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false);
+  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, 'not yet pinged: the path judges nothing');
+  pinged = true;
+  dead = ticks(40, nothing);
+  eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [5, 39], 'a ping sent and never answered: quiet at 3 s, lost at 20 s');
+  // A login made while the page was hidden had its readings a minute apart,
+  // or none (Chrome's intensive throttling), so the first reading on a shown
+  // page may be the first of the login: one pong, or a ping waiting, and
+  // then nothing, is lost 20 s on (the lid-open black screen of 2026-12-19,
+  // docs/design/2026-10-19-reconnect.md, A page in the background).
+  s = null;
+  answers = 1;
+  tick();
+  dead = ticks(40, nothing);
+  eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [5, 39], 'one answer seen at the first shown reading, then nothing');
   // The server's own cadence is judged apart: the proxy answers while the
   // server behind it is gone, and gnome-remote-desktop's silence is still
   // one.
@@ -6060,13 +6080,18 @@ test("linkWatch takes the proxy's answers to the page's pings for a cadence of t
   ticks(6, () => { answers += 1; asked += 1; unprompted += 1; bytes += 35; });
   dead = ticks(40, answered);
   eq([dead.findIndex((r) => r.quiet), dead.findIndex((r) => r.lost)], [5, 39], 'the server silent behind an answering proxy');
-  // A new connection's answers count from 0 again, armed afresh.
+  // A new connection's answers count from 0 again, and the silence is
+  // counted afresh from its first ping: a reconnect's socket is judged on
+  // what it carries, never on what the socket before it did.
   s = null;
   asked = 0; unprompted = 0;
   tick();
   ticks(5, answered);
+  ticks(30, nothing);
   answers = 0;
-  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, "the last connection's answers are not this one's");
+  pinged = false;
+  eq(ticks(100, nothing).some((r) => r.quiet || r.lost), false, "the last connection's silence is not this one's, and it has not pinged yet");
+  pinged = true;
   ticks(3, answered);
   eq(ticks(40, nothing).findIndex((r) => r.lost), 39);
   // Anything heard, an answer included, is what ends a quiet.
@@ -17890,6 +17915,10 @@ function fakeController(layouts = []) {
       if (k === 'request_desktop_size') return (width, height, scale) => { t.sizes.push([width, height, scale]); };
       if (k === 'keep_desktop_size') return (width, height, scale) => { t.kept.push([width, height, scale]); };
       if (k === 'rejoin_token') return () => t.token;
+      // No ping waits on a fake that never pinged: the controller answers
+      // undefined for none, where the catch-all's 0 would read as a ping
+      // sent this instant, arming the silence watch's path cadence.
+      if (k === 'path_waiting_ms') return () => undefined;
       if (k === 'note') return (text) => { (t.notes = t.notes || []).push(text); };
       if (k === 'debug_line') return (text) => { t.debugLines.push(text); };
       if (k === 'request_monitor_layout') {

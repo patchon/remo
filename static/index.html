@@ -4866,12 +4866,14 @@
     /// does is end the session as lost for the reconnect to rejoin.
     function watchLink(now, bytesIn) {
       if (!controller) return;
-      let requests, unprompted, heartbeats, warnMs, lostMs, answers;
+      let requests, unprompted, heartbeats, warnMs, lostMs, answers, pinged;
       try {
         // The proxy's answers to the page's pings: the connection's own
         // cadence, whatever the server
-        // (docs/design/2026-11-17-a-round-trip-of-our-own.md, 4).
+        // (docs/design/2026-11-17-a-round-trip-of-our-own.md, 4), armed
+        // from the first ping: one waiting, or one answered.
         answers = controller.path_round_trips();
+        pinged = answers > 0 || Number.isFinite(controller.path_waiting_ms(now));
         requests = controller.round_trip_requests();
         unprompted = controller.round_trip_requests_unprompted();
         // A Windows server's cadence, and its own word on how long a
@@ -4880,7 +4882,7 @@
         warnMs = controller.heartbeat_warn_ms();
         lostMs = controller.heartbeat_reconnect_ms();
       } catch (_) { return; }
-      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, heartbeats, warnMs, lostMs, answers, watching: linkWatched() });
+      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, heartbeats, warnMs, lostMs, answers, pinged, watching: linkWatched() });
       linkState = state;
       if (lost && sessionSettings.reconnect === true) { linkLost(); return; }
       // Quiet until something is heard: a hidden page's reading that does
