@@ -491,12 +491,18 @@ At home, the browser can go straight to nginx and never leave your network:
 
 ## Things to know
 
-### Reload the page when your sign-in expires
+### When your sign-in expires
 
-A WebSocket cannot follow a sign-in redirect. When your Access sign-in has
-expired, the page still loads from the browser's history, but Connect fails
-with `websocket closed before open`. Reloading the page signs you in again.
-A running session is not cut when the sign-in expires.
+A WebSocket cannot follow a sign-in redirect, so remo-client asks the
+proxy's address itself when a connection fails, and tells an expired Access
+sign-in from a network that is down:
+
+- A running session is not cut when the sign-in expires.
+- If the session drops later and has to reconnect, the page says you seem to
+  be signed out of your sign-in provider. Press **Sign in again**, sign in
+  in the window that opens, and the session comes back by itself.
+- If you press **Connect** with the sign-in expired, the card says the same.
+  Reload the page to sign in again, then connect.
 
 ### The hand-over to your session is a second connection
 
