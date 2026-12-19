@@ -576,8 +576,7 @@ session readable by anything that can answer on the target's address.
 
 The browser offers TLS 1.3 and 1.2, with ECDHE key exchange and AEAD ciphers
 only. It offers the post-quantum X25519MLKEM768 key exchange first, and
-ChaCha20-Poly1305 first among its ciphers, which in a browser decrypts five
-to seven times faster than AES-GCM.
+ChaCha20-Poly1305 first among its ciphers.
 
 Whatever the flags say, `--server-pin` and `--insecure-server-tls` included,
 a server is refused when:
@@ -1282,54 +1281,8 @@ every library, not just the WebSocket one, since a library writes its
 The page writes its own lines to its Logs, and to the browser's developer
 console only when the page's address carries `?log=<level>`.
 
-## Options
+## Every flag
 
-This is every flag the proxy takes, as `remo-proxy --help` describes them:
-
-```
--V, --version            Print the version and the commit it was built from
---listen <ADDR>          Listen address (default: 127.0.0.1:8081)
---static <DIR>           Serve the page and its assets from this directory
-                         instead of the embedded copies (for development)
---tls-cert/--tls-key     Serve HTTPS with this PEM certificate chain and key
-                         (PKCS#8, PKCS#1 or SEC1, unencrypted)
---allow <HOST[:PORT]>    Host the browser may connect to (repeatable)
---allow-cidr <CIDR[:PORT]>  Network the browser may connect to (repeatable)
---allowed-origin <URL>   Browser origin allowed to open /ws (repeatable;
-                         default: the request's own Host)
---trusted-proxy <IP|CIDR>  Proxy whose X-Forwarded-For names the client
-                         (repeatable; default: none, the header is ignored)
---show-dial-steps        Send the browser every step of the dial, failures
-                         included: what the allowlist's names resolve to
-                         and which addresses answer (default: off, only
-                         where the proxy connected)
---log-browser-debug      Log the page's debug lines (its `DEBUG: ` text
-                         messages, at most 200 a session) at info
-                         (default: off)
---server-ca <PATH>       PEM file or directory of CAs the browser is told
-                         the RDP server may chain to, on top of the system
-                         roots (repeatable)
---server-pin <PIN>       The RDP server's key, sha256//<base64> or a PEM
-                         certificate; with one given, the only key the
-                         browser accepts (repeatable)
---insecure-server-tls    Tell the browser not to check the RDP server's
-                         certificate, only that the server holds its key
---max-sessions <N>       Concurrent relay sessions (default: 64)
---max-sessions-per-client <N>  Sessions one client address may hold at once
-                         (default: 0, no ceiling)
---max-connections <N>    Connections a listener accepts at once (default:
-                         eight per session slot)
---idle-timeout <SECONDS> End a session after this long with no data in
-                         either direction (default: 600; at most 604800,
-                         7 days)
---connect-timeout <SECONDS>  Give up on resolving and connecting to the
-                         target after this long (default: 10; at most 300,
-                         5 minutes)
---max-session-duration <SECONDS>  End a session after this long however
-                         busy it is (default: 0, no cap; at most 2592000,
-                         30 days)
---keepalive-interval <SECONDS>  Ping the browser this often, so a quiet
-                         desktop's connection is not dropped as idle on
-                         the way; pings do not count as activity
-                         (default: 0, off; at most 3600)
-```
+The [configuration guide](configuration.md#the-proxys-flags) lists every flag
+the proxy takes with its default, one a row, and `remo-proxy --help` gives
+the reasons behind each.
