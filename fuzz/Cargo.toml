@@ -67,6 +67,16 @@ large_stack_arrays = "warn"
 float_cmp = "warn"
 option_option = "warn"
 
+# cargo 1.100's own lint: `libfuzzer-sys` is used by the fuzz targets alone,
+# the `[[bin]]`s below, which the host's stable toolchain never builds (they
+# need nightly's sanitizer), so `cargo test` of this crate on stable, which
+# builds the library and its tests, sees the dependency unused and warns.
+# The targets are what the crate is for, so the warning says nothing. A
+# cargo before 1.100 does not know this table and says so in a warning of its
+# own ("unused manifest key"), which is as harmless (2026-12-20).
+[lints.cargo]
+unused_dependencies = "allow"
+
 [dependencies]
 libfuzzer-sys = "0.4"
 # `testing` reaches the scripted transport, which is how two private parsers
