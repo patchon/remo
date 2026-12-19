@@ -104,6 +104,31 @@ reports that you prefer reduced motion, and pages that honour it skip their
 transitions. Your own animation setting is not changed, and the animations
 are back at the computer's own screen.
 
+#### The pointer over X11 applications can be the wrong size or shape
+
+Some applications still draw through X11 rather than Wayland, many Flatpaks
+and older programs among them. Over their windows GNOME sends a pointer that
+can be wrong, the same to every RDP client:
+
+- On a desktop at 200 %, the pointer is half its size. GNOME keeps the size
+  it first worked out ([mutter issue 5239](https://gitlab.gnome.org/GNOME/mutter/-/issues/5239)),
+  and changing the cursor size and back makes it work it out again, until
+  you sign out or connect at another scale.
+- The pointer can keep the shape it had as it came onto the window, most
+  often a resize arrow. No setting is known to mend it.
+
+To mend the size, run this in a terminal on the remote desktop:
+
+```bash
+# Note the cursor size, usually 24
+$ > gsettings get org.gnome.desktop.interface cursor-size
+24
+
+# Set it one higher and back, so X11 applications load their pointers again
+$ > gsettings set org.gnome.desktop.interface cursor-size 25
+$ > gsettings set org.gnome.desktop.interface cursor-size 24
+```
+
 #### On Ubuntu 24.04, the first sign-in after a boot can fail
 
 On Ubuntu 24.04, gnome-remote-desktop starts a second before the login
