@@ -88,7 +88,7 @@ main() {
   fi
 
   total="${FUZZ_MEMORY_TOTAL:-25%}"
-  cpus="$(processors)"
+  cpus="$(set -e; processors)"
 
   # The slice needs no unit file: systemd makes one of the name, and
   # --runtime keeps the limits until the user manager ends, so each start

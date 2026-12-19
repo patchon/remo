@@ -209,7 +209,7 @@ certificate() {
     fi
     say "the page's certificate ends within 30 days; making a new one"
   fi
-  names="$(san)"
+  names="$(set -e; san)"
   mkdir -p "${DATA}"
   (
     umask 077 &&
@@ -274,7 +274,7 @@ allow_rules() {
 #######################################
 quadlet() {
   local t
-  t="$(target)"
+  t="$(set -e; target)"
   pins >/dev/null
   cat <<EOF
 # remo, RDP in the browser. Save as
@@ -320,8 +320,8 @@ run() {
   local -a pinlist
   local -a args
   local -a rules=()
-  t="$(target)"
-  pin_lines="$(pins)"
+  t="$(set -e; target)"
+  pin_lines="$(set -e; pins)"
   mapfile -t pinlist <<<"${pin_lines}"
   allow_rules "${t}"
   certificate
