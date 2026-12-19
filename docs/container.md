@@ -43,8 +43,10 @@ wherever the commands below say `127.0.0.1`.
 > [!IMPORTANT]
 > This setup is meant for your own network. Before you open it up to the
 > internet, put a gateway in front of it that signs people in and has a
-> proper certificate. The proxy's documentation
-> [shows how to set one up](proxy.md#behind-an-auth-gateway).
+> proper certificate. The
+> [step-by-step guide to deploying with cloudflare and nginx](example-deployment-nginx-cloudflare.md)
+> sets one up, and the [proxy reference](proxy.md#behind-an-auth-gateway)
+> says what any gateway has to do.
 
 ## 1. Turn on Remote Login
 
@@ -55,6 +57,9 @@ password.
 You'll enter these in the browser when you connect. After that, you sign in
 to your own account at the usual login screen. Remote Login listens on port
 3389.
+
+For a Windows computer, turn on Remote Desktop instead, as the installation
+guide's [before you start](install.md#before-you-start) shows.
 
 ## 2. Find the server's pin
 
@@ -75,7 +80,8 @@ sha256//AbC...=
 
 > [!NOTE]
 > Using Desktop Sharing instead of Remote Login? Leave out both `sudo`s and
-> `--system`.
+> `--system`. For any other server, the installation guide's
+> [get the server's pin](install.md#get-the-servers-pin) says how.
 
 The pin only changes if the server makes itself a new key. If it does, run
 the command again and give the container the new pin.
@@ -120,7 +126,7 @@ $ > sudo firewall-cmd --permanent --add-port=8443/tcp && sudo firewall-cmd --rel
 
 > [!TIP]
 > On Fedora Workstation you can skip this step: its firewall already allows
-> the port.
+> ports above 1024.
 
 ## 5. Start it automatically at boot
 
@@ -206,7 +212,8 @@ $ > podman run --rm ghcr.io/patchon/remo --help
 
 ## Build the image yourself
 
-You need `git` and `make` besides podman. The image is built for x86_64.
+You need `git` and `make` besides podman. The published image is built for
+x86_64; `make image` builds for the machine it runs on.
 
 ```bash
 # On Fedora, podman is already there
