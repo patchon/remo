@@ -110,7 +110,7 @@ Status words:
 | UP-45 | Fedora | freerdp 3.34.2-1.fc45 carries UP-01; ask for the revert | To file | the test host's FreeRDP hold |
 | UP-46 | Fedora | nodejs segfaults at `Intl.Segmenter` without nodejs-full-i18n | Filed RHBZ 2548696 (and older ones) | `tools/ci/Containerfile` |
 | UP-47 | SolidCraft | On X11, a stored window position is restored unchecked, off screen | Needs investigation | SC-44 |
-| UP-48 | gnome-remote-desktop | The system daemon aborts in `on_connection_timed_out` when a client closes an unauthenticated connection as the 30 s timeout fires | To file (draft ready) | SC-45 |
+| UP-48 | gnome-remote-desktop | The system daemon aborts in `on_connection_timed_out` when a routed connection (a rejoin) is not taken over within 30 s | To file (draft ready) | SC-45 |
 
 The appendix lists what was looked at and not proposed.
 
@@ -739,29 +739,30 @@ The appendix lists what was looked at and not proposed.
 - **Workaround in remo:** trust by public-key pin (`--server-pin`), which ignores
   the CA flag and the name (`docs/design/2026-09-23-server-pinning.md`).
 
-### UP-48. The system daemon aborts on an assertion when a client closes an unauthenticated connection as its own connection timeout fires (SC-45)
+### UP-48. The system daemon aborts when a routed connection is not taken over within 30 s (SC-45)
 
 - **Where:** gitlab.gnome.org/GNOME/gnome-remote-desktop/-/issues
-- **Already reported:** not searched yet. Search `on_connection_timed_out`,
-  `dispatch_auth_timeout`, "assertion failed: (removed)" and `grd-rdp-server.c`
-  before filing.
-- **Status:** to file. Seen once, on 2026-12-19, while the host's GPU driver
-  was failing and the daemon had stopped answering connection requests, so
-  the race needs a daemon that is slow to answer; the assertion is reachable
-  whenever a client's close and the daemon's own timeout meet in one main-loop
-  turn. SC-45 of `2026-11-16-server-compatibility.md` has the finding.
+- **Already reported:** not found (2026-12-20). Searched the tracker for
+  `on_connection_timed_out`, "assertion failed: (removed)" and
+  `connection_timed_out`. Related and closed: #332, the throttler's tracking
+  leak for a connection that timed out while its routing token was peeked,
+  whose fix is the timeout this entry is about, and #354, an assertion in
+  the system daemon after an aborted handover.
+- **Status:** to file. Read in 51.1's source and seen once; `main` has the
+  same code (`src/grd-rdp-server.c`, line 592). The reproduction below is
+  read from the code and not yet run.
 - **Report** (fill in the versions current at filing):
 
-> **Title:** System daemon aborts in on_connection_timed_out ("assertion failed: (removed)") when the client closes an unauthenticated connection at the moment the connection timeout fires
+> **Title:** System daemon aborts in on_connection_timed_out ("assertion failed: (removed)") when a connection with a routing token is not taken over within 30 s
 >
 > **Versions**
 >
-> - gnome-remote-desktop 51.1 (Fedora 45, 51.1-1.fc45), remote login (system daemon, GDM, handover daemons)
-> - An RDP client whose sign-in deadline is 30 s, the same as the daemon's connection timeout
+> - gnome-remote-desktop 51.1 (Fedora 45, 51.1-1.fc45); `src/grd-rdp-server.c` and `src/grd-throttler.c` are the same on main
+> - Remote login: system daemon, GDM, handover daemons
 >
 > **What happens**
 >
-> A client sent an X.224 Connection Request that the system daemon did not answer (the daemon was slow at the time: the host's GPU driver was failing and the handover daemons' encoders with it). 30 s later the client gave up and closed the socket; in the same moment the daemon's own connection timeout fired for that connection, and the daemon aborted:
+> A client reconnected to a session it had lost, with the routing token of that session's earlier login (the same as mstsc's reconnect after a network drop). The handover daemon of that session did not take the client: the host's GPU driver had stopped answering, and the handover daemon was blocked in a GPU call. 30 s after the connection, the system daemon aborted:
 >
 > ```
 > gnome-remote-desktop-daemon[1994]: ERROR:../src/grd-rdp-server.c:592:on_connection_timed_out: assertion failed: (removed)
@@ -772,20 +773,28 @@ The appendix lists what was looked at and not proposed.
 >   #15 main (gnome-remote-desktop-daemon + 0x584cc)
 > ```
 >
-> Every handover daemon then logged `[DaemonHandover] org.gnome.RemoteDesktop name vanished`; systemd restarted the system daemon, which no longer knew the running desktop session's handover daemon, so the client's next sign-in was given a new GDM greeter instead of that session.
+> Every handover daemon then logged `[DaemonHandover] org.gnome.RemoteDesktop name vanished`. systemd restarted the system daemon, which no longer knew the running session's handover daemon, so the client's next connection was given a new GDM greeter instead of its session.
+>
+> **Why, as I read the code**
+>
+> The throttler tracks a connection until the GSocketConnection is finalized, and 30 s after it was accepted (`AUTHENTICATE_TIMEOUT_US`) `dispatch_auth_timeout` emits `connection-timed-out` for any connection not marked authenticated. Only sessions the RDP server creates itself are marked (`on_session_post_connect` calls `grd_throttler_notify_authenticated`). `on_connection_timed_out` removes the connection from `rdp_server->sessions` and asserts that it was there.
+>
+> A connection with a routing token never is: `on_routing_token_peeked` emits `incoming-redirected-connection` without inserting it, and the system daemon's `on_incoming_redirected_connection` keeps a reference (`remote_client->socket_connection`) until the handover daemon calls `TakeClient`. That path arms no timer of its own (the handover abort timer is armed when the remote client is created and at `StartHandover`, and is cleared by `TakeClient`). So whenever the handover daemon does not call `TakeClient` within 30 s, for any reason, the throttler's timeout fires for a connection that is not in `sessions`, and the assertion aborts the system daemon. The client closing its end does not prevent it, since the daemon still holds the connection.
+>
+> **Steps to reproduce (from the code, not yet run)**
+>
+> 1. Sign in through remote login, so that a handover daemon runs in the user's session.
+> 2. Stop that handover daemon (`kill -STOP`).
+> 3. Reconnect with the routing token of the session's earlier login, as a client does after a network drop.
+> 4. 30 s after the connection, the system daemon aborts.
 >
 > **What I expected**
 >
-> A connection the client has closed is no longer in the list when its timeout fires, and the timeout callback finds it gone without asserting: either the close path cancels the pending timeout, or `on_connection_timed_out` tolerates a connection already removed.
->
-> **How often**
->
-> Once, under those conditions. The two deadlines being equal (30 s on both sides) makes the race likely whenever the daemon has not answered a request at all; a client with another deadline would meet it only by chance.
+> The connection times out without the daemon aborting: the timeout handler leaves alone a connection it did not create, or the system daemon removes a routed connection from the throttler or gives it a timeout of its own, so a handover daemon that never takes the client costs that client alone.
 
-- **Workaround in remo:** none yet. A sign-in deadline that does not coincide
-  with the daemon's 30 s would sidestep the race (SC-45 leaves it to the
-  maintainer): the daemon that answered nothing in 30 s was wedged in any
-  case, so the gain is the daemon's survival, not the login's.
+- **Workaround in remo:** none possible. The client's close does not free the
+  connection the daemon holds, so no deadline of remo's avoids it; remo's
+  30 s sign-in deadline stays (SC-45).
 
 ---
 
