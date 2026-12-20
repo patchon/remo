@@ -2,7 +2,7 @@
 
 This file lists what each release of remo brings, newest first.
 
-## 0.1.0 (2026-12-19)
+## 0.1.0 (2026-12-20)
 
 The first release of remo: Remote Desktop in the browser, made of
 remo-client, the app in the browser, and remo-proxy, the program that serves
@@ -90,7 +90,11 @@ it and carries its connection to the RDP server.
 #### Reconnecting
 
 - A lost connection reconnects by itself, back into the same session on
-  gnome-remote-desktop, also from a tab in the background on a computer.
+  gnome-remote-desktop, also from a tab in the background on a computer,
+  once while you are away.
+- Coming back to the tab, or opening a laptop that slept, the page checks
+  the connection at once and reconnects within a few seconds if it gets no
+  answer.
 - A line at the top of the window says when the connection is unstable.
 - When a sign-in in front of the proxy has run out, such as Cloudflare
   Access's, the page says so and offers Sign in again rather than
