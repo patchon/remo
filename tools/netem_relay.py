@@ -17,7 +17,11 @@ of pictures fills ahead of the sound
 With --control it reads commands from standard input, a line each: `stall MS`
 holds every byte both ways from now for MS milliseconds, as a path that stops
 and comes back does (what arrives meanwhile goes on when it ends, in order),
-and the relay says `stalled MS` on standard output as it begins.
+and the relay says `stalled MS` on standard output as it begins. `stall-down
+MS` holds what the client is sent on the connections open now, and on no
+connection opened after, as a TCP connection that lived through a sleep is
+held by its server's retransmission backoff while a new one is not
+(docs/design/2026-12-20-a-wake-check.md); the relay says `stalled-down MS`.
 """
 
 import argparse
@@ -42,8 +46,19 @@ QUEUED_CHUNKS = 256
 # Until when every byte is held, both ways (`stall MS`, monotonic seconds).
 held = {"until": 0.0}
 
+# Each open connection's own hold of what its client is sent (`stall-down
+# MS`): a connection opened after the command has a hold of its own, not held.
+down_holds = set()
 
-async def pipe(reader, writer, delay, jitter, bps, stats, name):
+
+class Hold:
+    """Until when one connection's direction is held (monotonic seconds)."""
+
+    def __init__(self):
+        self.until = 0.0
+
+
+async def pipe(reader, writer, delay, jitter, bps, stats, name, own=None):
     # A delay line: each chunk is stamped as it arrives and leaves when its
     # time has come, in the order it came, and no faster than the cap lets
     # bytes through (a token bucket that borrows). Reading goes on while a
@@ -85,8 +100,11 @@ async def pipe(reader, writer, delay, jitter, bps, stats, name):
                 break
             due, data = item
             # Again after each wait: a stall can begin, or grow, while a chunk
-            # waits.
-            while (wait := max(due, held["until"]) - time.monotonic()) > 0:
+            # waits, the relay's or this connection's own.
+            while (
+                wait := max(due, held["until"], own.until if own else 0.0)
+                - time.monotonic()
+            ) > 0:
                 await asyncio.sleep(wait)
             writer.write(data)
             await writer.drain()
@@ -114,26 +132,32 @@ async def handle(args, reader, writer):
     stats = {"up": 0, "down": 0}
     t0 = time.monotonic()
     log.debug("session from %s", writer.get_extra_info("peername"))
-    await asyncio.gather(
-        pipe(
-            reader,
-            up_w,
-            args.delay_ms,
-            args.jitter_ms,
-            cap_bps(args.kbit, args.up_kbit),
-            stats,
-            "up",
-        ),
-        pipe(
-            up_r,
-            writer,
-            args.delay_ms,
-            args.jitter_ms,
-            cap_bps(args.kbit, args.down_kbit),
-            stats,
-            "down",
-        ),
-    )
+    down = Hold()
+    down_holds.add(down)
+    try:
+        await asyncio.gather(
+            pipe(
+                reader,
+                up_w,
+                args.delay_ms,
+                args.jitter_ms,
+                cap_bps(args.kbit, args.up_kbit),
+                stats,
+                "up",
+            ),
+            pipe(
+                up_r,
+                writer,
+                args.delay_ms,
+                args.jitter_ms,
+                cap_bps(args.kbit, args.down_kbit),
+                stats,
+                "down",
+                down,
+            ),
+        )
+    finally:
+        down_holds.discard(down)
     log.info(
         "session %.1fs up %d down %d bytes",
         time.monotonic() - t0,
@@ -180,7 +204,8 @@ async def main():
     ap.add_argument(
         "--control",
         action="store_true",
-        help="read commands from standard input, a line each: `stall MS` holds both ways for MS ms",
+        help="read commands from standard input, a line each: `stall MS` holds both ways for MS "
+        "ms, `stall-down MS` what the client is sent on the connections open now",
     )
     ap.add_argument(
         "-v",
@@ -209,33 +234,44 @@ async def main():
         await server.serve_forever()
 
 
-def stall_of(line):
-    """The milliseconds a command line asks the relay to stall for, or None for no such command.
+def command_of(line):
+    """The stall a command line asks the relay for, as (its word, its milliseconds), or None.
 
-    >>> stall_of('stall 1500\\n'), stall_of('stall 0.5'), stall_of('stall'), stall_of('go 3'), stall_of('stall -1')
-    (1500.0, 0.5, None, None, None)
+    >>> command_of('stall 1500\\n'), command_of('stall-down 0.5'), command_of('stall')
+    (('stall', 1500.0), ('stall-down', 0.5), None)
+    >>> command_of('go 3'), command_of('stall -1'), command_of('stall-up 2')
+    (None, None, None)
     """
     word, _, rest = line.strip().partition(" ")
     try:
         ms = float(rest)
     except ValueError:
         return None
-    return ms if word == "stall" and ms >= 0 else None
+    if word not in ("stall", "stall-down") or ms < 0:
+        return None
+    return word, ms
 
 
 async def control():
-    """Take `stall MS` from standard input until it ends."""
+    """Take `stall MS` and `stall-down MS` from standard input until it ends."""
     reader = asyncio.StreamReader()
     await asyncio.get_running_loop().connect_read_pipe(
         lambda: asyncio.StreamReaderProtocol(reader), sys.stdin
     )
     while line := (await reader.readline()).decode():
-        ms = stall_of(line)
-        if ms is None:
+        command = command_of(line)
+        if command is None:
             log.warning("not a command: %r", line.strip()[:40])
             continue
-        held["until"] = max(held["until"], time.monotonic() + ms / 1000)
-        print(f"stalled {ms:g}", flush=True)
+        word, ms = command
+        until = time.monotonic() + ms / 1000
+        if word == "stall":
+            held["until"] = max(held["until"], until)
+            print(f"stalled {ms:g}", flush=True)
+        else:
+            for hold in down_holds:
+                hold.until = max(hold.until, until)
+            print(f"stalled-down {ms:g}", flush=True)
 
 
 if __name__ == "__main__":

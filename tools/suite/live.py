@@ -1610,6 +1610,7 @@ class Live:
         clipboard_auto=False,
         down_kbit=0,
         query=None,
+        front_stalls=False,
     ):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
@@ -1624,7 +1625,8 @@ class Live:
         the relay (tools/netem_relay.py): a delay each way, and stalls on command (`stall`). With
         `up_kbit`, what the page sends is held to that rate by a relay between the browser and the
         proxy, as a slow uplink holds it, and with `down_kbit` what the page is sent, by the same
-        relay, as a slow downlink holds it. `query` is the scene's own options, put on its address.
+        relay, as a slow downlink holds it; with `front_stalls` that relay is there whatever the caps
+        and takes `stall_down`. `query` is the scene's own options, put on its address.
         `chrome_args` are the check's own flags for the harness's Chrome: its fake camera or
         microphone."""
         args, out = self.args, self.out
@@ -1672,12 +1674,12 @@ class Live:
         # holds the sound, as the maintainer's did
         # (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md).
         page_port = proxy_port
-        if up_kbit or down_kbit:
+        if up_kbit or down_kbit or front_stalls:
             caps = (["--up-kbit", str(up_kbit)] if up_kbit else []) + (
                 ["--down-kbit", str(down_kbit)] if down_kbit else []
             )
             self.uplink, page_port = self.start_relay(
-                f"127.0.0.1:{proxy_port}", caps
+                f"127.0.0.1:{proxy_port}", caps, front_stalls
             )
         width, height = args.width, args.height
         argv = [
@@ -1896,6 +1898,20 @@ class Live:
         for dirpath, _, names in os.walk(out):
             for name in names:
                 os.chmod(os.path.join(dirpath, name), 0o600)
+
+    def stall_down(self, ms):
+        """Hold what the browser is sent on the connections it has open to the proxy, and on none it
+        opens after, for `ms` from now (the relay in front of the proxy, opened with
+        `front_stalls`), as a server's retransmission backoff holds a TCP connection that lived
+        through a sleep (docs/design/2026-12-20-a-wake-check.md)."""
+        self.uplink.stdin.write(f"stall-down {ms:g}\n")
+        self.uplink.stdin.flush()
+        for _ in range(100):
+            said = self.uplink.stdout.readline()
+            if not said or said.strip() == f"stalled-down {ms:g}":
+                break
+        if said.strip() != f"stalled-down {ms:g}":
+            raise RuntimeError(f"the relay did not stall: {said.strip()!r}")
 
     def stall(self, ms):
         """Hold every byte between the proxy and the server, both ways, for `ms` from now (a relay
@@ -4627,6 +4643,15 @@ def latency_check(args, out):
 # and a Windows guest's session is handed back a moment after its sign-in.
 RECONNECT_DOWN_S = 3
 RECONNECT_WITHIN_S = 60
+# `--wake` (docs/design/2026-12-20-a-wake-check.md): how long the page is told
+# it is hidden after the downlink of its open connection stops, how long that
+# stays stopped (a server's retransmission backoff reaches two minutes), and
+# how soon after the page is shown it has to be back: the wake check's 3 s, the
+# reconnect's first delay of 1 s and a sign-in, with room. The build before
+# the wake check takes the watch's 20 s, and has to fail.
+WAKE_HIDDEN_S = 5
+WAKE_STALL_S = 120
+WAKE_BACK_S = 10
 # What the page's bar says once a lost session is back (static/index.html, its
 # sayOnBar).
 RECONNECTED_WORD = "Reconnected"
@@ -4700,7 +4725,7 @@ def reconnect_check(args, out):
         )
 
     try:
-        ready = live.open("input", seconds=600)
+        ready = live.open("input", seconds=600, front_stalls=args.wake)
         page, stage = live.page, live.stage
         width, height = ready["width"], ready["height"]
         before = [
@@ -4717,43 +4742,84 @@ def reconnect_check(args, out):
         ]
         readies = len([e for e in stage.take() if e.get("what") == "ready"])
 
-        # The cut, and the page back by itself. With `--hidden`, behind another
-        # tab the while.
         page.evaluate(BAR_SAID_JS)
-        hidden = args.hidden or args.hidden_offline
-        if hidden:
-            page.evaluate(
-                HIDE_PAGE_JS % ("true" if args.hidden_offline else "false")
-            )
-            report["hidden"] = {"offline": bool(args.hidden_offline)}
-        cut_at = time.monotonic()
-        if args.kill_scene and args.stop:
-            # The check's own check: the scene closed while the connection is
-            # down, so what comes back is not what was left. The check has to
-            # fail by it.
-            subprocess.run(args.stop, shell=True, check=False)
-        live.cut(RECONNECT_DOWN_S)
-        back = None
-        while time.monotonic() - cut_at < RECONNECT_WITHIN_S:
-            if RECONNECTED_WORD in (
-                page.evaluate("window.__remoBarSaid") or []
-            ):
-                back = time.monotonic() - cut_at
-                break
-            time.sleep(0.1)
-        if back is None:
-            raise RuntimeError(
-                f"the page was not back within {RECONNECT_WITHIN_S} s of the cut"
-                + (", hidden the while" if hidden else "")
-                + f": {page.status()}"
-            )
-        report["back_s"] = round(back, 1)
-        note(
-            f"back {back:.1f} s after the cut, the connection {RECONNECT_DOWN_S} s down"
-            + (", the page hidden the while" if hidden else "")
-        )
-        if hidden:
+        if args.wake:
+            # A wake (docs/design/2026-12-20-a-wake-check.md): the page hidden
+            # while the downlink of its open connection stops, as a sleeping
+            # computer's does with its server in retransmission backoff, and
+            # then shown. It has to be back by itself, on a new connection,
+            # within WAKE_BACK_S of being shown.
+            page.evaluate(HIDE_PAGE_JS % "false")
+            live.stall_down(WAKE_STALL_S * 1000)
+            time.sleep(WAKE_HIDDEN_S)
             page.evaluate(SHOW_PAGE_JS)
+            shown_at = time.monotonic()
+            back = None
+            while time.monotonic() - shown_at < RECONNECT_WITHIN_S:
+                if RECONNECTED_WORD in (
+                    page.evaluate("window.__remoBarSaid") or []
+                ):
+                    back = time.monotonic() - shown_at
+                    break
+                time.sleep(0.1)
+            if back is None:
+                raise RuntimeError(
+                    f"the page was not back within {RECONNECT_WITHIN_S} s of being shown: "
+                    f"{page.status()}"
+                )
+            report["wake"] = {
+                "back_s": round(back, 1),
+                "within_s": WAKE_BACK_S,
+                "stalled_s": WAKE_STALL_S,
+                "hidden_s": WAKE_HIDDEN_S,
+            }
+            note(
+                f"back {back:.1f} s after the page was shown, its connection's downlink stopped "
+                f"{WAKE_HIDDEN_S} s before"
+            )
+            if back > WAKE_BACK_S:
+                report["faults"].append(
+                    f"back {back:.1f} s after the page was shown, past the {WAKE_BACK_S} s a wake "
+                    "may take"
+                )
+        hidden = False
+        if not args.wake:
+            # The cut, and the page back by itself. With `--hidden`, behind
+            # another tab the while.
+            hidden = args.hidden or args.hidden_offline
+            if hidden:
+                page.evaluate(
+                    HIDE_PAGE_JS % ("true" if args.hidden_offline else "false")
+                )
+                report["hidden"] = {"offline": bool(args.hidden_offline)}
+            cut_at = time.monotonic()
+            if args.kill_scene and args.stop:
+                # The check's own check: the scene closed while the connection
+                # is down, so what comes back is not what was left. The check
+                # has to fail by it.
+                subprocess.run(args.stop, shell=True, check=False)
+            live.cut(RECONNECT_DOWN_S)
+            back = None
+            while time.monotonic() - cut_at < RECONNECT_WITHIN_S:
+                if RECONNECTED_WORD in (
+                    page.evaluate("window.__remoBarSaid") or []
+                ):
+                    back = time.monotonic() - cut_at
+                    break
+                time.sleep(0.1)
+            if back is None:
+                raise RuntimeError(
+                    f"the page was not back within {RECONNECT_WITHIN_S} s of the cut"
+                    + (", hidden the while" if hidden else "")
+                    + f": {page.status()}"
+                )
+            report["back_s"] = round(back, 1)
+            note(
+                f"back {back:.1f} s after the cut, the connection {RECONNECT_DOWN_S} s down"
+                + (", the page hidden the while" if hidden else "")
+            )
+            if hidden:
+                page.evaluate(SHOW_PAGE_JS)
         # A server that signs a client in at a window of its own asks again.
         live.type_sign_in(args.reconnect_sign_in)
 
@@ -5816,6 +5882,14 @@ def main():
         action="store_true",
         help="tell the page it is hidden before the cut, as behind another tab: it has to be back "
         "while it still is (a computer's background reconnect)",
+    )
+    rec.add_argument(
+        "--wake",
+        action="store_true",
+        help="in place of the cut: the page told it is hidden while the downlink of its open "
+        "connection stops, as a sleeping computer's does, then shown; it has to be back within "
+        f"{WAKE_BACK_S} s of being shown (docs/design/2026-12-20-a-wake-check.md). The build "
+        "before the wake check, given as --proxy, has to fail",
     )
     rec.add_argument(
         "--hidden-offline",
