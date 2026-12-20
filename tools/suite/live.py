@@ -6147,9 +6147,14 @@ def main():
         )
     elif args.what == "reconnect":
         report = reconnect_check(args, where)
-        summary = "back {} s after the cut; {} faults".format(
-            report.get("back_s"), len(report["faults"])
-        )
+        if report.get("wake"):
+            summary = "back {} s after the page was shown; {} faults".format(
+                report["wake"].get("back_s"), len(report["faults"])
+            )
+        else:
+            summary = "back {} s after the cut; {} faults".format(
+                report.get("back_s"), len(report["faults"])
+            )
     elif args.what == "clipboard":
         report = clipboard_check(args, where)
         if report.get("away"):
