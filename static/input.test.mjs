@@ -5830,6 +5830,15 @@ test("reconnectGoes: a hidden page tries on a computer, a phone's is held, and a
   eq(input.reconnectGoes('other', false), false, 'nothing else starts one');
 });
 
+test('reconnectGoes: a hidden page reconnects once an absence, a session it made unseen and lost unseen held until shown', () => {
+  // The maintainer's choice of 2026-12-20 (docs/design/2026-12-20-a-wake-check.md).
+  eq([input.reconnectGoes('timer', true, { unseenSession: true }), input.reconnectGoes('online', true, { unseenSession: true })],
+     [false, false], 'hidden, the lost session made unseen: held');
+  eq(input.reconnectGoes('timer', false, { unseenSession: true }), true, 'a shown page is never held by it');
+  eq(input.reconnectGoes('visible', false, { unseenSession: true }), true, 'shown again: at once');
+  eq(input.reconnectGoes('timer', true, { unseenSession: false }), true, 'a session made while shown: the background reconnect as before');
+});
+
 test('reconnectPlan: an attempt made unseen that is lost again does not count', () => {
   const plan = (over) => input.reconnectPlan({ enabled: true, allScreens: false, text: LOST_1006, status: { kind: 'lost', code: 1006 }, attempt: 1, ...over });
   eq(plan({}), { again: true, delayMs: 2000, attempt: 2, of: 8 }, 'watched: the count goes on');
@@ -6048,7 +6057,7 @@ test("linkWatch takes the proxy's answers to the page's pings for a cadence of t
   tick();
   ticks(5, answered);
   eq(ticks(100, nothing, false).some((r) => r.quiet || r.lost), false);
-  eq(ticks(40, nothing).findIndex((r) => r.lost), 39, 'watched again: 20 s from then');
+  eq(ticks(40, nothing).findIndex((r) => r.lost), 6, 'watched again: the page shown again, a wake, and nothing heard: lost at 3 s');
   // The path's cadence is armed by the page's first ping, not by answers on
   // three readings: the proxy that served the page answers every ping, so
   // the one thing an unanswered first ping can mean is a connection that
@@ -6102,6 +6111,91 @@ test("linkWatch takes the proxy's answers to the page's pings for a cadence of t
   answers += 1;
   const back = tick();
   eq([back.quiet, back.state.wokeAt === at], [false, true], 'an answer: heard again');
+});
+
+test('linkWatch: a connection the page wakes to has 3 s to answer, the page shown again or its tick 5 s late on either clock', () => {
+  // docs/design/2026-12-20-a-wake-check.md: a TCP connection that lived
+  // through a sleep is in retransmission backoff on the server's side, and
+  // its downlink comes back only at the server's next retransmission, up to
+  // two minutes later; the maintainer's lid-open black screen of 2026-12-19.
+  eq([input.WAKE_WAIT_MS, input.WAKE_GAP_MS], [3000, 5000]);
+  let s = null;
+  let at = 1000;
+  let wall = 1700000000000;
+  let bytes = 0, answers = 0, pinged = true, online = true;
+  const tick = (watching = true, gap = 500, wallGap = gap) => {
+    at += gap;
+    wall += wallGap;
+    const r = input.linkWatch(s, { at, wall, bytesIn: BigInt(bytes), requests: 4, unprompted: 4, answers, pinged, online, watching });
+    s = r.state;
+    return r;
+  };
+  const ticks = (n, step, watching = true) => Array.from({ length: n }, (_, i) => { step(i); return tick(watching); });
+  const nothing = () => {};
+  const alive = () => { bytes += 35; answers += 1; };
+  const away = () => { s = null; tick(); ticks(10, alive); ticks(20, nothing, false); };
+  // Shown again to a connection that hears nothing: lost 3 s after the
+  // wake's own reading and not before, said to be the wake's.
+  away();
+  let after = [tick(), ...ticks(8, nothing)];
+  eq([after.findIndex((r) => r.lost), after.find((r) => r.lost).wake], [6, true], 'shown again, nothing heard: lost at 3 s');
+  // The answer to the ping sent at the wake, or a byte, ends the wait.
+  away();
+  after = [tick(), ...ticks(2, nothing), ...ticks(1, () => { answers += 1; }), ...ticks(8, nothing)];
+  eq(after.some((r) => r.lost), false, 'answered after the wake: alive');
+  away();
+  after = [tick(), ...ticks(1, () => { bytes += 1; }), ...ticks(8, nothing)];
+  eq(after.some((r) => r.lost), false, 'a byte after the wake: alive');
+  // What the wake's own reading counts spans the time away: bytes that came
+  // in while away, the connection dead since, are not heard.
+  away();
+  bytes += 5000;
+  answers += 1;
+  after = [tick(), ...ticks(8, nothing)];
+  eq(after.findIndex((r) => r.lost), 6, "what came while away, counted at the wake's own reading, is not heard");
+  // A shown page's reading 5 s late is a wake, on either clock: the wall
+  // clock alone where the monotonic one stopped while the computer slept
+  // (macOS), the monotonic one where the page was suspended.
+  for (const [gap, wallGap, why] of [[500, 5000, 'the wall clock 5 s on'], [5000, 5000, 'the monotonic clock 5 s on']]) {
+    s = null;
+    tick();
+    ticks(10, alive);
+    after = [tick(true, gap, wallGap), ...ticks(8, nothing)];
+    eq(after.findIndex((r) => r.lost), 6, why);
+  }
+  s = null;
+  tick();
+  ticks(10, alive);
+  after = [tick(true, 500, 4500), ...ticks(8, nothing)];
+  eq(after.some((r) => r.lost), false, '4.5 s late is no wake');
+  const later = ticks(40, nothing);
+  eq(later.find((r) => r.lost).wake, false, "the watch's own 20 s is no wake's");
+  // Offline, by the browser: the wait waits, and counts from online again.
+  away();
+  online = false;
+  after = [tick(), ...ticks(20, nothing)];
+  eq(after.some((r) => r.lost), false, 'offline: no wake loss');
+  online = true;
+  eq(ticks(8, nothing).findIndex((r) => r.lost), 5, 'online again: 3 s on');
+  // Hidden again ends it.
+  away();
+  after = [tick(), ...ticks(3, nothing), ...ticks(20, nothing, false)];
+  eq(after.some((r) => r.lost), false, 'hidden again before the 3 s');
+  // A connection the page has not pinged has no wake loss: the ping is the
+  // probe.
+  pinged = false;
+  answers = 0;
+  s = null;
+  tick();
+  ticks(10, () => { bytes += 35; });
+  ticks(20, nothing, false);
+  after = [tick(), ...ticks(8, nothing)];
+  eq(after.some((r) => r.lost), false, 'not pinged: no wake loss');
+  // A login's first reading is no wake, shown or not.
+  pinged = true;
+  s = null;
+  after = [tick(), ...ticks(8, nothing)];
+  eq(after.some((r) => r.lost && r.wake), false, "a login's first reading");
 });
 
 test('linkWatch says a connection is quiet after 3 s of the same silence, until anything is heard', () => {
@@ -27310,6 +27404,64 @@ pageRun('a hidden page on a computer reconnects unseen without spending the coun
   run.pending.resolve(fakeController());
   await flush();
   eq([run.el('session').hidden, run.el('sessionStatus').textContent], [false, 'Reconnected'], 'back, behind the other tab');
+});
+
+pageRun('a hidden page reconnects once an absence: a session it made unseen and lost unseen waits for the page to be shown', async (text) => {
+  // The maintainer's choice of 2026-12-20 (docs/design/2026-12-20-a-wake-check.md):
+  // a lid-closed Mac made nine sessions an afternoon, one at each brief wake.
+  const run = await clipboardLive(await runPage(text, { connections: [savedEntry({})], lastUsed: 1 }));
+  const first = run.connects.length;
+  run.doc.hidden = true;
+  run.doc.dispatch('visibilitychange');
+  run.o.onStatus('closed', LOST_1006);
+  await waitOut(run, 1000);
+  eq(run.connects.length, first + 1, 'the first loss, hidden: reconnected in the background');
+  run.pending.resolve(fakeController());
+  await flush();
+  eq(run.el('sessionStatus').textContent, 'Reconnected', 'back, unseen');
+  // Lost again while still hidden: held, however long.
+  run.pending.options.onStatus('closed', LOST_1006);
+  await waitOut(run, 120000);
+  eq(run.connects.length, first + 1, 'the session made unseen and lost unseen: held');
+  eq(detailLines(run.el).some(([level, source, line]) => level === 'info' && source === 'page' && line === input.UNSEEN_HELD_LINE), true,
+     'Logs say why');
+  run.doc.hidden = false;
+  run.doc.dispatch('visibilitychange');
+  await flush();
+  eq(run.connects.length, first + 2, 'shown: at once');
+  run.pending.resolve(fakeController());
+  await flush();
+  // Seen once, the next absence reconnects in the background again.
+  run.doc.hidden = true;
+  run.doc.dispatch('visibilitychange');
+  run.pending.options.onStatus('closed', LOST_1006);
+  await waitOut(run, 1000);
+  eq(run.connects.length, first + 3, 'a session the person saw, lost hidden: the background reconnect again');
+});
+
+pageRun('a page shown again to a connection that hears nothing for 3 s rejoins it, and Logs say it was the wake', async (text) => {
+  // docs/design/2026-12-20-a-wake-check.md: the lid-open black screen of 2026-12-19.
+  const run = await oneWindowLive(text, '1280 × 800');
+  const wire = { bytes: 0n, answers: 0, waitingMs: undefined };
+  Object.assign(run.controller, { bytes_in: () => wire.bytes, round_trip_requests: () => 0, round_trip_requests_unprompted: () => 0,
+    heartbeats: () => 0, path_round_trips: () => wire.answers, path_waiting_ms: () => wire.waitingMs });
+  run.o.onBitmap(0, 0, { width: 1, height: 1, data: new Uint8ClampedArray(4) });
+  for (let i = 0; i < 6; i++) { wire.bytes += 100n; wire.answers += 1; await waitOut(run, 500); }
+  // Hidden while the downlink stops: the ping sent then waits.
+  run.doc.hidden = true;
+  run.doc.dispatch('visibilitychange');
+  wire.waitingMs = 0;
+  for (let i = 0; i < 10; i++) { wire.waitingMs += 500; await waitOut(run, 500); }
+  run.doc.hidden = false;
+  run.doc.dispatch('visibilitychange');
+  for (let i = 0; i < 6; i++) { wire.waitingMs += 500; await waitOut(run, 500); }
+  eq(run.controller.freed, 0, "the wake's reading and 2.5 s after it: still the session");
+  wire.waitingMs += 500;
+  await waitOut(run, 500);
+  eq([run.controller.freed, run.el('sessionStatus').textContent], [1, 'Connection lost. Reconnecting in 1 s, attempt 1 of 8'],
+     '3 s after the wake: lost, and reconnected');
+  eq(detailLines(run.el).some(([level, source, line]) => level === 'warn' && source === 'page' && line === input.WAKE_LOST_LINE), true,
+     "Logs say it was the wake's");
 });
 
 pageRun('a hidden page holds its reconnect while the browser is offline, sends it when it is back, and makes sixty unseen tries at most', async (text) => {

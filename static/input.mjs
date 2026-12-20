@@ -3834,15 +3834,23 @@ export const RECONNECT_HIDDEN_TRIES = 60;
 /// maintainer's ask of 2026-11-25: coming back to the tab meant watching
 /// the reconnect begin), but not on a touch screen (`touch`: Android cuts a
 /// background tab's connections, so a try there is spent for nothing),
-/// not while the browser says it is offline (`online` false), and not past
-/// `RECONNECT_HIDDEN_TRIES` unseen tries for this loss (`tries`): then the
-/// attempt is held until the page shows.
-export function reconnectGoes(cause, hidden, { touch = false, online = true, tries = 0 } = {}) {
+/// not while the browser says it is offline (`online` false), not past
+/// `RECONNECT_HIDDEN_TRIES` unseen tries for this loss (`tries`), and not for
+/// a session that went live while the page was hidden and was lost before the
+/// page was shown (`unseenSession`): a hidden page reconnects once an absence
+/// (the maintainer's choice of 2026-12-20, docs/design/2026-12-20-a-wake-check.md;
+/// a lid-closed Mac's brief wakes made nine sessions an afternoon). Held, the
+/// attempt waits until the page shows.
+export function reconnectGoes(cause, hidden, { touch = false, online = true, tries = 0, unseenSession = false } = {}) {
   if (cause === 'visible') return true;
   if (cause !== 'timer' && cause !== 'online') return false;
   if (hidden !== true) return true;
-  return touch !== true && online !== false && !(tries >= RECONNECT_HIDDEN_TRIES);
+  return touch !== true && online !== false && !(tries >= RECONNECT_HIDDEN_TRIES) && unseenSession !== true;
 }
+
+/// What Logs says of a reconnect held for once an absence (reconnectGoes'
+/// `unseenSession`).
+export const UNSEEN_HELD_LINE = 'page hidden: the session made in the background was lost too, so the reconnect waits until the page is shown';
 
 // ── A sign-in that runs out ─────────────────────────────────────────────────
 // docs/design/2026-12-17-a-sign-in-that-runs-out.md. A gateway in front of
@@ -4090,6 +4098,24 @@ export function linkSilentLine(ms = LINK_SILENT_MS) {
 }
 export const LINK_SILENT_LINE = linkSilentLine();
 
+/// How long a connection the page wakes to has to answer: from a wake, a
+/// connection that hears nothing, no byte and no answer to the ping the page
+/// sends at once, for this long is lost (docs/design/2026-12-20-a-wake-check.md).
+/// A healthy one answers far sooner: gnome-remote-desktop asks for a round
+/// trip every 70 to 700 ms, a Windows server sends a heartbeat every 1 to 2
+/// s, and the proxy answers a ping within a round trip. One that lived through
+/// a sleep is in TCP retransmission backoff on the server's side, its
+/// downlink back only at the server's next retransmission, up to two minutes
+/// on, and a new connection has none.
+export const WAKE_WAIT_MS = 3000;
+/// How late a shown page's reading has to come, by the monotonic clock or the
+/// wall clock, for the page or the computer to have been suspended: macOS
+/// stops the monotonic clock (`performance.now()`) while it sleeps, so a
+/// sleep with the page on screen shows on the wall clock alone.
+export const WAKE_GAP_MS = 5000;
+/// What the end says when the wake check took the connection for lost.
+export const WAKE_LOST_LINE = `the connection did not answer when the page woke: nothing heard for ${WAKE_WAIT_MS / 1000} s`;
+
 /// The silence watch over one reading of the page's tick: `reading` is `{
 /// at, bytesIn, requests, unprompted, watching }`, `at` the tick's time in
 /// ms, `bytesIn` the session's inbound byte total (a bigint, as the wasm
@@ -4132,6 +4158,17 @@ export const LINK_SILENT_LINE = linkSilentLine();
 /// in the background). `state.wokeAt` is when anything was last heard, an
 /// answer included, which is what ends a quiet. A login's count below the
 /// last read is a new login's, watched afresh.
+///
+/// And a connection the page wakes to has WAKE_WAIT_MS to answer
+/// (docs/design/2026-12-20-a-wake-check.md): a wake is a watched reading
+/// after one that was not (the page shown again), or one that comes
+/// WAKE_GAP_MS or more after the reading before it by `at` or by `wall`, the
+/// reading's `Date.now()` (a sleep that stopped the monotonic clock, a page
+/// suspended). From a wake, a pinged connection that hears nothing, no byte,
+/// answer, request or heartbeat, on the readings after the wake's own, whose
+/// counts span the time away, is lost WAKE_WAIT_MS on, said by `wake: true`.
+/// While `online` is false (the browser's word, HTML 8.10.1) the wait starts
+/// again at each reading; a reading not watched ends it.
 export function linkWatch(state, reading) {
   const r = reading && typeof reading === 'object' ? reading : {};
   const bytes = typeof r.bytesIn === 'bigint' || typeof r.bytesIn === 'number' ? Number(r.bytesIn) : NaN;
@@ -4142,9 +4179,12 @@ export function linkWatch(state, reading) {
   const answers = Number.isInteger(r.answers) ? r.answers : 0;
   // A connection the page has pinged: an answer counted, or a ping waiting.
   const pinged = r.pinged === true || answers > 0;
+  const wall = Number.isFinite(r.wall) ? r.wall : null;
+  const watched = r.watching === true;
   if (!state || r.requests < state.requests || heartbeats < state.heartbeats) {
     return { state: { at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats, answers,
-      asked: 0, beats: 0, askedAt: null, heardAt: r.at, wokeAt: r.at, silent: 0, pathSilent: 0 }, lost: false, quiet: false };
+      asked: 0, beats: 0, askedAt: null, heardAt: r.at, wokeAt: r.at, silent: 0, pathSilent: 0,
+      watched, wall, wakeAt: null }, lost: false, quiet: false };
   }
   const asked = r.requests > state.requests;
   const beat = heartbeats > state.heartbeats;
@@ -4158,6 +4198,18 @@ export function linkWatch(state, reading) {
   // A new connection's answers count from 0: its silence is counted afresh.
   const reconnected = answers < state.answers;
   const counts = r.watching === true && r.at - state.at <= LINK_LATE_MS;
+  // A wake: the page shown again, or a shown page's reading late enough by
+  // either clock that the page or the computer was suspended.
+  const gap = Math.max(r.at - state.at, wall !== null && Number.isFinite(state.wall) ? wall - state.wall : 0);
+  const woke = watched && (state.watched !== true || gap >= WAKE_GAP_MS);
+  // The wait from it: the wake's own reading counts the time away and so
+  // hears nothing; anything heard after it ends the wait, offline restarts
+  // it, and a reading not watched ends it.
+  let wakeAt = Number.isFinite(state.wakeAt) ? state.wakeAt : null;
+  if (!watched) wakeAt = null;
+  else if (woke) wakeAt = r.at;
+  else if (wakeAt !== null && (heard || answered)) wakeAt = null;
+  if (wakeAt !== null && r.online === false) wakeAt = r.at;
   const next = {
     at: r.at, bytesIn: bytes, requests: r.requests, unprompted: r.unprompted, heartbeats, answers,
     asked: state.asked + (r.unprompted > state.unprompted ? 1 : 0),
@@ -4168,6 +4220,9 @@ export function linkWatch(state, reading) {
     silent: heard || !counts ? 0 : state.silent + 1,
     // The path's silence is counted from the first ping, not before it.
     pathSilent: pathHeard || reconnected || !counts || !pinged ? 0 : state.pathSilent + 1,
+    watched,
+    wall,
+    wakeAt,
   };
   // A server that has sent heartbeats sends one whenever it sends nothing
   // else (MS-RDPBCGR 1.3.10), so its silence counts whenever the last one
@@ -4181,10 +4236,13 @@ export function linkWatch(state, reading) {
   // waits, and the proxy's answer within a round trip, so from the first
   // ping no answer and no byte is a connection that carries nothing.
   const pathMs = pinged ? next.pathSilent * LINK_TICK_MS : 0;
+  // From a wake the ping sent at it is the probe.
+  const wake = wakeAt !== null && pinged && r.at - wakeAt >= WAKE_WAIT_MS;
   return {
     state: next,
-    lost: (kept && silentMs >= wait(LINK_SILENT_MS, r.lostMs)) || pathMs >= LINK_SILENT_MS,
+    lost: wake || (kept && silentMs >= wait(LINK_SILENT_MS, r.lostMs)) || pathMs >= LINK_SILENT_MS,
     quiet: (kept && silentMs >= wait(LINK_QUIET_MS, r.warnMs)) || pathMs >= LINK_QUIET_MS,
+    wake,
   };
 }
 

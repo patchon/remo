@@ -210,8 +210,12 @@ stays as it was.
   document is hidden goes, as on a shown page (`reconnectGoes`), unless the
   screen is a touch screen (`touchScreen`: Android cuts a background tab's
   connections, and the tries would cost battery for nothing), the browser
-  says it is offline (`navigator.onLine`, HTML 8.10.1), or the hidden tries
-  are used up (below). Then it is held until the page shows, as before.
+  says it is offline (`navigator.onLine`, HTML 8.10.1), the hidden tries
+  are used up (below), or the lost session was itself made while the page
+  was hidden and lost before it was shown: since 2026-12-20 a hidden page
+  reconnects once an absence ([a connection the page wakes
+  to](2026-12-20-a-wake-check.md)). Then it is held until the page shows, as
+  before.
 - **An attempt made unseen that is lost again does not count.** The count of
   eight is of attempts a person could have watched: a lost attempt that
   began on a hidden page leaves the count where it was. While the page is
@@ -267,9 +271,10 @@ timers once a minute, so a login made during a 45-second wake produced at
 most one reading. Since 2026-12-19 the path's cadence is armed by the first
 ping ([a round trip of our own](2026-11-17-a-round-trip-of-our-own.md), 4),
 so at lid-open the picture greys after 3 s and the connection is rejoined
-after 20 s. Not done, and on [the todo list](../../todo.md) since 2026-12-20: a wake check that would
-bring lid-open to a few seconds, and whether a hidden page should reconnect
-again once a connection it made hidden has died hidden.
+after 20 s. Since 2026-12-20 a connection the page wakes to has 3 s to
+answer, and a hidden page reconnects once an absence, so a lid-closed Mac
+makes one session where it made nine and lid-open is back in about 5 s ([a
+connection the page wakes to](2026-12-20-a-wake-check.md)).
 
 ## A copy made on the way back (2026-12-04)
 

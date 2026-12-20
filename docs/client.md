@@ -308,8 +308,12 @@ A finger works the remote mouse:
 - With **Reconnect automatically** on, a lost session comes back by itself.
   The page tries eight times over about two minutes, and returns to the
   session you were in, where the remote desktop has kept it.
-- On a computer the page keeps trying in a background tab too. On a phone it
-  waits until you come back to the tab.
+- On a computer the page keeps trying in a background tab too, once while you
+  are away: if the session it brought back is lost again before you look, it
+  waits for you. On a phone it waits until you come back to the tab.
+- When you come back to the tab, or open the lid of a computer that slept,
+  the page checks the connection at once and reconnects within a few seconds
+  if it gets no answer.
 - When the remote desktop ends the session itself, for example because you
   signed in somewhere else, the card says why, and the page does not
   reconnect.

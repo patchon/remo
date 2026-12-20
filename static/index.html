@@ -4188,7 +4188,7 @@
     import { CLIPBOARD_BOTH, CLIPBOARD_PAUSED, CONTROLS_STRIP, CONTROLS_KEEP, clipboardMarkerText, CLIPBOARD_MARKER_TITLE, clipboardMarkerTitle,
              clipboardChannelReport, clipboardStarted, clipboardToRemote,
              clipboardToLocal, pasteChord, pasteHold, pasteRefusedText, copyChord, remoteWrites, keyActivates,
-             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, neverOpened, gatewayAnswer, signInProbeDelay, signInLines, signInLine, signInEnded, SIGN_IN_PROBE_TIMEOUT_MS, SIGN_IN_CHANNEL, SIGN_IN_WINDOW, signInFeatures, SIGNED_IN_QUERY, signedInHere, withoutSignedIn, SIGNED_IN_SAID, linkWatch, linkSilentLine, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
+             clipboardEventText, clipboardConnect, closeCodeIn, reconnectPlan, reconnectGoes, RECONNECT_HIDDEN_TRIES, reconnectLine, reconnectLines, neverOpened, gatewayAnswer, signInProbeDelay, signInLines, signInLine, signInEnded, SIGN_IN_PROBE_TIMEOUT_MS, SIGN_IN_CHANNEL, SIGN_IN_WINDOW, signInFeatures, SIGNED_IN_QUERY, signedInHere, withoutSignedIn, SIGNED_IN_SAID, linkWatch, linkSilentLine, WAKE_LOST_LINE, UNSEEN_HELD_LINE, LINK_TICK_MS, QUIET_LINE, ANSWERING_LINE, QUIET_BACK_MS, quietToastWords, quietToastPlace,
              clipboardOfferSize, OFFER_PIECES_UNITS, clipboardAutoEndedText, CLIPBOARD_LINE_MS, clipboardWriteAllowed,
              pasteItemKind, decodePastedImage, pasteImageRefusedText, REMOTE_IMAGE_UNSUPPORTED, REMOTE_IMAGE_UNDECODABLE, WRITE_MARK_TYPE, marksWrites, autoReadKind,
              closesWindow, activatingPointer, pcmToPlanar, soundPlan, soundPlanFresh, soundTarget, soundLateMs, fadeIn, fadeOutAt, fadeOutCancelled, soundGapLine, opusPlayer, settleLeft, viewNote, logLineText, levelMark, logLineShows, LOG_LEVELS, logEdges, toolTipLines, holdToName, volumeShown,
@@ -4882,9 +4882,13 @@
         warnMs = controller.heartbeat_warn_ms();
         lostMs = controller.heartbeat_reconnect_ms();
       } catch (_) { return; }
-      const { state, lost, quiet } = linkWatch(linkState, { at: now, bytesIn, requests, unprompted, heartbeats, warnMs, lostMs, answers, pinged, watching: linkWatched() });
+      // The wall clock beside the monotonic one, since macOS stops the
+      // monotonic clock while it sleeps, and the browser's word on the
+      // network, for the wake check (docs/design/2026-12-20-a-wake-check.md).
+      const { state, lost, quiet, wake } = linkWatch(linkState, { at: now, wall: Date.now(), bytesIn, requests, unprompted, heartbeats, warnMs, lostMs,
+                                                                  answers, pinged, online: navigator.onLine !== false, watching: linkWatched() });
       linkState = state;
-      if (lost && sessionSettings.reconnect === true) { linkLost(); return; }
+      if (lost && sessionSettings.reconnect === true) { linkLost(wake === true); return; }
       // Quiet until something is heard: a hidden page's reading that does
       // not count clears nothing, nor does a quiet the offline event set.
       if (quiet) setQuiet(true);
@@ -5049,12 +5053,13 @@
     /// its rejoin token kept, and reconnected. The ending task's own word on
     /// its end, once its socket at last closes, goes nowhere: its attempt is
     /// done with (connectAttempts).
-    function linkLost() {
-      // How long it heard nothing: the page's own wait, or a heartbeat's.
+    function linkLost(woke = false) {
+      // How long it heard nothing: the page's own wait, or a heartbeat's;
+      // or the wake check's 3 s.
       const silentMs = linkState ? linkState.silent * LINK_TICK_MS : undefined;
       linkReset();
       attempts.cancel();
-      onStatus('closed', linkSilentLine(silentMs), { kind: 'lost', code: null, reason: '' });
+      onStatus('closed', woke ? WAKE_LOST_LINE : linkSilentLine(silentMs), { kind: 'lost', code: null, reason: '' });
     }
     /// A key sent at `at` (the browser's own time of the press) waits for
     /// the next picture; a picture answers every key waiting
@@ -14889,24 +14894,37 @@
     /// the attempts made since the loss, and the timer of the next, null
     /// while an attempt is connecting; or null with none under way.
     let reconnecting = null;
+    /// Whether the live session went live while the page was hidden and the
+    /// page has not been shown since: lost so, its reconnect waits for the
+    /// page to be shown (docs/design/2026-12-20-a-wake-check.md, once an
+    /// absence).
+    let sessionUnseen = false;
 
     /// Wait `plan.delayMs`, then connect again as the card stands, saying
     /// so on the bar, whose Disconnect stops it. The session view stays up.
     function waitToReconnect(plan, text) {
       // The unseen tries made for this loss go on counting through each
-      // wait, and whether its way back waited for a sign-in.
+      // wait, and whether its way back waited for a sign-in; a live
+      // session's loss says whether that session was made unseen and lost
+      // unseen (once an absence), which its attempts keep.
       const tries = reconnecting ? reconnecting.tries : 0;
       const signedIn = Boolean(reconnecting && reconnecting.signedIn);
+      const unseenSession = reconnecting ? reconnecting.unseenSession : sessionUnseen && document.hidden === true;
+      sessionUnseen = false;
       stopReconnecting();
       const timer = window.setTimeout(() => {
         if (!reconnecting || reconnecting.timer !== timer) return;
         reconnecting.timer = null;
         // A hidden page tries too, on a computer; where it does not, the
         // attempt is held until the page shows (reconnectGoes).
-        if (!reconnectNow('timer')) { reconnecting.held = true; return; }
+        if (!reconnectNow('timer')) {
+          reconnecting.held = true;
+          if (reconnecting.unseenSession && document.hidden === true) step('info', 'page', UNSEEN_HELD_LINE);
+          return;
+        }
         reconnectAttempt();
       }, plan.delayMs);
-      reconnecting = { attempt: plan.attempt, of: plan.of, timer, held: false, unseen: false, tries, signedIn };
+      reconnecting = { attempt: plan.attempt, of: plan.of, timer, held: false, unseen: false, tries, signedIn, unseenSession };
       // The bar says what is happening, and Disconnect is how to stop it.
       bar.hold('reconnect', true);
       sayOnBar(reconnectLine(plan, closeCodeIn(text)));
@@ -14922,7 +14940,8 @@
     /// made for this loss).
     function reconnectNow(cause) {
       return reconnectGoes(cause, document.hidden,
-                           { touch: onTouchScreen, online: navigator.onLine !== false, tries: reconnecting.tries });
+                           { touch: onTouchScreen, online: navigator.onLine !== false, tries: reconnecting.tries,
+                             unseenSession: reconnecting.unseenSession === true });
     }
 
     /// The waiting reconnect's attempt, made now. One begun on a hidden
@@ -14954,7 +14973,12 @@
     // Shown again, and when the browser says the network is back (the
     // window's online event, HTML 8.10.1).
     document.addEventListener('visibilitychange', () => {
-      if (!document.hidden) reconnectAtOnce('visible', 'page shown again: reconnecting now');
+      if (document.hidden) return;
+      // Seen: the session, or the reconnect that brings one back, is no
+      // longer the absence's (once an absence).
+      sessionUnseen = false;
+      if (reconnecting) reconnecting.unseenSession = false;
+      reconnectAtOnce('visible', 'page shown again: reconnecting now');
     });
     window.addEventListener('online', () => reconnectAtOnce('online', 'the browser is online again: reconnecting now'));
 
@@ -15580,6 +15604,10 @@
           rejoinToken = null;
           step('info', 'page', 'connected');
           debugState.connectedAt = Date.now();
+          // A session that goes live behind another tab, until the page is
+          // shown: lost before then, it is reconnected only once the page
+          // shows (reconnectGoes' unseenSession, once an absence).
+          sessionUnseen = document.hidden === true;
           monitorReset();
           resetInputState();
           // Read by tools/browser_repro.py, and what the card shows if the
