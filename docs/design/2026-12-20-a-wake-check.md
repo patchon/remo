@@ -130,4 +130,25 @@ the page was shown, reconnects in the background as before.
 
 ## 6. Measured
 
-To be filled in from the lab run.
+On 2026-12-20, on the lab's gnome-remote-desktop guest (Fedora 45,
+gnome-remote-desktop 51.1) through `scripts/lab_suite.sh reconnect
+lab-grd-fedora --wake`, headless Chrome on testhost:
+
+- This change: back 4.5, 4.4 and 4.6 s after the page was shown, 3 runs of
+  3, each time in the same session, the scene not started again, its marks
+  where they were and presses landing. The time is the wake's own reading,
+  at most half a second after the page shows, the 3 s, the reconnect's first
+  delay of 1 s and a sign-in of under half a second on the lab's network.
+- The build before (`683f5596`, deployed then): back 20.9 s after the page
+  was shown, past the 10 s, so the check fails, as it has to: its watch
+  took the connection for lost 20 s on.
+
+The first runs could not sign in at all, whichever build: the harnesses'
+`type_text` sent a capital's events with no Shift flag, which no keyboard
+does, and since 2026-12-18 the page lets go of a modifier an event says is
+up ([a modifier the browser never let
+go](2026-12-18-a-modifier-the-browser-never-let-go.md)), so every typed
+password reached the guest in lower case. Fixed in the harnesses
+(`tools/browser_repro.py`, `tools/perf_session.py`); the live checks of
+gnome-remote-desktop and xrdp guests, whose sign-ins are typed, had failed
+that way since 2026-12-18.
