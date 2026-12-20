@@ -1,4 +1,4 @@
-# Audit: the NTLM MIC regression that broke NLA against gnome-remote-desktop
+# Audit: the NTLM MIC regression that broke NLA against GNOME Remote Desktop
 
 Date: 2026-09-21
 Scope: `remo-core/src/protocol/nla/ntlm.rs`, the AUTHENTICATE message layout.
@@ -9,7 +9,7 @@ One finding, **NLMP-MIC**, fixed on 2026-09-21.
 
 ## Symptom
 
-Every login against gnome-remote-desktop 51~rc failed:
+Every login against GNOME Remote Desktop 51~rc failed:
 
 ```
 [CredSSP] sending NTLM AUTHENTICATE (272 bytes), pubKeyAuth (48 bytes)
@@ -38,7 +38,7 @@ after the header, having skipped 8 bytes only when the flag is set
 (`ntlm_message.c:1066`, mirrored in its writer at `1383-1389`: `64 + 8 if version
 + 16 for MIC`).
 
-gnome-remote-desktop sends CHALLENGE flags `0x60888235`, which has no Version bit.
+GNOME Remote Desktop sends CHALLENGE flags `0x60888235`, which has no Version bit.
 So the client sent a message that said "no Version" while carrying the field, and
 the server read the MIC from offset 64: eight zero bytes followed by the first
 eight bytes of the real MIC.
@@ -101,18 +101,18 @@ fields.
   found by hand. The scripted server peer behind core's `testing` feature could
   verify the MIC the way winpr does (locate it from the flags, recompute over the
   three messages) and would have caught this in `make check`.
-  Done 2026-09-23: the scripted server sends grd's CHALLENGE flags (no Version
+  Done 2026-09-23: the scripted server sends GNOME Remote Desktop's CHALLENGE flags (no Version
   bit) and checks the MIC as winpr does (`fake_server::verify_mic`) on every NLA
   login in the suite. With this regression put back, three login tests fail
   naming the MIC. The other half, a login against the real server, is `make
   live_login` (`remo-sdl2/tests/live_login.rs`, outside `make check`): it
-  passes against grd in about 4 s, and fails at the first login with this
+  passes against GNOME Remote Desktop in about 4 s, and fails at the first login with this
   regression put back.
 - [x] The client reports `0xc000006d` as "the server rejected the authentication".
   The server distinguishes a bad credential from an altered message; the client
   could say which status it got, so the next occurrence does not start by doubting
   the password.
-  Done 2026-09-23, by the wording and not by the status: grd sent the same
+  Done 2026-09-23, by the wording and not by the status: GNOME Remote Desktop sent the same
   `0xc000006d` for this MIC failure as for a bad password (the difference was only
   in its journal), so naming the status would not have told them apart, and
   `reject_error_code` keeps codes out of the text on purpose (which of wrong
@@ -124,4 +124,4 @@ fields.
   else in the tree depends on that, but it means a future change to the
   AUTHENTICATE layout fails the login instead of passing unnoticed.
   Covered 2026-09-23: such a change now fails `make check` (the scripted server
-  verifies the MIC as grd does) and `make live_login` (the real server).
+  verifies the MIC as GNOME Remote Desktop does) and `make live_login` (the real server).

@@ -20,7 +20,7 @@ Fix it in its own commit and tick it here when it lands.
   (`X224::extended_client_data`), and the monitor blocks are gated on it;
   this one is not.
 
-  Impact is low. gnome-remote-desktop advertises the flag (it sends 0x0b), so the only
+  Impact is low. GNOME Remote Desktop advertises the flag (it sends 0x0b), so the only
   server this client is tested against is unaffected; a server that does not advertise
   it is one that may not parse the block, and would fail the Connect Initial instead of
   ignoring it.
@@ -38,5 +38,5 @@ Fix it in its own commit and tick it here when it lands.
   blocks included. Pinned by
   `the_message_channel_block_goes_only_to_a_server_that_takes_it` (`client/login.rs`)
   and `extended_blocks_go_only_to_a_server_that_takes_them` (`t125/gcc.rs`). Against
-  gnome-remote-desktop nothing changes: it advertises the flag and still assigns the
+  GNOME Remote Desktop nothing changes: it advertises the flag and still assigns the
   message channel (1006) in both sessions.

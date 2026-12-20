@@ -3,10 +3,10 @@
 Date: 2026-09-25
 Status: built through item 7, the last, by 2026-09-30. Spike 1 done (A is viable at full density); step 2's
 prerequisites all done: core's, the wasm's and the page's built and
-checked in a browser against grd on 2026-09-26 (the end of
+checked in a browser against GNOME Remote Desktop on 2026-09-26 (the end of
 step 2); the page's two geometry copies measured there and kept, since core's rules
 differ; step 3 (A, "Two monitors in this window") done: built and
-checked against grd on 2026-09-26; spike 2 done on 2026-09-27 (the windows hold, on
+checked against GNOME Remote Desktop on 2026-09-26; spike 2 done on 2026-09-27 (the windows hold, on
 macOS a change of screen costs a click and Cmd+Tab strands one display, and a hidden
 tab throttles only what C can move off it); C decided the same day, designed in
 detail (item 5), built and checked at the desk in Chrome on macOS on
@@ -64,8 +64,8 @@ its own. One RDP session is one transport through the proxy, owned by the tab's 
    monitors crossing into JavaScript) with none of the window problems. Then C for
    Chrome and Edge. B is not planned: Safari and Firefox get A.
 2. **The layout is set up before connecting** and goes out at login
-   (`LoginOptions::monitors`), as the desktop client of the time did it. grd honours a
-   login layout through its system-to-user redirect (measured 2026-09-23), and grd's system
+   (`LoginOptions::monitors`), as the desktop client of the time did it. GNOME Remote Desktop honours a
+   login layout through its system-to-user redirect (measured 2026-09-23), and GNOME Remote Desktop's system
    connection, the one before the first redirect, never opens display control, so a
    layout asked for mid-session would have to be asked for again after every redirect.
    (This read "the greeter" until 2026-09-29, when item 7's spike found the greeter
@@ -82,8 +82,8 @@ ratio; what closing the second window mid-session does (see Open questions).
 
 ## What the server does
 
-Known already, from `docs/design/2026-09-23-multi-monitor.md` and grd's source
-(gnome-remote-desktop main, `src/grd-rdp-dvc-graphics-pipeline.c`, read 2026-09-25):
+Known already, from `docs/design/2026-09-23-multi-monitor.md` and GNOME Remote Desktop's source
+(GNOME Remote Desktop main, `src/grd-rdp-dvc-graphics-pipeline.c`, read 2026-09-25):
 
 - One RDPGFX surface and one H.264 stream per monitor; a monitor whose height is not
   a multiple of 64 is encoded into an unmapped, padded surface and copied into place.
@@ -94,7 +94,7 @@ Known already, from `docs/design/2026-09-23-multi-monitor.md` and grd's source
 - The SPS does not crop to the monitor: the 1800x2098 monitor decodes to 1808x2112
   (`remo-core/src/avc.rs`). The page clips each frame to the surface's visible size;
   `VideoFrame.visibleRect` does not.
-- grd ends the connection on a layout with overlapping monitors or one outside
+- GNOME Remote Desktop ends the connection on a layout with overlapping monitors or one outside
   200..8192 (`grd-rdp-monitor-config.c`), at login and over MS-RDPEDISP. Our
   `MonitorLayout::new` checks neither.
 
@@ -189,7 +189,7 @@ chromestatus and Chromium's source:
        host the parts, so a test's host is handed what the page is; with no
        layout asked for, the served monitors themselves. The page keeps
        `parts` and draws nothing from it yet.
-     - Left open: `MonitorLayout::new` still takes overlapping monitors, which grd
+     - Left open: `MonitorLayout::new` still takes overlapping monitors, which GNOME Remote Desktop
        refuses; the page's own layouts (the split in step 3, and the screens in
        step 5) must not overlap until that is decided.
    - Page, **done** (checked in a browser 2026-09-26): one
@@ -338,9 +338,9 @@ chromestatus and Chromium's source:
    - **The browser check, done 2026-09-26.** `make check` sees neither the page nor
      the server, and the per-surface decoders carry the H.264 path and the frame
      acknowledgements of every one-monitor session, where one chunk never reported
-     stops grd, so the wasm and page bullets were built first and checked afterwards
+     stops GNOME Remote Desktop, so the wasm and page bullets were built first and checked afterwards
      by the loop in `docs/test-server.md`: headless Chrome on testhost through a proxy
-     built from that code, against grd, and scripted with `tools/browser_repro.py`'s
+     built from that code, against GNOME Remote Desktop, and scripted with `tools/browser_repro.py`'s
      `Cdp` and `Page`. Nothing here can start a session of several monitors yet, so
      it is all one monitor. Every item below passed, with the numbers after it:
      - The picture's right and bottom edges, including after Fit resizes to odd
@@ -356,7 +356,7 @@ chromestatus and Chromium's source:
        1280x800 CSS px, the same apparent size; the density switch turned off
        mid-session gave the literal 1280x800 and back on 2560x1600. Size and the
        switch enabled with no tooltip, and the switch's hint as before.
-     - grd's system-to-user redirect followed (`redirects 1`); one `H.264 decoder
+     - GNOME Remote Desktop's system-to-user redirect followed (`redirects 1`); one `H.264 decoder
        for surface N configured as avc1.…` line per stream start, seven in the
        longest session; `[wasm] desktop resized to WxH, 1 monitors` at each resize,
        and `onResize` given one part each time, `{x: 0, y: 0}` and the whole
@@ -368,20 +368,20 @@ chromestatus and Chromium's source:
        frames flowed again once it was shown, and nothing was logged at error.
      - `tools/browser_repro.py` exits 0 (`window.toggleConnect()` and `#status`).
      - Connect pressed twice with two sizes, 30 ms apart while the first still read
-       `Connecting…`: both attempts reached grd, and the first, freed once its login
+       `Connecting…`: both attempts reached GNOME Remote Desktop, and the first, freed once its login
        settled, closed 164 ms after it opened, having received 337 KiB, about what a
-       whole session receives before grd's redirect; the session came up at
+       whole session receives before GNOME Remote Desktop's redirect; the session came up at
        the second's 1280x800, no page line named the first's size, and frames rose
        from 4 to 127 over the next minute.
      - The wasm-bindgen suites on testhost, `wasm-pack test --headless --firefox
        remo-wasm`: every suite passes, and a scale capped at 1000 again where the
        page's value is read fails `a_scale_past_500_is_read_and_asks_for_500`.
-     - Not exercised: `the server kept …`, since grd answers every request a size
+     - Not exercised: `the server kept …`, since GNOME Remote Desktop answers every request a size
        control can make (`settleResize` and its timer are covered by
        `store.test.mjs`); and a configuration refused with `NotSupportedError`,
-       which needs a browser that refuses the one the page asks for grd's stream,
+       which needs a browser that refuses the one the page asks for GNOME Remote Desktop's stream,
        covered by the fake decoders only.
-3. **A**, **done** (built and checked against grd on 2026-09-26): a
+3. **A**, **done** (built and checked against GNOME Remote Desktop on 2026-09-26): a
    per-connection Display choice, "Two monitors in this window", splitting
    the viewport at the centre into two even-width monitors, sent at login. The
    surfaces are drawn on the one canvas at their origins, clipped to their monitor's
@@ -400,7 +400,7 @@ chromestatus and Chromium's source:
      than growing a third copy of them. The left one is the primary at (0, 0) and
      the right one sits against it at (width, 0), both at the scale the page asks
      for at that ratio, which is the percent `connect()`'s `scale` already takes.
-     That holds everything grd and MS-RDPBCGR 2.2.1.3.6 need: each side 200..=8192,
+     That holds everything GNOME Remote Desktop and MS-RDPBCGR 2.2.1.3.6 need: each side 200..=8192,
      no overlap, the primary at the origin, and a union at most 16,384 x 8,192. The
      left is the primary because it is where a reader starts; GNOME puts its top bar
      and the greeter's dialog there. The page's `desktopFor` gives the union for
@@ -418,31 +418,31 @@ chromestatus and Chromium's source:
      option is disabled: going from one monitor to two is a reconnect.
    - **Drawing.** `surfaceClip` also clips a picture to the monitor its origin falls
      in, from onResize's parts; with one monitor whose part is the whole desktop,
-     as grd's is, the clip is what it was, and with no part containing the origin
+     as GNOME Remote Desktop's is, the clip is what it was, and with no part containing the origin
      it falls back to the canvas as today. The pointer needs nothing: the canvas is the union,
      and `canvasCoords` already maps over the canvas.
    - **The overlay** shows frames per surface as well as summed, and how long since
      each surface's last picture, so a monitor that stops on its own shows rather
      than hiding in a sum that still rises. With one surface it reads as before.
-   - **Checked against grd** on 2026-09-26, in the loop of `docs/test-server.md`
+   - **Checked against GNOME Remote Desktop** on 2026-09-26, in the loop of `docs/test-server.md`
      ("Two monitors in this window" there lists what it looks at), headless Chrome
      on testhost through a proxy built from that code, at a ratio of 1 and 2: two
      parts to `onResize`, `{0, 0}` and `{W/2, 0}` a half each (700x956 in a
-     1400x1000 window, 1400x1912 at 2x), the same after grd's redirect; decoders
+     1400x1000 window, 1400x1912 at 2x), the same after GNOME Remote Desktop's redirect; decoders
      configured for two surfaces, every pixel of both halves painted, the
      greeter's dialog on the left; Size and the density switch off with the reason,
      a window resize asking for nothing, and both outer edges of the canvas
      reachable in a narrower window once the canvas was centred by its margins
      (257.5 px of the primary out of reach before); in a one-monitor session the
      bar's option greyed with `(needs a reconnect)`. The primary's frames rose from
-     6 to 81 over a minute with nothing queued. At grd's greeter only the primary
+     6 to 81 over a minute with nothing queued. At GNOME Remote Desktop's greeter only the primary
      changes, so this does not show the second stream's acknowledgements: those are
      the fake decoders' to prove, and a desktop session where both monitors change
      is what shows them live. The one-monitor loop of step 2 ran again on the same
      build and passed as before, 70 checks in all.
    - Not in this step: resizing the two monitors with the window over MS-RDPEDISP
      (`RdpSession::request_monitor_layout` exists, but the greeter opens no display
-     control, so it would have to be asked again after the redirect), and grd's
+     control, so it would have to be asked again after the redirect), and GNOME Remote Desktop's
      screen-share `extend` mode, which reads a union and closes the connection over
      8192 (`todo.md`).
    - **Built**, in three tracks merged one at a time, as written above. What the
@@ -465,9 +465,9 @@ chromestatus and Chromium's source:
        showed it. That it and the parts (from the union's corner) share one space
        when a monitor sits left of or above the primary is not verified; in this
        layout the primary is at (0, 0) and the two coincide. The rule takes one
-       surface per monitor, which is what grd sends: a surface a server mapped
+       surface per monitor, which is what GNOME Remote Desktop sends: a surface a server mapped
        across two monitors would be cut at the first, where the old clip drew all
-       of it. The padding it removes is rows below the monitor and, on grd's NVENC
+       of it. The padding it removes is rows below the monitor and, on GNOME Remote Desktop's NVENC
        path (`grd-hwaccel-nvidia.c`, width rounded up to 16), columns past it.
      - `surfaceDecoders.counts()` adds a row per surface of the current desktop, by
        id, from its first chunk (0 frames and no picture while it waits for a
@@ -479,7 +479,7 @@ chromestatus and Chromium's source:
        frames the row counts.
      - The overlay (`debugGroups`) adds two rows a surface only when there are two or
        more: `surface N` (`F, D dropped`) and `surface N last picture` (`Xs ago` in
-       whole seconds, `none yet` before the first). None warns, since at grd's
+       whole seconds, `none yet` before the first). None warns, since at GNOME Remote Desktop's
        greeter an old picture on the second monitor is normal.
      - The page (`static/index.html`): `desktopFor` measures the stage once for the
        union and the layout. In a one-monitor session the bar's option is disabled
@@ -598,7 +598,7 @@ chromestatus and Chromium's source:
        Nobody has checked against a server that picture origins and the parts share
        one space in that layout. The parts are measured from the union's corner. That
        client had checked a monitor above the primary: the external display at (3600, -78),
-       honoured by grd on 2026-09-24. Step 3 had the primary at (0, 0).
+       honoured by GNOME Remote Desktop on 2026-09-24. Step 3 had the primary at (0, 0).
 
        The browser relies on this rule in the same way that client did, since
        `view_at` below is core's `window_at` over `served_parts`.
@@ -606,7 +606,7 @@ chromestatus and Chromium's source:
        The check needed no code, and ran in that client:
        1. The external display was made the main display in macOS's Displays settings, which made it
           SDL's display 0, and so that client's primary.
-       2. That client ran with `--multimon` against grd with a user logged in.
+       2. That client ran with `--multimon` against GNOME Remote Desktop with a user logged in.
 
        It was to pass if all of these held:
        - the logged layout has the laptop at a negative left;
@@ -621,7 +621,7 @@ chromestatus and Chromium's source:
 
        **Passed on 2026-09-27.** With the external display as macOS's main display, that client made
        it the primary, `3840x1600` at (0, 0), and put the laptop at
-       (-3600, 39), `3600x2260` at 200%: a union of 7440 x 2299. grd honoured it
+       (-3600, 39), `3600x2260` at 200%: a union of 7440 x 2299. GNOME Remote Desktop honoured it
        through both of its redirections (to the greeter, and to the user's session at
        login). The maintainer saw each display show its own monitor with GNOME's top
        bar on the external display, the pointer under the real one on both, and windows dragged
@@ -870,7 +870,7 @@ chromestatus and Chromium's source:
        - That gives `(0, 0, 3600, 2172)`, primary, at 200%, and `(3600, -166, 3840,
          1600)` with no scale. The union is 7440 x 2338.
        - Without the bar it is core's own fixture, `(0, 0, 3600, 2260)` and `(3600,
-         -78, 3840, 1600)`, which grd honoured on 2026-09-24.
+         -78, 3840, 1600)`, which GNOME Remote Desktop honoured on 2026-09-24.
        - With density off it is `(0, 0, 1800, 1086)` and `(1800, -83, 3840, 1600)`, a
          union of 5640 x 1600, with no scales.
      - Mixed densities: each monitor is its screen at its own ratio.
@@ -878,7 +878,7 @@ chromestatus and Chromium's source:
          top is 83 points above the view's, counted in the placed display's pixels.
        - That puts a monitor above the primary, a case step 3 never asked for.
        - The page relies on the rule the desktop client of the time relied on: picture
-         origins and parts share one space. grd has been checked with a monitor above the primary
+         origins and parts share one space. GNOME Remote Desktop has been checked with a monitor above the primary
          (the two-display setup, 2026-09-24 and 25). A monitor left of the primary is the second
          check above.
      - Page zoom. A window's `devicePixelRatio` includes page zoom (CSSOM View), while
@@ -1011,7 +1011,7 @@ chromestatus and Chromium's source:
          - The ratio is the one the view's monitor was asked at: the screen's with
            density on, and 1 with it off.
          - The ratios of both views are considered together.
-       - So grd's 64x64 image at 200% is 32 CSS px on both screens. An image drawn for
+       - So GNOME Remote Desktop's 64x64 image at 200% is 32 CSS px on both screens. An image drawn for
          the other monitor is not shrunk twice (the terminal case,
          `2026-09-23-multi-monitor.md`).
        - There is one cache per view, because one cache alternating between two ratios
@@ -1225,7 +1225,7 @@ chromestatus and Chromium's source:
          calls `desk.view_gone(1)`, and hands the companion's pending frame callbacks to
          the tab.
        - The session and its layout stay (open question 1). The companion's monitor's
-         chunks go on being decoded and reported, so grd goes on sending and nothing
+         chunks go on being decoded and reported, so GNOME Remote Desktop goes on sending and nothing
          stalls, but nothing draws them.
        - The tab's status line reads `the window on <label> was closed; its monitor
          stays in this session until you disconnect`.
@@ -1544,7 +1544,7 @@ chromestatus and Chromium's source:
        - `metaGate` passes a Command press that came without the focus straight
          through, for `inputRecord` to drop; held, it swallowed the next focused
          Command, and Cmd+A reached the server as `a` (review). Another
-         key's release while Command is held back cancels its tap, as mutter's
+         key's release while Command is held back cancels its tap, as Mutter's
          `process_special_modifier_key` does.
        - A refresh follows its surface to the window of its next picture: `schedule`
          returns a function `framePresenter` hands each later picture of that refresh,
@@ -1644,7 +1644,7 @@ chromestatus and Chromium's source:
         - this item marked done, CLAUDE.md's "exists once" updated (the browser now
           calls core's geometry for C), and todo.md.
    - **Checked at the desk.** The maintainer runs it with the laptop and the external display, on
-     macOS, in Chrome, against grd on testhost, through a proxy built from that code.
+     macOS, in Chrome, against GNOME Remote Desktop on testhost, through a proxy built from that code.
      - It goes over HTTPS (`make serve_tls`), or over an SSH tunnel to
        `http://localhost` if the grant does not hold on HTTPS.
      - The user is logged in to GNOME, so that both monitors change.
@@ -1659,14 +1659,14 @@ chromestatus and Chromium's source:
        self-signed HTTPS origin reached through a certificate warning.
      - **The layout.** The overlay shows the layout sent (7440 x 2338, two monitors)
        and the parts `{0,166,3600,2172}` and `{3600,0,3840,1600}`. The same appears
-       after grd's redirect, and the status line stays empty. With density off the
+       after GNOME Remote Desktop's redirect, and the status line stays empty. With density off the
        union is 5640 x 1600.
      - **Pictures.**
        - Each monitor is on its own screen at one desktop pixel per device pixel.
        - Text is sharp on the laptop at 200%.
        - GNOME's top bar is on the laptop.
        - No padding rows show below the laptop's monitor.
-       - The external display's bitmap count rises. If it stays at 0 all session, grd sent the external display no
+       - The external display's bitmap count rises. If it stays at 0 all session, GNOME Remote Desktop sent the external display no
          bitmap, and that is recorded as not exercised.
      - **Placement.**
        - With the tab on the external display, a monitor left of the primary works as it does with the
@@ -1756,7 +1756,7 @@ chromestatus and Chromium's source:
        reach.
      - Paste from a Mac into the session does not work in any mode: no clipboard
        channel is implemented (`todo.md`).
-     - Logging in at grd's greeter as a user with a session already running on testhost
+     - Logging in at GNOME Remote Desktop's greeter as a user with a session already running on testhost
        asked to log that session out. GDM then closed the new remote session as well
        (session 213 closed 2 s after it opened, with session 117), leaving a grey
        greeter display; a second Connect logged in cleanly (`docs/test-server.md`).
@@ -1792,14 +1792,14 @@ chromestatus and Chromium's source:
    Its three checks ran the same day and are recorded there: Cmd+Tab still leaves
    a screen behind when the other application has a Space of its own (check 1,
    scripted, to be confirmed by hand), the companion opens with the focus and
-   takes one click to go fullscreen (check 2), and grd takes a monitor with an odd
+   takes one click to go fullscreen (check 2), and GNOME Remote Desktop takes a monitor with an odd
    side at login (check 3).
 
 7. **The tab's monitor follows its window**, in "Use all screens"' window mode, decided
    by the maintainer on 2026-09-29 after item 6's by-hand pass and a spike, and designed
    the same day in a file of its own, `docs/design/2026-09-29-use-all-screens-follow.md`,
-   and **done**: built and checked at the desk on 2026-09-29 and 30. A resized tab window asks grd, once it has settled, for a new layout over
-   MS-RDPEDISP, which grd was measured to answer with exactly that layout in about 0.2 to
+   and **done**: built and checked at the desk on 2026-09-29 and 30. A resized tab window asks GNOME Remote Desktop, once it has settled, for a new layout over
+   MS-RDPEDISP, which GNOME Remote Desktop was measured to answer with exactly that layout in about 0.2 to
    0.3 s without ending the session; item 6's stretch shows only while a change is
    pending. This reopens decision 2 for the window mode only; a move alone asks for
    nothing.
@@ -1807,9 +1807,9 @@ chromestatus and Chromium's source:
 ## Spike 1: two full-size streams in one page (2026-09-25)
 
 Measured with the decoders alone rather than through a two-monitor session, which
-needs the prerequisites first: grd's per-surface frames and pacing are already known
+needs the prerequisites first: GNOME Remote Desktop's per-surface frames and pacing are already known
 from its source, and what was unknown is whether one page can decode both streams.
-grd's own stream, captured at the login screen, is High profile with CABAC, the 8x8
+GNOME Remote Desktop's own stream, captured at the login screen, is High profile with CABAC, the 8x8
 transform, three reference frames, P slices only and picture order count type 2. x264
 encoded 12 s at 60 fps with those settings at the two-display setup's two sizes (3600x2304, the
 laptop's monitor padded to 64 rows, and 3840x1600), in two kinds: a desktop picture
@@ -1829,7 +1829,7 @@ decoder took them, and drew every frame to a canvas.
   fast as they would go, 115 fps each in Chrome and 136-160 in headless Chrome.
 - Full-screen motion on both monitors, about 100 Mbit/s together, is the one case
   Chrome on a Mac cannot hold: both streams drop to 48 fps together, drawing or
-  not, so its two software decoders share something. That is not a lag: grd paces
+  not, so its two software decoders share something. That is not a lag: GNOME Remote Desktop paces
   each monitor by its own acknowledgements, so each would run at 48 fps.
 - Safari decodes in hardware whatever the page asks, about 200 fps per stream at the
   limit; WebCodecs lets a browser ignore `hardwareAcceleration`.
@@ -2062,7 +2062,7 @@ evidence supports:
   - the presenter would draw nothing at all, since the tab's frames stop; it has to
     run on the popup's animation frames, which kept 144 Hz for six minutes;
   - the sweep would run once a minute after the first, so a chunk a decoder dropped
-    would go unreported for up to a minute and grd would hold that monitor back as
+    would go unreported for up to a minute and GNOME Remote Desktop would hold that monitor back as
     long; it has to run on a timer set on the popup's window, or in a worker, both of
     which kept their rate;
   - the wasm's own timers are only the connect and login deadlines

@@ -87,7 +87,7 @@ disagree.
 
 ### The proxy says what it did before the relay
 
-- Before the policy frame the proxy sends its own steps as websocket Text
+- Before the policy frame the proxy sends its own steps as WebSocket Text
   messages, each `STEP: <text>`, at most 16 a session and 200 bytes each, the dial's
   at most 15 so the outcome always has its line (2026-10-23, audit).
   The wasm's `onmessage` logs each one at `info` under the target
@@ -138,7 +138,7 @@ TLS client's refusals, core's CredSSP refusal, core's lost ZGFX stream (added
 2026-10-23 with the session end it names, DEC-REQ-004), core's refusal of a
 changed protocol echo (added 2026-10-23, DEC-REQ-003; its guard is
 `remo-core/tests/page_spellings.rs`), the connect timeout and the
-websocket's close codes. Unknown text gets a plain `Couldn't connect` and
+WebSocket's close codes. Unknown text gets a plain `Couldn't connect` and
 the text itself as the hint. The table is pure and tested case by case.
 
 ## What is not done

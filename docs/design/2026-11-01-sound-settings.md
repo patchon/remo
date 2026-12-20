@@ -18,7 +18,7 @@ only control is the bar's mute marker (`audioMarker`); there is no volume, no
 input, no choice of codec, and audio is a static channel fixed at login (the
 switch names it, so turning it on is a reconnect).
 
-gnome-remote-desktop 51.0 on testhost offers more than the client takes: its
+GNOME Remote Desktop 51.0 on testhost offers more than the client takes: its
 daemon has the microphone channel (`AUDIO_INPUT`) and links libopus and
 libfdk-aac, so it can send compressed output and take microphone input. mstsc
 and FreeRDP use both. So the gap is the client's, not the server's.
@@ -35,8 +35,8 @@ the Sound topic.
 - Volume is client-side gain: a `GainNode` between the `AudioBuffer` source
   and the output, 0 to 100 %, stored in the connection (`remo.connections`).
   No protocol: the server keeps sending full-scale PCM and the page scales it,
-  so it works against grd today and needs no capability. (MS-RDPEA has a
-  Volume PDU and a `dwVolume` in Client Audio Formats, but grd ignores the
+  so it works against GNOME Remote Desktop today and needs no capability. (MS-RDPEA has a
+  Volume PDU and a `dwVolume` in Client Audio Formats, but GNOME Remote Desktop ignores the
   client's volume — spike before relying on it; client-side gain is certain.)
 - Mute-by-default is the bar's existing mute, remembered per connection and
   applied at go-live, so a connection whose sound you never want starts muted.
@@ -156,7 +156,7 @@ work well on a phone for exactly these reasons.
   `prefers-reduced-motion` the CSS transitions and the gain ramp are both off.
 - **Tests.** `sliderValueFromX`, `sliderGeometry` and `sliderKeyStep` are pure
   and unit-tested in `input.test.mjs`; the DOM wiring was driven with synthetic
-  PointerEvents against grd from a phone-emulated Chrome (grab grows the thumb,
+  PointerEvents against GNOME Remote Desktop from a phone-emulated Chrome (grab grows the thumb,
   a drag tracks 1:1, a tap and the keyboard slide, mute goes to 0 and unmute
   restores the level).
 - **Confirmed** by the maintainer from the phone on testhost's deployment
@@ -165,11 +165,11 @@ work well on a phone for exactly these reasons.
 
 ## Option B — compressed playback: Opus or AAC (medium)
 
-What: decode the compressed audio grd can send, instead of PCM, so a noisy
+What: decode the compressed audio GNOME Remote Desktop can send, instead of PCM, so a noisy
 desktop costs a fraction of the bandwidth.
 
 - Core negotiates a compressed `WAVE_FORMAT` in the Client Audio Formats
-  reply (grd's Opus; AAC as a second) alongside PCM, and hands the compressed
+  reply (GNOME Remote Desktop's Opus; AAC as a second) alongside PCM, and hands the compressed
   blocks up as a new `AudioEvent` kind naming the codec. The page decodes
   them with WebCodecs' `AudioDecoder` (Opus and AAC are in its registry) and
   plays the PCM it yields through the existing path.
@@ -178,7 +178,7 @@ desktop costs a fraction of the bandwidth.
   injected for the node tests as the video decoder is. No hand-rolled codec:
   the browser decodes, as it does H.264. A fuzz target over the compressed
   block, like `rdpsnd` today.
-- Open question, now spiked (2026-11-01, below): does grd offer Opus to a
+- Open question, now spiked (2026-11-01, below): does GNOME Remote Desktop offer Opus to a
   client that lists it, and how is it framed? It does; the framing follows
   from FreeRDP's interop contract and is confirmed by ear in the desk check.
 
@@ -188,8 +188,8 @@ this pays off on a constrained link, which is not today's.
 ### Spike result (2026-11-01)
 
 Enabling audio in the live harness and logging `rdpsnd` at debug against
-testhost's grd (one throwaway run, reverted) showed grd's Server Audio Formats
-PDU offering three formats, in grd's own preference order:
+testhost's GNOME Remote Desktop (one throwaway run, reverted) showed GNOME Remote Desktop's Server Audio Formats
+PDU offering three formats, in GNOME Remote Desktop's own preference order:
 
 | idx | tag | rate | codec |
 |---|---|---|---|
@@ -197,16 +197,16 @@ PDU offering three formats, in grd's own preference order:
 | 1 | `0x704F` | 48000 Hz 2ch 16-bit | Opus (`WAVE_FORMAT_OPUS`) |
 | 2 | `0x0001` | 44100 Hz 2ch 16-bit | PCM (`WAVE_FORMAT_PCM`) |
 
-The tags are FreeRDP's (`libfreerdp/codec/audio.h`): grd links libopus and
+The tags are FreeRDP's (`libfreerdp/codec/audio.h`): GNOME Remote Desktop links libopus and
 libfdk-aac and advertises both to a Windows-NT client that names the channel.
-So grd offers Opus. Core today announces only the PCM format back
+So GNOME Remote Desktop offers Opus. Core today announces only the PCM format back
 (`numFormats=1`), which is why PCM is what plays.
 
-**We take Opus, not AAC**, though grd prefers AAC: WebCodecs' `AudioDecoder`
+**We take Opus, not AAC**, though GNOME Remote Desktop prefers AAC: WebCodecs' `AudioDecoder`
 decodes Opus everywhere it exists (Chrome, Firefox, Safari), while AAC decode
 is not guaranteed in Firefox or an open Chromium build (silent no-sound), AAC
 is patent-encumbered where Opus is royalty-free (RFC 6716), and Opus is better
-at low bitrate and lower latency. Opus at 48 kHz stereo is grd's offer.
+at low bitrate and lower latency. Opus at 48 kHz stereo is GNOME Remote Desktop's offer.
 
 **Framing.** Each `SNDC_WAVE2` PDU carries one Opus packet: FreeRDP's server
 DSP calls `opus_encode` once per block and FreeRDP's own client calls
@@ -217,14 +217,14 @@ set otherwise). WebCodecs reads the frame size from each packet's TOC byte, so
 the client needs only the sample rate and channel count to configure the
 decoder; the exact duration is a latency detail, confirmed by ear in the desk
 check. This was not measured off the wire — observing Opus blocks needs sound
-playing in the throwaway account's grd session, which the desk check provides;
+playing in the throwaway account's GNOME Remote Desktop session, which the desk check provides;
 the framing above is FreeRDP's interop contract, and a wrong guess shows at
 once as silence or noise.
 
 ### Design (being built 2026-11-01)
 
 Automatic, no setting (the maintainer's call): the client offers Opus whenever
-the browser can decode it and lets grd choose.
+the browser can decode it and lets GNOME Remote Desktop choose.
 
 - **Capability**: the page asks `AudioDecoder.isConfigSupported({ codec:
   'opus', sampleRate: 48000, numberOfChannels: 2 })` once at start-up (as it
@@ -232,8 +232,8 @@ the browser can decode it and lets grd choose.
   `audioOpus` (default false). No `AudioDecoder`, or Opus unsupported, means
   PCM as today.
 - **Core** announces Opus (`0x704F`) first and PCM second in Client Audio
-  Formats when `LoginOptions::audio_opus` is set and grd offered Opus, PCM
-  alone otherwise. grd then sends `SNDC_WAVE2` blocks tagged with the format
+  Formats when `LoginOptions::audio_opus` is set and GNOME Remote Desktop offered Opus, PCM
+  alone otherwise. GNOME Remote Desktop then sends `SNDC_WAVE2` blocks tagged with the format
   index; core hands each block up as `AudioEvent` carrying the codec
   (`AudioCodec::Pcm` or `AudioCodec::Opus`) with the format's rate and
   channels, never decoding. A block of a format core did not announce is
@@ -243,7 +243,7 @@ the browser can decode it and lets grd choose.
   one `EncodedAudioChunk` (`type: 'key'`), and plays the PCM it yields through
   the existing gain/mute path; `codec === 'pcm'` is the path that exists. A
   decoder error gives up on Opus for the session and says so (the video
-  decoder's fallback pattern), though grd cannot be re-asked for PCM mid-stream
+  decoder's fallback pattern), though GNOME Remote Desktop cannot be re-asked for PCM mid-stream
   without a reconnect, so the fallback is "no sound, said" rather than silent.
 - **Tests**: `rdpsnd.rs` parsers get examples and proptests (no panic, no
   unbounded allocation on arbitrary bytes), the existing `rdpsnd` fuzz target
@@ -329,9 +329,9 @@ What: send the microphone to the remote desktop over `AUDIO_INPUT`
   or store a sample; an unmistakable on-air indicator; off by default; a
   single clear way to stop). It needs its own design doc before any code, and
   the maintainer's yes on the privacy model.
-- Open question to spike first: does grd take `AUDIO_INPUT` from a Windows-NT
+- Open question to spike first: does GNOME Remote Desktop take `AUDIO_INPUT` from a Windows-NT
   client as it does from mstsc, and what does it do with it (which app
-  receives it)? Measure off grd's journal before designing.
+  receives it)? Measure off GNOME Remote Desktop's journal before designing.
 
 Why it might wait: it is the most code and the most risk for a use the
 maintainer has not named; it earns a design only once wanted.
@@ -339,8 +339,8 @@ maintainer has not named; it earns a design only once wanted.
 ## Recommendation
 
 Build **A** if anything, and only when a session has wanted it: it is a day's
-work, testable against grd, and has no protocol risk. **B is being built**
-(2026-11-01): the spike showed grd offers Opus at 48 kHz stereo, so the client
+work, testable against GNOME Remote Desktop, and has no protocol risk. **B is being built**
+(2026-11-01): the spike showed GNOME Remote Desktop offers Opus at 48 kHz stereo, so the client
 takes it automatically where the browser can decode it (the Design above);
 hold **C** for its own design and a stated need, since it is a channel, a codec
 and a privacy model at once. None is urgent: sound works today.

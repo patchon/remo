@@ -30,7 +30,7 @@ the card's Details, which the maintainer would have to copy and paste.
   (`NOTE_BYTES`, held to `NOTE_MAX_BYTES` by the proxy's grammar test) by
   shortening the end's text alone, with an ellipsis, so the numbers are
   never the part cut.)
-- **The way there** is a websocket Text message `NOTE: <text>` on the new
+- **The way there** is a WebSocket Text message `NOTE: <text>` on the new
   session's socket, sent by `RdpController.note(text)`, which cuts the text
   to `NOTE_MAX_BYTES` (300) at a character boundary. It is not RDP and not
   counted as relay traffic.

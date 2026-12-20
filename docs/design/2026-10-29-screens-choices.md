@@ -17,7 +17,7 @@ screens (needs a second screen)`: the setting hidden where no second screen is f
 ## Can they change during a session?
 
 No. Both are a layout sent at sign-in (decision 2 of the multi-monitor
-design). grd's system connection, the one before the first redirect, opens no
+design). GNOME Remote Desktop's system connection, the one before the first redirect, opens no
 display control, so a layout asked for mid-session would have to be asked for
 again after every redirect. Use all screens also opens its second window and
 puts both in full screen before the login. The one thing that changes

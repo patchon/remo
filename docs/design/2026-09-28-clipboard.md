@@ -38,7 +38,7 @@ way: the clipboard channel is not implemented (`todo.md`), and the desk check of
 screens" on 2026-09-28 recorded that paste from a Mac into the session does not work in
 any mode.
 
-The server is gnome-remote-desktop (grd) 51.0 with FreeRDP 3.32.0 and mutter 51.0 on
+The server is GNOME Remote Desktop 51.0 with FreeRDP 3.32.0 and Mutter 51.0 on
 Fedora 45, in system mode: a greeter, then the user's session after a redirect. This
 step is text only, CF_UNICODETEXT (13), both ways.
 
@@ -47,7 +47,7 @@ step is text only, CF_UNICODETEXT (13), both ways.
 1. **A switch plus a direction, per connection, off by default.** The directions are
    both ways, to the remote only, and to this computer only.
    - The switch is fixed at login. The channel is named in Client Network Data
-     (MS-RDPBCGR 2.2.1.3.4), and grd creates its clipboard only for a client that
+     (MS-RDPBCGR 2.2.1.3.4), and GNOME Remote Desktop creates its clipboard only for a client that
      joined `cliprdr` (`grd-session-rdp.c:2088`), so turning it on is a reconnect, as
      audio is.
    - The direction is a filter this client applies, as FreeRDP's
@@ -151,7 +151,7 @@ below; the minor ones are folded in. In short:
   normalised text and covers the frontend's own echo for 1 s; `pasteHold` drops the chord
   on a blur and sends nothing; the page checks a JavaScript bound before handing a text to
   the wasm; the automatic mode's permission is asked once, on a Connect of its own, before
-  Use all screens' grant; the journal check counts what grd logs at `warning`; two
+  Use all screens' grant; the journal check counts what GNOME Remote Desktop logs at `warning`; two
   citations are corrected.
 
 ## What the answers changed
@@ -177,19 +177,19 @@ setting (decision 9), which reaches every layer:
 
 ## The spikes
 
-### Spike A: grd's cliprdr, with hardcoded bytes (2026-09-28)
+### Spike A: GNOME Remote Desktop's cliprdr, with hardcoded bytes (2026-09-28)
 
 A throwaway hack that named `cliprdr` at login and sent MS-RDPECLIP section 4's bytes,
 never merged. It ran headless on testhost against `127.0.0.1:3389`: first 15 runs (30
 logins) at the greeter, then 3 logins into a GNOME session as the test account, driving
-GNOME Text Editor, Ptyxis and Firefox through the session. Versions: grd 51.0,
-freerdp-libs 3.32.0, mutter 51.0, gdm 51.0, gnome-text-editor 51.0, Fedora 45. Tags as
+GNOME Text Editor, Ptyxis and Firefox through the session. Versions: GNOME Remote Desktop 51.0,
+freerdp-libs 3.32.0, Mutter 51.0, GDM 51.0, gnome-text-editor 51.0, Fedora 45. Tags as
 in the reports: **measured** (on the wire, in the journal or in pixels), **source**,
 **inferred**.
 
 - **Which connections carry the channel (measured).**
-  - The system daemon's hop: grd assigns the channel (id 1006) and sends nothing on it
-    in the ~2.55 s before its Server Redirection, in all 15 runs. By source, grd starts
+  - The system daemon's hop: GNOME Remote Desktop assigns the channel (id 1006) and sends nothing on it
+    in the ~2.55 s before its Server Redirection, in all 15 runs. By source, GNOME Remote Desktop starts
     the clipboard only when the session is ready (`grd-session-rdp.c:2088-2097,
     2117-2131`), which that hop never is.
   - The greeter's hop, 15 of 15, and every user-session connection, 3 of 3: Clipboard
@@ -198,30 +198,30 @@ in the reports: **measured** (on the wire, in the journal or in pixels), **sourc
   - Nothing on cliprdr during login, on any hop: both login loops were instrumented and
     logged `0 chunk(s) arrived during login` in all 30 logins at the greeter and on each
     of the 3 user-session connections.
-- **grd's capabilities (measured, on all 15 greeter and 3 user-session connections):**
+- **GNOME Remote Desktop's capabilities (measured, on all 15 greeter and 3 user-session connections):**
   `07 00 00 00 10 00 00 00 01 00 00 00 01 00 0c 00 02 00 00 00 3e 00 00 00`, one General
-  set, version 2, generalFlags `0x3E`, as grd's source predicts (`grd-clipboard-rdp.c:
-  2444-2448`). grd read ours, `0x02`, as `Client capabilities: long format names`.
-- **Offering is sending (measured).** After a non-empty Format List, grd answered OK in
+  set, version 2, generalFlags `0x3E`, as GNOME Remote Desktop's source predicts (`grd-clipboard-rdp.c:
+  2444-2448`). GNOME Remote Desktop read ours, `0x02`, as `Client capabilities: long format names`.
+- **Offering is sending (measured).** After a non-empty Format List, GNOME Remote Desktop answered OK in
   2 to 6 ms and then, with no key pressed, sent a Format Data Request for 13, +13 to
   +26 ms after `Ready`. Every new list got exactly one request, 2 to 3 ms after it,
   whether or not anything pasted (30 of 30 in the session). A Ctrl+V caused no request:
   two pastes 4 s apart in Text Editor were both served from the one fetch. By source the
-  requester is mutter's clipboard manager, which copies text as soon as the owner
-  changes (`meta-clipboard-manager.c`, `owner_changed_cb`), and grd caches per MIME type
-  until the next list (inferred; grd's debug log was not on).
+  requester is Mutter's clipboard manager, which copies text as soon as the owner
+  changes (`meta-clipboard-manager.c`, `owner_changed_cb`), and GNOME Remote Desktop caches per MIME type
+  until the next list (inferred; GNOME Remote Desktop's debug log was not on).
 - **What connecting does to the remote clipboard (measured, in the session).**
-  - A non-empty first list, with Text Editor owning the remote clipboard: grd sent no
+  - A non-empty first list, with Text Editor owning the remote clipboard: GNOME Remote Desktop sent no
     list of its own, fetched our text, and the next Ctrl+V in Text Editor pasted our
     text, not the user's copy. **A first offer overwrites the remote clipboard.**
-  - An empty first list, with Firefox owning it: OK at +2 ms, then grd's own Format List
+  - An empty first list, with Firefox owning it: OK at +2 ms, then GNOME Remote Desktop's own Format List
     for the current owner at +13 ms after `Ready` (`1, 1, 13, 13, 0xD010 "HTML
-    Format"`). **An empty first list pulls the remote clipboard.** mutter pushes the
+    Format"`). **An empty first list pulls the remote clipboard.** Mutter pushes the
     current owner when EnableClipboard carries no MIME types
     (`meta-clipboard-session.c:287-322`, source).
   - With no owner (the greeter, a fresh session) no list comes at all: 16 s of nothing
     after an empty first list.
-- **Remote to local (measured).** Every copy made grd send a Format List at once (20 ms
+- **Remote to local (measured).** Every copy made GNOME Remote Desktop send a Format List at once (20 ms
   after the keys at the greeter); the data came 2 to 16 ms after our request for a few
   kB, and 5 to 80 ms after it for 128 to 200 kB. Text Editor and Ptyxis listed `1, 13`;
   Firefox listed `1, 1, 13, 13, 0xD010 "HTML Format"`, once as two lists 1 ms apart.
@@ -235,20 +235,20 @@ in the reports: **measured** (on the wire, in the journal or in pixels), **sourc
     + 3,510) in the session, flags `0x01` and `0x02`, **never SHOW_PROTOCOL**. In,
     100 kB: 202,668 bytes in 13 chunks (12 x 16,256 + 7,596), 5 ms after our request,
     matching the text exactly. The 65,539-byte `MAX_CHANNEL_MESSAGE_LEN` of the day drops it.
-  - Line ends: grd sent CRLF for every line and Text Editor showed the pasted document as
-    LF, which is grd's CRLF-to-LF conversion (source: WinPR's synthesizer).
+  - Line ends: GNOME Remote Desktop sent CRLF for every line and Text Editor showed the pasted document as
+    LF, which is GNOME Remote Desktop's CRLF-to-LF conversion (source: WinPR's synthesizer).
 - **The paste race (measured, loopback).** A new Format List on Ctrl+V's keydown with
   the keys sent at once: 20 of 20 pastes at the greeter and 20 of 20 in Text Editor
-  showed the new offer. With the keys held until grd's Format List Response (1 to 2 ms):
+  showed the new offer. With the keys held until GNOME Remote Desktop's Format List Response (1 to 2 ms):
   1 of 1 and 10 of 10. **No race was seen.**
 - **The greeter (measured).** Ctrl+V pasted into GDM's password field (read off the
   screen with the field's peek icon, emoji intact), and a copy out of the "Not listed?"
   field came back exact. Nothing was ever submitted.
-- **grd's journal (measured):** 0 `Possible protocol violation`, 0 `Timeout reached`, 0
+- **GNOME Remote Desktop's journal (measured):** 0 `Possible protocol violation`, 0 `Timeout reached`, 0
   `CheckEventHandle failed` and 0 `Converting clipboard content failed` in both windows.
-  Two of grd's sequence complaints, an overlapping client Format List and an overlapping
+  Two of GNOME Remote Desktop's sequence complaints, an overlapping client Format List and an overlapping
   Format Data Request, are `g_debug` (`grd-clipboard-rdp.c:1235`, `:1659`) and reach the
-  journal only with grd's debug output on, which it was not, so their absence was not
+  journal only with GNOME Remote Desktop's debug output on, which it was not, so their absence was not
   observed; the third, an unexpected Format List Response, is a `g_warning` (`:1306`)
   and did not appear.
 - **A near miss (measured).** At the first Ctrl+V in the session a GNOME polkit dialog,
@@ -309,16 +309,16 @@ The spikes and the code win, and this design follows them.
 
 - The research outline guessed that Safari needs a cancelled `beforepaste`, from WebKit's
   `canDHTMLPaste` (`Editor.cpp:525-548`). Measured: it does not.
-- The outline inferred that grd's CF_TEXT is UTF-8, from grd passing bytes through.
+- The outline inferred that GNOME Remote Desktop's CF_TEXT is UTF-8, from GNOME Remote Desktop passing bytes through.
   Measured: Latin-1 from Firefox, escapes from Text Editor. Only 13 is read.
 - The outline recommended fetching every server list and replaying the last offer after
   each redirect. Measured: a first offer overwrites the remote clipboard, so the first
   list is empty and nothing is replayed; and the list an empty first list pulls is not
   fetched (decision 5), unless a key or button goes out in the milliseconds before it
-  ("The handler", what keeps grd's pull list out).
-- The research expected grd to request data at a paste, as MS-RDPECLIP 1.3.2.2.3 has it.
+  ("The handler", what keeps GNOME Remote Desktop's pull list out).
+- The research expected GNOME Remote Desktop to request data at a paste, as MS-RDPECLIP 1.3.2.2.3 has it.
   Measured: at every list, at once. That also retires the research's advice to read the
-  local clipboard lazily, at grd's request: the request follows the offer within
+  local clipboard lazily, at GNOME Remote Desktop's request: the request follows the offer within
   milliseconds, so the read is at the offer.
 - The research left the greeter's clipboard unverified. Measured: it works both ways.
 - The outline planned an "offer taken" event in case of a race. Measured: no race, so
@@ -342,14 +342,14 @@ The spikes and the code win, and this design follows them.
    none (no INFO_COMPRESSION in Client Info, `VCCAPS_NO_COMPR`). The channel's id is
    paired with the name as rdpsnd's is (`static_channel_id`).
 2. **Server init** (MS-RDPECLIP 1.3.2.1, 3.3.5.1): Clipboard Capabilities (2.2.2.1), then
-   Monitor Ready (2.2.2.2). grd sends both +5 to +12 ms after `Ready`, never during
+   Monitor Ready (2.2.2.2). GNOME Remote Desktop sends both +5 to +12 ms after `Ready`, never during
    login (spike A).
 3. **Client init**, on Monitor Ready (3.2.5.1.2): Clipboard Capabilities (3.2.5.1.3) with
    CB_USE_LONG_FORMAT_NAMES only when the server set it, then a Format List that is
-   **always empty**. No Temporary Directory PDU (2.2.2.3): grd only logs one at `debug`
+   **always empty**. No Temporary Directory PDU (2.2.2.3): GNOME Remote Desktop only logs one at `debug`
    (`cliprdr_temp_directory`, `grd-clipboard-rdp.c:946-955`) and there are no files here.
 4. **Every server Format List** (2.2.3.1) is answered at once with a Format List Response
-   OK (2.2.3.2; 3.1.5.2.3). grd serves our Format Data Request only for formats of a list
+   OK (2.2.3.2; 3.1.5.2.3). GNOME Remote Desktop serves our Format Data Request only for formats of a list
    we answered OK: our OK is what moves them into its allowed set
    (`handle_format_list_response`, `grd-clipboard-rdp.c:1271-1290`), and a request for a
    format still pending gets FAIL (`request_server_format_data`, `:1541-1575`). Without an
@@ -362,7 +362,7 @@ The spikes and the code win, and this design follows them.
    delivers the Format Data Response's text (2.2.5.2) as an event, after removing the
    control characters the connection's setting names (decision 9).
 6. **Local to remote.** When the frontend offers text and the direction lets it go,
-   core sends a Format List of one entry, 13 unnamed; grd fetches it at once (spike A)
+   core sends a Format List of one entry, 13 unnamed; GNOME Remote Desktop fetches it at once (spike A)
    and core answers from the text it kept (3.1.5.4.2, 3.1.5.4.3). A request for anything
    else, or after the offer is gone, is answered FAIL with no data (3.1.5.4.3).
 7. **A redirect** ends the session and every bit of this state with it. The next hop
@@ -385,7 +385,7 @@ most 1,600 bytes of data a chunk (3.1.5.2.1).
 | An offer, short names (2.2.3.1.1.1) | Format List `[13, ""]` | `02 00 00 00 24 00 00 00 0d 00 00 00` then 32 x `00` |
 | Every server Format List | Format List Response OK (4.1.6) | `03 00 01 00 00 00 00 00` |
 | A server list with 13, fetched | Format Data Request (4.4.1) | `04 00 00 00 04 00 00 00 0d 00 00 00` |
-| grd asks for our 13 | Format Data Response OK (4.4.2) | `05 00 01 00` dataLen, then UTF-16LE with CR-LF and `00 00` |
+| GNOME Remote Desktop asks for our 13 | Format Data Response OK (4.4.2) | `05 00 01 00` dataLen, then UTF-16LE with CR-LF and `00 00` |
 | Anything else asked | Format Data Response FAIL | `05 00 02 00 00 00 00 00` |
 
 "hello world" offered and fetched is 4.4.2's 32 bytes behind `20 00 00 00 13 00 00 00`.
@@ -412,7 +412,7 @@ bytes, per CLAUDE.md's rule on annotated dumps. They live once, in `remo_core::t
 - 4.5.1, the `"FileGroupDescriptorW"` list: parsed, and ignored by a text client. Its
   annotation reads `7a 00 00 00 -> dataLen = 0x2e` over dump bytes `2e 00 00 00`; the
   bytes are right (46 = 4 + 42), and the test comment says so.
-- grd's measured capabilities (`... 3e 00 00 00`, spike A), labelled as measured and not
+- GNOME Remote Desktop's measured capabilities (`... 3e 00 00 00`, spike A), labelled as measured and not
   as spec.
 - There is no short-name dump. That path rests on 2.2.3.1.1.1 and two examples: a name
   block of all zeros (unnamed), and FreeRDP's note that Windows sends 16 UTF-16
@@ -425,29 +425,29 @@ bytes, per CLAUDE.md's rule on annotated dumps. They live once, in `remo_core::t
   promise to render later (outside Chrome's automatic mode, and then only while focused),
   so core fetches when the list arrives. The cost: every remote copy of text the user
   makes crosses the link once, needed or not. Local to remote is delayed rendering on the
-  wire already, since core answers grd's request from text it holds; grd just asks at
+  wire already, since core answers GNOME Remote Desktop's request from text it holds; GNOME Remote Desktop just asks at
   once.
 - **Not every server list is fetched.** Beyond the spec's own choice of what to paste,
   core fetches only a list that follows the user's own key or button event in this
   session by at most 2 s, and not the list that answers our empty first list unless
   a key or button went out between the server's answer and that list (decision 8;
-  "The handler", what keeps grd's pull list out).
+  "The handler", what keeps GNOME Remote Desktop's pull list out).
 - **The first list is empty whatever the local clipboard holds.** 3.2.5.1.2's list
   "ensures that the peer system clipboards are in sync", and 3.1.5.2.1 lists what is
   "currently available". Measured, it overwrites the user's remote clipboard.
 - **Not every local change is announced.** 3.1.4.1 says a local update MUST send a
   Format List. The browser's default route announces only what the user pastes, and
   automatic mode announces text changes seen after connect, never a change to something
-  with no text (an image). An empty list would not clear the remote clipboard in grd,
+  with no text (an image). An empty list would not clear the remote clipboard in GNOME Remote Desktop,
   which after init sets no selection for a list with no formats
   (`update_server_format_list`, `grd-clipboard-rdp.c:989-1029`, and
   `grd_clipboard_update_server_mime_type_list`, `grd-clipboard.c:140-155`, source), but
-  it would still abort grd's requests in flight, and another server could read it as
+  it would still abort GNOME Remote Desktop's requests in flight, and another server could read it as
   "the clipboard is empty".
 - **OK for every list, fetched or not.** 3.1.5.2.2 sends OK only for a list whose
   formats were all "placed on the local system clipboard", which a text-only client
   never does. xfreerdp answers OK and keeps what it maps (`xf_cliprdr.c:2122-2227`),
-  every list in spike A got OK, and grd serves a request only for a list we answered OK
+  every list in spike A got OK, and GNOME Remote Desktop serves a request only for a list we answered OK
   (step 4).
 - **Capabilities are sent even without the server's.** 3.2.5.1.2 sends them "if it
   received the capabilities from the server". FreeRDP's server assumes long names from a
@@ -460,22 +460,22 @@ bytes, per CLAUDE.md's rule on annotated dumps. They live once, in `remo_core::t
   text. MS-RDPECLIP and CF_UNICODETEXT carry them; unless the user chose `keep`, this
   client does not hand them on.
 - **Unexpected PDUs are ignored** (3.1.5.1): Lock, Unlock and File Contents Requests,
-  which grd sends only for files this client never offers, and unknown types.
+  which GNOME Remote Desktop sends only for files this client never offers, and unknown types.
 
 ### Traps
 
 - **FreeRDP's server is stricter than the spec.** The client's General set must be
   exactly 12 bytes and the only set (`cliprdr_main.c:462-469`); an unknown type or a PDU
   it cannot parse ends its cliprdr thread for the session
-  (`channels/cliprdr/server/cliprdr_main.c:1133-1176, 1243-1247`), grd does not notice,
+  (`channels/cliprdr/server/cliprdr_main.c:1133-1176, 1243-1247`), GNOME Remote Desktop does not notice,
   and the clipboard is dead with no error. So every builder is pinned to bytes.
-- **A request can go unanswered.** grd answers every Format Data Request within about
-  4 s: it gives up reading mutter's selection after `MAX_READ_TIME_MS` and then sends
+- **A request can go unanswered.** GNOME Remote Desktop answers every Format Data Request within about
+  4 s: it gives up reading Mutter's selection after `MAX_READ_TIME_MS` and then sends
   FAIL (`grd-clipboard.c:29, 262-277, 303`; `grd-clipboard-rdp.c:890-891`). It sends
   nothing when its clipboard is not enabled (`handle_read_result`, `grd-clipboard.c:
   64-75`), or when FreeRDP's cliprdr thread has ended (above). So a request can be lost,
   and core must not wait for it for ever ("The handler").
-- **Chunks of at most 1,600 bytes, although grd advertises VCChunkSize 16,256.** FreeRDP
+- **Chunks of at most 1,600 bytes, although GNOME Remote Desktop advertises VCChunkSize 16,256.** FreeRDP
   3.30.x ended the cliprdr thread on a client chunk over 1,600 (issue #13102, fixed in
   3.31.0); testhost runs 3.32.0, and 1,600 is legal whatever the server says (2.2.7.1.10:
   at least `CHANNEL_CHUNK_LENGTH`).
@@ -483,7 +483,7 @@ bytes, per CLAUDE.md's rule on annotated dumps. They live once, in `remo_core::t
   FreeRDP's client does for a channel whose options carry SHOW_PROTOCOL
   (`libfreerdp/core/channels.c:82-110`). 3.1.5.2.1 requires it only on chunked data; a
   third-party report has a Windows 11 host ignore cliprdr PDUs without it (not checked
-  here). grd's own chunks never carry it, so reassembly must not require it.
+  here). GNOME Remote Desktop's own chunks never carry it, so reassembly must not require it.
 - **dataLen and what follows.** 3.1.5.1: dataLen MUST match the data read. Product note
   <1>: Windows Server 2003 to 2012 R2 append four uncounted bytes. So a message is
   accepted with at least 8 + dataLen bytes, the rest ignored, and one shorter is dropped
@@ -492,19 +492,19 @@ bytes, per CLAUDE.md's rule on annotated dumps. They live once, in `remo_core::t
 - **The long-name list's end.** Some clients pad a long-name list with bytes that do not
   start another entry; FreeRDP stops at fewer than 4 remaining (`cliprdr_common.c:
   503-505`), and so does this parser.
-- **Duplicate ids.** grd lists `1, 1, 13, 13` for Firefox (measured); the entry walker
+- **Duplicate ids.** GNOME Remote Desktop lists `1, 1, 13, 13` for Firefox (measured); the entry walker
   yields them all, the list's count counts them and its first 16 entries keep them as
   listed, and the handler asks for 13 once.
 - **The spec's own slips.** 2.2.1 attaches CB_ASCII_NAMES to the Format List Response
   where 2.2.3.1 puts it on the Format List (the list is right); 2.2.2, 2.2.3 and 2.2.5
   open with "Desktop Composition Virtual Channel Extension", a copy-paste; 4.5.1's
   annotation, above.
-- **grd serialises.** It handles one client Format List and one client Format Data
+- **GNOME Remote Desktop serialises.** It handles one client Format List and one client Format Data
   Request at a time, the next waiting on a condition variable (`grd-clipboard-rdp.c:
   1233-1247, 1657-1672`), and gives our answers to its requests 4 s (`:31`, `:625-645`,
   `:700`).
-- **grd answers FAIL for empty text.** WinPR's synthesizer produces nothing under one
-  character, and grd then sends FAIL (`grd-clipboard-rdp.c:807-910`, source).
+- **GNOME Remote Desktop answers FAIL for empty text.** WinPR's synthesizer produces nothing under one
+  character, and GNOME Remote Desktop then sends FAIL (`grd-clipboard-rdp.c:807-910`, source).
 - **No picture to read on testhost.** The live checks decode nothing, so a check cannot
   read the screen. The checks below read the clipboard back instead.
 
@@ -563,7 +563,7 @@ and builder of these PDUs:
 ### The text
 
 - **Outgoing** (`encode_unicode_text`): the text up to its first U+0000, every LF not
-  already after a CR made CR-LF, as UTF-16LE, then `00 00`. grd converts back to LF and
+  already after a CR made CR-LF, as UTF-16LE, then `00 00`. GNOME Remote Desktop converts back to LF and
   cuts at the first NUL (spike A; `grd-clipboard-rdp.c:1808-1890`).
 - **Incoming** (`decode_unicode_text`, into a `ClipboardText`): UTF-16LE up to the first
   `00 00` unit, a lone surrogate as U+FFFD, an odd last byte ignored, every CR-LF made LF
@@ -659,7 +659,7 @@ decides against it:
   `clipboardchange` 3 to 7 ms later, spike B). If a frontend removed characters after the
   event, the text coming back would not match the digest, core would answer `Sent`, and
   every remote copy holding one control character would be written back over the remote
-  clipboard as plain text, losing grd's HTML.
+  clipboard as plain text, losing GNOME Remote Desktop's HTML.
 - `NotCopied::NoText` for a text of controls alone, the `debug` count, the fuzz target
   and the handler's properties then all see the rule where it runs.
 
@@ -742,8 +742,8 @@ Rules:
   but the empty one, and no fetch in flight (one in flight is dropped with a `debug`
   line; its answer, if it comes, is ignored as unexpected). A second Monitor Ready
   does all of it again, so the list that answers the second empty list is not fetched
-  either. (grd creates its clipboard once per connection, `grd-session-rdp.c:2088-2097`,
-  so grd cannot send a second; another server can.)
+  either. (GNOME Remote Desktop creates its clipboard once per connection, `grd-session-rdp.c:2088-2097`,
+  so GNOME Remote Desktop cannot send a second; another server can.)
 - **On a Format List Response**, it answers the oldest list awaiting one. For the empty
   first list, OK or FAIL, the channel is now answered (FAIL warns). For an offer, FAIL
   forgets the offer (3.1.5.2.4) and warns.
@@ -775,24 +775,24 @@ Rules:
     on its own, a remote program or a clipboard manager, and writing that over the local
     clipboard is not what the user asked for (decision 8).
 
-  **What keeps grd's pull list out is intent, not the answer** (the review's
-  protocol-2). grd answers our empty list first and sends its list for the remote
+  **What keeps GNOME Remote Desktop's pull list out is intent, not the answer** (the review's
+  protocol-2). GNOME Remote Desktop answers our empty list first and sends its list for the remote
   clipboard's current owner after, not before (spike A: the OK at +2 ms after `Ready`,
-  the list at +13 ms), so against grd the answered condition always holds by the time
+  the list at +13 ms), so against GNOME Remote Desktop the answered condition always holds by the time
   the list comes, and decision 5 rests on intent alone: only a key or button event the
   session sent after the answer counts, and the browser drops what it queued during
   the login (decision 7). The pull list is therefore fetched, as if it were the user's
-  copy, when the user sends a key or button in the 11 ms between grd's OK and its
+  copy, when the user sends a key or button in the 11 ms between GNOME Remote Desktop's OK and its
   list; that writes the remote clipboard as it stood at connect over the local one,
   which a hostile server can do after any key anyway (decision 8's cost). The answered
   condition still keeps out a list another server sends before its answer. Until wave
-  6 this text, the code's comments and the two tests of the pull list said grd sent
+  6 this text, the code's comments and the two tests of the pull list said GNOME Remote Desktop sent
   that list before its OK, and so that it was never fetched; both tests sent the list
-  before the OK, and nothing tested grd's order. Closing the gap would take a time
+  before the OK, and nothing tested GNOME Remote Desktop's order. Closing the gap would take a time
   rule: a key or button within a settle window after the answer, some hundreds of
   milliseconds, not counted as intent. It is not taken in wave 6, because the wasm's
   session tests of a remote copy (`session_loop.rs`'s `remote_copy`, which its no-log
-  test uses too) run grd's init, a key and a list at one instant of the page's clock
+  test uses too) run GNOME Remote Desktop's init, a key and a list at one instant of the page's clock
   and expect a fetch, which is exactly the gap, so the rule and those fixtures have to
   move together, across tracks.
 
@@ -811,7 +811,7 @@ Rules:
   dropped as stale; if the one in flight has had nothing arriving for
   `CLIPBOARD_REQUEST_TIMEOUT`, it was abandoned before this list was read, as
   `NotCopied::Failed` (below), and this list's request goes at once. One request at a
-  time, as grd itself serialises them.
+  time, as GNOME Remote Desktop itself serialises them.
 - **On a Format Data Response**, with a request in flight and no newer list waiting: OK
   with text gives `RemoteText` after the clean-up under the mode in force when the answer
   arrives (never empty: an empty text, or one the mode empties, is `NotCopied::NoText`)
@@ -841,8 +841,8 @@ Rules:
     5 s. The wait starts at the request and starts again at every chunk that
     completes no message (`on_chunk`: a chain still arriving, or the rest of one being
     skipped), so it measures time without progress, not the time to the whole answer.
-    grd starts its answer within about 4 s of the request, with FAIL once its read of
-    mutter's selection runs out, unless its clipboard is off or its cliprdr thread has
+    GNOME Remote Desktop starts its answer within about 4 s of the request, with FAIL once its read of
+    Mutter's selection runs out, unless its clipboard is off or its cliprdr thread has
     ended ("Traps"), so 5 s with nothing arriving means no answer is coming. How long
     an answer takes once it has started is the link's: spike A's 100 kB copy came as
     13 chunks of 16,256 bytes, and one at the 1 MiB cap would need about 1.7 Mbit/s
@@ -872,14 +872,14 @@ Rules:
     that answer.
 
     2.2.5.2 carries no request id, so an answer can be told from the next request's
-    only by order. Every request is answered (MS-RDPECLIP 3.1.5.4.2), and grd answers
+    only by order. Every request is answered (MS-RDPECLIP 3.1.5.4.2), and GNOME Remote Desktop answers
     in order, one at a time ("Traps"), so an abandoned request is still **owed** its
     answer: the handler counts the answers owed, and the next answers on the channel,
     a Format Data Response, a chain lost or a chain dropped over the cap, settle those
     first, each with a `debug` line, before one is taken for the request in flight.
     That holds whether the owed answer had begun when its request was abandoned (the
-    link stalled for 5 s halfway through it) or begins after (grd read its selection
-    for nearly 4 s and the session read behind the stream, or grd answered after 5 s),
+    link stalled for 5 s halfway through it) or begins after (GNOME Remote Desktop read its selection
+    for nearly 4 s and the session read behind the stream, or GNOME Remote Desktop answered after 5 s),
     and whether a second copy's list was waiting at the abandonment or came after.
     Without it, the owed answer was delivered as the newer copy's text, the stale
     write the rules for offers and fetches are there to prevent: the wave 6 build
@@ -924,7 +924,7 @@ Rules:
     went out in between. This is the echo rule, and it is core's alone.
   - `Sent` otherwise: the list goes out and the offer is kept.
 
-  **An offer that is `Sent` moves the remote clipboard on, as a server list does.** grd
+  **An offer that is `Sent` moves the remote clipboard on, as a server list does.** GNOME Remote Desktop
   fetches it at once and replaces its selection with it, and sends no Format List for
   its own selection, so nothing else would say that the remote no longer holds what it
   held. Two things follow, and both are rules:
@@ -966,7 +966,7 @@ In `client/channel.rs`, which took the one-chunk framer `virtual_channel_pdu` an
   (MS-RDPBCGR 3.1.5.2.1): FIRST on the first, LAST on the last, both on a single one,
   SHOW_PROTOCOL on every chunk of a chunked message, and on a single one when asked. The
   client always passes `CHANNEL_CHUNK_LENGTH` (1,600); the chunk length is a parameter so
-  that the scripted server replays grd's 16,256-byte chunks with the same writer
+  that the scripted server replays GNOME Remote Desktop's 16,256-byte chunks with the same writer
   ("Tests in core"). rdpsnd, drdynvc, display control and the frame acks call it with
   `false`, and every payload of theirs up to 1,600 bytes comes out byte for byte as
   `virtual_channel_pdu` framed it, which a test pinned before the old function went.
@@ -996,7 +996,7 @@ In `client/channel.rs`, which took the one-chunk framer `virtual_channel_pdu` an
   - Every lost chain is one warning, on every static channel, naming its lengths and
     never its bytes, and the rest of it is skipped quietly, a `trace` line a chunk, up
     to its LAST or the next FIRST. A warning a chunk would be 640 lines for a 10 MB
-    remote copy in grd's 16,256-byte chunks.
+    remote copy in GNOME Remote Desktop's 16,256-byte chunks.
   - **Who says it** (decided for wave 2): `Reassembly` warns of every loss but one, a
     chain dropped at its FIRST for announcing more than the cap. That one it answers
     as `Dropped { announced }` and says nothing, and the channel that reads the push
@@ -1082,7 +1082,7 @@ same holds for every static channel.
     `Tpkt::recv` dumps a frame before X.224 sees it.
   - `Tpkt` holds the I/O channel id its dumps and `X224`'s compare with, 1003 until
     `McsClient` hands down the one the Connect Response names (MS-RDPBCGR 2.2.1.4.4's
-    MCSChannelId; 1003 in the spec's own dump, 4.1.4, in grd and in core's default,
+    MCSChannelId; 1003 in the spec's own dump, 4.1.4, in GNOME Remote Desktop and in core's default,
     `DEFAULT_IO_CHANNEL`): `McsClient::recv_connect_response` calls
     `X224::set_io_channel` where it sets its own `io_channel`. A server that named
     another id gets more redacted than needed until then, never less.
@@ -1147,7 +1147,7 @@ same holds for every static channel.
     share-control PDUs) or miss its own (behind rdpsnd).
 
   `core_channels_cliprdr.rs` holds both: on the I/O channel's id, a session through an
-  offer and grd's request logs no form of the marker at `trace` and the offer is
+  offer and GNOME Remote Desktop's request logs no form of the marker at `trace` and the offer is
   `NoChannel`; on each of the other four, the offer is `NoChannel` and the one warning
   names that owner.
 - **Asking is not having** (wave 5). A frontend that asked for the clipboard does not
@@ -1169,7 +1169,7 @@ same holds for every static channel.
   `debug`; refused, the session says why, and every offer is `NoChannel`.
   `a_clipboard_on_the_fast_path_marker_is_refused` pins it.
 - **Nothing is buffered during login.** Spike A saw no cliprdr data before `Ready` in any
-  login (30 at the greeter, and each user-session connection), and grd starts its
+  login (30 at the greeter, and each user-session connection), and GNOME Remote Desktop starts its
   clipboard only when the session is ready. One small fix goes with this:
   `wait_for_fontmap` parses every non-message-channel payload as a share control header,
   the thing `recv_event` stopped doing for channels it does not speak. It gets the same
@@ -1339,7 +1339,7 @@ server, and in `client/mod.rs`'s unit tests where they need the capture logger.
   into each chunk's CHANNEL_PDU_HEADER (length, flags) and data, for the tests that pin
   chunks and order.
 - `server_chunks(channel, payload, chunk_len)`: the server's side of a chunked message,
-  written by `virtual_channel_chunks` with no SHOW_PROTOCOL, as grd sends (16,256). The
+  written by `virtual_channel_chunks` with no SHOW_PROTOCOL, as GNOME Remote Desktop sends (16,256). The
   chunker puts that flag on every chunk of a message it cuts, so the replay takes it
   off again; as wave 2 built it, it did not, which spike A's measured `0x01` and `0x02`
   and `the_server_replay_chunks_a_message_as_grd_does` now hold it to.
@@ -1358,7 +1358,7 @@ server, and in `client/mod.rs`'s unit tests where they need the capture logger.
   units printed as numbers the same as its UTF-8 bytes. The proxy's copy
   (`remo-proxy/tests/clipboard_marker/mod.rs`, which holds tungstenite's
   unseparated hex on top) and core each pin the same list for the proxy's marker.
-- Section 4's dumps and grd's capabilities (core-cliprdr, wave 1).
+- Section 4's dumps and GNOME Remote Desktop's capabilities (core-cliprdr, wave 1).
 
 **Cases**:
 
@@ -1371,10 +1371,10 @@ server, and in `client/mod.rs`'s unit tests where they need the capture logger.
 - Monitor Ready gives the capabilities and then the empty list, each in one `0x13` chunk,
   byte for byte; a server without `0x02` gives flags `0` and a short-name offer.
 - The pull list: a server list before the server answered our empty list is answered OK
-  and not fetched, with a key press sent in between (another server's order; grd's
+  and not fetched, with a key press sent in between (another server's order; GNOME Remote Desktop's
   answers first); the same list after the answer and a key press is fetched with
   4.4.1's bytes; a list without 13 then gives `NotCopied::NoText`. After a press, a
-  second Monitor Ready and a server list: nothing is fetched. In grd's measured order
+  second Monitor Ready and a server list: nothing is fetched. In GNOME Remote Desktop's measured order
   (capabilities, Monitor Ready, OK at +2 ms, the list `1, 1, 13, 13` at +13 ms), in the
   handler's tests and over the scripted server, the list is not fetched with no key
   after the OK, and is fetched with one sent between the OK and the list: the gap the
@@ -1456,7 +1456,7 @@ server, and in `client/mod.rs`'s unit tests where they need the capture logger.
   offers, ticks and the clock's jumps past the wait, and holds every `RemoteText` to
   the answer of the latest request sent.
 - An offer before Monitor Ready is `NotReady` with nothing on the wire; after it, the
-  list; grd's request is answered with the text; a request for 1 gets FAIL; a 5 kB offer
+  list; GNOME Remote Desktop's request is answered with the text; a request for 1 gets FAIL; a 5 kB offer
   goes as 7 chunks flagged `0x11`, `0x10` x5, `0x12` (spike A's shape).
 - The echo rule: an offer of the last remote text is `AlreadyThere` and sends nothing;
   the same text read back with CR-LF is `AlreadyThere`; after a newer server list, the
@@ -1490,7 +1490,7 @@ server, and in `client/mod.rs`'s unit tests where they need the capture logger.
 - A `Clipboard` event is not session output and does not clear `RedirectBudget`;
   `follow()` keeps `clipboard`, `clipboard_controls` and `clock`.
 - **No log record at any level carries the text** (`client/mod.rs`'s unit tests, which
-  reach `crate::test_log`, a capture at `trace`): a session through an offer, grd's
+  reach `crate::test_log`, a capture at `trace`): a session through an offer, GNOME Remote Desktop's
   request, a server list and a fetch, with a marker as the text both ways. The test first
   asserts that the `[cliprdr]` and `[TPKT]` lines it expects were captured, so a capture
   that is not the installed logger fails it instead of passing it, then that no record
@@ -1625,7 +1625,7 @@ server, and in `client/mod.rs`'s unit tests where they need the capture logger.
     during the redirect's login, then caps, Monitor Ready, the answer and a server
     list, sends no Format Data Request. That one cannot fail reliably before the
     drain: the session task's `select!` polls its two branches in a pseudo-random
-    order, which decides whether the replayed click comes before grd's answer, where
+    order, which decides whether the replayed click comes before GNOME Remote Desktop's answer, where
     it is no copy intent, or after it. So wave 3 runs the handover 16 times
     (`a_click_queued_during_a_redirects_login_is_not_taken_for_a_copy`), beside a
     direct check that the keys and buttons queued during a login are dropped, counted
@@ -1724,7 +1724,7 @@ wiring in `index.html` is held by guards and by the fake-DOM runs in `input.test
   made with the mouse under Only to the remote desktop, of which core fetches nothing,
   counts (Q1-21); or a list within `REMOTE_WRITE_TIMEOUT_MS` (5 s) of the copy chord,
   its fetch still in flight. Core fetches only after the person's own key or button
-  (decision 8), so each of these is the person's copy, and grd's list at connect, which
+  (decision 8), so each of these is the person's copy, and GNOME Remote Desktop's list at connect, which
   nothing follows, is none: the first paste of a session sends this computer's clipboard
   as before. A text or image that came here ends it only once it is written here, and
   only if no newer copy of the person's followed it; one only held for a gesture, which
@@ -1740,9 +1740,9 @@ wiring in `index.html` is held by guards and by the fake-DOM runs in `input.test
   perhaps, replaced the remote copy and was pasted in its place, and that copy was gone
   from both clipboards.
 - **The order on the wire** is the offer, then Ctrl, then V, on the one input queue.
-  grd fetches the offer as the list arrives, and in 40 tries in spike A the paste that
+  GNOME Remote Desktop fetches the offer as the list arrives, and in 40 tries in spike A the paste that
   followed at once always pasted the new text (and in 11 more with the keys held for
-  grd's answer). The page does not wait for grd's answer.
+  GNOME Remote Desktop's answer). The page does not wait for GNOME Remote Desktop's answer.
 - **Ctrl+V on a Mac** is not a local paste (AppKit's `pageDown:`), so it still goes to
   the remote as it is and pastes the remote's own clipboard. The setting's hint says so
   while text goes to the remote: Cmd+V pastes this computer's clipboard, Ctrl+V the
@@ -1859,7 +1859,7 @@ before core's.
   - written at once with `writeText` if the focused view's window has transient
     activation (`navigator.userActivation.isActive`; Chrome, Firefox 120, Safari 16.4).
     A click activates for 5 s in all three engines (Chromium's `kActivationLifespan`,
-    WebKit's `LocalDOMWindow.cpp:201`, Firefox's pref), and grd's list and data come
+    WebKit's `LocalDOMWindow.cpp:201`, Firefox's pref), and GNOME Remote Desktop's list and data come
     within ~20 to 100 ms of the copy (spike A), so a menu copy is written at once;
   - otherwise held, and written by the next key or click in a view, but not by the paste
     chord, whose keydown reads the local clipboard, nor by the copy chord, which starts
@@ -2127,7 +2127,7 @@ before core's.
   until the first login's report, which comes before `connect()` resolves and so
   before the bar shows, and each redirected login's report replacing the one before,
   before any clipboard event of that login. A redirect forgets the last login's at its
-  `onStatus('redirecting')`, since the login under way has not said and grd's
+  `onStatus('redirecting')`, since the login under way has not said and GNOME Remote Desktop's
   system-to-user handover lasts seconds; the first build of wave 5 kept it, so the bar
   read `clipboard ⇄` through the handover even for a login that then got none. The
   helpers take that state:
@@ -2385,7 +2385,7 @@ Test-first, in `make test_js`:
 Said plainly, since the setting's whole protection is that the user chooses the server:
 
 - **Read what was offered**, any time until the next change (2.2.5.1 needs only an id
-  from the list), and grd does at once: mutter's clipboard manager then keeps a copy in
+  from the list), and GNOME Remote Desktop does at once: Mutter's clipboard manager then keeps a copy in
   the remote session (inferred from source). Offering is sending. The browser's
   key-driven route offers only what the user pastes, and automatic mode every local text
   change it reads when the page is focused, so with it a password copied from a local
@@ -2536,7 +2536,7 @@ true of every keystroke. What this design does about it, and what it cannot:
   TLS records and the proxy sees none in clear, core refusing a server that selects no TLS
   (SEC-01). The rest stands: the proxy parses, logs and buffers nothing beyond any other
   frame, and `clipboard_log` still holds it to that.
-- **The websocket library under the relay does not** (PRX-TRACE-1,
+- **The WebSocket library under the relay does not** (PRX-TRACE-1,
   `docs/audit/2026-09-29-proxy-trace-logs-payloads.md`, found by that test's review):
   tungstenite logs every frame at `trace`, both ways, a frame from the browser before
   its mask comes off, which the log itself lets a reader undo. Under `RUST_LOG=trace`,
@@ -2561,10 +2561,10 @@ true of every keystroke. What this design does about it, and what it cannot:
 
 ## Not in this step
 
-- Formats other than text: "HTML Format" (grd's `0xD010`, CF_HTML), images (`0xD011`
+- Formats other than text: "HTML Format" (GNOME Remote Desktop's `0xD010`, CF_HTML), images (`0xD011`
   `image/png` by name, CF_DIB; since built for the browser client by
   `docs/design/2026-10-17-clipboard-images.md`), files (`FileGroupDescriptorW`, File Contents, Lock and
-  Unlock, the capability bits `0x04` to `0x20`, grd's FUSE mount). Browsers cannot put
+  Unlock, the capability bits `0x04` to `0x20`, GNOME Remote Desktop's FUSE mount). Browsers cannot put
   files on the local clipboard.
 - Reading CF_TEXT (1), in any case.
 - The X11 primary selection, and the Temporary Directory PDU.
@@ -2575,10 +2575,10 @@ true of every keystroke. What this design does about it, and what it cannot:
   and other invisible characters no mode removes (the bidi marks, zero-width characters,
   the tag characters U+E0000 to U+E007F). Cleaning local text offered to the remote,
   which is the user's own.
-- A client Format List held back until grd answered the previous one: grd queues a
+- A client Format List held back until GNOME Remote Desktop answered the previous one: GNOME Remote Desktop queues a
   second on its own (`grd-clipboard-rdp.c:1233-1247`), and the page offers at most one
   per paste.
-- Desk passes in Firefox, Edge, on Windows and on Linux desktops; grd's screen-share mode,
+- Desk passes in Firefox, Edge, on Windows and on Linux desktops; GNOME Remote Desktop's screen-share mode,
   whose clipboard path is unread; a Windows server (SHOW_PROTOCOL is set anyway).
 - A Permissions-Policy header from the proxy.
 
@@ -2613,7 +2613,7 @@ those files and may land before.
 2. **Wave 1**, five tracks, built on 2026-09-29:
    - **core-cliprdr**: new `remo-core/src/protocol/cliprdr/{mod.rs,pdu.rs,text.rs,handler.rs}`;
      `remo-core/src/protocol/mod.rs` (the module line and its docs);
-     `remo-core/src/testing.rs` (the section 4 dumps, grd's measured capabilities,
+     `remo-core/src/testing.rs` (the section 4 dumps, GNOME Remote Desktop's measured capabilities,
      `marker_forms`). The public types come first (`ClipboardText`, `ClipboardBytes`,
      `ClipboardDirection`, `ClipboardControls`, `ClipboardOffer`, `ClipboardEvent`,
      `NotCopied`, the constants, `unicode_text_len`), reachable as
@@ -2705,7 +2705,7 @@ those files and may land before.
      are.
      - **What**: a `log::Log` wrapper in `remo-log`, generic over the logger it
        fronts, that drops every record above `debug` whose target is a third-party
-       crate's (outside this workspace's `remo_` crates), the websocket library's
+       crate's (outside this workspace's `remo_` crates), the WebSocket library's
        among them, whatever `RUST_LOG` says, and hands every other record to that
        logger, whose own filter is `RUST_LOG`'s as before. `init()` installs
        `env_logger`'s logger behind it, so whatever calls it has the cap, and the
@@ -2723,7 +2723,7 @@ those files and may land before.
        allowed, once under `RUST_LOG=trace` and once under the directive
        `RUST_LOG=info,tungstenite::protocol::frame=trace`, whose `info` keeps the
        startup line that names the port the kernel picked and whose longer directive
-       is still the one that matches the library's frames. Each drives a websocket
+       is still the one that matches the library's frames. Each drives a WebSocket
        session through the binary that carries a marker frame both ways, and searches
        its stderr for the marker in every form `clipboard_log` searches the relay's
        records for: core's `marker_forms` and tungstenite's own, written out once in
@@ -2797,7 +2797,7 @@ those files and may land before.
      characters selects, the bar and its marker, the overlay),
      `static/input.test.mjs` (the guards and the runs, below "Guard: the page connects
      through connectAttempts"), `tools/browser_repro.py` (`--clipboard`, the checks
-     below), `docs/test-server.md` (a clipboard section, grd's debug output for the
+     below), `docs/test-server.md` (a clipboard section, GNOME Remote Desktop's debug output for the
      journal check). The page calls wave 1's helpers and writes none of their rules or
      words itself, since `input.mjs` and `store.mjs` are not this track's:
      - the keys: `metaGate({ ctrlChords: isMac && sharing })` in one monitor and A
@@ -2877,7 +2877,7 @@ after a field has text.
 ### Automated, headless on testhost
 
 - **`make check`** passes.
-- **`make live_clipboard`** (the live harness's connection code against grd, with the
+- **`make live_clipboard`** (the live harness's connection code against GNOME Remote Desktop, with the
   system credential and the pin, as `make live_login`). It passes when:
   1. at the greeter, an offer after `Ready` is `Sent`; after a click in "Not listed?",
      Ctrl+V, Ctrl+A, Ctrl+C, a `RemoteText` equal to the marker arrives within 2 s;
@@ -2897,19 +2897,19 @@ after a field has text.
      (the harness drives `RdpSession` itself, so the browser's dropping of queued
      presses is checked by the wasm's `session_loop.rs` and at the desk, not here).
      Core has no public disconnect, so the harness as wave 3 built it closes the TCP
-     connection, by dropping the session, and waits 1 s for grd to see the close,
+     connection, by dropping the session, and waits 1 s for GNOME Remote Desktop to see the close,
      where spike A sent a Disconnect Provider Ultimatum;
   8. a remote copy made by a command typed in Ptyxis with a 5 s delay (`sleep 5;
      wl-copy …`), with no key pressed in the last 2 s, brings no `RemoteText` (copy
      intent). `wl-copy` is Fedora's `wl-clipboard`, which testhost may not have; installing
      it is a `dnf install` the maintainer approves, and without it the check is skipped
      and says so;
-  9. grd's journal for the run, at priority `warning` (`journalctl -p warning`), has no
+  9. GNOME Remote Desktop's journal for the run, at priority `warning` (`journalctl -p warning`), has no
      `[RDP.CLIPRDR]` line: no `Protocol violation`, `Possible protocol violation` (our
      answers and our OK in time), `Wrong message sequence: Received an unexpected format
      list response` or `Converting clipboard content failed`, and no `CheckEventHandle
-     failed`. grd's two overlap complaints (`:1235`, `:1659`) are `g_debug`: counting
-     them needs grd's debug output (`G_MESSAGES_DEBUG=all` in its unit's environment, a
+     failed`. GNOME Remote Desktop's two overlap complaints (`:1235`, `:1659`) are `g_debug`: counting
+     them needs GNOME Remote Desktop's debug output (`G_MESSAGES_DEBUG=all` in its unit's environment, a
      drop-in on testhost that `docs/test-server.md` describes and the harness does not
      make), and a run with it is a desk option, not the gate;
   10. no line of the run's log at `trace` contains any `marker_forms` entry of any
@@ -3004,7 +3004,7 @@ None. The six questions in `2026-09-28-clipboard-questions.md` were answered by 
 and are decisions 7 to 12 above.
 
 Settled by this text, no longer open: a server list is answered OK whether fetched or
-not (grd serves requests only for lists we answered OK, step 4); a local change with no
+not (GNOME Remote Desktop serves requests only for lists we answered OK, step 4); a local change with no
 text is not announced; the stored schema is four fields; a remote text waiting for a
 gesture is dropped when the page loses the focus. For decision 9: the clean-up runs in
 core, not in the frontend; the mode reaches core as `LoginOptions::clipboard_controls`

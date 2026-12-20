@@ -30,11 +30,11 @@ By severity: high 3, all fixed (COR-004, SEC-019, SEC-021); medium 5, four fixed
 
 ## Before and after
 
-The checks at the review's end, in short, from BASE to then: tests 3,143 → 3,205 passed (3 ignored both); `cargo audit` 2 advisories → 0; `rdp_wasm_bg.wasm` 1,640,881 → 1,650,332 bytes raw (465,328 → 468,595 brotli); the proxy binary 14,610,448 → 14,584,760; unique native dependencies 194 → 188; clippy pedantic+nursery 3,677 → 3,705 over 72 lints; non-test / test lines by one definition 31,976 / 67,553 → 32,748 / 68,525; `#[allow]` in non-test code 24 → 24; the gate warm 60.4 → 57.7 s and cold 198 → 198 s; `cargo test --workspace` warm 38.3 → 37.3 s; the CRC-32 bench 1,412 → 1,421 MiB/s; criterion's 34 benches within ±3.3 % but two (−5.1 % and −9.0 %, neither claimed); the browser session at 4K 61.5 → 62.9 µs of wasm main-thread time a websocket message, two valid runs inside BASE's spread, and 1280×800 still without a valid run (the harness's focus flake); coverage 95.75 → 96.10 % of lines over the workspace (spki 94.1 → 99.7, the proxy 95.5 → 96.6, tls 95.6 → 96.6, the wasm 81.1 → 82.5, core 99.1 with the parsers changed).
+The checks at the review's end, in short, from BASE to then: tests 3,143 → 3,205 passed (3 ignored both); `cargo audit` 2 advisories → 0; `rdp_wasm_bg.wasm` 1,640,881 → 1,650,332 bytes raw (465,328 → 468,595 brotli); the proxy binary 14,610,448 → 14,584,760; unique native dependencies 194 → 188; clippy pedantic+nursery 3,677 → 3,705 over 72 lints; non-test / test lines by one definition 31,976 / 67,553 → 32,748 / 68,525; `#[allow]` in non-test code 24 → 24; the gate warm 60.4 → 57.7 s and cold 198 → 198 s; `cargo test --workspace` warm 38.3 → 37.3 s; the CRC-32 bench 1,412 → 1,421 MiB/s; criterion's 34 benches within ±3.3 % but two (−5.1 % and −9.0 %, neither claimed); the browser session at 4K 61.5 → 62.9 µs of wasm main-thread time a WebSocket message, two valid runs inside BASE's spread, and 1280×800 still without a valid run (the harness's focus flake); coverage 95.75 → 96.10 % of lines over the workspace (spki 94.1 → 99.7, the proxy 95.5 → 96.6, tls 95.6 → 96.6, the wasm 81.1 → 82.5, core 99.1 with the parsers changed).
 
 ## The most important fixes
 
-1. **COR-004 (high)**: after the decoder fallback on the worker path the old video's frames were never acknowledged, and grd, which paces by acknowledgements, stopped: one picture after the fallback, then none. The page routes the worker's reports to the video of their generation; measured 1 → 31 pictures.
+1. **COR-004 (high)**: after the decoder fallback on the worker path the old video's frames were never acknowledged, and GNOME Remote Desktop, which paces by acknowledgements, stopped: one picture after the fallback, then none. The page routes the worker's reports to the video of their generation; measured 1 → 31 pictures.
 2. **SEC-021 (high)**: a dial's slot rode through TCP connects with no deadline, so an allowed address that swallows SYNs held it for the kernel's two minutes an address; 64 requests refused every later dial. The connects keep the session's deadline.
 3. **SEC-019/SEC-020**: two RustSec advisories in the lock (rustls-webpki, ctutils), updated.
 4. **COR-002 (medium)**: Cancel, or a newer Connect, now ends the attempt in flight through an `AbortSignal` the wasm races the open and the first login against; the socket closes and the proxy's slot is freed at once.
@@ -61,13 +61,13 @@ D-1 lints to enforce; D-2 a hashed CSP (WEB-001); D-3 typed proxy errors (RUST-0
 ## Desk checks for the maintainer after a deploy
 
 1. Cancel during a login (COR-002): press Connect, then Cancel within the first second; the proxy's journal shows the session closed at once and the card is back; Connect again logs in.
-2. Horizontal scrolling on grd still scrolls (COR-005: grd advertises the flag; nothing should change).
+2. Horizontal scrolling on GNOME Remote Desktop still scrolls (COR-005: GNOME Remote Desktop advertises the flag; nothing should change).
 3. A redirect's login at the same size as before shows the picture after the handover (WEB-002: the decoders are dropped and come back with the next keyframe).
 4. A large cursor still shows (COR-009 touches the pointer reader's allow-list).
 
 After the batch's deploy (2026-10-31):
 
 5. The page loads and a session runs in Firefox and in Safari with nothing in the console about the Content-Security-Policy (D-2; measured in Chrome 157 alone).
-6. `DOMAIN\\user@host` typed into Connect to signs in with the domain taken from the user part (D-17; grd takes no domain, so against grd the check is only that the login still works).
+6. `DOMAIN\\user@host` typed into Connect to signs in with the domain taken from the user part (D-17; GNOME Remote Desktop takes no domain, so against GNOME Remote Desktop the check is only that the login still works).
 7. A drop of the network still reconnects and rejoins, and Disconnect still does not (D-7: the end's kind now decides, where the text did).
 8. Keys, the phone keyboard and the clipboard as before: the lint and visibility passes (D-1, D-14) changed no behaviour, and this is the check that they did not.

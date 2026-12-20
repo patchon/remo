@@ -70,7 +70,7 @@ resolution, its window kept at 640 x 856 CSS px and the device ratio stepped
 
 | Server | Steps of the list, 125 to 500 % | A scale between two steps | Answer |
 |---|---|---|---|
-| gnome-remote-desktop 51 (Fedora) | each given exactly, pixels and scale | given exactly | 0.44 to 0.81 s |
+| GNOME Remote Desktop 51 (Fedora) | each given exactly, pixels and scale | given exactly | 0.44 to 0.81 s |
 | Windows 11 | each given exactly | taken as the nearest step: 140 % as 150 %, 206 % as 200 %, the desktop then looking another size | 0.36 to 0.60 s |
 
 So the steps are Windows' own, and nothing between them is asked. The
@@ -102,7 +102,7 @@ in the other's, at another place by the whole difference of the densities.
   time, over twice the latest loss seen. A slower path only adds to it,
   both ways. With a wait of 300 ms, 24 taps of 24 made in that window were
   heard, each at its pixel, and with 400, chosen for the room it leaves a
-  slower server, 12 of 12. gnome-remote-desktop answers once it has changed
+  slower server, 12 of 12. GNOME Remote Desktop answers once it has changed
   and lost none, through a path of 40 ms each way too. SC-40 of
   `docs/audit/2026-11-16-server-compatibility.md`.
 - **The remote pointer is put back at its place** in a desktop come with
@@ -130,7 +130,7 @@ harness's Chrome, against the lab (2026-12-08):
 - At sign-in the desktop is 1120 x 1498 at 175 %, shown 448 x 599 CSS px.
 - A pinch to twice the size asks for 2240 x 2996 at 350 % 400 ms after the
   fingers lift. The resize came 0.63 to 0.81 s after the lift on
-  gnome-remote-desktop, and about 0.45 s after it on Windows 11, whose
+  GNOME Remote Desktop, and about 0.45 s after it on Windows 11, whose
   first picture of the new desktop followed 0.05 to 0.23 s later. The
   picture's box did not move by a tenth of a pixel, and the stage's picture
   scene is sharper in the screenshot after than in the one before.
@@ -148,7 +148,7 @@ harness's Chrome, against the lab (2026-12-08):
   tune from, and Use full resolution off is the way back.
 - **A server that takes the pixels and not the scale** shows the same
   desktop larger with everything on it smaller, at sign-in and more so
-  zoomed. Ubuntu 24.04's GNOME (gnome-remote-desktop 46.3) does, measured
+  zoomed. Ubuntu 24.04's GNOME (GNOME Remote Desktop 46.3) does, measured
   with the same run: its guest reads a ratio of 1 at 175 % and at 350 %.
   It also read a press at twice its coordinates after the desktop was asked
   back from 350 to 175 %, 2 runs of 2, which is its own doing (SC-41 of the
@@ -311,7 +311,7 @@ past the 4K budget (section 2), so a zoom to twice asks for 300 % there.
 Measured the same day, with the page as a phone of 448 x 857 CSS px at a
 ratio of 2.625 on the lab's guests (nothing on the phone itself):
 
-- gnome-remote-desktop on Fedora: Fit asked for 1120 x 2142 at 175 %,
+- GNOME Remote Desktop on Fedora: Fit asked for 1120 x 2142 at 175 %,
   looking 640 x 1224, and was given it; the picture 448 x 856, half a pixel
   down the screen; a tap landed within 2 of the guest's pixels of its place.
   The keyboard up and down asked for nothing, and the picture came back to

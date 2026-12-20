@@ -1,11 +1,11 @@
 # A text that arrives late
 
-2026-11-24. **This is a workaround for a deadline in gnome-remote-desktop,
+2026-11-24. **This is a workaround for a deadline in GNOME Remote Desktop,
 not a rule of RDP's.** The maintainer's word, after the fault and an
 experiment were shown them: "we can definitely do [the workaround], but it
 must be clearly commented and documented why we are making this
 workaround." So every piece of it, in core, in the wasm and here, says
-that it is one, for which server, and why. If gnome-remote-desktop changes
+that it is one, for which server, and why. If GNOME Remote Desktop changes
 its deadline, section 9 says what to take out.
 
 ## 1. What was found
@@ -17,7 +17,7 @@ CF_UNICODETEXT, takes 4.2 s to cross:
 
 - nothing was pasted;
 - the browser sent the whole text twice;
-- gnome-remote-desktop logged `[RDP.CLIPRDR] Possible protocol violation:
+- GNOME Remote Desktop logged `[RDP.CLIPRDR] Possible protocol violation:
   Client did not send format data response (Timeout reached)`.
 
 At 20 Mbit/s, 2.1 s, the paste was whole. So a text of 2.5 MB cannot be
@@ -26,7 +26,7 @@ offers, needs 33 Mbit/s.
 
 ## 2. Why: the server waits four seconds
 
-Read in gnome-remote-desktop 51.0, `src/grd-clipboard-rdp.c` (the line
+Read in GNOME Remote Desktop 51.0, `src/grd-clipboard-rdp.c` (the line
 numbers are that version's):
 
 - `#define MAX_WAIT_TIME_MS 4000` (31).
@@ -56,7 +56,7 @@ request; the browser uploads the text again; that dies at 4 s too.
 
 **MS-RDPECLIP sets no deadline for a Format Data Response**, and a client
 has no way to ask for more time, nor to say that an answer is under way.
-The four seconds are gnome-remote-desktop's own number. The proper fix is
+The four seconds are GNOME Remote Desktop's own number. The proper fix is
 theirs: to wait while the answer is arriving, or longer. It has not been
 reported to them (nothing public goes out without the maintainer's word).
 
@@ -69,7 +69,7 @@ format every server reads the same way.
 But two things in how the answer is taken leave room:
 
 1. **An answer names no request.** MS-RDPECLIP 2.2.5.2 has no request id,
-   and gnome-remote-desktop takes the next answer that completes as the
+   and GNOME Remote Desktop takes the next answer that completes as the
    answer to whichever request is current then.
 2. **A channel message completes at its last chunk** (MS-RDPBCGR
    3.1.5.2.1), and the chunks before it wait in the server's reassembly
@@ -82,7 +82,7 @@ upload took.
 
 ## 4. The experiment
 
-2026-11-24, testhost's gnome-remote-desktop 51.0, the test account, a tone
+2026-11-24, testhost's GNOME Remote Desktop 51.0, the test account, a tone
 playing, 2,499,973 characters pasted into `cat` in a terminal, the upload
 held by `tools/netem_relay.py --kbit`. A throwaway change to core kept
 back the last chunk of a Format Data Response past one slice, said the
@@ -121,7 +121,7 @@ and with it the rule's one condition, the format.
 answer of its own**: the one under way is its answer, and a held end goes
 at once. This is the stated departure from MS-RDPECLIP, which has one
 response a request: a server that asks again before it has its answer has
-stopped waiting for the first request, as gnome-remote-desktop has after
+stopped waiting for the first request, as GNOME Remote Desktop has after
 its four seconds, and answering both would upload the text twice, the
 second time for nothing, holding everything else the browser sends behind
 it for as long again. Section 7 says what was looked at for a server that
@@ -149,7 +149,7 @@ proxy, which in a deployment stands beside the server.
   the paste chord's keys go; the loop pings again behind them, and
   `END_SETTLE` (150 ms) after that ping's answer the end goes, unless
   the server has asked again meanwhile, which sent it. On
-  gnome-remote-desktop the keys reach an application whose request is a
+  GNOME Remote Desktop the keys reach an application whose request is a
   new one, the first having died, and the end completes its answer. On a
   server that still waits for the first request the end is 150 ms and two
   round trips late, and nothing else changes.
@@ -180,19 +180,19 @@ the text took, and that its last part follows the paste's keys.
   and 10.
 - **An image asked for under another format than the first time**: the
   held end goes to no one and the request is answered whole, as before the
-  workaround (section 10). gnome-remote-desktop asks for the PNG both
+  workaround (section 10). GNOME Remote Desktop asks for the PNG both
   times.
 - **A deployment whose proxy is far from the server**: the echo says the
   proxy has the text, and the age is short by that leg.
 - **A server that sends a second request while it still waits for the
-  first, and waits for both answers.** None is known: gnome-remote-desktop
+  first, and waits for both answers.** None is known: GNOME Remote Desktop
   keeps one request current and queues the rest (its source), and with a
   late text on Windows 11, where the end waited the settle for a request
   that did not come, the paste was whole (section 8).
 - **A slow upload on Windows and on xrdp** is not this fault and is not
   mended by this: SC-36 and SC-37, section 8.
 - **A small answer straight behind the end** would be read by
-  gnome-remote-desktop in place of it: its callback keeps one answer until
+  GNOME Remote Desktop in place of it: its callback keeps one answer until
   its main loop takes it (2162). Core sends none there: a request for the
   text is the end's, and nothing else the channel sends is a Format Data
   Response but for a request for a format the offer does not list, which
@@ -202,7 +202,7 @@ the text took, and that its last part follows the paste's keys.
 
 2026-11-24, the build with the workaround.
 
-**testhost's gnome-remote-desktop 51.0**, the test account, a tone playing,
+**testhost's GNOME Remote Desktop 51.0**, the test account, a tone playing,
 2,499,973 characters (5.2 MB on the wire) pasted into `cat` in a terminal,
 the upload held between the browser and the proxy
 (`tools/netem_relay.py`, in front of a proxy of the tree):
@@ -230,8 +230,8 @@ scene, the guest's own word of what it pasted, by length and CRC-32).
 
 | Guest | Upload | Workaround | Paste | Crossed in | The tone |
 |---|---|---|---|---|---|
-| Fedora 45, gnome-remote-desktop 51.0 | no cap | on | whole | 0.25 s | whole |
-| Fedora 45, gnome-remote-desktop 51.0 | 10 Mbit/s | on | whole, found late | 4.48 s | whole |
+| Fedora 45, GNOME Remote Desktop 51.0 | no cap | on | whole | 0.25 s | whole |
+| Fedora 45, GNOME Remote Desktop 51.0 | 10 Mbit/s | on | whole, found late | 4.48 s | whole |
 | Windows 11 | no cap (4 MB) | on | whole | 0.47 s | whole |
 | Windows 11 | 10 Mbit/s | on | whole, found late | 4.74 s | 6.3 s of 10, gaps of 2.4 and 1.1 s |
 | Windows 11 | 10 Mbit/s | off | whole | 4.58 s | 6.5 s of 10, gaps of 1.8 and 1.6 s |
@@ -242,7 +242,7 @@ scene, the guest's own word of what it pasted, by length and CRC-32).
 "Off" is the same tree with the wasm not asking core for the held end,
 built for the comparison and put back. So:
 
-- On gnome-remote-desktop the late paste is whole, where before it was
+- On GNOME Remote Desktop the late paste is whole, where before it was
   nothing.
 - On Windows 11 the workaround costs what section 6 says, 0.16 s here, and
   changes nothing else. The tone breaking for seconds while a text uploads
@@ -256,7 +256,7 @@ Not checked: a browser on another computer over a real slow path (the
 relay is a delay line on loopback); Windows Server; a text within tens of
 milliseconds of four seconds, beyond the one run at 10.4 Mbit/s.
 
-## 9. When gnome-remote-desktop no longer needs it
+## 9. When GNOME Remote Desktop no longer needs it
 
 Take out, together: `LoginOptions::clipboard_end_held` and what reads it
 (`Outbox`'s held end, `RdpSession::clipboard_end_held` and
@@ -277,7 +277,7 @@ The maintainer's word of 2026-11-24, the same evening: cover them. A 4K
 screenshot is 2 to 10 MB as PNG, more than most texts, so a picture meets
 the four seconds sooner.
 
-What gnome-remote-desktop asks for was read off the lab's Fedora guest
+What GNOME Remote Desktop asks for was read off the lab's Fedora guest
 (51.0): one request as the picture is offered, for `image/png` (the id this
 client lists it under, 0xD011), 3 ms behind the Format List, and the paste
 is served from it with nothing more asked. So a picture that takes over
@@ -315,7 +315,7 @@ What tells the two cases apart is when the request came. **A request read
 before any key or button event has gone out since the offer's Format List
 is the remote desktop's own early read** (`ClipboardEndHeld::early`; the
 handler counts input since the offer, `input_since_offer`):
-gnome-remote-desktop's, 3 to 6 ms behind the list. No application the
+GNOME Remote Desktop's, 3 to 6 ms behind the list. No application the
 person watches waits on it. A request that comes behind a key may be a
 paste's, as every request of a Windows server's is.
 
@@ -346,7 +346,7 @@ ping waiting at a time. So a ping sent in the some hundred milliseconds
 between a redirected login's socket opening and its server's first byte
 waited for ever, and no other was sent on that connection: no round trip
 to the proxy for the session's life, which Typing's Automatic and the watch
-for a silent connection read too. gnome-remote-desktop's remote login is
+for a silent connection read too. GNOME Remote Desktop's remote login is
 two redirects, each with that window.
 
 `Link::ping` now sends none before the connection's handshake has run
@@ -359,20 +359,20 @@ pasted the picture.
 2026-11-24, the lab's `live.py images` with `--big-picture` (512 x 384 of
 computed noise, a PNG of 677,134 bytes as the browser wrote it and 592,569
 as the page sends it) and `--up-kbit`, the guest's own word of what it
-pasted, pixel for pixel by SHA-256; and on testhost's gnome-remote-desktop
+pasted, pixel for pixel by SHA-256; and on testhost's GNOME Remote Desktop
 the text of section 8.
 
 | Guest | What | Upload | Result |
 |---|---|---|---|
-| Fedora 45, gnome-remote-desktop 51.0 | the large picture | no cap | pasted, 0.09 s |
-| Fedora 45, gnome-remote-desktop 51.0 | the large picture | 1 Mbit/s | pasted, found late at 4.8 s and kept for the paste: 4 runs of 4, after section 12 |
-| Fedora 45, gnome-remote-desktop 51.0 | the small picture | no cap | pasted |
-| Fedora 45, gnome-remote-desktop 51.0 | a text of 5.2 MB | no cap, 10 Mbit/s | whole, 0.26 s and 4.52 s, the tone whole |
+| Fedora 45, GNOME Remote Desktop 51.0 | the large picture | no cap | pasted, 0.09 s |
+| Fedora 45, GNOME Remote Desktop 51.0 | the large picture | 1 Mbit/s | pasted, found late at 4.8 s and kept for the paste: 4 runs of 4, after section 12 |
+| Fedora 45, GNOME Remote Desktop 51.0 | the small picture | no cap | pasted |
+| Fedora 45, GNOME Remote Desktop 51.0 | a text of 5.2 MB | no cap, 10 Mbit/s | whole, 0.26 s and 4.52 s, the tone whole |
 | Windows 11 | the large picture | no cap, 1 Mbit/s | pasted both |
 | Windows 11 | a text of 4 MB | 8 Mbit/s | whole, 4.56 s (the tone as SC-36 has it) |
 | Debian 13, xrdp 0.10.1 | both pictures | no cap | as before: sent, and the guest pastes no BMP (SC-29) |
-| testhost, gnome-remote-desktop 51.0 | a text of 2.5 MB offered by Sync automatically, no key | 10 Mbit/s | found late at 4,135 ms and kept; read whole, 2,499,973 bytes, by `wl-paste` there 8 s later; sent once, 5,208,290 bytes |
+| testhost, GNOME Remote Desktop 51.0 | a text of 2.5 MB offered by Sync automatically, no key | 10 Mbit/s | found late at 4,135 ms and kept; read whole, 2,499,973 bytes, by `wl-paste` there 8 s later; sent once, 5,208,290 bytes |
 
 Not checked: a picture asked for under two formats (no guest here does);
 a picture's paste from the remote desktop's own menu; an early request on
-a server other than gnome-remote-desktop.
+a server other than GNOME Remote Desktop.

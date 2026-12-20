@@ -42,7 +42,7 @@ of the window. Now:
 ## Why it floats rather than pushing the desktop down
 
 A bar that took room while shown would resize the remote desktop each time it
-came out or tucked away (Fit asks MS-RDPEDISP for every new size, and grd
+came out or tucked away (Fit asks MS-RDPEDISP for every new size, and GNOME Remote Desktop
 re-creates its surfaces for each). Floating, it costs the desktop nothing
 either way; what it covers while out is the top of the picture, for as long
 as someone is using it.

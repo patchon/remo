@@ -8,7 +8,7 @@ Making tile decoding faster starts with the codec's own benchmark.
 
 ## 1. What a Windows server sends
 
-Not what gnome-remote-desktop and xrdp send (`2026-11-18-a-screen-of-tiles-in-time.md`,
+Not what GNOME Remote Desktop and xrdp send (`2026-11-18-a-screen-of-tiles-in-time.md`,
 section 1: simple tiles, whole in one pass). A Windows server sends a
 picture that moves in passes (MS-RDPEGFX 2.2.4.2.1.5.4 and 2.2.4.2.1.5.5):
 a coarse first pass of every tile it changes, then upgrades of the same

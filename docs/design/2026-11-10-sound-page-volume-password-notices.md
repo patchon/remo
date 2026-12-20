@@ -92,6 +92,6 @@ as before; the text is unchanged.
   `rememberSound`, `labelsTight`, `noticeBlocks` putting the text back
   together, the eye's markup and wiring, the Sound pane's heading, help
   and layout rules.
-- Against testhost's grd in headless Chrome: the Sound page on a 360 px
+- Against testhost's GNOME Remote Desktop in headless Chrome: the Sound page on a 360 px
   phone without scrolling; the labels long at a desktop's width and short
   on the phone; the eye; About's longest frame before and after.

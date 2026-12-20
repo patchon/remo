@@ -1,8 +1,8 @@
 # Files through the clipboard (2026-10-22)
 
 The design after the spike `docs/design/2026-10-21-file-transfer.md`, which settled the
-road (grd carries files only as MS-RDPECLIP file streams), the numbers (48.6 MB/s down
-at 1 MiB ranges on the LAN, grd's 128 KiB a round trip up) and, on 2026-10-22, the
+road (GNOME Remote Desktop carries files only as MS-RDPECLIP file streams), the numbers (48.6 MB/s down
+at 1 MiB ranges on the LAN, GNOME Remote Desktop's 128 KiB a round trip up) and, on 2026-10-22, the
 browser's side on Windows: Chrome 155 hands a page the files copied in Explorer on a
 Ctrl+V and on a drop, a folder as a 0-byte `File` whose item's entry is a directory.
 The maintainer accepted the outline on 2026-10-22: files under the
@@ -31,15 +31,15 @@ brought here`.
 
 The maintainer, copying a file in the session's Files app and saving it on the computer
 in front of them, over the internet on a 40 ms path as much as on the LAN; and the reverse, a
-file from Explorer pasted into the session. Not a shared folder: grd has none.
+file from Explorer pasted into the session. Not a shared folder: GNOME Remote Desktop has none.
 
 ## The protocol as used (MS-RDPECLIP, April 2024)
 
 - **Capabilities** (2.2.2.1.1.1): the client's General Capability Set gains
   `CB_STREAM_FILECLIP_ENABLED` (0x00000004) and `CB_FILECLIP_NO_FILE_PATHS` (0x00000008)
-  when the login shares files; not `CB_CAN_LOCK_CLIPDATA` (0x00000010: grd serves a
+  when the login shares files; not `CB_CAN_LOCK_CLIPDATA` (0x00000010: GNOME Remote Desktop serves a
   request without a clipDataId and logs it, spike) and not
-  `CB_HUGE_FILE_SUPPORT_ENABLED` (0x00000020: not in this step). grd advertised stream
+  `CB_HUGE_FILE_SUPPORT_ENABLED` (0x00000020: not in this step). GNOME Remote Desktop advertised stream
   file clip and no file paths itself.
 - **The list** is the named format `FileGroupDescriptorW`, a Packed File List
   (2.2.5.2.3): `cItems` (u32) then `cItems` File Descriptors (2.2.5.2.3.1), each 592
@@ -48,7 +48,7 @@ file from Explorer pasted into the session. Not a shared folder: grd has none.
   `FILE_ATTRIBUTE_DIRECTORY` 0x10 among them), 16 reserved, `lastWriteTime` (u64,
   100 ns units since 1601), `fileSizeHigh`, `fileSizeLow` (u32 each), `fileName` (520
   bytes: 260 UTF-16LE units, NUL-terminated). The name is a path relative to the copy,
-  `\`-separated, since both sides said no file paths. grd's one descriptor was 592 bytes
+  `\`-separated, since both sides said no file paths. GNOME Remote Desktop's one descriptor was 592 bytes
   with flags 0x4064 (spike).
 - **File Contents Request** (2.2.5.3, `CB_FILECONTENTS_REQUEST` 0x0008): `streamId`
   (u32), `lindex` (i32, the index in the list), `dwFlags` (`FILECONTENTS_SIZE` 0x1 with
@@ -128,7 +128,7 @@ file from Explorer pasted into the session. Not a shared folder: grd has none.
    once; RANGE is `ClipboardEvent::FileRangeRequested { stream_id, index, offset, len
    }`, which the frontend answers with `file_range(stream_id, bytes)` (at most `len`,
    shorter at the end of the file) or `file_range_failed(stream_id)`; `bytes` go out
-   as one response. One request pending at a time (grd sends one): a second while one
+   as one response. One request pending at a time (GNOME Remote Desktop sends one): a second while one
    waits is answered FAIL with a warning; an answer for an unknown id is ignored. The
    offer is dropped, and every later request FAILed, when a server list arrives or
    another offer of ours goes, as text's is.
@@ -162,7 +162,7 @@ file from Explorer pasted into the session. Not a shared folder: grd has none.
    entries can be read is measured in the first desk check, and a folder that cannot is
    refused with "Drop the folder onto the remote desktop instead". Each file's ranges
    are read on demand (`File.slice(offset, offset + len).arrayBuffer()`) and handed to
-   `file_range`; the popover shows `Sending 1 of 3, 40%` while grd pulls. The paste
+   `file_range`; the popover shows `Sending 1 of 3, 40%` while GNOME Remote Desktop pulls. The paste
    chord is held as for text and images (`pasteHold`), and V goes on after the offer.
    A paste whose files are refused (a folder, more than a copy may hold, or a list the
    wasm builds no offer of, such as one with a file of 4 GiB or more under decision 6)
@@ -203,12 +203,12 @@ file from Explorer pasted into the session. Not a shared folder: grd has none.
   (a stated departure: MS-RDPECLIP 2.2.5.3 names no maximum for `cbRequested`): one
   for more, or for nothing, is FAILed before the frontend reads anything, and an
   answer longer than asked is FAILed rather than cut, since a short answer is the
-  file's end (2.2.5.4). grd asks 128 KiB a round trip, the spec's example 65,536
+  file's end (2.2.5.4). GNOME Remote Desktop asks 128 KiB a round trip, the spec's example 65,536
   (added 2026-10-23, audit BUG-002: the request's length went to the page unbounded).
 - One request in flight each way; a flood of File Contents Requests from the server is
   FAILed one by one with a warning; the timeout and the stale-answer rules of text apply.
   *Amended 2026-10-23:* the server's range requests are served up to 8 at a time, each
-  by its stream id, and only a flood past that is FAILed. grd's FUSE mount asks two
+  by its stream id, and only a flood past that is FAILed. GNOME Remote Desktop's FUSE mount asks two
   128 KiB ranges at once (the kernel's readahead), and failing the second turned the
   file's readahead off after three such errors, so a 290 MB paste over the internet ran as 4 KiB
   a round trip, about 150 KB/s. Our own downloads stay one range at a time.
@@ -231,7 +231,7 @@ file from Explorer pasted into the session. Not a shared folder: grd has none.
 - The wasm's `clipboard_fields`; the page's `pasteItemKind`, the download holder's cap
   and progress rule (pure, in `input.mjs`), the popover's prompt in page runs, the
   `installGuards` rule (no picker in Use all screens).
-- A live check (`make live_files`, `RDP_TEST_*`): a 20 MiB file each way against grd,
+- A live check (`make live_files`, `RDP_TEST_*`): a 20 MiB file each way against GNOME Remote Desktop,
   matched by SHA-256, as the spike did.
 
 ## Not in this step
@@ -248,4 +248,4 @@ drag out of the browser, progress beyond a line and a fill.
 2. The wasm's reports and controller methods, with their tests.
 3. The page's download (prompt, pickers, held files, progress), then upload (paste,
    drop, ranges served), with page runs; the first desk check measures a pasted folder.
-4. The live check against grd, then the maintainer's check from Windows.
+4. The live check against GNOME Remote Desktop, then the maintainer's check from Windows.

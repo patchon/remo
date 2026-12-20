@@ -11,7 +11,7 @@ proxy's flags once remo runs.
 
 You need an RDP server up and running, serving you a desktop.
 
-On [gnome](https://www.gnome.org), turn on Remote Login:
+On [GNOME](https://www.gnome.org), turn on Remote Login:
 
 1. Open **Settings** → **System** → **Remote Desktop** → **Remote Login**.
 2. Turn it on, and set a user name and password of its own.
@@ -31,7 +31,7 @@ On Windows Server, open **Server Manager** → **Local Server**, click
 **Remote Desktop**, and allow remote connections to this computer, with
 Network Level Authentication kept on. Then add users as on Windows 11.
 
-Windows makes itself a self-signed certificate, as gnome-remote-desktop does,
+Windows makes itself a self-signed certificate, as GNOME Remote Desktop does,
 so remo needs its pin. [Get the server's pin](#get-the-servers-pin) says how
 to read it off a first connection. Every server listens on port 3389 unless
 it was told otherwise.
@@ -43,7 +43,7 @@ container runtime.
 If you put remo on the internet, put a gateway in front of it, a reverse
 proxy that signs users in before anything reaches remo, since remo itself
 doesn't sign anybody in. The
-[step-by-step guide to deploying with cloudflare and nginx](example-deployment-nginx-cloudflare.md)
+[step-by-step guide to deploying with Cloudflare and nginx](example-deployment-nginx-cloudflare.md)
 shows one way.
 
 No matter how you run it, you will need to do the [next step](#choose-how-the-browser-checks-the-rdp-server),
@@ -65,7 +65,7 @@ its flags. Choose one:
 
 | The RDP server's certificate | What to give remo | The catch |
 |---|---|---|
-| Self-signed, as gnome-remote-desktop's is | its pin: `--server-pin sha256//AbC...=`, or `REMO_SERVER_PIN` in the container | The pin changes when the server makes a new key; take it again then. |
+| Self-signed, as GNOME Remote Desktop's is | its pin: `--server-pin sha256//AbC...=`, or `REMO_SERVER_PIN` in the container | The pin changes when the server makes a new key; take it again then. |
 | Issued by a public certificate authority (CA) | nothing: the system's trust store is the default | Connect by a name the certificate carries. A name that resolves to a private address needs `--allow-cidr` rather than `--allow`. |
 | Issued by your own CA | `--server-ca /etc/remo/ca.pem` | The same as a public CA. |
 | Not checked at all, for a test on a network you trust | `--insecure-server-tls` | A man in the middle still cannot complete your sign-in, but it gets your user name and a response to your password it can try to crack offline. Every session says so, in the proxy's log and in remo-client's Logs. |
@@ -83,7 +83,7 @@ set, else the system's PEM bundle, read again for every session.
 A pin is the SHA-256 of the server's public key ([RFC 7469](https://datatracker.ietf.org/doc/html/rfc7469)).
 Given a pin, remo-client accepts the server only with that key, whatever the
 certificate's name and dates say, and with a pin given no other key is
-accepted. On the computer that runs gnome-remote-desktop:
+accepted. On the computer that runs GNOME Remote Desktop:
 
 ```bash
 $ > sudo openssl x509 -pubkey -noout -in "$(sudo grdctl --system status 2>/dev/null |

@@ -8,7 +8,7 @@ to run it behind a gateway, and what it logs.
 If you are looking for how to install it, see the
 [installation guide](install.md) or the [container guide](container.md). For a complete setup
 behind a gateway, follow the
-[step-by-step guide to deploying with cloudflare and nginx](example-deployment-nginx-cloudflare.md).
+[step-by-step guide to deploying with Cloudflare and nginx](example-deployment-nginx-cloudflare.md).
 
 ## How the proxy works
 
@@ -326,7 +326,7 @@ than a page load:
   below, `/proxy.json` is one of the page's routes, so it redirects.
 - A running session is not cut when its cookie expires, since the gateway
   only checks at the upgrade. A redirected sign-in, which
-  gnome-remote-desktop makes a few seconds after the first, is a new upgrade
+  GNOME Remote Desktop makes a few seconds after the first, is a new upgrade
   and needs a valid cookie.
 - The proxy reads no identity. `X-Forwarded-User`, `Remote-User`,
   `X-Auth-Request-Email` and the like are ignored. Whether the signed-in user
@@ -496,7 +496,7 @@ of its own.
 ### Trusting a server by its key: `--server-pin`
 
 `--server-pin` is for a server with a self-signed certificate, such as
-gnome-remote-desktop's.
+GNOME Remote Desktop's.
 
 - A pin is written `sha256//<base64>`, the SHA-256 of the server's public key
   (its SubjectPublicKeyInfo, RFC 7469). You can also give a PEM file holding
@@ -529,7 +529,7 @@ $ > openssl x509 -in grd.pem -pubkey -noout |
 > certificate file, and refused as a file that cannot be read, with a
 > reminder of how a pin is written.
 
-The installation guide shows how to [get gnome-remote-desktop's pin](install.md#get-the-servers-pin)
+The installation guide shows how to [get GNOME Remote Desktop's pin](install.md#get-the-servers-pin)
 straight from its configuration.
 
 ### Trusting your own certificate authority: `--server-ca`
@@ -543,7 +543,7 @@ straight from its configuration.
   marked as a CA (CA:FALSE) and names the target in a `subjectAltName`. A
   certificate marked as a CA is never accepted as the server's own
   (`CaUsedAsEndEntity`).
-- gnome-remote-desktop's certificate is marked as a CA and has no
+- GNOME Remote Desktop's certificate is marked as a CA and has no
   `subjectAltName`, so it is refused by name and by address alike. The
   refusal in the page's Logs includes its pin: use `--server-pin` for it.
 - The name is checked against the host part of the target as the proxy
@@ -599,7 +599,7 @@ with the key in compressed form (as `openssl ec -conv_form compressed` writes
 it), under every policy, and under the default policy a server whose chain is
 signed by such a key.
 
-gnome-remote-desktop is none of these: its key is RSA, and its certificate
+GNOME Remote Desktop is none of these: its key is RSA, and its certificate
 is version 3.
 
 ### Where a refusal shows

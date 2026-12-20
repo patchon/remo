@@ -269,7 +269,7 @@ was shown. So neither the proxy nor anything between the browser and the
 proxy, such as a firewall that inspects TLS, can read a session. None of them
 can complete a sign-in by ending the inner TLS either, since CredSSP ties the
 sign-in to the key the browser's own handshake saw. The design is
-[the browser does the rdp server's tls](design/2026-10-09-browser-tls.md).
+[the browser does the RDP server's TLS](design/2026-10-09-browser-tls.md).
 
 #### What the proxy is trusted with
 
@@ -417,7 +417,7 @@ library is this crate's alone.
 
 - aws-lc-rs is every native TLS: `native`, so the live checks, the proxy's
   HTTPS listener, and the test clients. It is used rather than ring because
-  gnome-remote-desktop prefers the post-quantum X25519MLKEM768, which ring
+  GNOME Remote Desktop prefers the post-quantum X25519MLKEM768, which ring
   cannot offer by itself.
 - ring is `web`'s alone, because aws-lc-rs cannot build for
   `wasm32-unknown-unknown`. `web` carries its own X25519MLKEM768
@@ -429,7 +429,7 @@ library is this crate's alone.
 - The browser puts ChaCha20-Poly1305 first among its ciphers, where `native`
   puts AES-256-GCM first, because ring's AES on wasm32 has no hardware path,
   and ChaCha20-Poly1305 decrypts five to seven times faster there.
-  gnome-remote-desktop follows the client's order. A Windows server picks
+  GNOME Remote Desktop follows the client's order. A Windows server picks
   AES-GCM whatever the order, so the browser decrypts such a server's records
   with its own Web Cryptography API wherever it has opened them ahead, and
   ring takes the rest; the design is
@@ -442,7 +442,7 @@ library is this crate's alone.
 ### The redirect budget, and when it resets
 
 `RdpEvent::Redirect` is a Server Redirection PDU (MS-RDPBCGR 2.2.13.1), which
-gnome-remote-desktop sends to hand the client over from its system session
+GNOME Remote Desktop sends to hand the client over from its system session
 to the user's. The session is then finished: the frontend drops it, opens a
 new transport to `redirect.target_host()`, or to the same host when that is
 `None`, and calls `login` again with `options.follow(&redirect)`.

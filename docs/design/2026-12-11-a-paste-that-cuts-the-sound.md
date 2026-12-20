@@ -15,7 +15,7 @@ why the page was left as it is.
 ## 1. What was measured
 
 The maintainer's sessions of the morning (09:16 to 09:48), through
-Cloudflare's tunnel to testhost: a desktop of 2996 × 1350, gnome-remote-desktop
+Cloudflare's tunnel to testhost: a desktop of 2996 × 1350, GNOME Remote Desktop
 51.0 with NVIDIA's encoder, Opus sound playing, Keep sound whole on, Chrome's
 automatic clipboard mode. Statistics' stream, a line every 5 s in testhost's
 journal:
@@ -35,12 +35,12 @@ journal:
 
 ## 2. Why it cuts
 
-- **One ordered stream**: gnome-remote-desktop hands every channel's PDUs to
+- **One ordered stream**: GNOME Remote Desktop hands every channel's PDUs to
   FreeRDP's one queue (FreeRDP's server.c, MessageQueue.c), the proxy relays
-  in order, and one TLS stream reaches the browser. gnome-remote-desktop 51
+  in order, and one TLS stream reaches the browser. GNOME Remote Desktop 51
   has multitransport off (grd-session-rdp.c:1693), and a page has no UDP. So
   the sound waits behind every picture sent before it.
-- **The pictures are large**: gnome-remote-desktop encodes with NVENC at a
+- **The pictures are large**: GNOME Remote Desktop encodes with NVENC at a
   fixed quality and no bitrate cap (VBR, averageBitRate 0, maxBitRate 0,
   targetQuality 22: grd-hwaccel-nvidia.c:412-416), and nothing configures it
   (its gschema). A paste that makes a terminal scroll changes most of the
@@ -61,13 +61,13 @@ journal:
 - **And automatic mode sent the text twice**: once as the tab got the focus
   back (Chrome's `clipboardchange`), and again at the paste chord, since
   core's echo rule compares an offer with the remote's last delivery and
-  never with its own offer still held. gnome-remote-desktop drops its copy
+  never with its own offer still held. GNOME Remote Desktop drops its copy
   at every Format List (grd-clipboard-rdp.c:1015-1022) and fetches the text
   again, and the paste's keys wait for it.
 
 Where on the path the pictures wait is not measured: testhost's send buffers,
 cloudflared, Cloudflare or the maintainer's own downlink. On 2026-12-03 a
-capture on testhost's legs found grd sending sound on pace and no leg silent
+capture on testhost's legs found GNOME Remote Desktop sending sound on pace and no leg silent
 for more than 23 ms.
 
 ## 3. What changes in the page
@@ -139,7 +139,7 @@ fills it as the maintainer's downlink was filled.
 - `--fixed-lead` (Keep sound whole off, whose gaps are not faded) and
   `--proxy BINARY` (the build before the change) have to fail it.
 
-Runs of 2026-12-11 on lab-grd-fedora (gnome-remote-desktop 51.0, software
+Runs of 2026-12-11 on lab-grd-fedora (GNOME Remote Desktop 51.0, software
 encoder, 1280 × 800); "faded" is the level in the browser's output just
 before and just after each gap, as a share of the tone's:
 
@@ -174,12 +174,12 @@ before and just after each gap, as a share of the tone's:
 ## 5. Frame acknowledgements are not held for the sound
 
 The idea weighed: delay the frame acknowledgements while the sound is late,
-so that gnome-remote-desktop's frame controller stops encoding and the
+so that GNOME Remote Desktop's frame controller stops encoding and the
 pictures already on their way drain ahead of the sound.
 
 - **The maintainer's rule**: no picture may freeze, and the sound has to
   live with its gaps where nothing else helps.
-- **gnome-remote-desktop has no timeout for an acknowledgement that does
+- **GNOME Remote Desktop has no timeout for an acknowledgement that does
   not come** (grd-rdp-gfx-frame-controller.c, 51.0): a frame held back
   stops new pictures for as long as it is held, and a hold with no bound in
   time is a picture that never moves again.
@@ -231,7 +231,7 @@ By the rule written before the runs:
 
 So the acknowledgements go as they did, when each picture is decoded, and
 the spike is reverted; its diff is not in the tree. Why it could not work,
-read in gnome-remote-desktop 51.0's code:
+read in GNOME Remote Desktop 51.0's code:
 
 - **The threshold outgrows any short hold.** The controller lets
   `MAX(2, MIN(rtt × refresh rate + 2, refresh rate))` frames be on their way
@@ -263,7 +263,7 @@ read in gnome-remote-desktop 51.0's code:
   (grd-rdp-dvc-graphics-pipeline.c:1912-1922). A hold makes that window
   longer. Nothing in this tree has hit it; it is recorded here as read.
 
-The fix that would help is gnome-remote-desktop's: a threshold that does not
+The fix that would help is GNOME Remote Desktop's: a threshold that does not
 grow with the queue its own pictures make, or a bitrate bound on what it
 encodes (the NVIDIA encoder runs at a fixed quality with no bitrate cap,
 section 1). Reporting it upstream is the maintainer's to decide.
@@ -272,13 +272,13 @@ section 1). Reporting it upstream is the maintainer's to decide.
 
 Asked by the maintainer once the fade was deployed (2026-12-11): "so is this
 the best we can do to avoid this sort of issues? is this how other clients
-implement it?" Answered by reading, the same evening: gnome-remote-desktop
+implement it?" Answered by reading, the same evening: GNOME Remote Desktop
 51.0 and FreeRDP 3.34.1 and 3.34.2, Apache Guacamole's client and server,
 IronRDP and its gateway, xrdp, Sunshine, Moonlight and Selkies in source,
 and Microsoft's specifications and documentation. **Nothing was run or
 measured for this section**: every statement in it is read in source or in a
 specification, and what is inferred is said to be. A second pass held the 83
-findings read from gnome-remote-desktop's, FreeRDP's and the gateways' source
+findings read from GNOME Remote Desktop's, FreeRDP's and the gateways' source
 to the lines they cite: 75 stood as written, 8 were corrected in a detail,
 none was refuted. What is said of Microsoft's design and of the other
 remoting systems had no second pass.
@@ -323,7 +323,7 @@ None fades, and none has a target that follows the lateness it measures.
   lets a server declare priority classes for its dynamic channels: Windows
   declares them (read off this project's recordings, none of which has
   sound, so the class of its sound channel is not known), and FreeRDP's
-  server library, which gnome-remote-desktop is built on, speaks version 1,
+  server library, which GNOME Remote Desktop is built on, speaks version 1,
   which has none.
 - **A stream of its own for the sound.** SPICE (a TCP connection a channel),
   Sunshine and the WebRTC systems (UDP), and Windows' native clients (UDP
@@ -333,7 +333,7 @@ None fades, and none has a target that follows the lateness it measures.
   back by the lag the browser reports. It reads the session, which this
   proxy by design cannot (CLAUDE.md, Proxy deployment model).
 
-### 7.3 gnome-remote-desktop 51.0 has none of these
+### 7.3 GNOME Remote Desktop 51.0 has none of these
 
 - **No bound on a picture's bytes**: NVIDIA's encoder runs VBR with an
   average and a maximum bit rate of 0 at target quality 22
@@ -393,7 +393,7 @@ in `ideas.md` (Browser page); none of it is built.
 
 Left as it is (2026-12-12, the maintainer: "if we are already doing more and
 beyond what others do, i think we should leave it like it is"). The remedy
-for the cause is gnome-remote-desktop's: a bitrate bound on what it encodes,
+for the cause is GNOME Remote Desktop's: a bitrate bound on what it encodes,
 a window that does not grow with its own backlog, or no new frame while its
 socket has not taken the last, as FreeRDP's own server does. Reporting it
 upstream is the maintainer's to decide.

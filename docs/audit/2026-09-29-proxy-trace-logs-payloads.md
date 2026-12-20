@@ -1,4 +1,4 @@
-# Audit: the proxy's websocket library logs frame payloads at `trace` (2026-09-29)
+# Audit: the proxy's WebSocket library logs frame payloads at `trace` (2026-09-29)
 
 Found by the review of the clipboard's wave 1 proxy track, while
 testing that the relay logs no form of a clipboard text. The defect is older than

@@ -39,7 +39,7 @@ Before remo-client trusts the remote computer, it checks the computer's
 certificate, its proof of who it is, so it cannot be fooled into talking to
 an impostor. How it checks is set on the proxy: against a certificate
 authority, against a pinned key, or, for a test box, not at all (see
-[choose how the browser checks the rdp server](install.md#choose-how-the-browser-checks-the-rdp-server)).
+[choose how the browser checks the RDP server](install.md#choose-how-the-browser-checks-the-rdp-server)).
 As a second safeguard, remo-client sends your password only
 through a sign-in that is tied to that certificate. If someone in the middle
 posed as the remote computer, your sign-in would name their certificate
@@ -77,7 +77,7 @@ The certificate check in remo-client follows a policy the proxy sends it,
 made from the proxy's flags: the system's trust store plus your own
 certificate authorities, a pinned key, or, with `--insecure-server-tls`, only
 that the server holds the key of the certificate it shows (see
-[choose how the browser checks the rdp server](install.md#choose-how-the-browser-checks-the-rdp-server)).
+[choose how the browser checks the RDP server](install.md#choose-how-the-browser-checks-the-rdp-server)).
 
 - Letting the proxy choose adds no trust in it, since it serves the checking
   code anyway.

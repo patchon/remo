@@ -100,7 +100,7 @@ beside them it was cut to `Every conne` on a phone.
   container query and the 560 px query gone; `carouselLeft`'s cases; the
   rows' container query scoped to the panes; About's commit, Copy, link
   and heading.
-- On the phone against testhost's grd: the session window's topics across
+- On the phone against testhost's GNOME Remote Desktop: the session window's topics across
   the bar's width with no scrolling, upright and on its side; the looks
   sliding; Decoder's row stacked in the card's window; About's commit
   copied.

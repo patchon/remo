@@ -2,7 +2,7 @@
 
 Status: found by the maintainer on 2026-11-05 ("connecting from my mac now
 and i type on the < key gives me §"), Chrome 156 on a Mac with a Swedish
-keyboard, against testhost's grd under a Swedish layout. Built the same day.
+keyboard, against testhost's GNOME Remote Desktop under a Swedish layout. Built the same day.
 
 ## What happens today
 

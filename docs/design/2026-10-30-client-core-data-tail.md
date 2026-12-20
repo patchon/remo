@@ -1,7 +1,7 @@
 # Client Core Data's optional tail always goes
 
 Status: decided 2026-10-30, from the maintainer's ask to look into a warning
-FreeRDP writes in gnome-remote-desktop's journal at every connection.
+FreeRDP writes in GNOME Remote Desktop's journal at every connection.
 
 ## The warning
 
@@ -48,7 +48,7 @@ it is less than 10 mm"), `desktopOrientation` 0 (`ORIENTATION_LANDSCAPE`),
 - FreeRDP's own defaults for these settings are 1000 mm, landscape, 100 and
   100 (`libfreerdp/core/settings.c:883–892`), so a server built on FreeRDP
   that took the absent fields as its defaults read 100 % already.
-- gnome-remote-desktop reads Client Core Data's scale only when it has no
+- GNOME Remote Desktop reads Client Core Data's scale only when it has no
   Client Monitor Data to go by (`grd-rdp-monitor-config.c`,
   `grd_rdp_monitor_config_new_from_client_data`: a monitor count of 0, or
   more monitors than the mode takes), and then through
@@ -56,10 +56,10 @@ it is less than 10 mm"), `desktopOrientation` 0 (`ORIENTATION_LANDSCAPE`),
   maps anything outside 100..=500 to 0, "ignore", and keeps 100 as 100; the
   header says "Monitor scale in percent. Ignore, if 0", and a monitor at
   100 % is a monitor with no scale. This client sends Client Monitor Data to
-  every server that takes extended client data, grd included, so for grd the
+  every server that takes extended client data, GNOME Remote Desktop included, so for GNOME Remote Desktop the
   field is not read at all; the physical sizes are sanitised the same way
   (10..=10000 mm, else 0), and the orientation's 0 is landscape.
-- `deviceScaleFactor` is read by neither: grd ignores it as "deprecated
+- `deviceScaleFactor` is read by neither: GNOME Remote Desktop ignores it as "deprecated
   (Win 8.1 only)", and the spec takes the pair as one.
 
 So a tail of 0, 0, landscape, 100, 100 says what no tail said.
@@ -83,7 +83,7 @@ absence).
 - `core_data_matches_ts_ud_cs_core_for_the_default_client` holds the whole
   block, tail included, and `a_client_with_no_scale_sends_the_tail_at_100_percent`
   the tail's five values and that a scale changes the pair alone.
-- Against testhost's grd on 2026-10-30 (headless Chrome through a proxy
+- Against testhost's GNOME Remote Desktop on 2026-10-30 (headless Chrome through a proxy
   built from this change, the test account signed in at 1280 × 800 at
   100 %): Statistics said 1280 × 800, the greeter's picture came as before,
   and the login's two connections (the system daemon's and the handover

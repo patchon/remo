@@ -180,7 +180,7 @@ names the others under "merged".
 | PRX-01 | proxy | `main.rs:40-41`, `Makefile:76,80,101` | security | critical | confirmed | Default `--listen` to `127.0.0.1:8081`; Makefile serve targets pass loopback or a `LISTEN` variable. Test `args_default_listen_is_loopback` |
 | SEC-02 | core | `protocol/nla/cssp.rs:50-52` | security | high | confirmed | Derive server-to-client keys, unseal and verify the server pubKeyAuth (constant-time) before sending TSCredentials. Test `cssp_authenticate_rejects_wrong_server_pub_key_auth` |
 | SEC-05 | core | `protocol/tpkt.rs:22-24`, `x224.rs:147-149` | security | high | confirmed | Trace hex dump of sent PDUs prints the first 64 bytes of Client Info, i.e. the start of the password; skip the dump for SEC_INFO_PKT. Merged: WASM-01 (the browser sink via `?log=trace`, whose console the headless harness writes to disk). Test `tpkt_trace_dump_skips_client_info` |
-| PRX-02 | proxy | `main.rs:300,537,225-229` | security | high | confirmed | Default-deny target policy checked against every address from `lookup_host`, then connect to the checked `SocketAddr`; today the first websocket frame is written to any target before any check, and the `ERROR: {io::Error}` text is a port-scan oracle. Tests `target_policy_denies_by_default`, `target_policy_checks_every_resolved_address` |
+| PRX-02 | proxy | `main.rs:300,537,225-229` | security | high | confirmed | Default-deny target policy checked against every address from `lookup_host`, then connect to the checked `SocketAddr`; today the first WebSocket frame is written to any target before any check, and the `ERROR: {io::Error}` text is a port-scan oracle. Tests `target_policy_denies_by_default`, `target_policy_checks_every_resolved_address` |
 | PRX-03 | proxy | `main.rs:295-303` | security | high | confirmed | Reject `/ws` upgrades whose Origin is not in a configured list (default: own Host); reject a missing Origin. Tests `ws_handler_rejects_foreign_origin`, `ws_handler_rejects_missing_origin` |
 | WASM-03 | wasm | `static/index.html:465-466` | security | high | confirmed | The page picks `ws://` on any `http://` origin, so on the shipped `make serve` default the password and every keystroke cross the LAN in clear; refuse to send credentials when `!isSecureContext` and require `wss` off localhost. Under a TLS-terminating front proxy: low. Test `wsUrlFor refuses ws:// on a non-localhost http origin` (input.test.mjs) |
 | CP-01 | core | `protocol/zgfx.rs:498-536` | security | high | confirmed | A match distance beyond the history extent underflows `HISTORY_SIZE + history_idx - distance` and panics the session on any RDPGFX payload; validate distance, bail on an invalid token. Test `zgfx_match_distance_beyond_history_does_not_panic` |
@@ -199,7 +199,7 @@ names the others under "merged".
 | SEC-07 | core | `protocol/nla/cssp.rs:76-87` | bug | medium | confirmed | TSRequest length unbounded (`30 84 FF FF FF FF` buffers whatever the server streams); cap at 64 KiB and ≤ 4 length octets. Test `cssp_recv_ts_request_rejects_oversized_length` |
 | SEC-08 | core | `protocol/nla/ntlm.rs:330-334` | security | medium | confirmed | `getrandom(..).unwrap_or(())` silently yields an all-zero client challenge and session key; propagate the error via an injectable RNG. Test `ntlm_authenticate_fails_when_rng_fails` |
 | SEC-10 | core | `protocol/nla/cssp.rs:32,47,57` | security | medium | confirmed | CredSSP speaks version 2 only: no SHA-256 binding hash, no clientNonce, no errorCode (CVE-2018-0886 class). Advertise 6, negotiate min, implement 5+. Test `cssp_pub_key_auth_v6_uses_binding_hash` |
-| PRX-04 | proxy | `main.rs:302` | security | medium | confirmed | Websocket message/frame limits left at axum's 64 MiB / 16 MiB; RDP client PDUs are ≤ 65535 bytes. Test `ws_message_larger_than_tpkt_max_is_rejected` |
+| PRX-04 | proxy | `main.rs:302` | security | medium | confirmed | WebSocket message/frame limits left at axum's 64 MiB / 16 MiB; RDP client PDUs are ≤ 65535 bytes. Test `ws_message_larger_than_tpkt_max_is_rejected` |
 | PRX-05 | proxy | `main.rs:144-156,176-217` | security | medium | confirmed | No concurrent-session limit; `Semaphore` with `--max-sessions`. Test `relay_refuses_beyond_max_sessions` |
 | PRX-06 | proxy | `main.rs:457-517` | security | medium | confirmed | No idle timeout on the relay. Test `relay_closes_after_idle_timeout` |
 | PRX-07 | proxy | `main.rs:549,562` | security | medium | confirmed | No handshake timeout: a browser that never sends the CR, or a target that never answers the CC, holds a task forever. Tests `handle_socket_times_out_without_connection_request`, `..._when_server_sends_no_confirm` |
@@ -223,7 +223,7 @@ names the others under "merged".
 | RA-02 | core | `protocol/nla/ntlm.rs:19-46` | design | low | confirmed | Hand-rolled RC4 (stateful `Rc4Cipher` and one-shot `rc4_crypt`); replace with the RustCrypto `rc4` crate after the MS-NLMP 4.2.4.4 known-answer test exists (see section 6, phase 3) |
 | PRX-11 | proxy | `main.rs:183-189,201-207` | security | low | confirmed | `serve_https`: no TLS handshake timeout and a busy loop on accept errors. Tests `serve_https_drops_client_that_never_starts_tls`, `accept_error_backs_off` |
 | PRX-12 | proxy | `main.rs:278-293,297` | design | low | confirmed | `X-Forwarded-*` never read, so peer logs show the front proxy, not the user; nothing spoofable is trusted today. Add `client_addr(peer, headers, trusted)` honouring the header only from `--trusted-proxy`. Test `client_addr_uses_forwarded_for_only_from_trusted_proxy` |
-| PRX-13 | proxy | `main.rs:552` | security | low | confirmed | Unexpected first websocket message is logged in full; log kind and length only. Test `first_frame_mismatch_logs_only_kind_and_length` |
+| PRX-13 | proxy | `main.rs:552` | security | low | confirmed | Unexpected first WebSocket message is logged in full; log kind and length only. Test `first_frame_mismatch_logs_only_kind_and_length` |
 | PRX-15 | proxy | `main.rs:585` | bug | low | confirmed | SNI hostname is wrong for IPv6 literals. Test `sni_hostname_handles_ipv6_literal` |
 | PRX-16 | proxy | `main.rs:42-44,124-133` | bug | low | confirmed | `--static` does not disable the embedded assets as its doc says. Test `static_dir_overrides_embedded_index` |
 | PRX-17 | proxy | `Cargo.toml:21` | dead-code | low | confirmed | `tokio-tungstenite 0.23` unused (axum brings 0.24) |
@@ -300,7 +300,7 @@ was the NTLMv2 response, to attack offline.
 RDP server's TLS itself since 2026-10-10 (`docs/design/2026-10-09-browser-tls.md`), which
 changes what five rows above name. PRX-09's check is no longer one the proxy makes:
 `Args::server_tls` makes the policy of the same three flags, the proxy sends it as its
-first websocket message, and the browser's `web::Client` enforces it with `remo-tls`'s
+first WebSocket message, and the browser's `web::Client` enforces it with `remo-tls`'s
 verifiers. PRX-07's handshake steps and their timeout are gone with the
 proxy's X.224 relay; a silent peer meets the idle timeout instead, the policy frame's
 send included. PRX-14's control frame is gone, and the walker lives on in
@@ -369,7 +369,7 @@ One defect the campaign introduced was found after it ended and is recorded on i
 own, in [2026-09-21-nla-mic-regression.md](2026-09-21-nla-mic-regression.md):
 NLMP-MIC, an AUTHENTICATE that carried the Version field without claiming
 `NTLMSSP_NEGOTIATE_VERSION`, so a winpr server read the NTLM MIC eight bytes early
-and refused every login against gnome-remote-desktop. SEC-09's fix did not
+and refused every login against GNOME Remote Desktop. SEC-09's fix did not
 cause it but made it fatal, by announcing a MIC that servers had until then
 skipped. Fixed on 2026-09-21.
 
@@ -575,7 +575,7 @@ ids refer to section 2 and the area files.
 8. PRX-01 default bind `127.0.0.1`, Makefile targets follow.
 9. PRX-02 resolve-then-check target allowlist, default deny, connect to the checked
    address; the page offers a configured target list instead of free text.
-10. PRX-03 Origin (and Host) check on the websocket upgrade.
+10. PRX-03 Origin (and Host) check on the WebSocket upgrade.
 11. PRX-04, PRX-05, PRX-06, PRX-07, PRX-08, PRX-10, PRX-11, PRX-20 the limits and
     timeouts, one flag and one test each.
 12. PRX-12 `X-Forwarded-For` honoured only from `--trusted-proxy`.
@@ -593,7 +593,7 @@ ids refer to section 2 and the area files.
 19. SEC-11 one shared, checked `extract_rsa_pubkey` in core (shipped instead as the
     zero-dependency `remo-spki` crate, see 2a) (covers PRX-14); then the
     `fuzz_extract_rsa_pubkey` target.
-20. WASM-02 detach the websocket handlers on every exit path; WASM-11 validate the TLS
+20. WASM-02 detach the WebSocket handlers on every exit path; WASM-11 validate the TLS
     control record.
 
 ### Phase 3: robustness and test debt
@@ -678,7 +678,7 @@ leave the doc and format-string lints off.
 |---|---|---|
 | remo-core | aes, cipher, des, rsa, sha1, sha2, rand, bytes, futures-channel, futures-util | **real**: none of these crate names appears in `remo-core/src`. Removing them shrinks the wasm bundle and the dependency tree; the crypto ones also stop suggesting the client does things it does not (see SEC findings on which algorithms are actually implemented) |
 | remo-core | md-5 | **false positive**: the crate is `md-5` but its library name is `md5`, used in `nla/ntlm.rs` |
-| remo-proxy | tokio-tungstenite | **real**: axum's own websocket extractor is used; the crate is never referenced |
+| remo-proxy | tokio-tungstenite | **real**: axum's own WebSocket extractor is used; the crate is never referenced |
 
 Eleven real removals, all `dead-code` / low, each a one-line commit that must keep
 `make check` green (the wasm32 build in `check_wasm` is the one most likely to notice).

@@ -48,7 +48,7 @@ its clipboard." goes.
 
 ## 4. Clear: the page and the remote clipboard
 
-grd 51 sets its selection only for a client Format List that names a format
+GNOME Remote Desktop 51 sets its selection only for a client Format List that names a format
 (`grd_clipboard_update_server_mime_type_list` calls `grd_session_set_selection` only for
 a non-empty list), so an empty Format List would leave the remote copy as it is. Clear
 therefore offers an empty text: core's new `RdpSession::clear_clipboard` (wasm
@@ -122,7 +122,7 @@ headers and the brought chunks, as `zipStored` is.
 
 ## As built (2026-10-24)
 
-- Core and the wasm: `RdpSession::clear_clipboard` sends the one CF_UNICODETEXT entry a text offer lists and answers every request for it with `encode_unicode_text("")` (`00 00`), through `send_offer`, so it is an offer in every other respect; refused as NoChannel, NotShared or NotReady, never Empty; `share_clipboard_text("")` stays Empty. `RdpController.clear_remote_clipboard()` reports `{ kind: 'offer', outcome, ..., clear: true }`, every other offer `clear: false`. From grd 51.0's and mutter 51.1's source, not measured: grd converts the empty text to 0 bytes, which it takes for a failed request (`SelectionWriteDone(FALSE)`), and mutter 51.1 ignores that flag, so a paste on the remote desktop after a clear may end empty only when mutter's 15 s transfer cleanup cancels it. The desk check looks at that wait.
+- Core and the wasm: `RdpSession::clear_clipboard` sends the one CF_UNICODETEXT entry a text offer lists and answers every request for it with `encode_unicode_text("")` (`00 00`), through `send_offer`, so it is an offer in every other respect; refused as NoChannel, NotShared or NotReady, never Empty; `share_clipboard_text("")` stays Empty. `RdpController.clear_remote_clipboard()` reports `{ kind: 'offer', outcome, ..., clear: true }`, every other offer `clear: false`. From GNOME Remote Desktop 51.0's and Mutter 51.1's source, not measured: GNOME Remote Desktop converts the empty text to 0 bytes, which it takes for a failed request (`SelectionWriteDone(FALSE)`), and Mutter 51.1 ignores that flag, so a paste on the remote desktop after a clear may end empty only when Mutter's 15 s transfer cleanup cancels it. The desk check looks at that wait.
 - The page: as sections 1 to 7, with these departures kept: a copy with one file beside an empty folder is named by that file; with bundling off one Clear cross on the first row clears the whole copy, while Save or a drag clears its own row and the remote clipboard clears with the last; a link handed to the browser (Save or a drag) lives `SAVED_URL_MS` (60 s), so for that minute an old copy's blob may sit beside a new one; a stopped bringing shows no line; the Preferences group is "Files" with choices "Zip" and "Tar"; the line once whole is "Drag it into a folder or save it to your Downloads folder." ("them" for several rows).
 
 
@@ -161,7 +161,7 @@ at once, with no visible wait (check 3; the as-built note's 15 s did not show).
 Not reproduced: the maintainer also saw a zip row stay after Save and the cross, and text
 copied on the remote desktop no longer reach the box, until a reload. The harness shows
 the row back only where the server announces the same files again after the clear
-(which grd does not for its own selection: `on_remote_desktop_session_selection_owner_changed`
-returns on `session-is-owner`, grd 51.0) or where the clear is refused. If it happens
+(which GNOME Remote Desktop does not for its own selection: `on_remote_desktop_session_selection_owner_changed`
+returns on `session-is-owner`, GNOME Remote Desktop 51.0) or where the clear is refused. If it happens
 again, Copy details from the connection panel at that moment: the activity lists each
 offer, its outcome and each list from the remote desktop.

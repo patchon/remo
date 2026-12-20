@@ -4,7 +4,7 @@ Date: 2026-10-17
 Status: decided on 2026-10-17, in the maintainer's absence
 (decisions D1 to D10 below; the maintainer may overturn any). Built and checked: tasks 09
 to 11 of the implementation plan built it ("Build plan"), and
-`make live_clipboard` passed every check against grd 51.0 on testhost on 2026-10-18, the
+`make live_clipboard` passed every check against GNOME Remote Desktop 51.0 on testhost on 2026-10-18, the
 two image checks included ("Desk checks"); the browser's checks at the desk on a Mac
 are still to be made. Two choices
 this text adds to the decisions, A1 and A2, are marked as such and listed again under
@@ -35,13 +35,13 @@ holds unchanged for images.
 
 Anyone using the browser client who copies a screenshot, a picture from a web page or a
 diagram between the machine in front of them and the remote desktop. The maintainer
-asked on 2026-10-17: copying images between this computer and the remote desktop, if possible. It is: grd exchanges PNG bytes under
+asked on 2026-10-17: copying images between this computer and the remote desktop, if possible. It is: GNOME Remote Desktop exchanges PNG bytes under
 a format named `image/png` and bitmaps under `CF_DIB` (below), and every browser this
 client supports reads and writes `image/png` (the ED 6.4.1 and 6.4.2 make it mandatory).
 
-## What grd does
+## What GNOME Remote Desktop does
 
-**Source**: gnome-remote-desktop 51.0, `src/grd-clipboard-rdp.c`, fetched from
+**Source**: GNOME Remote Desktop 51.0, `src/grd-clipboard-rdp.c`, fetched from
 `https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/raw/51.0/src/grd-clipboard-rdp.c`
 on 2026-10-17 (2,677 lines).
 
@@ -50,33 +50,33 @@ on 2026-10-17 (2,677 lines).
   `GRD_CFSTR_MIME_GIF "image/gif"`; the ids it gives them are its own,
   `GRD_CF_HTML 0xD010`, `GRD_CF_PNG 0xD011`, `GRD_CF_JPEG 0xD012`, `GRD_CF_GIF 0xD013`,
   `GRD_CF_TEXT_URILIST 0xD014`.
-- **Advertising the remote clipboard to us** (`:301-353`, the switch over mutter's mime
+- **Advertising the remote clipboard to us** (`:301-353`, the switch over Mutter's mime
   types): `image/bmp` → `CF_DIB` unnamed (`:319-321`); `image/tiff` → `CF_TIFF`
   (`:322-324`); `image/gif`, `image/jpeg`, `image/png` → `0xD013`, `0xD012`, `0xD011`
   named `"image/gif"`, `"image/jpeg"`, `"image/png"` (`:325-336`); `text/html` →
   `0xD010 "HTML Format"` (`:314-318`); text → `CF_UNICODETEXT` and `CF_TEXT`
   (`:306-313`); `text/uri-list` → `0xD014 "FileGroupDescriptorW"` (`:337-350`). So a
   GNOME screenshot copied in the session reaches us as one entry, `0xD011 "image/png"`
-  (inferred: mutter offers what the application offered, and GNOME Screenshot offers
+  (inferred: Mutter offers what the application offered, and GNOME Screenshot offers
   `image/png`; task 11 measures it).
 - **Reading our Format List** (`cliprdr_client_format_list`, `:1064`; the names at
   `:1146-1169`, the ids at `:1170-1209`): an entry *named* `"image/png"`, `"image/jpeg"`
   or `"image/gif"` becomes that mime type, whatever its id; `"HTML Format"` becomes
   `text/html`; unnamed `CF_DIB` becomes `image/bmp`, `CF_TIFF` `image/tiff`;
   CF_UNICODETEXT is preferred over CF_TEXT (`:1081-1110`). Any other entry is logged at
-  `debug` as unknown (`:1206-1208`) and ignored, so our `PNG` entry costs grd nothing.
+  `debug` as unknown (`:1206-1208`) and ignored, so our `PNG` entry costs GNOME Remote Desktop nothing.
 - **Asking us for our data** (`:678`): `requestedFormatId` is the id *we* listed for that
   mime type, so a named format is requested by the id its sender chose.
 - **Serving our Format Data Request** (`cliprdr_client_format_data_request`, `:1591`;
-  the switch at `:1603-1655`): `CF_DIB` is read from mutter as `image/bmp` and converted
+  the switch at `:1603-1655`): `CF_DIB` is read from Mutter as `image/bmp` and converted
   by WinPR (`:1629-1634`, `needs_conversion`); `0xD011`, `0xD012`, `0xD013` and
   `CF_TIFF` are passed through as the application gave them (`:1635-1646`).
 - **Taking our answer** (`:2033-2049`): text, HTML, `image/bmp` and file lists go
   through `convert_client_content_for_server` (`:1809`), where our `CF_DIB` becomes
   `image/bmp` by WinPR (`:1841-1843`); every other type, `image/png` among them, is
-  handed to mutter as the bytes we sent (`:2046-2049`).
+  handed to Mutter as the bytes we sent (`:2046-2049`).
 
-So the exchange with grd is PNG bytes under the name `image/png`, each way, with
+So the exchange with GNOME Remote Desktop is PNG bytes under the name `image/png`, each way, with
 `CF_DIB` beside it where an application offers a BMP.
 
 ## Decisions (taken 2026-10-17 in the maintainer's absence)
@@ -90,7 +90,7 @@ So the exchange with grd is PNG bytes under the name `image/png`, each way, with
 - **D2. Formats.** Receiving, in this order of preference when a server list offers
   several: an entry named `image/png` or `PNG` (the bytes are a PNG and pass through as
   they are), else `CF_DIBV5` (17), else `CF_DIB` (8), both decoded by core to RGBA.
-  Offering: three entries, `image/png` (for grd), `PNG` (for Windows applications) and
+  Offering: three entries, `image/png` (for GNOME Remote Desktop), `PNG` (for Windows applications) and
   `CF_DIB` (understood everywhere; built by core from the pixels the page decoded:
   32 bpp, BI_RGB, bottom-up, alpha dropped). No JPEG, GIF or TIFF either way: the
   browser writes `image/png` only (the ED 6.4.2). The DIB is [MS-WMF]'s
@@ -184,13 +184,13 @@ Every step of the text design's sequence holds. What images add:
 2. **Remote to local.** When a server list offers an image format (`D2`'s order), the
    direction lets data come here, the channel is answered and there is copy intent (the
    text design's conditions, unchanged), core sends a Format Data Request (2.2.5.1) for
-   the id *the server listed* for the chosen entry (`0xD011` from grd, whatever id a
+   the id *the server listed* for the chosen entry (`0xD011` from GNOME Remote Desktop, whatever id a
    Windows application registered for `PNG`, or 17 or 8), and delivers the response
    (2.2.5.2) as `RemoteImage`.
 3. **Local to remote.** When the page offers an image and the direction lets it go,
-   core sends a Format List of three entries, below. grd asks at once for `0xD011`
+   core sends a Format List of three entries, below. GNOME Remote Desktop asks at once for `0xD011`
    (it maps the name to `image/png`, `:1158-1162`) and, when an application in the
-   session asks mutter for `image/bmp`, for `CF_DIB` (`:1200-1201`). Core answers from
+   session asks Mutter for `image/bmp`, for `CF_DIB` (`:1200-1201`). Core answers from
    the PNG for either of our two named ids and builds the DIB on request from the
    pixels (3.1.5.4.2, 3.1.5.4.3). A request for 13, or for anything else, is FAIL.
 
@@ -200,15 +200,15 @@ Every step of the text design's sequence holds. What images add:
 |---|---|---|
 | An image offer, long names (2.2.3.1.2.1) | Format List `[0xD011 "image/png", 0xD020 "PNG", 8 ""]` | `02 00 00 00 2a 00 00 00` `11 d0 00 00` `69 00 6d 00 61 00 67 00 65 00 2f 00 70 00 6e 00 67 00 00 00` `20 d0 00 00` `50 00 4e 00 47 00 00 00` `08 00 00 00 00 00` |
 | An image offer, short names (2.2.3.1.1.1) | the same three | `02 00 00 00 6c 00 00 00`, then each id and its 32-byte name block, the name in UTF-16LE padded with zeros |
-| grd lists `0xD011 "image/png"` | Format Data Request | `04 00 00 00 04 00 00 00 11 d0 00 00` |
+| GNOME Remote Desktop lists `0xD011 "image/png"` | Format Data Request | `04 00 00 00 04 00 00 00 11 d0 00 00` |
 | A list with CF_DIBV5 and no PNG | Format Data Request | `04 00 00 00 04 00 00 00 11 00 00 00` |
 | A list with CF_DIB alone | Format Data Request | `04 00 00 00 04 00 00 00 08 00 00 00` |
-| grd asks for `0xD011` or `0xD020` | Format Data Response OK | `05 00 01 00` dataLen, then the PNG as the page gave it |
-| grd asks for 8 | Format Data Response OK | `05 00 01 00` dataLen, then a BitmapInfoHeader and the bits |
+| GNOME Remote Desktop asks for `0xD011` or `0xD020` | Format Data Response OK | `05 00 01 00` dataLen, then the PNG as the page gave it |
+| GNOME Remote Desktop asks for 8 | Format Data Response OK | `05 00 01 00` dataLen, then a BitmapInfoHeader and the bits |
 
-**Our ids** (a choice): `0xD011` for `image/png`, the id grd uses for the same name,
+**Our ids** (a choice): `0xD011` for `image/png`, the id GNOME Remote Desktop uses for the same name,
 which makes a dump read the same both ways, and `0xD020` for `PNG`. A named format's id
-is the sender's own (MS-RDPECLIP 1.3.1.2 has registered formats identified by name; grd
+is the sender's own (MS-RDPECLIP 1.3.1.2 has registered formats identified by name; GNOME Remote Desktop
 requests by the id we listed, `:678`), so these collide with nothing; both are in Win32's
 range for registered formats, `0xC000` to `0xFFFF` (inferred from `RegisterClipboardFormat`,
 which MS-RDPECLIP does not define).
@@ -312,7 +312,7 @@ standing:
   `MAX_CLIPBOARD_IMAGE_BYTES` is `TooLarge { bytes: dataLen }`; a PNG request's data is
   `RemoteImage(Png)` with the message's own buffer (the 8 header bytes drained, no
   copy); a DIB request's data is decoded (`dib.rs`) into `RemoteImage(Rgba)`, or
-  `Unsupported`, or `TooLarge`. Empty data is `NotCopied::Failed` (inferred: grd sends
+  `Unsupported`, or `TooLarge`. Empty data is `NotCopied::Failed` (inferred: GNOME Remote Desktop sends
   FAIL for an empty selection, as for text). FAIL, a short response, a lost or dropped
   chain and the timeout end it as for text.
 - **Delivered** keeps one digest and its kind: SHA-256 of the PNG's bytes, or of `w`,
@@ -480,7 +480,7 @@ Test-first throughout; a builder's test uses literal bytes.
 
 **Core** (task 09):
 - `pdu.rs`: the offer list's bytes above, long and short; 4.1.5's dump (`0xC004
-  "Native"`, 3, 8, 17) reads `dib` and `dibv5`; grd's `0xD011 "image/png"` list; a `PNG`
+  "Native"`, 3, 8, 17) reads `dib` and `dibv5`; GNOME Remote Desktop's `0xD011 "image/png"` list; a `PNG`
   name at entry 17 of a long list is found; `Png` and `IMAGE/PNG` match, `image/pngx`
   does not; the short-name form of each; the allocation property unchanged.
 - `dib.rs`: decode 24 bpp with an odd width (padding), 32 bpp BI_RGB bottom-up and
@@ -538,7 +538,7 @@ same host):
 - **Remote to local**: type `wl-copy --type image/png < <fixture>` and Enter; expect
   `RemoteImage(Png)` whose SHA-256 is the file's.
 - **Local to remote**: offer the fixture's bytes with its pixels (decoded in the test
-  with a dev-dependency, or a pixel buffer of the right size: grd asks for the PNG, not
+  with a dev-dependency, or a pixel buffer of the right size: GNOME Remote Desktop asks for the PNG, not
   the DIB); then type `wl-paste --list-types | wl-copy` and read back text that holds
   `image/png`, then `wl-paste --type image/png | sha256sum | wl-copy` and read back
   the file's digest.
@@ -553,14 +553,14 @@ on the remote clipboard before its digest was read. 12 compares the delivered PN
 the fixture byte for byte and its IHDR's size with the fixture's. The digest is
 `sha256sum`'s on the host, so the crate takes no hash dependency.
 
-**Run of 2026-10-18**, testhost, Fedora 45, gnome-remote-desktop 51.0-1.fc45,
-mutter 51.1-1.fc45, wl-clipboard 2.3.0-2.fc45, the build of task 11 with task 10 in it,
+**Run of 2026-10-18**, testhost, Fedora 45, GNOME Remote Desktop 51.0-1.fc45,
+Mutter 51.1-1.fc45, wl-clipboard 2.3.0-2.fc45, the build of task 11 with task 10 in it,
 157 s, `test result: ok`. Every check's line, verbatim:
 
 ```
 check 1 greeter, offer: passed: Sent
 check 1 greeter, copied back: passed: Some(RemoteText(ClipboardText(28 bytes)))
-check 2 the user's session is ready again: passed: 2 inits and 2 empty Format Lists in the run; on the new connection 1 init(s), 1 empty Format List(s), 0 offer(s) sent and 0 request(s) from grd
+check 2 the user's session is ready again: passed: 2 inits and 2 empty Format Lists in the run; on the new connection 1 init(s), 1 empty Format List(s), 0 offer(s) sent and 0 request(s) from GNOME Remote Desktop
 check 3 5 kB through Text Editor: passed: Some(RemoteText(ClipboardText(5008 bytes)))
 check 3 100 kB through Text Editor: passed: Some(RemoteText(ClipboardText(100008 bytes)))
 check 5 the received text offered back: passed: AlreadyThere
@@ -579,15 +579,15 @@ check 13 the session's image/png is the fixture: passed: the fixture's SHA-256 r
 check 12 an image from the remote: passed: Some(RemoteImage(Png(48x48, 1704 bytes))), the fixture is 48x48, 1704 bytes
 check 7 after a reconnect: passed: before the first press: 1 server list(s) and [] delivered; pasted back: Some(RemoteText(ClipboardText(31 bytes)))
 check the test account logged out: passed: no session left
-check 9 grd's journal: passed: no [RDP.CLIPRDR] line, no CheckEventHandle failure
+check 9 GNOME Remote Desktop's journal: passed: no [RDP.CLIPRDR] line, no CheckEventHandle failure
 check 10 no marker in the log: passed: 248 [cliprdr] lines and 12148 [TPKT] dumps captured; no marker in any record
 ```
 
 What it measured: our three-entry list (`image/png`, `PNG`, CF_DIB) reaches the
-session as `image/png` and `image/bmp`, `PNG` ignored, as "What grd does" read in the
-source; grd fetched `image/png` by our id and handed mutter our bytes unchanged; and a
+session as `image/png` and `image/bmp`, `PNG` ignored, as "What GNOME Remote Desktop does" read in the
+source; GNOME Remote Desktop fetched `image/png` by our id and handed Mutter our bytes unchanged; and a
 `wl-copy --type image/png` in the session reached core as one PNG, passed through
-unchanged (the inference under "What grd does" about a GNOME application's
+unchanged (the inference under "What GNOME Remote Desktop does" about a GNOME application's
 `image/png`, measured for `wl-copy`, not for GNOME Screenshot). Check 10's needles are
 the text markers only: no form of the fixture's bytes is searched for in the log, as
 the fixture is a public file and core's dumps of `cliprdr` print no user data.
@@ -597,10 +597,10 @@ loop): in Chrome, Safari and Firefox, each in one window and in Use all screens:
 - a GNOME screenshot (Print Screen, copy) in the session, then Cmd+V into Preview's
   "New from Clipboard": the picture arrives, the status line names its size;
 - the same with Ctrl+C in GIMP on a selection (a list with `image/png` and perhaps
-  `image/bmp`: which grd lists, and which core fetched, read from the `debug` log);
+  `image/bmp`: which GNOME Remote Desktop lists, and which core fetched, read from the `debug` log);
 - Ctrl+Shift+Cmd+4 on a Mac, then Cmd+V into GIMP's "Paste as New Image" in the
   session; and Chrome's "Copy image" on a JPEG in a web page, likewise;
-- text copied from LibreOffice Writer in the session: does grd's list carry an image
+- text copied from LibreOffice Writer in the session: does GNOME Remote Desktop's list carry an image
   beside the text, and does D3 then fetch a picture of the paragraph? (the open
   question below);
 - a 3840 × 2160 screenshot each way (near the cap), timing the paste's hold;
@@ -609,9 +609,9 @@ loop): in Chrome, Safari and Firefox, each in one window and in Use all screens:
 
 ## Not in this step
 
-- Files (`FileGroupDescriptorW`, File Contents, grd's FUSE mount): browsers cannot put
+- Files (`FileGroupDescriptorW`, File Contents, GNOME Remote Desktop's FUSE mount): browsers cannot put
   files on the local clipboard.
-- HTML (`"HTML Format"`, grd's `0xD010`), in either direction.
+- HTML (`"HTML Format"`, GNOME Remote Desktop's `0xD010`), in either direction.
 - Other image formats: JPEG, GIF, TIFF, CF_BITMAP, metafiles; DIBs of 1, 4, 8 or 16 bpp
   and compressed DIBs.
 - Automatic mode reading local images (A2).
@@ -659,13 +659,13 @@ For the maintainer; the build goes ahead on the answer written after each.
    checked at the test desk on 2026-11-02: a 32 bpp BMP with a V5 header, an
    alpha mask and every alpha byte 0, put on the session's clipboard alone with
    `wl-copy --type image/bmp`, came as CF_DIB and was pasted on a Mac opaque.
-3. **JPEG passthrough.** grd lists `image/jpeg` for an application that copies JPEG;
+3. **JPEG passthrough.** GNOME Remote Desktop lists `image/jpeg` for an application that copies JPEG;
    core could fetch it and the page decode and re-encode it as PNG. Not built.
 4. **Automatic mode** reading local images (A2), which needs an echo rule that survives
    Chrome's transcoding (a pixel digest computed by the page). Not built.
 5. **D3 against copied text that carries a picture** (A1's reason, in the other
    direction): if LibreOffice or Office in a session lists an image beside copied text,
-   D3 fetches a picture of the paragraph. The desk check says whether grd's lists do;
+   D3 fetches a picture of the paragraph. The desk check says whether GNOME Remote Desktop's lists do;
    if they do, text first when both are listed may be the better rule. Built as D3.
    Answered 2026-10-25 at the test desk (Chrome on a Mac): text copied in
    LibreOffice Writer on the remote desktop arrives here as text, so D3 stands.

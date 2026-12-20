@@ -18,7 +18,7 @@ The remote desktop repeats a held key itself. On GNOME under Wayland the
 application repeats a key it was told is pressed and not yet released, after
 the compositor's delay and at its rate. testhost's session has the defaults
 (`org.gnome.desktop.peripherals.keyboard`: `repeat` true, `delay` 500 ms,
-`repeat-interval` 30 ms). grd passes on the press and the release as they
+`repeat-interval` 30 ms). GNOME Remote Desktop passes on the press and the release as they
 arrive.
 
 About 30 letters at 30 ms after 500 ms means the release reached the
@@ -98,7 +98,7 @@ By the maintainer on testhost's deployment (2026-10-29).
 
 - **Turning off key repeat on the remote desktop.** A held Backspace or arrow
   would then not repeat. The page forwards the browser's own repeats, but
-  whether grd turns a second press of a held key into a character is not
+  whether GNOME Remote Desktop turns a second press of a held key into a character is not
   measured.
 - **A longer repeat delay on the remote desktop.** It makes repeated letters
   rarer, not gone, and makes every key held on purpose slower to repeat.

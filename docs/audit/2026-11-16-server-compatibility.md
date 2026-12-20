@@ -1,11 +1,11 @@
 # Server compatibility: a test plan
 
 Asked for by the maintainer on 2026-11-16: test remo against RDP servers
-other than testhost's gnome-remote-desktop, across RDP versions and operating
+other than testhost's GNOME Remote Desktop, across RDP versions and operating
 systems, to see at least that the simple things work: a sign-in, the
 picture, the pointer and keys, sound, the clipboard.
 
-The README's Compatibility table says of every server but grd 51 "Not yet
+The README's Compatibility table says of every server but GNOME Remote Desktop 51 "Not yet
 tested; built to the specifications". This round replaces that line with
 what was seen. It is a plan, not yet a record: section 9 is where the
 results go.
@@ -28,7 +28,7 @@ RemoteApp.
 
 ## 2. What remo asks a server for (from the code)
 
-This is what predicts where a server other than grd will differ.
+This is what predicts where a server other than GNOME Remote Desktop will differ.
 
 | Area | What remo does | Where |
 |---|---|---|
@@ -45,7 +45,7 @@ This is what predicts where a server other than grd will differ.
 | Keys | Scancodes, fast-path where the server allows it. Unicode key events (Keys, the phone's keyboard) only to a server with `INPUT_FLAG_UNICODE`. | `pdu/fastpath_input.rs` |
 | Keyboard layout | The browser's login always names **`0x0409`, US English**: the wasm sets no other. | `client/options.rs` |
 | Resize | MS-RDPEDISP, one monitor or a layout. A server without it keeps its size. | `protocol/rdpedisp.rs` |
-| Reconnect | No auto-reconnect cookie. A reconnect signs in again with the password in the card's field, and passes grd's routing token as `rejoin`. | `pdu/caps.rs` (CL-58) |
+| Reconnect | No auto-reconnect cookie. A reconnect signs in again with the password in the card's field, and passes GNOME Remote Desktop's routing token as `rejoin`. | `pdu/caps.rs` (CL-58) |
 
 ## 3. The servers
 
@@ -63,8 +63,8 @@ nearest thing.
 | W11 | Windows 11 Pro or Enterprise, current release, NLA on | The commonest RDP server there is. RDP 10.x, TLS 1.3. |
 | WS25 | Windows Server 2025 (or 2022), no RDS role | The server edition in its admin mode, two sessions, no licensing. |
 | XRDP | xrdp 0.10 with xorgxrdp over Xfce, on Debian 13 | The commonest Linux server. No NLA, its own sign-in window, its own graphics choices. |
-| GRD-SW | gnome-remote-desktop in a VM with **no hardware H.264 encoder**, Fedora 45, grd 51 | `todo.md`'s "No picture from a grd without a hardware H.264 encoder": the measurement that item asks for first. |
-| GRD-U | gnome-remote-desktop on Ubuntu 24.04 (grd 46), Remote Login | Another grd version and another distribution's build. |
+| GRD-SW | GNOME Remote Desktop in a VM with **no hardware H.264 encoder**, Fedora 45, GNOME Remote Desktop 51 | `todo.md`'s "No picture from a GNOME Remote Desktop without a hardware H.264 encoder": the measurement that item asks for first. |
+| GRD-U | GNOME Remote Desktop on Ubuntu 24.04 (GNOME Remote Desktop 46), Remote Login | Another GNOME Remote Desktop version and another distribution's build. |
 
 ### Tier 2: breadth
 
@@ -72,7 +72,7 @@ nearest thing.
 |---|---|---|
 | W10 | Windows 10 22H2 Pro, from the consumer image (Microsoft took the Enterprise evaluation down with the end of support) | Still everywhere. RDP 10.x of an older build, TLS 1.2. |
 | WS19 | Windows Server 2019 or 2016 | The first 10.x servers; TLS 1.2 alone. |
-| XRDP9 | xrdp 0.9 on Ubuntu 22.04 or Debian 12 | No graphics pipeline at all: the legacy bitmap path, which grd never uses. |
+| XRDP9 | xrdp 0.9 on Ubuntu 22.04 or Debian 12 | No graphics pipeline at all: the legacy bitmap path, which GNOME Remote Desktop never uses. |
 | KRDP | KDE's krdp, Plasma 6 | A third Linux server, H.264 through the pipeline. |
 | SHADOW | FreeRDP's shadow server (`freerdp-shadow-cli`) over an X display | A server whose security and graphics are switches: the way to force one path at a time. |
 
@@ -276,7 +276,7 @@ it says. Passes when what was copied is what is pasted.
    server's reason, no reconnect.
 3. Cut the VM's link for 10 s (`virsh domif-setlink`): the picture greys,
    then answers again. Cut it for 60 s: the page reconnects by itself into
-   the same session. Noted: what a server that is not grd does with the
+   the same session. Noted: what a server that is not GNOME Remote Desktop does with the
    rejoin token.
 4. Restart the server's RDP service, then reboot the server, while
    connected: the page says what happened and comes back or gives up with a
@@ -314,7 +314,7 @@ every server unattended; synthetic input proves nothing about S4 and S5.
 - **xrdp.** Its sign-in window (no NLA: the card's password is not sent).
   0.10 with its graphics pipeline on and off in `xrdp.ini`; which codec a
   distribution's build sends is read from Logs.
-- **grd.** GRD-SW with the journal's `[HWAccel` lines kept. GRD-U in both of
+- **GNOME Remote Desktop.** GRD-SW with the journal's `[HWAccel` lines kept. GRD-U in both of
   its modes.
 - **SHADOW.** One run per switch: pipeline off (the legacy path), NSCodec,
   each security setting.
@@ -332,7 +332,7 @@ be confirmed or struck, and the first four decide what work follows.
    answers are worth a spike first: asking Windows for full-screen AVC444
    by the capability flags, and a way to leave the pipeline out so Windows
    falls back to bitmap updates, which remo does decode.
-2. **GRD-SW shows no picture**, as `todo.md` already reads from grd's
+2. **GRD-SW shows no picture**, as `todo.md` already reads from GNOME Remote Desktop's
    source. Every Linux VM and every machine without NVENC or a VA-API
    encoder is this case.
 3. **The remote keyboard layout is US** on Windows whatever the person
@@ -347,7 +347,7 @@ be confirmed or struck, and the first four decide what work follows.
    Save Session Info, Set Error Info with a reason, a monochrome or
    inverting pointer (the I-beam), auto-detect at Windows' own pace. Each
    is read to the specification and never against the real thing.
-8. **A reconnect to Windows is slower than to grd** (a full sign-in, no
+8. **A reconnect to Windows is slower than to GNOME Remote Desktop** (a full sign-in, no
    rejoin), and what Windows does with the routing token is unknown.
 
 ## 9. Recording
@@ -362,7 +362,7 @@ show it. Each is then fixed, or decided, in a commit of its own
 The server's side of a failure: on Windows, Event Viewer's
 `Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational` and
 `TerminalServices-LocalSessionManager/Operational`; on xrdp,
-`/var/log/xrdp.log` and `xrdp-sesman.log`; on grd, its journal.
+`/var/log/xrdp.log` and `xrdp-sesman.log`; on GNOME Remote Desktop, its journal.
 
 | Server | Build of remo | S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -380,12 +380,12 @@ The server's side of a failure: on Windows, Event Viewer's
 
 From `RUST_LOG=debug make live_login` at master `bbe82e4` with SC-1's fix,
 the harness's native client. Every guest was trusted by its pin; with no
-pin each login was refused naming it (R-CERT), the two grd guests'
+pin each login was refused naming it (R-CERT), the two GNOME Remote Desktop guests'
 certificates as a CA used as an end entity, as testhost's is.
 
 | | XRDP | GRD-SW | GRD-U |
 |---|---|---|---|
-| Server | xrdp 0.10.1, xorgxrdp 0.10.2, Debian 13 | gnome-remote-desktop 51.0, FreeRDP 3.33.1, Fedora 45 | gnome-remote-desktop 46.3, Ubuntu 24.04 |
+| Server | xrdp 0.10.1, xorgxrdp 0.10.2, Debian 13 | GNOME Remote Desktop 51.0, FreeRDP 3.33.1, Fedora 45 | GNOME Remote Desktop 46.3, Ubuntu 24.04 |
 | Security selected | TLS alone (flags `0x01`) | CredSSP (flags `0x0b`), RDSTLS after the redirect | CredSSP (flags `0x0b`), RDSTLS after the redirect |
 | TLS | 1.3, AES-256-GCM, X25519MLKEM768 | 1.3, AES-256-GCM, X25519MLKEM768 | 1.3, AES-256-GCM, X25519 |
 | Server key | RSA 2048 | RSA 3072 (the lab's own) | RSA 3072 (the lab's own) |
@@ -435,7 +435,7 @@ desktop with the AVC 444 policy on. An unactivated Windows 10 Pro hosts
 Remote Desktop, which no official page had said.
 
 Without a pin both were refused naming it (`UnknownIssuer`: a self-signed
-certificate that is no CA, where grd's is a CA used as an end entity).
+certificate that is no CA, where GNOME Remote Desktop's is a CA used as an end entity).
 
 ### What each server sends (S1, headless, 2026-11-16)
 
@@ -594,7 +594,7 @@ core skips.
   was 0, the AND bit, so every transparent pixel came out opaque black.
   Counted on the other servers with a spike's line, reverted: Windows 11
   (64 x 64: 493 pixels with alpha, 3,603 with alpha 0 and the AND bit 1),
-  Server 2019 (two of 32 x 32) and Fedora's gnome-remote-desktop (64 x 64,
+  Server 2019 (two of 32 x 32) and Fedora's GNOME Remote Desktop (64 x 64,
   no AND mask at all) send no pixel with alpha 0 and the AND bit 0, so
   only xorgxrdp met that reading. xrdp's own sign-in window's pointer is
   drawn right. Fixed in core: a 32 bpp pointer with any alpha is read by
@@ -704,7 +704,7 @@ core skips.
      and codes the video's rectangle alone: the stream's regionRects name
      it, and the rest of each decoded picture is the decoder's green. Core
      handed every picture on to be drawn at its surface's size, which is
-     exact for gnome-remote-desktop, whose pictures are the surface. Now
+     exact for GNOME Remote Desktop, whose pictures are the surface. Now
      each `H264NalEvent` carries its regions, core's
      `PictureClip::painted` places them and cuts them to the picture's
      clip, and the page paints only those (`clipToRects`); a picture
@@ -722,7 +722,7 @@ core skips.
      (`rdpgfx/regions.rs`): each picture's rectangles, less whatever core
      paints over them; a copy or a cache entry is taken from the buffer
      wherever it does not meet that region, and a picture that names the
-     whole surface, as gnome-remote-desktop's first does, loses the whole
+     whole surface, as GNOME Remote Desktop's first does, loses the whole
      as before.
   3. **A bitmap could be painted before a picture sent ahead of it.** A
      bitmap is painted as it comes and an H.264 picture a decode and an
@@ -767,13 +767,13 @@ core skips.
      the formats come **once something plays**, and not before: a session
      on a silent desktop reads `Waiting for the remote desktop to set up
      sound` until the first sound, then PCM at 44.1 kHz. xrdp (its device
-     redirection at version 1.12) and gnome-remote-desktop take the
+     redirection at version 1.12) and GNOME Remote Desktop take the
      channel and play as before. FreeRDP is sent AAC there; remo offers
      PCM and Opus, so Windows picks PCM.
 
   Checked after: the video playing, the browser closed, the Start menu
   and File Explorer opened, each drawn whole; testhost's own
-  gnome-remote-desktop through `tools/perf_session.py`'s scroll and
+  GNOME Remote Desktop through `tools/perf_session.py`'s scroll and
   typing; sound played on four Windows guests, on xrdp as a temporary
   account, and on both lab GNOME guests. Not checked: a hardware decoder,
   Use all screens against Windows, and AVC444, which no server at hand
@@ -802,7 +802,7 @@ core skips.
      ends SC-19's third cause for such a surface: a frame's bitmaps and
      its picture are drawn in the server's order (2 holds of
      `video.rcap`, up to 520 pixels). A surface that is H.264 alone, as
-     gnome-remote-desktop's all are, is drawn by the page as before.
+     GNOME Remote Desktop's all are, is drawn by the page as before.
      Found on the way: Chrome 158 asked to copy from an odd corner of a
      4:2:0 picture copies from the even one before it and says nothing,
      where WebCodecs has it throw; core asks for even corners alone.
@@ -833,10 +833,10 @@ core skips.
   layer is to hold to the budget.
 
 - **SC-35. A text that takes over four seconds to upload is pasted as
-  nothing on gnome-remote-desktop, and uploaded twice. The server's own
+  nothing on GNOME Remote Desktop, and uploaded twice. The server's own
   deadline; worked round in remo 2026-11-24.** Found 2026-11-24 while
   measuring a paste of 2.5 MB against the sound on testhost's
-  gnome-remote-desktop 51.0: with the upload held to 10 Mbit/s the text,
+  GNOME Remote Desktop 51.0: with the upload held to 10 Mbit/s the text,
   5.2 MB as CF_UNICODETEXT, takes 4.2 s, nothing was pasted, the browser
   sent the text twice, and the server logged `Possible protocol
   violation: Client did not send format data response (Timeout reached)`;
@@ -869,10 +869,10 @@ core skips.
   do not run. GNOME's own doing; nothing of remo's.** The maintainer's
   question of 2026-11-25: a web dashboard in Chrome on testhost's
   desktop slid its cards open and shut with no animation, as under
-  Chrome's energy saver, which was not on. Read off testhost (gnome-shell
-  51.1, gnome-remote-desktop 51.0, xdg-desktop-portal-gnome 51.0, Chrome
-  159 beta) and off the sources: gnome-remote-desktop starts every session
-  with `disable-animations` true (`src/grd-session.c`); gnome-shell turns
+  Chrome's energy saver, which was not on. Read off testhost (GNOME Shell
+  51.1, GNOME Remote Desktop 51.0, xdg-desktop-portal-gnome 51.0, Chrome
+  159 beta) and off the sources: GNOME Remote Desktop starts every session
+  with `disable-animations` true (`src/grd-session.c`); GNOME Shell turns
   animations off while a remote access handle that says so exists
   (`_shouldEnableAnimations` in `js/ui/main.js`), and its
   `org.gnome.Shell.Introspect` then says `AnimationsEnabled` false, which
@@ -885,37 +885,37 @@ core skips.
   `--force-prefers-no-reduced-motion` (its opposite,
   `--force-prefers-reduced-motion`, was seen to work in a headless Chrome,
   which reports no reduced motion by itself, so this direction was not
-  shown), and gnome-shell has `--force-animations`, which brings back the
+  shown), and GNOME Shell has `--force-animations`, which brings back the
   desktop's own animations too, more picture to send for no gain. Said in
   the readme's Compatibility.
 
-- **SC-39. gnome-remote-desktop's microphone gives no sound for a whole
+- **SC-39. GNOME Remote Desktop's microphone gives no sound for a whole
   recording, at some recording starts. A PipeWire race that its own
   stream setting walks into; nothing of remo's, and nothing a client can
   change. One setting on the server removes it, which testhost and the lab's
   guest have. Not reported upstream.** Found
   2026-12-04 with the `microphone` check
   (`docs/design/2026-12-03-camera-microphone-and-usb.md`) on the lab's
-  Fedora guest, gnome-remote-desktop 51.0 with PipeWire 1.6.11, WirePlumber
+  Fedora guest, GNOME Remote Desktop 51.0 with PipeWire 1.6.11, WirePlumber
   0.5.19 and Firefox 160 as the guest's browser: 7 of 15 runs that morning
   heard silence while the microphone was shared, and 1 of 8 that afternoon.
   In the silent runs the page had sent the sound (Statistics' Devices:
   about 759 packets in 6 s, 1 or 2 of them silence, the level -6 to -8 dB),
-  and gnome-remote-desktop's own debug log is the log of a run that works:
+  and GNOME Remote Desktop's own debug log is the log of a run that works:
   an `AUDIO_INPUT` channel, the client's version and formats, the Format
   Change, `Received Open Reply PDU, HRESULT: 0`, and no warning. A second
   listener on its source (`parec -d grd_remote_audio_source`) read the
   tones in runs that worked and nothing in silent ones, and as it linked
-  gnome-remote-desktop logged `PipeWire stream error: error get output
+  GNOME Remote Desktop logged `PipeWire stream error: error get output
   format: No such file or directory` and tore its audio input down for the
   rest of the connection. The channel opened twice within milliseconds,
   which the first night's run took for the cause, is not it: such runs
   played the tones whole as often as not.
 
   **The cause, traced that afternoon** with PipeWire's debug logging on
-  both its daemon and gnome-remote-desktop, a silent start read line by
+  both its daemon and GNOME Remote Desktop, a silent start read line by
   line (the traces, the scripts and the counts are kept outside the tree).
-  gnome-remote-desktop makes its microphone source as a PipeWire stream
+  GNOME Remote Desktop makes its microphone source as a PipeWire stream
   with `node.suspend-on-idle = true` (`set_up_audio_source` in
   `src/grd-rdp-dvc-audio-input.c`, the same in 51.0 and on its master). A
   stream's node lives twice, in the PipeWire daemon and in the client that
@@ -935,20 +935,20 @@ core skips.
   it). After either, the node runs with no format on its output ports and
   gives nothing; the daemon still holds its ports as configured, so a
   recorder that connects then is refused with the error above, and
-  gnome-remote-desktop ends its audio input for the connection. What sets
+  GNOME Remote Desktop ends its audio input for the connection. What sets
   it off is a recording application that pauses and resumes its capture
   stream within milliseconds of starting it: Firefox does (6 ms after the
   stream starts, for 7 ms, in the traced start); `parec` does not, 0 silent
   of 16.
 
   **Nothing in remo changes it, and nothing in remo can see it.** It is
-  settled before gnome-remote-desktop opens `AUDIO_INPUT` (in the traced
+  settled before GNOME Remote Desktop opens `AUDIO_INPUT` (in the traced
   start the source was broken 276 ms before `Trying to open DVC`), or
   before its client's first answer has arrived; MS-RDPEAI carries no word
   back of what the server did with the sound; and the same silence was
   made with PipeWire's own tools alone, a `pw-cat` source with the property
   and a recorder that pauses and resumes: 8 silent of 81 under the logging,
-  0 of 45 with the property off, no gnome-remote-desktop and no RDP in it.
+  0 of 45 with the property off, no GNOME Remote Desktop and no RDP in it.
 
   **What removes it, measured**: a stream rule in the remote desktop's
   PipeWire client configuration that turns the property off for this one
@@ -975,29 +975,29 @@ core skips.
   source's own property, read off the session's PipeWire graph
   (`pw-dump`), was `false`, where the guest as installed says `true`. With
   the daemon on a libpipewire 1.6.11 carrying 52b23384 and no rule: 2 of 20
-  under the logging, the source never lost. gnome-remote-desktop closes its
+  under the logging, the source never lost. GNOME Remote Desktop closes its
   channel when its stream is paused, which a Pause alone gives, so it loses
   nothing by not asking to be suspended as well.
 
-  **gnome-remote-desktop reads the rule at each connection, so nothing is
+  **GNOME Remote Desktop reads the rule at each connection, so nothing is
   restarted for it.** A PipeWire client reads its configuration as it
-  makes its context, and gnome-remote-desktop makes one for a connection's
+  makes its context, and GNOME Remote Desktop makes one for a connection's
   microphone (`set_up_pipewire`, from `grd_rdp_dvc_audio_input_new`).
   Measured with the `reconnect` check, the file put in place while its
   session was running: the connection under way kept `true`, and the next
   connection to the same session, 3 s later, had `false`.
 
   **Where the rule is.** The readme's Compatibility gives it to whoever
-  runs a gnome-remote-desktop server. testhost and the lab's Fedora guest have
+  runs a GNOME Remote Desktop server. testhost and the lab's Fedora guest have
   it since 2026-12-04, one file both get from the lab's configuration as
   `/etc/pipewire/client.conf.d/50-remo-grd-microphone.conf`, whose
   comments say that it is this workaround, what was measured and when it
-  can go: once gnome-remote-desktop no longer sets the property on this
+  can go: once GNOME Remote Desktop no longer sets the property on this
   stream, or the PipeWire a server runs keeps both copies of a node in
   step. On testhost the source's property read `true` before the file was
   there and `false` at the maintainer's next connection, their own reading
   that evening. The lab's guest was then rebuilt from its template
-  (gnome-remote-desktop 51.0, PipeWire 1.6.12 as testhost has, Firefox 161):
+  (GNOME Remote Desktop 51.0, PipeWire 1.6.12 as testhost has, Firefox 161):
   the file was there from its first boot, the property `false` in each of
   12 sessions, and the tones whole in the 11 that recorded; in the first,
   a fresh desktop's first start, the guest's browser opened no microphone
@@ -1008,18 +1008,18 @@ core skips.
   shown before a desktop starts, and on the guest rebuilt once more the
   first check of all, this one, heard both tones.
 
-  Not measured: a recording on testhost itself, whose gnome-remote-desktop
+  Not measured: a recording on testhost itself, whose GNOME Remote Desktop
   51.0 and PipeWire 1.6.12 have the same code; an application other than
   Firefox and `parec`; a busy desktop, as in a call, where both windows are
   wider; which of the two orders the silent starts without logging were.
-  Not reported: a report to gnome-remote-desktop (not to set the property
+  Not reported: a report to GNOME Remote Desktop (not to set the property
   on this stream) and a request to PipeWire to backport 52b23384 are
   drafted, and the maintainer's word on 2026-12-04 was not now
   (`ideas.md`). For a person on a server without the rule: a remote
   application that hears nothing while Devices says `In use by the remote
   desktop` is helped by disconnecting and connecting again, the source
   being the connection's; stopping and starting the recording there may
-  only end it, since the next listener is what makes gnome-remote-desktop
+  only end it, since the next listener is what makes GNOME Remote Desktop
   shut its audio input.
 
 - **SC-36. On Windows the sound breaks for seconds while a large text
@@ -1031,7 +1031,7 @@ core skips.
   `WebSocket.send` takes every slice of the text within a fraction of a
   second, so whatever else the browser sends meanwhile, a sound block's
   confirmation (MS-RDPEA 2.2.3.8) among it, crosses behind megabytes of
-  text. gnome-remote-desktop's tone is whole in the same check. A way to
+  text. GNOME Remote Desktop's tone is whole in the same check. A way to
   look at is in `ideas.md` (slices paced by what the socket still holds).
   Left as it is (2026-12-14, the maintainer's word): it shows only for a
   paste of megabytes over a slow upload.
@@ -1060,7 +1060,7 @@ core skips.
   back to 175 %. The page had sent each (Statistics' Input named its
   pixel). The server's first picture of the new desktop came 48 to 230 ms
   after the resize and marks nothing: taps sent as it came were among the
-  lost. gnome-remote-desktop 51 answers only once it has changed, 0.2 to
+  lost. GNOME Remote Desktop 51 answers only once it has changed, 0.2 to
   0.4 s after it is asked, and lost none. So on a touch screen a finger's
   presses wait from a resize (`TOUCH_SETTLE_MS`): with a wait of 300 ms,
   24 taps of 24 were heard, and with the 400 ms the page has, 12 of 12. A
@@ -1071,7 +1071,7 @@ core skips.
   and not its scale, and after a desktop asked back to a lower scale it
   reads a press at twice its coordinates. Its own doing. Open: on that
   server a phone's connection wants Use full resolution off.** Found the
-  same evening the same way, on gnome-remote-desktop 46.3. The guest's
+  same evening the same way, on GNOME Remote Desktop 46.3. The guest's
   browser reads a ratio of 1 whatever scale the desktop is asked at (seen
   at SC-27, as xrdp's does), so a desktop asked for at 175 % is that many pixels with
   everything on it smaller, and at 350 % smaller still. And after the
@@ -1091,7 +1091,7 @@ core skips.
   Studio on testhost's desktop the pointer is "really tiny". That program
   is a Flatpak with the X11 socket alone, wxWidgets on GTK 3, so an X11
   client under Xwayland. Read off testhost without touching the session
-  (mutter 51.1, Xwayland 24.1.15, gnome-remote-desktop 51.0, GTK 3.24.52
+  (Mutter 51.1, Xwayland 24.1.15, GNOME Remote Desktop 51.0, GTK 3.24.52
   and 4.24.2): the monitor is at scale 2 and X11 clients count in device
   pixels (an X screen of 3600 x 2018); XSETTINGS and the X resources say a
   cursor size of 48, and GTK 3 on X11 loads 48 x 48 there, inside the
@@ -1108,8 +1108,8 @@ core skips.
   whose program sets its cursor (GTK 3, by name) has 48 x 48. With the X
   root window's cursor set at 48 by a program in the session, the content
   of a framed and of an undecorated X11 window both showed 48 x 48: a
-  window that sets no cursor shows the root's. Read in mutter 51.1
-  (`src/x11/meta-x11-display.c`): mutter defines the root's cursor at the
+  window that sets no cursor shows the root's. Read in Mutter 51.1
+  (`src/x11/meta-x11-display.c`): Mutter defines the root's cursor at the
   cursor size times the scale X11 clients are given, when it makes the X11
   display and when the cursor size or theme setting changes, and not when
   that scale changes; that X is made before the connection's monitor has
@@ -1117,7 +1117,7 @@ core skips.
   the root's at 24. GTK 4's X11 backend, which draws the frame
   (`mutter-x11-frames`), likewise keeps the cursor size it first worked
   out (`gdk/x11/gdkcursor-x11.c`). What a client gets is that image: the
-  screen cast writes the cursor's own pixels and gnome-remote-desktop
+  screen cast writes the cursor's own pixels and GNOME Remote Desktop
   changes their row and byte order alone (read: `meta-stream-source.c`,
   `grd-rdp-cursor-renderer.c`), and a monitor on that computer would show
   the same 24 device pixels (read). The page draws every pointer at the
@@ -1130,7 +1130,7 @@ core skips.
   needed once a sign-in, and again after a connection at another scale.
   On testhost a program in the desktop session does that by itself since
   2026-12-13, the deployment's own and not this tree's: it follows the
-  scale mutter gives X11 clients (`org.gnome.Mutter.X11`'s
+  scale Mutter gives X11 clients (`org.gnome.Mutter.X11`'s
   `UiScalingFactor` on the session bus) and, at its start and once after
   every change of it, sets the cursor size one higher for two seconds and
   puts back what was there. Measured on the lab's guest with it: one
@@ -1139,10 +1139,10 @@ core skips.
   where the same sign-in without it gave 24 x 24; after a connection at
   100 % they are 24 x 24 and at 200 % again 48 x 48; and the scale there
   goes to 1 whenever the client leaves, so every connection is a change
-  and a reload. On testhost, by then on mutter 51.2, whose X11 source is
+  and a reload. On testhost, by then on Mutter 51.2, whose X11 source is
   the same in this: the pointer over an X11 window's frame was 24 x 24
   before the program's start and 48 x 48 after.
-  Reported to mutter on 2026-11-24 by someone else, as issue 5239, "X11
+  Reported to Mutter on 2026-11-24 by someone else, as issue 5239, "X11
   cursors are not reloaded when the Xwayland UI scaling factor changes",
   with merge request 5498 open: there the scale went down and the pointer
   was twice the size, the cause and the remedy the same. Not built: a
@@ -1177,16 +1177,16 @@ core skips.
   cursor back while the frame callback of the one before is outstanding
   (`hw/xwayland/xwayland-cursor.c`) and sends the cursor it has when the
   pointer enters one of its surfaces, before the entry's own motion has
-  chosen the new one (`xwayland-input.c`, `dix/events.c`); mutter 51.1
+  chosen the new one (`xwayland-input.c`, `dix/events.c`); Mutter 51.1
   answers a cursor surface's frame callback only once the cursor was
   painted (`src/wayland/meta-wayland-cursor-surface.c`), and a virtual
   monitor cast with the cursor as metadata, which is what
-  gnome-remote-desktop's remote login asks for
+  GNOME Remote Desktop's remote login asks for
   (`grd-rdp-layout-manager.c`), never paints it
   (`src/backends/meta-cursor-renderer.c`,
-  `meta-stream-source-virtual.c`). Reported to mutter on 2026-11-05 by
+  `meta-stream-source-virtual.c`). Reported to Mutter on 2026-11-05 by
   someone else, as issue 5188, "X11 cursor stops updating while
-  screencasting", from mutter 50.5 on, as a regression from its merge
+  screencasting", from Mutter 50.5 on, as a regression from its merge
   request 5207, with the same reading of the two sources; open. A program
   run as a Wayland client is not affected; whether Bambu Studio can be was
   not tried.
@@ -1199,7 +1199,7 @@ core skips.
   2026-12-13: in SolidCraft on testhost's desktop "i cant click or control
   anything". That program (0.61.0, Rust on winit 0.30.13) runs as an X11
   client under Xwayland. Read off testhost without touching the session
-  (mutter 51.2, Xwayland 24.1.15; one monitor at scale 2, an X screen of
+  (Mutter 51.2, Xwayland 24.1.15; one monitor at scale 2, an X screen of
   3600 x 2018, the work area 3600 x 1922 from 0,0): the program's X
   window, 3600 x 1922, undecorated, a child of the root, was at root
   -4052,0 by X's own word, with that position in its `WM_NORMAL_HINTS` as
@@ -1216,7 +1216,7 @@ core skips.
   place for the window, plus the place inside the surface times the scale
   (`hw/xwayland/xwayland-input.c`), and the X server holds its pointer
   inside the screen (`mi/mipointer.c`), so over a window X has left of 0
-  every pointer event lands at x 0, where that window is not. mutter 51.1
+  every pointer event lands at x 0, where that window is not. Mutter 51.1
   and 51.2 tell X a window's position only when the place they give it
   differs from their own record of it, which for an ordinary window
   starts empty and is not read from X (`src/x11/window-x11.c`,
@@ -1225,9 +1225,9 @@ core skips.
   of a restored window to the work area is compiled for Windows alone,
   winit hands the position on as the user's, and what it stores is X's
   word of where the window is. Inferred, and not reproduced: on testhost
-  mutter put the window at 0,0, the work area's corner there, which is
+  Mutter put the window at 0,0, the work area's corner there, which is
   where its empty record stood already, so X was never told and kept the
-  -4052 the window was made at. Measured on the lab's Fedora guest (mutter
+  -4052 the window was made at. Measured on the lab's Fedora guest (Mutter
   51.1), through the page as it ships, with a harness of the day and an
   X11 client written for it: there the work area starts under the top
   bar, at y 64, and a window asked for at -4052,0 was at 0,64 by X's word
@@ -1237,7 +1237,7 @@ core skips.
   column (X at -3540: 10 presses of 10 across the shown window, all at
   window x 3540); a window that carries a stored negative position as its
   hint is sent off the screen by a connection of a phone's size and
-  scale, mutter then keeping 75 logical pixels of it on screen
+  scale, Mutter then keeping 75 logical pixels of it on screen
   (`src/core/constraints.c`), and stays off at 200 % again, 3 runs of 3,
   and not without a stored position; and a change of scale leaves X's
   numbers for every window as they were (no ConfigureNotify, a window
@@ -1249,11 +1249,11 @@ core skips.
   has no X window, took presses before and after a phone's visit and
   stored no position. The program ended and started again was put right
   in the lab and was not on testhost. The page's part, measured: every
-  press reached a window that X and mutter place alike at the pixel it
-  was made on. No report of this was found among mutter's issues or the
+  press reached a window that X and Mutter place alike at the pixel it
+  was made on. No report of this was found among Mutter's issues or the
   program's, by their titles, and none was made.
 
-- **SC-45. gnome-remote-desktop 51.1's system daemon aborts on an
+- **SC-45. GNOME Remote Desktop 51.1's system daemon aborts on an
   assertion when a rejoin, a connection with a routing token, is not taken
   by its handover daemon within 30 s. Its own doing, whatever the client
   does; nothing of remo's changes it. Reported as UP-48 of
@@ -1288,13 +1288,13 @@ core skips.
 
 - **SC-34. A video on Windows stuttered where testhost's own desktop played
   it smooth. remo's in part; mended 2026-11-20.** Found by the maintainer:
-  YouTube full screen on testhost's own desktop (gnome-remote-desktop, H.264
+  YouTube full screen on testhost's own desktop (GNOME Remote Desktop, H.264
   from its GPU) "almost lag free", and on Windows 11 and Server 2025 it
   "doesn't feel smooth at all". Measured on Server 2025 with the suite's
   new `fullvideo` scene, the stage's video filling 1920 x 1080: Windows
   sends 32 frames a second at most, its own cap (Microsoft documents a
   default of 30 for remote sessions, raised by `DWMFRAMEINTERVAL`; every
-  Windows recording of the round tops out at 32 or 33, gnome-remote-desktop's
+  Windows recording of the round tops out at 32 or 33, GNOME Remote Desktop's
   at 59); it sends the first 4.5 s of a video as Progressive tiles at 3.4 MB
   a second and then the video's rectangle as AVC420 at 1.8 MB a second, and
   it paces itself by the page's acknowledgements, so a page that cannot keep
@@ -1302,7 +1302,7 @@ core skips.
   surface was read back into core (SC-20), about 17 ms of the page's main
   thread a 1920 x 1080 picture, so with Chrome's CPU throttled four times
   the page took 13 pictures a second of Windows' 30, its main thread 93 %
-  busy, where gnome-remote-desktop's pictures cost it nearly nothing. Such
+  busy, where GNOME Remote Desktop's pictures cost it nearly nothing. Such
   a picture is now kept by the page, drawn at a step core puts among the
   frame's bitmaps, and read only where a copy, a cache entry or a
   ClearCodec stream takes from it
@@ -1559,7 +1559,7 @@ core skips.
   2019 and 2025 and xrdp got the same offer from the same page whole. Read
   in the guest's session through Xwayland, GNOME's clipboard itself holds
   the escaped text under `text/plain;charset=utf-8` and `UTF8_STRING`.
-  gnome-remote-desktop (46.3 and 51.0) turns a client's CF_UNICODETEXT
+  GNOME Remote Desktop (46.3 and 51.0) turns a client's CF_UNICODETEXT
   into those types through WinPR's clipboard conversion to `text/plain`
   (`convert_client_content_for_server` in `grd-clipboard-rdp.c`), and
   FreeRDP 3.32.2 made WinPR's `text/plain` "ASCII with \u escapes for all
@@ -1571,7 +1571,7 @@ core skips.
 
   Nothing in remo to change: the page offers CF_UNICODETEXT as MS-RDPECLIP
   has it, and any client's paste is escaped the same way. The fix is
-  upstream's, in gnome-remote-desktop asking WinPR for its UTF-8 types or
+  upstream's, in GNOME Remote Desktop asking WinPR for its UTF-8 types or
   in FreeRDP; not reported there yet (the maintainer's to decide). The
   clipboard check fails on both GNOME guests by these two texts until it
   is fixed.
@@ -1622,7 +1622,7 @@ core skips.
   arrows from Firefox on xrdp, with any client.
 
 - **SC-22. The page did not keep up with a whole screen of Progressive
-  at 30 pictures a second, which is what xrdp and a gnome-remote-desktop
+  at 30 pictures a second, which is what xrdp and a GNOME Remote Desktop
   without a hardware encoder send while a page scrolls.** Fixed the same
   day (below). The test
   suite's lag check, 2026-11-18, on the scene of a page with a video
@@ -1665,10 +1665,10 @@ core skips.
   page's for painting 260 bitmaps a picture; and what a person sees on
   the live server. A replay sends what the server sent the recorder at
   the pace it sent it, whatever the page acknowledges, where
-  gnome-remote-desktop paces by acknowledgements and sends a slower
+  GNOME Remote Desktop paces by acknowledgements and sends a slower
   client fewer pictures: there the delay is bounded by its window and
   the cost is pictures not sent. Either is a page slower than it should
-  be. A gnome-remote-desktop with a hardware encoder sends H.264, which
+  be. A GNOME Remote Desktop with a hardware encoder sends H.264, which
   the browser decodes, and is not affected: the maintainer's own is so.
 
   **Fixed** (`docs/design/2026-11-18-a-screen-of-tiles-in-time.md`).
@@ -1782,7 +1782,7 @@ core skips.
   sent none. With that block and no flags core's native client was
   asked at once (20 s: 4 requests, 4 results), and so were the other
   three guests (25 s: WS2019 2 and 2, WS2025 2 and 2, W10 7 and 5); no
-  Initiate Multitransport Request came, and both gnome-remote-desktop
+  Initiate Multitransport Request came, and both GNOME Remote Desktop
   guests and xrdp's sign-in window take the block unchanged. Core sends
   it since (CLAUDE.md, Events, The round trip is the server's own).
 
@@ -1797,7 +1797,7 @@ core skips.
     server that had asked on three readings, so it would have greyed
     such a desktop after 3 s and ended it as lost after 20. Core now
     counts the requests a server sends straight after another
-    (`rtt_requests_unprompted`), as gnome-remote-desktop does on a still
+    (`rtt_requests_unprompted`), as GNOME Remote Desktop does on a still
     desktop, and the watch and Monitor's climbing round trip go by those:
     with the lab's proxy stopped for 6 s under a session, GRD-SW read
     `Local (3 ms)`, `Not answering`, then `Bad (461 ms)`, and W11
@@ -1824,7 +1824,7 @@ core skips.
   WS2019's one result was its opening word, so it read nothing yet: a
   Windows server reports only after a few bandwidth measurements, and
   again only as it paints. The 41 to 43 ms on a network whose
-  gnome-remote-desktop reads 3 are what the server timed while the page
+  GNOME Remote Desktop reads 3 are what the server timed while the page
   was busiest, drawing the sign-in's first pictures, which is when it
   asks; another run read `Local (11 ms)`. A Windows server
   reports rarely on a quiet desktop, so the signal there is its last
@@ -1864,7 +1864,7 @@ core skips.
   **A round trip of the page's own, for xrdp and for a stall anywhere**
   (the same day, `docs/design/2026-11-17-a-round-trip-of-our-own.md`).
   RDP gives a client no echo, so the page asks the proxy on the session's
-  own websocket (`PING: <n>`, answered `PONG: <n>` in order with what is
+  own WebSocket (`PING: <n>`, answered `PONG: <n>` in order with what is
   relayed) and times the path to it and back. Where the server does not
   measure on a clock of its own that is the connection's measurement,
   said as one; Typing's Automatic goes by it too, and the watch for a
@@ -1888,7 +1888,7 @@ core skips.
   **The count of pictures was the page's own gap, closed 2026-11-17.**
   Statistics' Pictures and Codec, Monitor's Pictures and the end note
   counted H.264 pictures alone, and xrdp paints in Planar and
-  Progressive, as gnome-remote-desktop without a hardware encoder and
+  Progressive, as GNOME Remote Desktop without a hardware encoder and
   Windows as installed do; all four sessions above read `0 shown`. The
   page cannot count them by what it is handed: xrdp sends START_FRAME,
   each WireToSurface and END_FRAME as messages of their own, and one
@@ -1960,20 +1960,20 @@ core skips.
   for something every sign-in to that server does.
 
 - **SC-3. No picture from a server that sends Progressive, which is every
-  Linux server here.** gnome-remote-desktop 51 and 46 without a hardware
+  Linux server here.** GNOME Remote Desktop 51 and 46 without a hardware
   H.264 encoder (no NVENC, no VA-API: every virtual machine, and every
   machine whose GPU has no encoder) and xrdp 0.10.1's sessions send the
   whole desktop as RemoteFX Progressive (MS-RDPEGFX 2.2.4.2, codec
   `0x0009`), though all three confirmed capability set 10.7 with H.264
   allowed. Core says so once (`[rdpgfx] codec 0x0009 (Progressive) is not
   decoded, its area stays as it was`) and draws nothing. Prediction 2,
-  confirmed for both grd guests; prediction 6 was wrong about xrdp, which
+  confirmed for both GNOME Remote Desktop guests; prediction 6 was wrong about xrdp, which
   never falls back to its legacy path for a client that takes the graphics
   channel, and whose Debian 13 build sent no H.264. This is the round's
   largest finding: outside a machine with a hardware encoder, remo shows
   nothing of a Linux desktop. `todo.md` has it since 2026-11-08, read from
-  grd's source and to be measured first: this is the measurement, and its
-  step 2, a Progressive decoder in core, now has three test servers (grd
+  GNOME Remote Desktop's source and to be measured first: this is the measurement, and its
+  step 2, a Progressive decoder in core, now has three test servers (GNOME Remote Desktop
   sends TILE_SIMPLE tiles alone; what xrdp sends is to be read from a
   capture).
 
@@ -1995,15 +1995,15 @@ core skips.
 
 - **SC-2. Ubuntu 24.04's remote login takes no sign-in after a boot, from
   any client.** Not remo's: FreeRDP 3.33.1 fails the same way against the
-  same guest and works against GRD-SW. gnome-remote-desktop 46 reads gdm's
-  displays once, when gdm's name appears on the bus; Ubuntu 24.04 starts it
-  a second before gdm, its question is refused (`Error calling
+  same guest and works against GRD-SW. GNOME Remote Desktop 46 reads GDM's
+  displays once, when GDM's name appears on the bus; Ubuntu 24.04 starts it
+  a second before GDM, its question is refused (`Error calling
   GetManagedObjects() when name owner ... came back`), and it then tells
   every greeter `No connection waiting for handover`. The client is signed
   in to the system daemon and waits for a redirect that never comes: remo's
   harness gave up after its 30 s, and FreeRDP was ended by the server with
-  ERRINFO_LOGOFF_BY_USER. Restarting the service once gdm is up mends it,
-  measured; the lab's guest now starts it after gdm. Worth a line in the
+  ERRINFO_LOGOFF_BY_USER. Restarting the service once GDM is up mends it,
+  measured; the lab's guest now starts it after GDM. Worth a line in the
   README's Compatibility once S1 shows what the page says while it waits:
   a person meets this as remo not connecting.
 

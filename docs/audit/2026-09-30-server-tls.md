@@ -13,7 +13,7 @@ below names its wave and what it changed.
 
 Status (2026-10-10): the proxy has no server leg any more. The browser now does
 the RDP server's TLS itself (`docs/design/2026-10-09-browser-tls.md`), with `remo-tls`'s
-`web::Client` on ring, by the policy the proxy's flags make and its first websocket message,
+`web::Client` on ring, by the policy the proxy's flags make and its first WebSocket message,
 the policy frame, carries, and the relay forwards the records unread. Each fix below moved
 with the check rather than being undone. TLS-01's `NoCertVerifier`, which checks both
 handshake signatures, is the one the browser uses under `--insecure-server-tls`, and the
@@ -70,7 +70,7 @@ frame) is gone.
   Step P confirms the defect on testhost first.
 
   Confirmed on testhost on 2026-09-30 (the design's step P3), a default-mode session against
-  grd through master's proxy: the proxy's one line for the refusal is `WARN remo_proxy:
+  GNOME Remote Desktop through master's proxy: the proxy's one line for the refusal is `WARN remo_proxy:
   [127.0.0.1:45910 -> 127.0.0.1:3389] TLS handshake failed: error:0A000086:SSL
   routines:tls_post_process_server_certificate:certificate verify failed:...: (self-signed
   certificate)`, with no pin at `RUST_LOG=debug` either, and a `--server-ca` refusal by
@@ -79,7 +79,7 @@ frame) is gone.
   Fixed in wave 2 (`tls/proxy`), by the change that moves the server leg onto
   `remo-tls`, whose `PinHintVerifier` puts the server's pin in every refusal of the CA
   check. T2.2 (`a_self_signed_ca_as_server_ca_is_refused_and_the_log_names_its_pin` in
-  `remo-proxy/tests/proxy_cli.rs`) saw the defect first on testhost: with grd's kind of
+  `remo-proxy/tests/proxy_cli.rs`) saw the defect first on testhost: with GNOME Remote Desktop's kind of
   certificate given as `--server-ca` and the target dialled as `localhost`, the binary's one
   line for the refusal was `TLS handshake failed: error:0A000086:SSL
   routines:tls_post_process_server_certificate:certificate verify failed:...: (hostname

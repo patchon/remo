@@ -18,7 +18,7 @@ one screen and no touch:
 - `tools/perf_session.py`: a whole session's numbers (decode, present,
   key to picture, the main thread, CPU per process, memory), signing the test
   account in and running workloads on the remote desktop.
-- `make live_login` and `make live_clipboard`: core against grd, no browser.
+- `make live_login` and `make live_clipboard`: core against GNOME Remote Desktop, no browser.
 - The wasm crate's browser tests (`wasm-pack test --headless --firefox`),
   opt-in, run by hand.
 
@@ -45,7 +45,7 @@ what the phone's and Windows' desk checks are.
 ### M1. The page sends its numbers to the proxy's journal (kind A, E)
 
 The channel exists: Logs' Send to the server's log sends the page's layout
-lines as websocket Text messages `DEBUG: <text>`, which a proxy started with
+lines as WebSocket Text messages `DEBUG: <text>`, which a proxy started with
 `--log-browser-debug` writes to its journal, 300 bytes a
 line, 200 lines a session, quoted and escaped
 (`docs/design/2026-10-28-debug-lines-to-the-proxy.md`); and every page sends

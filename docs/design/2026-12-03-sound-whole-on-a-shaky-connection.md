@@ -18,8 +18,8 @@ second for 10 to 20 s, the page's sound ran dry 11 to 23 times and dropped
 11 s, in a quarter of an hour. Between bursts nothing was dropped.
 
 - **testhost sent it whole**: a capture of packet times and sizes (headers
-  alone) on each of testhost's legs, grd to the proxy, the proxy to nginx and
-  cloudflared to Cloudflare's edge, found grd sending sound at the pace it
+  alone) on each of testhost's legs, GNOME Remote Desktop to the proxy, the proxy to nginx and
+  cloudflared to Cloudflare's edge, found GNOME Remote Desktop sending sound at the pace it
   sends it on a still desktop throughout each burst, and no leg silent for
   more than 23 ms.
 - **The page's own thread was free**: a probe in the maintainer's browser
@@ -38,7 +38,7 @@ second for 10 to 20 s, the page's sound ran dry 11 to 23 times and dropped
   clumps while it carried the picture, the sound waiting behind the
   picture's bytes in the one stream. The same afternoon that leg also cut
   the connection once (1006 in the page while testhost's side stayed open
-  until grd ended it).
+  until GNOME Remote Desktop ended it).
 
 The page then made it worse. Its lead is a fixed 150 ms, so any clump over
 about 100 ms empties the queue (a gap heard), and when the late blocks come
@@ -183,7 +183,7 @@ sound, then the round trip.
 
 The suite's live sound check through stalls (Checks) found on the lab's
 Windows 11 that its sound comes as PCM blocks of 186 ms, one every 192,
-192, 192 and 171 ms, where gnome-remote-desktop's Opus blocks are 20 ms.
+192, 192 and 171 ms, where GNOME Remote Desktop's Opus blocks are 20 ms.
 The rule as it stood then (the table's third line) left a second gap in 1
 of 6 runs: how late the first stall's held block came depends on where
 in a block the stall ended, so it could read up to a block less than the
@@ -246,7 +246,7 @@ of section 2 and section 5 as before. What it leaves: for the window's
 long and a target grown to it, which the queue is not filled to, since a
 block on time finds it over the target.
 
-Where the holes come from, read in gnome-remote-desktop 51.0's
+Where the holes come from, read in GNOME Remote Desktop 51.0's
 `grd-rdp-dvc-audio-playback.c` and not measured on testhost: it sends nothing
 for captured sound that is all zeros or whose stream's volume mutes it
 (`is_audio_data_empty`, `does_volume_mute_audio`), past what finishes a
@@ -260,10 +260,10 @@ testhost's PipeWire showed no error for its capture or for Chrome while the
 maintainer's sound chopped. The page has to keep its sound whole through a
 hole whatever made it, and the lab's check makes one the first way: the
 stage's `sound-hole` scene suspends its own AudioContext for 1.5 s three
-seconds into its tone, which gnome-remote-desktop then has nothing but
+seconds into its tone, which GNOME Remote Desktop then has nothing but
 zeros of to send.
 
-Measured on the lab's gnome-remote-desktop 51.0 guest the same evening
+Measured on the lab's GNOME Remote Desktop 51.0 guest the same evening
 (`live.py sound --hole`, four runs): the guest's silence of 1.5 s was a
 hole of 1520 to 1563 ms in what the page got, its Statistics saying sound
 arriving late by up to 1545 to 1561 ms, as the maintainer's had said

@@ -1,4 +1,4 @@
-# Design: a websocket keepalive for idle sessions
+# Design: a WebSocket keepalive for idle sessions
 
 Date: 2026-10-19
 Status: **decided** and built.
@@ -14,7 +14,7 @@ for an hour, and came back to the login card with `websocket closed with code 10
 … (browser side ended …)`, not `idle`.
 
 Those two facts together name the cause. Code 1006 is what a browser reports when
-the TCP connection is lost with no websocket close frame (RFC 6455 7.1.5): some
+the TCP connection is lost with no WebSocket close frame (RFC 6455 7.1.5): some
 box on the path cut the connection, because a clean close from this proxy carries
 a registered code and a reason (1000/1008/1011, `CLOSE_*` in `lib.rs`), never
 1006. And the proxy logged `browser side ended`
@@ -28,15 +28,15 @@ carried no bytes for some idle window of its own.
 
 Nothing on the path keeps an idle connection warm:
 
-- On a still desktop grd sends almost nothing. Its H.264 stream is damage-driven
+- On a still desktop GNOME Remote Desktop sends almost nothing. Its H.264 stream is damage-driven
   with an infinite GOP (`grd-hwaccel-nvidia.c`: `gopLength =
   NVENC_INFINITE_GOPLENGTH`), so a screen that does not change produces no frame.
 - The browser sends nothing when there is no input.
 - The proxy relays bytes but sends no keepalive of its own.
-- The browser cannot send websocket pings itself: the WebSocket API (WHATWG) has
+- The browser cannot send WebSocket pings itself: the WebSocket API (WHATWG) has
   no ping method; only the runtime and the server can.
 
-The grd clock in the top bar redraws once a minute, which is why the proxy's own
+The GNOME Remote Desktop clock in the top bar redraws once a minute, which is why the proxy's own
 600 s idle timer did *not* fire here (that minute of traffic kept resetting it);
 the middlebox's window was shorter than the idle gap, and it won
 the race. A quieter desktop would eventually hit the proxy's idle timer too, with
@@ -44,7 +44,7 @@ a clean 1000 rather than 1006.
 
 ## The decision
 
-The relay sends a websocket **Ping** to the browser every `--keepalive-interval`
+The relay sends a WebSocket **Ping** to the browser every `--keepalive-interval`
 seconds while the session is open (RFC 6455 5.5.2). A ping is traffic across every
 box on the path, so none of them sees the connection as idle; the browser's
 runtime answers with a Pong, which is traffic the other way. The maintainer sets
@@ -52,7 +52,7 @@ the interval well under the shortest middlebox idle window (30 s in the deployme
 
 Who sends it: the proxy, because the browser cannot. The ping goes out from the
 server-to-browser arm of the relay, which already owns the write half of the
-websocket (`ws_sink`); the browser-to-server arm already ignores incoming Pongs
+WebSocket (`ws_sink`); the browser-to-server arm already ignores incoming Pongs
 (and Pings, and Text) under its `Ok(other)` arm, so the Pong needs no new code.
 
 ### What the ping does not do
@@ -117,7 +117,7 @@ says how the browser's side ended and by the page reconnecting by itself.
 
 - `the_relay_pings_an_idle_browser` (`tests/proxy_relay.rs`): a session with a
   short keepalive and no byte moving either way; the browser side receives a
-  websocket Ping within a few intervals.
+  WebSocket Ping within a few intervals.
 - `no_keepalive_means_no_ping`: with the interval off (the default), an idle
   session of the same length receives no Ping, only the idle close when its timer
   comes.

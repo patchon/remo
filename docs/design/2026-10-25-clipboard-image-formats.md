@@ -11,12 +11,12 @@ DEC-046.
   another format is transcoded to PNG in the page before it can be put on this
   computer's clipboard. Browsers decode JPEG, GIF (its first frame) and BMP with
   `createImageBitmap`; none decodes TIFF.
-- grd (`grd-clipboard-rdp.c`, read 2026-10-17): it advertises the session's `image/jpeg`
+- GNOME Remote Desktop (`grd-clipboard-rdp.c`, read 2026-10-17): it advertises the session's `image/jpeg`
   as `0xD012 "image/jpeg"`, `image/gif` as `0xD013 "image/gif"`, `image/tiff` as
   `CF_TIFF`, and passes their bytes through as the application gave them; of our list
   it takes an entry *named* `image/png`, `image/jpeg` or `image/gif` whatever its id, and
   unnamed `CF_DIB`, and logs every other entry, `CF_DIBV5` among them, as unknown and
-  ignores it. So with grd, JPEG and GIF go both ways by their names, and transparency
+  ignores it. So with GNOME Remote Desktop, JPEG and GIF go both ways by their names, and transparency
   already goes both ways as PNG; `CF_DIBV5` is for a Windows server, which takes the
   bitmap with its alpha where `CF_DIB` has none.
 - Windows applications register `PNG`, `JFIF` and `GIF` as names for the same bytes
@@ -25,7 +25,7 @@ DEC-046.
 ## What a person sees
 
 1. **Transparency out.** An image pasted here with transparent parts keeps them on a
-   Windows remote whose application takes bitmaps alone, as it already does on grd and on
+   Windows remote whose application takes bitmaps alone, as it already does on GNOME Remote Desktop and on
    any application that takes PNG.
 2. **JPEG and GIF in.** A JPEG or GIF copied on the remote desktop (an image viewer, a
    browser) lands on this computer's clipboard as it does today for a PNG: as PNG, since
@@ -61,7 +61,7 @@ HTML with pictures, which is rich text and a design of its own.
 ### 2 and 3. JPEG and GIF, in and out
 
 - `pdu.rs`: the names `image/jpeg` and `JFIF`, `image/gif` and `GIF`; the ids this
-  client lists them under, grd's own for the mime names (`0xD012`, `0xD013`, so a dump
+  client lists them under, GNOME Remote Desktop's own for the mime names (`0xD012`, `0xD013`, so a dump
   reads the same both ways) and `0xD021`, `0xD022` for the Windows names, beside
   `PNG_ID`'s `0xD020`. `ReceivedList` gains `jpeg` and `gif`, the id of the first entry
   by either name, as `png` is; `other` no longer counts them.
@@ -124,13 +124,13 @@ HTML with pictures, which is rich text and a design of its own.
   with the new names and the `other` flag; the preference order; serving each format for
   its ids; a session test through `recv_event` for a JPEG delivered and one offered and
   requested.
-- Wasm: `share_clipboard_image` with and without the original; the event's `format`.
+- The wasm: `share_clipboard_image` with and without the original; the event's `format`.
 - Page: a pasted JPEG offered with its original; a remote JPEG written as PNG through
   the fake decoder; automatic mode's nonce, in a run with `ClipboardItem.supports` true
   and one with it false; the clipboard privacy guards as before (no pixel or byte in a
   line).
 
-## Desk checks (the maintainer, on grd)
+## Desk checks (the maintainer, on GNOME Remote Desktop)
 
 1. Paste a transparent PNG here into GIMP on the remote desktop: transparent, as before.
 2. Copy a JPEG in the remote's image viewer, paste here: the picture arrives (as PNG).
@@ -140,7 +140,7 @@ HTML with pictures, which is rich text and a design of its own.
 4. With automatic mode, copy a screenshot here: it is on the remote clipboard without a
    paste; copy text on the remote desktop and back: no loop.
 5. A Windows server, when one is at hand: a transparent image pasted into Paint keeps
-   its transparency (the `CF_DIBV5` path), which grd cannot show.
+   its transparency (the `CF_DIBV5` path), which GNOME Remote Desktop cannot show.
 
 ## Desk checks run (2026-10-25, the maintainer, Chrome on a Mac)
 

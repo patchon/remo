@@ -35,7 +35,7 @@ file, which was committed as found and then fixed.
 | Info | 14 | 2 |
 
 The two Medium rows deferred whole are CL-9 (continuous bandwidth
-measurement, which needs a spike against grd first) and DC-10 (CI, which needs
+measurement, which needs a spike against GNOME Remote Desktop first) and DC-10 (CI, which needs
 a public home to run on). Several rows counted as fixed left a part deferred,
 said in their status cells: CL-6's channel-id comparison, DC-8's choice of
 `GPL-3.0-only` or `-or-later`, CH-13's AVC444 v1 combine, CH-37's compression
@@ -70,7 +70,7 @@ type check, CH-54's 32-bit test run, among others.
 - Release: the break list in `todo.md`'s release entry grew with every track
   (core-lower, core-session, sdl2); the licence choice (DC-8) and the MSRV and
   public `repository` (DC-24) are open there.
-- A live login against grd (`make live_login`) for CL-58 (General Capability
+- A live login against GNOME Remote Desktop (`make live_login`) for CL-58 (General Capability
   Set extraFlags `0x040D` to `0x0405`) and before CL-28/CL-29 (NTLM
   AUTHENTICATE) are taken up.
 - Spec texts to read for the rows deferred as *unsure*: CH-21, CH-22, CH-39,

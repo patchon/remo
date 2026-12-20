@@ -37,7 +37,7 @@ connection ended; this does it for the page's layout.
   its Stream a line of the moving numbers every 5 s, the page counting its
   lines against `MAX_DEBUG_LINES` so the stream stops itself and says why
   (`docs/design/2026-10-30-test-automation.md`, M1 and 1b).
-- **The way there** is a websocket Text message `DEBUG: <text>` on the
+- **The way there** is a WebSocket Text message `DEBUG: <text>` on the
   session's current socket, sent by `RdpController.debug_line(text)`, which
   cuts the text to `NOTE_MAX_BYTES` (300) at a character boundary, as a note's
   is, through the one sender of notes (`send_note`, which now takes the

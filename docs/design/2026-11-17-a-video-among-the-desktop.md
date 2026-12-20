@@ -51,12 +51,12 @@ decoder produced, a bitmap that follows a picture is drawn after it, and a
 frame is acknowledged when it has been drawn whole. FreeRDP decodes in
 line; this is the same order with the decoder somewhere else.
 
-**A surface that is H.264 alone stays as it is.** gnome-remote-desktop
+**A surface that is H.264 alone stays as it is.** GNOME Remote Desktop
 codes whole surfaces and nothing else on them; its pictures are drawn by
 the page straight from the decoder, with no copy, as before. The rule: a
 picture is read back when its surface holds something core painted, and a
 surface that has had nothing but H.264 is the page's to draw, whatever its
-pictures name (gnome-remote-desktop's name the monitor's part of a surface
+pictures name (GNOME Remote Desktop's name the monitor's part of a surface
 padded past it, which is why "names the whole surface" was tried as the
 rule and was wrong). A surface of that kind that is later painted by core
 becomes core's piece by piece: all of it counts as not yet held, and each
@@ -69,7 +69,7 @@ a picture's rectangles stay what core does not hold, as since SC-19.
 
 ## 3. What it costs
 
-Measured 2026-11-17 in headless Chrome on the test host, an I420 frame to
+Measured 2026-11-17 in headless Chrome on testhost, an I420 frame to
 RGBA with `copyTo`:
 
 | What is copied | Each frame |
@@ -181,7 +181,7 @@ as before.
   to the surface's blue-first, each where its region is, and a copy out
   of them carries them; a picture the decoder lost leaves its rectangles
   unheld and the rest goes on; a picture never answered is given up once
-  too much waits; gnome-remote-desktop's surface of H.264 alone and a
+  too much waits; GNOME Remote Desktop's surface of H.264 alone and a
   frontend that decodes nothing are as before; the regions of a frame
   share their tiles and those of another do not.
 - The wasm's: the answer crosses under its ticket and is never printed;

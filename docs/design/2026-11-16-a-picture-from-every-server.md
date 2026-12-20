@@ -11,7 +11,7 @@ Steps 1 to 5 are built (2026-11-16, uncommitted): Planar, ClearCodec and
 Progressive are decoded, and every one of the 743 recorded bitmap streams
 decodes to the same pixels as in FreeRDP (`make gfx_replay`). Headless, all
 seven servers that sign in show their whole desktop as installed: Windows
-11, Windows 10, Server 2025, Server 2019, gnome-remote-desktop on Fedora
+11, Windows 10, Server 2025, Server 2019, GNOME Remote Desktop on Fedora
 and on Ubuntu, and xrdp. Of step 6, the card's words for the two refusals
 and the logon notice are done; the loading view's words for a codec core
 skipped (SC-5) are not, and no server here reaches them any more.
@@ -45,7 +45,7 @@ Nine servers, the same client. A picture comes from one kind alone:
 |---|---|---|
 | Windows 11, Server 2025, Server 2019, Windows 10, with the AVC 444 policy | Whole | H.264, which the browser decodes |
 | The same four as installed | Blank blocks on black (SC-6) | ClearCodec and Progressive, not decoded |
-| gnome-remote-desktop 51 and 46 with no hardware encoder | Nothing (SC-3) | Progressive, not decoded |
+| GNOME Remote Desktop 51 and 46 with no hardware encoder | Nothing (SC-3) | Progressive, not decoded |
 | xrdp 0.10.1 | Nothing (SC-3, SC-4) | Planar and Progressive, not decoded |
 | Windows Server 2016 without the 2018 updates | Refused (SC-8) | CredSSP below version 5: stays refused |
 | Windows Server 2012 R2 | Refused (SC-9) | No cipher suite in common: stays refused |
@@ -68,7 +68,7 @@ offers (CLAUDE.md, remo-tls: known refusals).
 what a recording holds. From twelve to twenty seconds of each server on
 2026-11-16, a click and a menu included:
 
-| | grd 51, grd 46 | xrdp 0.10.1 | Windows 11, 2025, 2019, 10 as installed |
+| | GNOME Remote Desktop 51, GNOME Remote Desktop 46 | xrdp 0.10.1 | Windows 11, 2025, 2019, 10 as installed |
 |---|---|---|---|
 | Planar (`0x000A`) | | Sign-in window and session: RLE, RGB, an alpha plane, no colour loss, no chroma subsampling | |
 | Progressive (`0x0009`) | TILE_SIMPLE alone, no difference, the ordinary transform, no sub-band diffing | TILE_SIMPLE, about one in ten a difference tile; reduce-extrapolate transform; sub-band diffing in the context | TILE_FIRST and TILE_UPGRADE, qualities 0 and 255, a difference tile; reduce-extrapolate; sub-band diffing; a progressive quality table |
@@ -81,7 +81,7 @@ So the order of work is the order of what unlocks a server, cheapest first:
 | Step | Builds | Unlocks |
 |---|---|---|
 | 1 | Planar in the graphics channel | xrdp's sign-in window |
-| 2 | Progressive: TILE_SIMPLE, the ordinary transform | gnome-remote-desktop without a hardware encoder |
+| 2 | Progressive: TILE_SIMPLE, the ordinary transform | GNOME Remote Desktop without a hardware encoder |
 | 3 | Progressive: the reduce-extrapolate transform, difference tiles, sub-band diffing | xrdp's sessions |
 | 4 | ClearCodec, all three layers and the glyph cache | Windows' text, icons and menus |
 | 5 | Progressive: TILE_FIRST and TILE_UPGRADE | Windows' pictures: with step 4, Windows as installed |
@@ -234,7 +234,7 @@ surface, the bitmaps handed on):
 | The same with about a real frame's bytes a tile, ordinary transform | 17.3 ms |
 | The same, Reduce-Extrapolate | 15.9 ms |
 | ClearCodec, 300 rectangles of 78 x 17 (the specification's example) | 2.3 ms |
-| Recording: gnome-remote-desktop 51, two first frames, 520 tiles | 32.8 ms |
+| Recording: GNOME Remote Desktop 51, two first frames, 520 tiles | 32.8 ms |
 | Recording: xrdp, 20 s of a session, 1,170 tiles and 298 Planar rectangles | 76 ms |
 | Recording: Windows 11 as installed, 20 s | 8.1 ms |
 
@@ -248,8 +248,8 @@ every run also has one of 68 ms at the page's own start):
 
 | Session | Long tasks while the first frame is drawn |
 |---|---|
-| gnome-remote-desktop 51, 1280 x 800 | One of 65 ms in two runs of three, none of 50 ms in the third |
-| gnome-remote-desktop 51, 3880 x 2192 | Two, about 360 ms and 250 ms, in both of two runs |
+| GNOME Remote Desktop 51, 1280 x 800 | One of 65 ms in two runs of three, none of 50 ms in the third |
+| GNOME Remote Desktop 51, 3880 x 2192 | Two, about 360 ms and 250 ms, in both of two runs |
 | Windows 11 as installed, 1280 x 800, a menu opened | None |
 
 **What that says.** At 1280 x 800 the first frame holds the main thread for

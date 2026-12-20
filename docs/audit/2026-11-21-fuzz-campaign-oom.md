@@ -16,7 +16,7 @@ A campaign of the day, started by scripts outside the Makefile:
 
 - 25 fuzz containers, one a target, libFuzzer in fork mode, each with a
   `--memory` of its own (7 to 24 GiB, by its workers). The caps add up to
-  289 GiB. Testhost has 251 GiB.
+  289 GiB. testhost has 251 GiB.
 - From 13:03:03, one more container: FreeRDP's decoders (`tools/gfx_oracle`'s
   program) over the record files made from the graphics targets' corpora,
   twelve at a time (`xargs -P 12`), started with a plain `podman run`: no
@@ -45,7 +45,7 @@ killed held 23.5 GiB.
 
 37 processes in four rounds (13:04:06, 13:04:18, 13:07:36, 13:08:01). 36 of
 them were not the campaign's: a browser's two processes, the terminal the
-session ran in and the session itself, gnome-remote-desktop's handover,
+session ran in and the session itself, GNOME Remote Desktop's handover,
 three GNOME shells, the user managers of five accounts, and the conmon of
 the deployed proxy's container, after which nginx answered 502. The 37th, in the last round, was one `gfx-oracle`.
 

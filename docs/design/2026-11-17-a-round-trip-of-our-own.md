@@ -33,7 +33,7 @@ send that draws an answer is each wrong for this:
   far more than the number is worth.
 
 So the echo is not RDP's. The page already talks to the proxy beside the
-relay, in websocket Text messages (`NOTE: `, `DEBUG: `, the proxy's
+relay, in WebSocket Text messages (`NOTE: `, `DEBUG: `, the proxy's
 `STEP: `), and those ride the session's own connection.
 
 ## The echo
@@ -85,7 +85,7 @@ Two measurements, each named for what it is.
 
 1. **Which one is the connection's.** The server's own, while the server
    measures on a clock of its own (it has asked unprompted on three
-   readings this login, the watch's own evidence: gnome-remote-desktop).
+   readings this login, the watch's own evidence: GNOME Remote Desktop).
    Otherwise the path's, once it has answered: xrdp, and a Windows
    server, whose reports are rare and blind to a stall. With neither, the
    server's last word if it has one. The bar's signal, Statistics'
@@ -133,7 +133,7 @@ Two measurements, each named for what it is.
 - On the lab: xrdp as a temporary account reads a rating and its
   millisecond count; the lab's proxy stopped under it greys and then
   ends and reconnects; typing on Windows through the stalling relay
-  switches Automatic to whole key presses; gnome-remote-desktop reads its
+  switches Automatic to whole key presses; GNOME Remote Desktop reads its
   own measurement as before.
 
 ## A ping before the server's first byte (2026-11-24)
@@ -143,7 +143,7 @@ says nothing of one it drops; the probe keeps one ping waiting at a time.
 So a ping the page's tick sent in the some hundred milliseconds between a
 socket opening and its server's first byte waited for ever, and that
 connection had no round trip to the proxy for its life: a redirected
-login's socket is open under the tick, and gnome-remote-desktop's remote
+login's socket is open under the tick, and GNOME Remote Desktop's remote
 login is two redirects. Found when a paste's watch, which reads the same
 probe, had nothing to go by in one run of two
 (`2026-11-24-a-text-that-arrives-late.md`, 12). `Link::ping` sends none

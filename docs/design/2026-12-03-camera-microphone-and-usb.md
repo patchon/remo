@@ -12,15 +12,15 @@ the remote session. They chose, from the three ways below, all three, the camera
   driver has the camera besides. So the camera goes the way RDP carries a camera.
 - **RDP carries a camera as a camera: MS-RDPECAM**, the Video Capture Virtual Channel Extension.
   The page reads the webcam (`getUserMedia`), encodes it to H.264 (WebCodecs' `VideoEncoder`), and
-  the server makes a camera of it inside the session. gnome-remote-desktop 51.0 has it (read on
+  the server makes a camera of it inside the session. GNOME Remote Desktop 51.0 has it (read on
   testhost: its daemon carries `RDCamera_Device_Enumerator`, a camera device and a software H.264
   decoder that takes I and P slices alone), and so do Windows 10 and 11.
 - **RDP carries a microphone as a microphone: MS-RDPEAI**, the Audio Input Redirection Virtual
-  Channel Extension (`AUDIO_INPUT`). gnome-remote-desktop 51.0 opens it only for a client whose
+  Channel Extension (`AUDIO_INPUT`). GNOME Remote Desktop 51.0 opens it only for a client whose
   Client Info PDU sets `INFO_AUDIOCAPTURE` (`grd-session-rdp.c`, FreeRDP's `AudioCapture`), as
   Windows does; it takes PCM and A-law.
 - **RDP carries other USB devices as USB: MS-RDPEUSB** (`URBDRC`), RemoteFX USB redirection, which
-  Windows has and gnome-remote-desktop and xrdp do not. From a browser it reaches only what WebUSB
+  Windows has and GNOME Remote Desktop and xrdp do not. From a browser it reaches only what WebUSB
   opens: a device outside the protected classes, which on Windows also needs the WinUSB driver and
   on Linux and macOS no kernel driver of its own, in Chromium's browsers alone. A development
   board, a programmer, a vendor dongle: never a webcam, a microphone, a keyboard, a mouse, a disk
@@ -84,7 +84,7 @@ the remote session. They chose, from the three ways below, all three, the camera
 - Before the person shares, the page sends silence of the open format, so an application recording
   in the session gets a microphone that is quiet rather than one that fails; the Microphone group
   says the remote desktop is listening and the bar says so once as news.
-- gnome-remote-desktop 51.0 (read in its `grd-rdp-dvc-audio-input.c`) opens the channel only
+- GNOME Remote Desktop 51.0 (read in its `grd-rdp-dvc-audio-input.c`) opens the channel only
   while an application in the session records from its PipeWire source and closes it when the
   recording stops, so `Ready` and `Open` come together for each recording, which is why Share
   microphone can be turned on before either (section 10). It offers A-law and
@@ -142,7 +142,7 @@ methods wrap what a hub answers in DVC PDUs (`wrap_data_pdus`) on `drdynvc`.
 
 - Core: each PDU of the three specifications built and read, the annotated dumps of each spec's
   section 4 as fixtures, proptests of every reader over arbitrary bytes and of each round trip, and
-  each hub's sequences (the spec's and gnome-remote-desktop's, read in its 51.0 source).
+  each hub's sequences (the spec's and GNOME Remote Desktop's, read in its 51.0 source).
 - The page: pure helpers under `make test_js` (media types, H.264 levels, PCM conversion and
   resampling, the WebUSB operations with a fake device).
 - Live (the test suite, `tools/suite/live.py`): `camera`, the harness's Chrome feeding a computed
@@ -156,7 +156,7 @@ methods wrap what a hub answers in DVC PDUs (`wrap_data_pdus`) on `drdynvc`.
   with `--remembered` the connection is saved before the sign-in as one that shares its camera,
   no switch is pressed and the page has to share it itself, `--forgotten` (the switch saved off)
   being the fault that has to fail.
-- In the lab: gnome-remote-desktop 51.0 (lab-grd-fedora) for the camera and the microphone, the
+- In the lab: GNOME Remote Desktop 51.0 (lab-grd-fedora) for the camera and the microphone, the
   Windows guests for all three.
 
 ## 8. Not covered
@@ -173,8 +173,8 @@ Each check run in the lab from this branch, and its fault run, which has to fail
 
 | Check | Server | Result | Fault run |
 |---|---|---|---|
-| `camera` | gnome-remote-desktop 51.0 (lab-grd-fedora) | pass: 180 frame numbers in 6 s, 30 a second, the longest standing 99 ms; from the page's encoder to the screen 51 ms at the median, 68 at 95 in 100 | `--alter-camera` fails |
-| `microphone` | gnome-remote-desktop 51.0 | pass: 439 and 879 Hz while shared, silence before and after, the tone 102 ms after Share microphone | `--alter-tone` fails |
+| `camera` | GNOME Remote Desktop 51.0 (lab-grd-fedora) | pass: 180 frame numbers in 6 s, 30 a second, the longest standing 99 ms; from the page's encoder to the screen 51 ms at the median, 68 at 95 in 100 | `--alter-camera` fails |
+| `microphone` | GNOME Remote Desktop 51.0 | pass: 439 and 879 Hz while shared, silence before and after, the tone 102 ms after Share microphone | `--alter-tone` fails |
 | `microphone` | Windows 11 | pass: 441 and 877 Hz, the tone 22 ms after Share microphone | |
 | `usb` | Windows 10 (Plug and Play redirection allowed by policy) | pass: the device under WinUSB, every echo, the counter and the vendor requests as the device computes them | `--alter-usb` fails |
 | `camera` | Windows 11 | pass, since the evening of 2026-12-04 (below), 4 runs of 4: 180 frame numbers in 6 s, 30 a second, the longest standing 57 to 67 ms; from the page's encoder to the screen 21 to 32 ms at the median; `--remembered` passes | `--alter-camera` fails, and `--forgotten` |
@@ -184,7 +184,7 @@ What the runs found, each fixed and held by a test:
 
 - A microphone engine's `close()` lets the microphone go but keeps its packets coming as silence:
   the page closed the silence engine when the person shared and the two streams went on together,
-  which gnome-remote-desktop's rate matching played off pitch (440 Hz heard as 422). The page
+  which GNOME Remote Desktop's rate matching played off pitch (440 Hz heard as 422). The page
   stops an engine before letting it go.
 - A Windows server opens a camera's channel more than once at a time; the camera hub took the
   second for a replacement and closed the first, and the page took a deactivation for the camera
@@ -216,20 +216,20 @@ What the runs found, each fixed and held by a test:
 
 Open:
 
-- **gnome-remote-desktop's microphone gives no sound for a whole recording, at some recording
+- **GNOME Remote Desktop's microphone gives no sound for a whole recording, at some recording
   starts, and it is its own doing** (SC-39 of `docs/audit/2026-11-16-server-compatibility.md`):
   7 of 15 runs were silent on the morning of 2026-12-04 and 1 of 8 that afternoon; in each the
   page sent the sound and the protocol ran as in a run that works, and the guest's source node
-  gave a second listener nothing, at whose link gnome-remote-desktop logged a PipeWire error and
+  gave a second listener nothing, at whose link GNOME Remote Desktop logged a PipeWire error and
   shut its audio input for the connection. **The cause, traced the same afternoon, is a PipeWire
-  race that gnome-remote-desktop's stream walks into by asking to be suspended when idle**
+  race that GNOME Remote Desktop's stream walks into by asking to be suspended when idle**
   (`node.suspend-on-idle`): a recorder that pauses and resumes its capture within milliseconds
   of starting it, as Firefox does, leaves the source running with no format on its ports. It is
   settled before `AUDIO_INPUT` is opened and was made with PipeWire's tools alone, so nothing a
   client does changes it; a stream rule in the remote desktop's PipeWire configuration that
   turns the property off for that node removed it (0 silent of 48 recording starts against 4 of
   33, and the `microphone` check 0 of 12 against 1 of 8, then 0 of 20 with the rule where
-  every account reads it, `/etc/pipewire/client.conf.d/`). gnome-remote-desktop reads it at each
+  every account reads it, `/etc/pipewire/client.conf.d/`). GNOME Remote Desktop reads it at each
   connection, so nothing is restarted for it; the readme's Compatibility gives it, and testhost and
   the lab's guest have it since the same day. The channel opened twice, taken for the cause on
   the first night ("once in four runs"), is not: a run with two channels within 5 ms played the
@@ -262,10 +262,10 @@ channels, two switches, neither following the other. So:
   to the remote desktop` while a reconnect waits; `Devices cannot be shared in Use all screens`;
   `This browser cannot share a camera` (`a microphone`, `USB devices`) where Connect asked for
   none; `The remote desktop takes no camera` (`no USB devices`) while the server has not opened
-  the channel, which for USB on gnome-remote-desktop and xrdp is the whole session, the note under
+  the channel, which for USB on GNOME Remote Desktop and xrdp is the whole session, the note under
   it saying that Windows takes them where its settings allow USB redirection. The answer to "why
   can I not share this here" is on the page.
-- **The microphone can be shared before the remote desktop listens.** gnome-remote-desktop opens
+- **The microphone can be shared before the remote desktop listens.** GNOME Remote Desktop opens
   the channel only while an application records, so with the group always there its switch works
   from go-live in every session that asked for the microphone: the browser asks at the switch,
   the microphone is let go at once, and it is opened again when the remote desktop's Open comes,
@@ -295,7 +295,7 @@ channels, two switches, neither following the other. So:
 - **A smart card reader has a channel of its own in RDP: MS-RDPESC**, the Smart Card Virtual
   Channel Extension, which carries the PC/SC calls (list the readers, connect to a card, transmit)
   over the device redirection channel (`rdpdr`, MS-RDPEFS), not the reader's USB traffic. Windows
-  takes it, and so does gnome-remote-desktop 51.0 (read on testhost: its daemon carries
+  takes it, and so does GNOME Remote Desktop 51.0 (read on testhost: its daemon carries
   `[RDP.SMARTCARD]` handlers for EstablishContext, ListReaders, Connect and the rest, and it ships
   a PC/SC daemon of its own, `grd-pcscd`).
 - **A page cannot serve it.** The client's side is a PC/SC API, and a web page has none: the Web
@@ -305,7 +305,7 @@ channels, two switches, neither following the other. So:
   exist for a page, or a helper program on this computer, which is out of this product's scope.
 - **RDP does forward USB devices, and remo does where both ends let it** (section 5). The two
   ends are the limit, not the protocol: the server has to take them, which Windows does and
-  gnome-remote-desktop and xrdp do not, and a page reaches a USB device only through WebUSB, which
+  GNOME Remote Desktop and xrdp do not, and a page reaches a USB device only through WebUSB, which
   hands over no camera, microphone, keyboard, mouse, disk or smart card. A webcam as raw USB would
   also be the worst way to carry it: its isochronous transfers hold a network to USB's timing,
   uncompressed or MJPEG, which is why RDP has the camera channel and Windows' own client uses it.
@@ -334,7 +334,7 @@ connection" and "Yes, show an icon when something is shared".
   go-live gives the first (`devicesSignedIn`). Its line says what became of it. So a daily connection has the
   camera before the call without a visit to Settings, a reconnect needs no list of what the lost
   session shared, and a redirect, which section 2 let share nothing, is given what the connection
-  shares: gnome-remote-desktop's sign-in is two or three logins, and the desktop is the last of
+  shares: GNOME Remote Desktop's sign-in is two or three logins, and the desktop is the last of
   them. A USB device is shared again by a reconnect, as before, and by a redirect not.
 - **A new connection starts with neither** (`newEntrySettings`), whatever the one used last
   shares: a computer connected to for the first time is given no camera until the person turns it
@@ -403,7 +403,7 @@ connection" and "Yes, show an icon when something is shared".
   hand, the mark on the bar, the window opened by it at Devices, the two switches on the card
   after Disconnect, and the next session of the connection sharing the microphone by itself,
   not opened, the browser's permission `granted`.
-- In the lab, gnome-remote-desktop 51.0 (lab-grd-fedora), the `camera` check through this page:
+- In the lab, GNOME Remote Desktop 51.0 (lab-grd-fedora), the `camera` check through this page:
   by hand, pass (180 frame numbers in 6 s, 30.0 a second, 41 ms at the median from encoder to
   screen), the mark there, a camera and lit while the guest took pictures and gone after;
   `--remembered`, pass (the same rate; Logs: the camera shared at two of the sign-in's logins,

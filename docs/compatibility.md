@@ -11,9 +11,9 @@ uses, you will find them in [protocols and formats](protocols-and-formats.md).
 
 | Server | Status |
 |---|---|
-| [gnome-remote-desktop](https://gitlab.gnome.org/GNOME/gnome-remote-desktop) | Tested daily ([grd 51](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/tags/51.0), [Fedora](https://fedoraproject.org/) 45, H.264 through [NVENC](https://developer.nvidia.com/video-codec-sdk)); in the lab, grd 51 on Fedora 45 and grd 46 on [Ubuntu](https://ubuntu.com/) 24.04 without a hardware encoder |
+| [GNOME Remote Desktop](https://gitlab.gnome.org/GNOME/gnome-remote-desktop) | Tested daily ([GNOME Remote Desktop 51](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/tags/51.0), [Fedora](https://fedoraproject.org/) 45, H.264 through [NVENC](https://developer.nvidia.com/video-codec-sdk)); in the lab, GNOME Remote Desktop 51 on Fedora 45 and GNOME Remote Desktop 46 on [Ubuntu](https://ubuntu.com/) 24.04 without a hardware encoder |
 | [xrdp](https://github.com/neutrinolabs/xrdp) | Tested in the lab: xrdp 0.10.1 with xorgxrdp 0.10.2, [Debian](https://www.debian.org/) 13 |
-| [windows](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds) | Tested in the lab: Windows 10 22H2, Windows 11 26H2, Windows Server 2016 with its updates, Windows Server 2019 and 2025 |
+| [Windows](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds) | Tested in the lab: Windows 10 22H2, Windows 11 26H2, Windows Server 2016 with its updates, Windows Server 2019 and 2025 |
 | Windows without the May 2018 updates; Windows Server 2012 R2 and Windows 8.1 | [refused](#windows) |
 
 Every server in the lab is checked by remo's
@@ -32,15 +32,15 @@ Most of these come from the server itself and happen with any RDP client.
 The [compatibility testing notes](audit/2026-11-16-server-compatibility.md)
 have the full details of each.
 
-### gnome-remote-desktop
+### GNOME Remote Desktop
 
 #### Without a hardware H.264 encoder, the picture costs more
 
-gnome-remote-desktop only sends the picture as H.264 when the computer it
+GNOME Remote Desktop only sends the picture as H.264 when the computer it
 runs on can encode H.264 in hardware:
 
 - an NVIDIA graphics card (NVENC), or
-- from gnome-remote-desktop 50, an Intel or AMD graphics card whose VA-API driver encodes
+- from GNOME Remote Desktop 50, an Intel or AMD graphics card whose VA-API driver encodes
   H.264. Fedora's own Mesa does not for AMD, but RPM Fusion's
   `mesa-va-drivers-freeworld` does.
 
@@ -48,7 +48,7 @@ Without one, in a virtual machine for example, it sends RemoteFX Progressive
 instead. The picture looks the same, but the server sends more data, and the
 browser decodes it on its main thread instead of in its video decoder.
 
-To see which encoder gnome-remote-desktop found, run this on its computer:
+To see which encoder GNOME Remote Desktop found, run this on its computer:
 
 ```bash
 $ > sudo journalctl -b | grep -E 'HWAccel|Did not initialize VAAPI'
@@ -64,12 +64,12 @@ gnome-remote-desktop-daemon[1931521]: [HWAccel.CUDA] Initialization of CUDA was 
 
 Sometimes a microphone you share stays silent for a whole recording. It
 happens when the application that records pauses and resumes within
-milliseconds of starting, as Firefox does: gnome-remote-desktop's microphone
+milliseconds of starting, as Firefox does: GNOME Remote Desktop's microphone
 source has asked [PipeWire](https://pipewire.org/) to suspend it when idle,
 and is left running with nothing in it.
 
 Disconnecting and connecting again gives the next recording a fresh source.
-To fix it for good, run this on the computer that runs gnome-remote-desktop:
+To fix it for good, run this on the computer that runs GNOME Remote Desktop:
 
 ```bash
 # A directory for PipeWire's client settings
@@ -92,13 +92,13 @@ connection picks it up, with nothing to restart.
 #### Pasted text with accents arrives escaped
 
 Text you paste into a GNOME desktop arrives with every character beyond
-ASCII escaped, so `å` becomes `\u00e5`. gnome-remote-desktop converts the
+ASCII escaped, so `å` becomes `\u00e5`. GNOME Remote Desktop converts the
 text with FreeRDP's clipboard code, which escapes such characters since
 FreeRDP 3.32.2. Copying from GNOME to your own computer is not affected.
 
 #### Animations are turned off in remote sessions
 
-gnome-remote-desktop turns GNOME's animations off for every remote session,
+GNOME Remote Desktop turns GNOME's animations off for every remote session,
 and GNOME tells its applications so. A browser on the remote desktop then
 reports that you prefer reduced motion, and pages that honour it skip their
 transitions. Your own animation setting is not changed, and the animations
@@ -111,7 +111,7 @@ and older programs among them. Over their windows GNOME sends a pointer that
 can be wrong, the same to every RDP client:
 
 - On a desktop at 200 %, the pointer is half its size. GNOME keeps the size
-  it first worked out ([mutter issue 5239](https://gitlab.gnome.org/GNOME/mutter/-/issues/5239)),
+  it first worked out ([Mutter issue 5239](https://gitlab.gnome.org/GNOME/mutter/-/issues/5239)),
   and changing the cursor size and back makes it work it out again, until
   you sign out or connect at another scale.
 - The pointer can keep the shape it had as it came onto the window, most
@@ -131,7 +131,7 @@ $ > gsettings set org.gnome.desktop.interface cursor-size 24
 
 #### On Ubuntu 24.04, the first sign-in after a boot can fail
 
-On Ubuntu 24.04, gnome-remote-desktop starts a second before the login
+On Ubuntu 24.04, GNOME Remote Desktop starts a second before the login
 screen and misses it, so Remote Login takes no sign-in until it is
 restarted. Once the computer is up:
 
@@ -155,7 +155,7 @@ no clipboard and does not change the desktop's size when asked.
 
 By default, Windows sends a remote session at most 30 pictures a second
 ([Microsoft](https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/frame-rate-limited-to-30-fps)),
-where gnome-remote-desktop sends up to 60, so video is less smooth. The
+where GNOME Remote Desktop sends up to 60, so video is less smooth. The
 browser can take 60 from Windows too. To allow it, run this in PowerShell as
 an administrator on the Windows computer:
 
@@ -191,7 +191,7 @@ A Windows server that asks the client for a Remote Desktop licence, as a
 Remote Desktop Session Host with licensing set up does, is refused: remo-client
 does not implement the client side of RDP licensing. Windows' own Remote
 Desktop on a desktop computer does not ask, and neither does
-gnome-remote-desktop.
+GNOME Remote Desktop.
 
 ## Browsers
 

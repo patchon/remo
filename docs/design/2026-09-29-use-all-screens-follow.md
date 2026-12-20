@@ -21,12 +21,12 @@ In item 6's window mode the tab's screen is an ordinary window, and a window mov
 resized mid-session shows its monitor stretched into the new room with its proportions
 kept, because the layout was fixed at login (decision 2). At item 6's by-hand pass the
 maintainer found the way of the desktop client of the time (since removed) nicer: it
-asked the server for a new size and filled its window. A spike the same day found that gnome-remote-desktop takes a changed
+asked the server for a new size and filled its window. A spike the same day found that GNOME Remote Desktop takes a changed
 two-monitor layout mid-session, and the maintainer decided on 2026-09-29: **the window
 mode's tab monitor follows its window, stretched only while a change is pending.**
 
 Two rules shape everything below.
-- **Ask the server only for a change the window needs, one request at a time.** grd
+- **Ask the server only for a change the window needs, one request at a time.** GNOME Remote Desktop
   answers every layout it is sent by deleting and re-creating the surfaces of both
   monitors, the untouched one included, and a layout identical to the one running
   included (the spike). So nothing is sent for a layout that would not change a
@@ -52,8 +52,8 @@ What it costs:
 
 ## The decision, and the spike
 
-The spike ran unattended on 2026-09-29 against grd 51.0 on testhost (Fedora 45,
-gnome-remote-desktop, mutter and gnome-shell 51.0, libopenh264), with an untracked
+The spike ran unattended on 2026-09-29 against GNOME Remote Desktop 51.0 on testhost (Fedora 45,
+GNOME Remote Desktop, Mutter and GNOME Shell 51.0, libopenh264), with an untracked
 example driving `RdpSession` directly; its numbers are below. It sent item 6's window-mode login layout (monitor 0
 3600x1998 at 200%, primary at (0, 0); monitor 1 3840x1600 at (3600, -340)), then 21
 mid-session layouts through `RdpSession::request_monitor_layout`, at the greeter and in
@@ -69,8 +69,8 @@ What it measured:
   of the desktop client of the time, since removed, was answered in 110 to 135 ms
   (measured 2026-09-23).
 - **The session carried on**: frames on both surfaces and keys on both monitors after
-  every change, pointer input after (c), and a full logout after 16 changes. grd,
-  gnome-shell and mutter logged no error, and no "closing connection" or "Terminating
+  every change, pointer input after (c), and a full logout after 16 changes. GNOME Remote Desktop,
+  GNOME Shell and Mutter logged no error, and no "closing connection" or "Terminating
   session", in any of the 21.
 - **Every change tears down every surface**, the no-op and the position-only (c)
   included: `DELETE_SURFACE` for each, the ResetGraphics, `CREATE_SURFACE` and
@@ -82,7 +82,7 @@ What it measured:
   the same layout, a known limit: GNOME's own monitor arrangement need not follow the
   layout sent. The surfaces and parts matched the request every time.
 
-What it read (gnome-remote-desktop at 8ef46be7, the installed version):
+What it read (GNOME Remote Desktop at 8ef46be7, the installed version):
 - `disp_monitor_layout` (`grd-rdp-dvc-display-control.c`, 102) terminates the session,
   `ERRINFO_BAD_MONITOR_DATA`, for a layout PDU before the caps, for more monitors than
   MaxNumMonitors, and for a layout its monitor config refuses: a side outside 200..8192
@@ -93,9 +93,9 @@ What it read (gnome-remote-desktop at 8ef46be7, the installed version):
 
 What it did not determine, and this design does not rest on: whether the pictures after
 a change are pixel-exact, the pointer's exact mapping after a change, GNOME's own logical
-monitors (the scale grd gives monitor 0 after a change among them: the spike's
+monitors (the scale GNOME Remote Desktop gives monitor 0 after a change among them: the spike's
 screenshots suggest the 200% was kept, which nothing measured), a change in the number of
-monitors or of the scale, grd's screen-share mode, and the browser path. The browser path
+monitors or of the scale, GNOME Remote Desktop's screen-share mode, and the browser path. The browser path
 and monitor 0's scale are the desk check's ("Checked at the desk").
 
 ### Decision 2, reopened for the window mode only
@@ -103,7 +103,7 @@ and monitor 0's scale are the desk check's ("Checked at the desk").
 Decision 2 set the layout up before connecting, because "the greeter never opens display
 control, so a layout asked for mid-session would have to be asked for again after every
 redirect". The spike's greeter answered every request. What never opens display control
-is grd's system connection, the one before the first redirect (found 2026-09-23: "a
+is GNOME Remote Desktop's system connection, the one before the first redirect (found 2026-09-23: "a
 resize during its system session (which never opens display control)").
 So a layout asked for during that connection cannot go out on it, and goes out with the
 redirected login instead ("Redirects", below).
@@ -202,7 +202,7 @@ the removed desktop client's `resize_landed`.
 In three cases a resize that is not the answer is taken for it. Each costs a status line
 that is wrong until the real answer comes, settles the request and clears the line. They
 are recorded rather than guarded against:
-- A server that sends a ResetGraphics of its own while a request is in flight. grd sent
+- A server that sends a ResetGraphics of its own while a request is in flight. GNOME Remote Desktop sent
   none in the spike but for requests.
 - A request whose `relayout` reaches the wasm after a redirect began, so that the
   redirected login carries the old layout ("Redirects"): that login's first resize is the
@@ -287,7 +287,7 @@ pins them in `desk.rs` after checking them against its own build.
 MS-RDPEDISP 2.2.2.2.1 says a monitor's `Width` "MUST NOT be an odd value", and
 `build_monitor_layout` refuses an odd width before sending (`rdpedisp.rs`). Client
 Monitor Data at login has no such rule (MS-RDPBCGR 2.2.1.3.6.1), which is why
-`remote_monitors` rounds nothing and item 6's check 3 found grd drawing odd monitors to
+`remote_monitors` rounds nothing and item 6's check 3 found GNOME Remote Desktop drawing odd monitors to
 their last row and column. At a ratio of 2 every width is even already. At a ratio of 1
 it is the view's CSS width, which can be odd: with "Match display density" off anywhere,
 and with the tab on the external display at any density.
@@ -301,7 +301,7 @@ and with the tab on the external display at any density.
   with the rounded sizes, so the placement's proof that no two monitors overlap in a
   layout `MonitorLayout::new` accepts carries over as it is. Rounding a layout after it
   was placed would instead leave a one-pixel gap beside every narrowed monitor. Overlap
-  matters here more than at login: grd terminates the session over one, at login and over
+  matters here more than at login: GNOME Remote Desktop terminates the session over one, at login and over
   MS-RDPEDISP alike, and neither core nor `MonitorLayout::new` checks for one. The
   guarantee stays the placement's, as CLAUDE.md has it, proved by its property.
 - With "Match display density" off, spike 2's room one CSS px wider, (22, 192, 1201,
@@ -328,7 +328,7 @@ and with the tab on the external display at any density.
 ### The primary, the scale
 
 - The primary is the tab's monitor at (0, 0), as at login, which MS-RDPEDISP 2.2.2.2.1
-  and grd both require ("No suitable primary monitor").
+  and GNOME Remote Desktop both require ("No suitable primary monitor").
 - Each monitor's scale is its display's, as at login: `PixelRatio::desktop_scale` with
   "Match display density", none without. A view cannot change its ratio mid-session,
   since the Desk refuses a view that is no longer on the screen it was measured on. So no
@@ -336,10 +336,10 @@ and with the tab on the external display at any density.
   does, and the wasm turns it back with `login_scale` through `MonitorRequest::monitor`,
   never through `DesktopSize`'s `DisplayScale::from_ratio`, which is a known copy.
 - A monitor with no scale goes out as 0 and 0, which 2.2.2.2.1 says the server "MUST"
-  ignore unless both are in range. grd then takes a preferred scale of 1.0
+  ignore unless both are in range. GNOME Remote Desktop then takes a preferred scale of 1.0
   (`grd-rdp-pipewire-stream.c`, 394, the spike's reading), which for a monitor at a
   ratio of 1 is what login gave it.
-- Whether grd keeps monitor 0's 200% after a changed layout was not measured: the spike
+- Whether GNOME Remote Desktop keeps monitor 0's 200% after a changed layout was not measured: the spike
   sent it with every request, and only its downscaled screenshots suggest it was kept.
   This design writes no second scale rule on that, and the desk check reads GNOME's own
   scale for monitor 0 before and after every followed change; a lost 200% stops the
@@ -365,7 +365,7 @@ every pin of item 6's fit holds.
 **The answer is the next `onResize`.** MS-RDPEGFX 3.3.5.14 asks the client only to resize
 the Graphics Output Buffer at a ResetGraphics, and says nothing of surfaces. Core forgets
 every surface at every ResetGraphics anyway (`on_reset_graphics`, `rdpgfx/mod.rs`), and
-grd deletes each one before it and creates new ones after it (the spike). So in C every
+GNOME Remote Desktop deletes each one before it and creates new ones after it (the spike). So in C every
 `onResize` is new surfaces, and `allScreensResize` does this:
 1. `sizeSettled` holds the parts against the layout last asked for, not the login's
    (`sessionLayout`, below): parts as asked clear the `resizing…` line, and anything else
@@ -398,7 +398,7 @@ grd deletes each one before it and creates new ones after it (the spike). So in 
    its ledger, which core needs, since it keeps waiting for a deleted surface's frames
    (`awaiting_decode` is not cleared at a reset). At login there are no decoders yet, and
    at a redirect they were dropped at `redirecting`, so the drop costs nothing there. The
-   new surfaces configure themselves from grd's full frame on each, which the spike saw,
+   new surfaces configure themselves from GNOME Remote Desktop's full frame on each, which the spike saw,
    so nothing asks for a keyframe.
    - Read, not measured: core queues a ResetGraphics' resize before every H.264 chunk of
      the same drdynvc message (`queue_drdynvc_events`, `client/mod.rs`), including a
@@ -410,10 +410,10 @@ grd deletes each one before it and creates new ones after it (the spike). So in 
      delivers the chunks that precede a reset before its resize, in a commit of its own
      with its test first. Read since, in grd-51's `grd-rdp-dvc-graphics-pipeline.c`:
      `reset_graphics` asserts the surface table is empty (`g_assert
-     (g_hash_table_size (graphics_pipeline->surface_table) == 0)`), so grd deletes every
+     (g_hash_table_size (graphics_pipeline->surface_table) == 0)`), so GNOME Remote Desktop deletes every
      surface before a reset, and it ends each frame before it deletes; core's hold of an
      unplaced frame (below, "Found at the desk") hands on what it held at the END_FRAME,
-     so with grd no held frame reaches the page after the reset's resize. A server that
+     so with GNOME Remote Desktop no held frame reaches the page after the reset's resize. A server that
      deletes a surface inside an open frame would reach this note's case again.
 5. When the tab's store changed size from one it had, the tab's view is placed again,
    through item 6's `remeasureTab()`: `tabMeasure` is cleared and `tabWindowChanged()`
@@ -485,7 +485,7 @@ redirect.
   redirected login is made from (`monitors`, the union as `width` and `height`, the
   primary's scale), by the same code `login_options` uses at connect. `LoginOptions::follow`
   then clones it into each redirected login, unchanged.
-- **Held until display control is ready.** grd terminates a session on a layout PDU before
+- **Held until display control is ready.** GNOME Remote Desktop terminates a session on a layout PDU before
   its caps (`disp_monitor_layout`), and core refuses to build one then. So a request made
   while `RdpSession::display_control()` answers `NotOpened` or `CapsPending` is held, the
   latest replacing an older one, and sent once it answers `Ready`, checked after every
@@ -494,7 +494,7 @@ redirect.
   task has no clock of its own, and needs none for this (the desktop client of the time,
   since removed, answered the same states with a 250 ms retry).
 - **A redirect drops a held request**: the redirected login's Client Monitor Data already
-  carries it. Whether grd's system connection sends a resize at all is not something this
+  carries it. Whether GNOME Remote Desktop's system connection sends a resize at all is not something this
   rests on: if it does, a window changed during it is asked for, held there, and carried by
   the redirect into the greeter's login; if not, the follower is still held at the
   redirect and asks after the greeter's first resize.
@@ -524,7 +524,7 @@ redirect.
   the view's monitor was asked at, which a follow does not change, and the Desk's cursor
   caches and their keys are untouched: `follow` is a method on the same Desk, never a new
   one, which would start the keys over and let the page take a data URL it kept for an old
-  key for a new cursor. Whether grd sends its pointer images again after a ResetGraphics
+  key for a new cursor. Whether GNOME Remote Desktop sends its pointer images again after a ResetGraphics
   was not measured; if it does, they replace the kept ones by index as any update does.
 - **The pointer** maps through the old parts until the answer, stretched (item 6), and
   through the new ones after it. After a followed change the view fills its room, so the
@@ -798,7 +798,7 @@ code, except where it says it is a pin or is changed on purpose.
     left at -3600;
   - a property over any displays: every width even, every side in 200..=8192, the primary at
     (0, 0), no two monitors overlapping in any layout `MonitorLayout::new` accepts, and
-    `build_monitor_layout` under grd's caps (16, 8192, 8192) accepting every layout
+    `build_monitor_layout` under GNOME Remote Desktop's caps (16, 8192, 8192) accepting every layout
     `MonitorLayout::new` accepts;
   - the two guards' lists gain both names, in the same commit.
 - **The Desk, wave 2** (`desk.rs`), native, against `windowed()` and `windowed_on_lg()`:
@@ -1041,9 +1041,9 @@ if it got there first. Everything that changes what a session does is wave 3's.
 
 **Found at the desk, and fixed before master (2026-09-29).** The first desk run (report
 `c7-desk-20260929T191128`) found the tab's view left on its carried picture after every
-answer that gave the tab's monitor a height grd pads to a multiple of 64 (2800 x 1738,
+answer that gave the tab's monitor a height GNOME Remote Desktop pads to a multiple of 64 (2800 x 1738,
 2000 x 1538, 1800 x 999, the external display case's 1920 x 1000): such a monitor is drawn on an unmapped
-render surface and SurfaceToSurface'd into its mapped one, grd sends that copy in a DVC
+render surface and SurfaceToSurface'd into its mapped one, GNOME Remote Desktop sends that copy in a DVC
 message of its own after the frame's, and core placed a frame only when its copy came in
 the same message, so the first frame after every reset went out at the unmapped origin,
 which lay in no view's part, and the page dropped it; on a still desktop no second frame
@@ -1140,7 +1140,7 @@ with them:
 ## Checked at the desk
 
 Automated, as item 6's was, with the desk harness's `c_desk_auto.py` (kept outside the repository) extended and
-nobody at the keyboard, against grd on testhost, logged in at the greeter as the test account
+nobody at the keyboard, against GNOME Remote Desktop on testhost, logged in at the greeter as the test account
 (`RDP_TEST_USER` and `RDP_TEST_PASSWORD` in testhost's `.env`, the account and the reason kept
 outside the repository). Its setup is item 6's: a proxy built from this item's code on testhost with `make
 serve_tls LISTEN=<testhost's address>`, after asking the maintainer, since it kills whatever
@@ -1189,16 +1189,16 @@ and logged out through its own session at the end. Its `SCALED_LINE` becomes the
 - **The tab maximised on the external display**, then made smaller: the laptop's monitor to its left at
   `deskcalc`'s place.
 - **A redirect**: the window resized at the greeter, the request answered there, then the
-  login: after grd's redirect the overlay's `layout sent` and parts are the followed layout
+  login: after GNOME Remote Desktop's redirect the overlay's `layout sent` and parts are the followed layout
   and no second `asking for` line, which is the redirected login carrying it. Then the
   window resized in the logged-in session, answered there too.
 - **During the login**: the window resized between Connect and go-live, which the harness
-  can cause but not time against grd's redirects, so it records what came: the final parts
+  can cause but not time against GNOME Remote Desktop's redirects, so it records what came: the final parts
   matching the window, how many requests went out, and that none went out before the
   first resize the page saw.
 - **The fullscreen choice**: the tab out of fullscreen and back, and a resize of it: no
   `asking for` line, item 5's note, and item 6's regression list as it ran.
-- **grd's journal** on testhost, since the run began: no "Received invalid monitor layout", no
+- **GNOME Remote Desktop's journal** on testhost, since the run began: no "Received invalid monitor layout", no
   "Terminating session" and no "closing connection" but at the final logout.
 - **What stops the merge**: a request for an unchanged layout or for a move alone; more than
   one request in flight; more than one request for one drag, of either length; a followed
@@ -1220,7 +1220,7 @@ tools/browser_repro.py`.
 
 ### Results (2026-09-29 and 30)
 
-Five runs of `c_desk_auto.py` against grd 51 on testhost, the laptop and the external display, reports
+Five runs of `c_desk_auto.py` against GNOME Remote Desktop 51 on testhost, the laptop and the external display, reports
 `c7-desk-*` (kept outside the repository):
 
 - **Run 1** (`c7-desk-20260929T191128`, before the fix): found the tab's view left on its
@@ -1233,7 +1233,7 @@ Five runs of `c_desk_auto.py` against grd 51 on testhost, the laptop and the ext
   carried letterbox; stopped by the maintainer at the external display step. Its one failure was the
   harness's sample of density off's one-CSS-px gap, on the window's blended edge.
 - **Run 3** (`c7-desk-20260930T200850`, the same build, every design step): every stop
-  condition held but the clock: its three clicks through the followed view reached grd
+  condition held but the clock: its three clicks through the followed view reached GNOME Remote Desktop
   at the clock and opened nothing, because GNOME Software in the test account's new
   session had asked polkit for fwupd's `refresh-remote` and put an admin prompt on the
   screen, which is modal (testhost's journal). The harness now presses Esc through
@@ -1245,7 +1245,7 @@ Five runs of `c_desk_auto.py` against grd 51 on testhost, the laptop and the ext
   Its failures in runs 1, 3 and 4 were the harness's click at the note's centre, which
   the `?debug=1` panel covers in a 1200 x 900 window.
 
-Measured along the way: grd answered each layout in 170 to 313 ms, as the spike's 181 to
+Measured along the way: GNOME Remote Desktop answered each layout in 170 to 313 ms, as the spike's 181 to
 335; GNOME kept monitor 0's scale at 2 after every followed change; which monitor GNOME
 makes primary still varies between sessions.
 
@@ -1257,7 +1257,7 @@ makes primary still varies between sessions.
 - A change in the number of monitors, or of a monitor's scale, mid-session.
 - The `--multimon` of the desktop client of the time, since removed, which ignored
   resizes and kept `remote_monitors`.
-- grd's screen-share mode, which reads one monitor (CLAUDE.md), where a layout request was
+- GNOME Remote Desktop's screen-share mode, which reads one monitor (CLAUDE.md), where a layout request was
   never tried; there the five seconds apply.
 - GNOME's own primary and arrangement, which varied at the greeter with the same layout;
   the desk check records them and changes nothing.
@@ -1266,7 +1266,7 @@ makes primary still varies between sessions.
   is ready, and sends it from the top of its loop once it is; core's `recv_event` consumes
   the caps itself and returns only with the next event, so a server that sent the caps and
   then nothing would leave the request waiting for its next event or the page's next input.
-  grd sends frames straight after the caps, so it did not arise; fixing it would need
+  GNOME Remote Desktop sends frames straight after the caps, so it did not arise; fixing it would need
   `recv_event` to return after the caps, in core's `client/mod.rs`, which this item leaves
   alone (found by the wave 2 wasm track's review, 2026-09-29).
 - Seen while designing, read and not measured: the one-desktop `onResize` returns early for a

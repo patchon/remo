@@ -86,7 +86,7 @@ A few things to know about how the picture is drawn:
   ([MS-RDPEGFX 2.2.4.2.1.5](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/ffa9dcfc-610c-4cc5-86ba-d9435cfb37aa)).
 - ClearCodec, Planar and Progressive are checked against what FreeRDP
   decodes the same bytes to, stream for stream, on recordings of Windows 10
-  and 11, Windows Server 2019 and 2025, gnome-remote-desktop 46 and 51, and
+  and 11, Windows Server 2019 and 2025, GNOME Remote Desktop 46 and 51, and
   xrdp 0.10.
 
 ## Sound
@@ -132,15 +132,15 @@ and mouse, storage, smart card and wireless classes.
 
 | Device | How | Format | Servers |
 |---|---|---|---|
-| Camera | [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/), the camera read with [`getUserMedia`](https://www.w3.org/TR/mediacapture-streams/) | [H.264](https://www.itu.int/rec/T-REC-H.264) constrained baseline, encoded by the browser's [`VideoEncoder`](https://www.w3.org/TR/webcodecs/#videoencoder-interface), a sample each time the server asks | gnome-remote-desktop 51, Windows 10 and 11 |
-| Microphone | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/), asked for with `INFO_AUDIOCAPTURE` in the Client Info PDU | PCM, 16 bits, as the server chooses from those offered; silence until you share it | gnome-remote-desktop 51, Windows |
+| Camera | [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/), the camera read with [`getUserMedia`](https://www.w3.org/TR/mediacapture-streams/) | [H.264](https://www.itu.int/rec/T-REC-H.264) constrained baseline, encoded by the browser's [`VideoEncoder`](https://www.w3.org/TR/webcodecs/#videoencoder-interface), a sample each time the server asks | GNOME Remote Desktop 51, Windows 10 and 11 |
+| Microphone | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/), asked for with `INFO_AUDIOCAPTURE` in the Client Info PDU | PCM, 16 bits, as the server chooses from those offered; silence until you share it | GNOME Remote Desktop 51, Windows |
 | Other USB devices | [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/), the device opened with WebUSB | The device's own transfers: control, bulk, interrupt and isochronous | Windows; Chromium's browsers alone, and only a device WebUSB opens (on Windows one with the WinUSB driver) |
 
 ### Smart card readers
 
 A smart card reader is not among them. RDP carries one as
 [MS-RDPESC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpesc/),
-which Windows and gnome-remote-desktop 51 both take, but a web page has no
+which Windows and GNOME Remote Desktop 51 both take, but a web page has no
 smart card API to answer it with: the
 [Web Smart Card API](https://wicg.github.io/web-smart-card/) is a draft for
 Isolated Web Apps on ChromeOS, and WebUSB refuses a reader.
@@ -190,7 +190,7 @@ These are refused under every way of checking the server's certificate:
 
 Under the default check, against the system's and your own certificate
 authorities, a chain signed by an ECDSA P-521 or ML-DSA key is refused too.
-gnome-remote-desktop's RSA key is not affected by any of these.
+GNOME Remote Desktop's RSA key is not affected by any of these.
 
 The [proxy reference](proxy.md#the-rdp-servers-certificate) describes the
 three ways of checking the server's certificate.

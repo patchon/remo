@@ -90,7 +90,7 @@ it and carries its connection to the RDP server.
 #### Reconnecting
 
 - A lost connection reconnects by itself, back into the same session on
-  gnome-remote-desktop, also from a tab in the background on a computer,
+  GNOME Remote Desktop, also from a tab in the background on a computer,
   once while you are away.
 - Coming back to the tab, or opening a laptop that slept, the page checks
   the connection at once and reconnects within a few seconds if it gets no
@@ -122,10 +122,10 @@ it and carries its connection to the RDP server.
 
 ### Tested with
 
-- gnome-remote-desktop 51 on Fedora 45, every day, with H.264 encoded by
+- GNOME Remote Desktop 51 on Fedora 45, every day, with H.264 encoded by
   NVENC.
 - In a lab of virtual machines:
-  - gnome-remote-desktop 51 on Fedora 45, and 46 on Ubuntu 24.04, without a
+  - GNOME Remote Desktop 51 on Fedora 45, and 46 on Ubuntu 24.04, without a
     hardware encoder;
   - xrdp 0.10.1 on Debian 13;
   - Windows 10 and 11, and Windows Server 2016, 2019 and 2025.
@@ -151,10 +151,10 @@ server does differently.
 - USB devices go to a Windows server alone, and only those of the classes a
   browser can open: a webcam or a microphone goes as a camera and a
   microphone, and a keyboard, a mouse or a disk not at all.
-- On gnome-remote-desktop a shared microphone can be silent for a whole
+- On GNOME Remote Desktop a shared microphone can be silent for a whole
   recording, the server's own doing; a PipeWire setting on the server
   removes it (see the [compatibility documentation](docs/compatibility.md)).
-- On a slow downlink, a burst of pictures from gnome-remote-desktop, such as
+- On a slow downlink, a burst of pictures from GNOME Remote Desktop, such as
   a terminal printing a long paste, can hold the sound up by a second: the
   sound waits behind the pictures in the one connection. Its gaps fade, and
   the picture is never held back for the sound.

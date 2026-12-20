@@ -47,9 +47,9 @@ The spike (2026-11-16, headless Chrome at a device pixel ratio of 2, a
   gnome-remote-desktops, Windows 11, Windows 10, Server 2025 and Server
   2019 each gave the 2560 × 1600 asked for, and a first screen differed
   from the one without it in 0.28 % of its pixels at most (a clock, a
-  taskbar's notices). Two monitors: Fedora's gnome-remote-desktop, Windows
+  taskbar's notices). Two monitors: Fedora's GNOME Remote Desktop, Windows
   11 and Server 2019 the same, 0.05 % at most.
-- Ubuntu's gnome-remote-desktop put its greeter on the second monitor in
+- Ubuntu's GNOME Remote Desktop put its greeter on the second monitor in
   one of four runs with the sizes sent, and on the first in all five
   without. Its source (46.3) keeps the two fields in its monitor
   configuration and nothing in its layout manager, session or stream reads
@@ -117,7 +117,7 @@ never takes a line of its own (`choiceList`'s `data-note`):
 - While a size is asked for, `Asking` beside a turning ring, in the muted
   colour, shown only once 300 ms have gone with no resize. A server that
   answers within that shows nothing at all (Windows says its new desktop in
-  30 to 60 ms, SC-40); where the answer takes longer, as gnome-remote-desktop's
+  30 to 60 ms, SC-40); where the answer takes longer, as GNOME Remote Desktop's
   0.4 to 0.8 s in the density spike of 2026-12-08, `Asking` shows for the
   rest of the wait, and xrdp's sign-in window, which drops the request, says
   it until the wait ends.

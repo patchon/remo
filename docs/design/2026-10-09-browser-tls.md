@@ -5,10 +5,10 @@ Status: designed with the maintainer on 2026-10-09 (decisions D1 to D5 below); b
 on 2026-10-10 (the switch, then its review fixes) and the
 docs that described the proxy's TLS rewritten; reviewed
 (`docs/audit/2026-10-10-browser-tls.md`, every finding fixed or settled) and
-checked live against grd on 2026-10-16 ("Live check against grd" below), then
+checked live against GNOME Remote Desktop on 2026-10-16 ("Live check against GNOME Remote Desktop" below), then
 deployed on testhost the same day.
 Step 0's three spikes ran the same day and all passed ("Step 0 findings" below): ring
-builds under wasm-pack on both machines, grd takes our X25519MLKEM768 with no
+builds under wasm-pack on both machines, GNOME Remote Desktop takes our X25519MLKEM768 with no
 HelloRetryRequest, and ChaCha20 is five to seven times faster than AES-GCM in every
 browser engine.
 Scope: `remo-tls` (split into a base and two features, and a new browser client),
@@ -36,7 +36,7 @@ a session, and none can complete a login by terminating the inner TLS.
 
 Not protected:
 
-- **A middlebox that rewrites what it delivers.** The page and its WASM come over the
+- **A middlebox that rewrites what it delivers.** The page and its wasm come over the
   same path, so an active middlebox can serve code that hands it everything. This design
   protects against reading and logging, not against an active attacker on that path.
 - **The gateway's own credential.** A basic-auth header crosses the
@@ -59,7 +59,7 @@ Not protected:
   `build_connection_request` (`remo-core/src/protocol/x224.rs`) writes
   `Cookie: mstshash=<user>` (MS-RDPBCGR 2.2.1.1) before TLS, the name the person typed;
   after a redirect it writes the routing token, and with no routing token the redirect's
-  generated user, half of grd's one-time credential. A reader of the browser-proxy path
+  generated user, half of GNOME Remote Desktop's one-time credential. A reader of the browser-proxy path
   gets that name. Core's trace dumps already leave the field out for that reason
   (`connection_request_variable`).
 
@@ -81,7 +81,7 @@ Not protected:
   here. In the hybrid, X25519 still protects the session if ML-KEM fails.
 - **D4. The proxy sends its roots.** With no pin, the policy carries the CAs the proxy
   would have trusted itself: the system roots plus every `--server-ca`, as trust
-  anchors. No flag changes meaning, and the WASM carries no root store of its own.
+  anchors. No flag changes meaning, and the wasm carries no root store of its own.
 - **D5. rustls with ring in the browser.** rustls's own ring provider, plus one key
   exchange group of ours for X25519MLKEM768. aws-lc-rs cannot build for
   `wasm32-unknown-unknown`. ring's CI runs its tests on that target in headless
@@ -104,21 +104,21 @@ Where the code differs from the sections below (BT-D14 of
   needs a browser to the `wasm-pack test --firefox` suite; the switch brought the native
   tests and the browser suite's refusals (`transport_browser.rs`), and left a session
   that opens, takes the frame and completes its handshake in a browser to the
-  live check against grd, which ran on 2026-10-16 (below).
+  live check against GNOME Remote Desktop, which ran on 2026-10-16 (below).
 
-## Live check against grd (2026-10-16)
+## Live check against GNOME Remote Desktop (2026-10-16)
 
 The "Live" list under "Tests", on the build with the review's last fix, from a
 `git archive` on testhost, against
-grd in system mode on 127.0.0.1:3389, logged in with the system credential at the
+GNOME Remote Desktop in system mode on 127.0.0.1:3389, logged in with the system credential at the
 greeter only (no OS account, so no user session was touched). The page ran in Google
 Chrome through `tools/browser_repro.py` and a release proxy on 127.0.0.1:9000 with
-`--allow-cidr 127.0.0.1/32:3389` and the policy each item names. grd's pin is written
-`<grd's pin>` here, as `docs/test-server.md` writes it. All passed.
+`--allow-cidr 127.0.0.1/32:3389` and the policy each item names. GNOME Remote Desktop's pin is written
+`<GNOME Remote Desktop's pin>` here, as `docs/test-server.md` writes it. All passed.
 
-- **A login**, `--server-pin <grd's pin>`, headless on testhost: the console reads
+- **A login**, `--server-pin <GNOME Remote Desktop's pin>`, headless on testhost: the console reads
   `[tls] negotiated TLSv1_3, TLS13_CHACHA20_POLY1305_SHA256, X25519MLKEM768`, then
-  `[CredSSP] negotiated version 6`; grd's greeter drawn at the current time. So grd
+  `[CredSSP] negotiated version 6`; GNOME Remote Desktop's greeter drawn at the current time. So GNOME Remote Desktop
   takes the browser's ChaCha20 first (S2) and the hybrid with no HelloRetryRequest.
 - **The handover redirect**: `server redirection received: … flags=0x0001c016
   target=None … routing_token=25 bytes`, `following server redirection 1 of 3`, the
@@ -134,7 +134,7 @@ Chrome through `tools/browser_repro.py` and a release proxy on 127.0.0.1:9000 wi
   and Ctrl+C.
 - **A wrong pin**, `--server-pin sha256//AAAA…=`: the page's status line reads
   `Connection failed: IO error: TLS handshake failed: unexpected error: the server's
-  key is sha256//<grd's pin>, which no --server-pin names`, the pin the deployed
+  key is sha256//<GNOME Remote Desktop's pin>, which no --server-pin names`, the pin the deployed
   proxy is started with; the proxy logs the session opened and closed, 1,509 bytes
   out and 3,155 back, and nothing of the refusal. The `unexpected error:` is rustls's
   wording for a verifier's own error, inside the `ConnectError` both clients share, so
@@ -146,7 +146,7 @@ Chrome through `tools/browser_repro.py` and a release proxy on 127.0.0.1:9000 wi
 - **The desk, from a Mac**: the page in a visible Chrome on the laptop's Retina panel
   (`--headed`, devicePixelRatio 2) over `ssh -L 9000:127.0.0.1:9000 testhost`, pinned.
   The same two `[tls] negotiated` lines and redirect, a 2560 × 1600 desktop at 200%
-  shown at 1280 × 800 CSS px, grd's greeter sharp, and checks 1, 3 and 5 passed as a
+  shown at 1280 × 800 CSS px, GNOME Remote Desktop's greeter sharp, and checks 1, 3 and 5 passed as a
   Mac. `--clipboard-field` is in canvas pixels, so at 2x it is (1022, 916); a first
   run given the 1x (511, 458) missed the field and failed checks 3 and 5, the
   harness's input and not the page.
@@ -303,7 +303,7 @@ Like every wire parser here, the reader gets fixtures, a round-trip proptest ove
 kind, and an arbitrary-bytes proptest that it never panics. What it allocates is bounded
 by `MAX_FRAME` and the count caps, not by the message's own length: 1,024 minimal anchors
 allocate about twelve times their input (BT-T4). The writer and the reader live once, in the base. The proxy
-calls the writer, and the WASM calls the reader through `web::Client`.
+calls the writer, and the wasm calls the reader through `web::Client`.
 
 ### web::Client
 
@@ -321,10 +321,10 @@ frame and holds a rustls `ClientConnection`.
   - secp384r1.
 
   This is the ClientHello the native client sends (step P1 of
-  `docs/design/2026-09-30-proxy-tls.md`), so neither grd nor an X25519-only server
+  `docs/design/2026-09-30-proxy-tls.md`), so neither GNOME Remote Desktop nor an X25519-only server
   needs a HelloRetryRequest.
 - **Suites:** TLS_CHACHA20_POLY1305_SHA256 first, then AES-256-GCM and AES-128-GCM,
-  with the ChaCha20 suites first for TLS 1.2 too. grd follows the client's order (S2:
+  with the ChaCha20 suites first for TLS 1.2 too. GNOME Remote Desktop follows the client's order (S2:
   offered AES-128-GCM first, it chose it). ring's AES on wasm32 is its constant-time
   bitsliced C (`aes_nohw`) with no hardware path, and S3 measured ChaCha20 at five to
   seven times AES-GCM's speed in every engine, so the order is settled.
@@ -433,7 +433,7 @@ Each change is merged into the section it belongs to:
     tests may name it beside ring.
   - The browser's ClientHello as above.
   - The hybrid group exists once.
-  - Neither binary nor the WASM crate implements a verifier or builds a rustls
+  - Neither binary nor the wasm crate implements a verifier or builds a rustls
     configuration.
 - **"Proxy TLS handoff"** becomes "The proxy is a pipe after its checks": the frame, its
   one writer and reader, D2's reasoning, and the threat model above.
@@ -448,7 +448,7 @@ Each change is merged into the section it belongs to:
   crosses it in TLS records.
 - **The proxy deployment model** adds: it cannot read a session; the browser verifies
   the server by the policy the proxy sends.
-- **Toolchain.** WASM builds compile ring's C and need a clang that targets wasm32.
+- **Toolchain.** wasm32 builds compile ring's C and need a clang that targets wasm32.
   testhost's Fedora clang does with no setting. A Mac's Apple clang cannot, so there the
   Makefile points `CC_wasm32_unknown_unknown` at Homebrew's llvm clang for the
   wasm targets when it is installed (cc-rs then finds `llvm-ar` beside it; S1), and
@@ -480,7 +480,7 @@ Each change is merged into the section it belongs to:
 - A review of the built change, with its findings in `docs/audit/` and its fixes in
   separate commits.
 - **After the deploy:** the proxy logs the new pin when
-  grd's certificate changes. From now on the page shows it.
+  GNOME Remote Desktop's certificate changes. From now on the page shows it.
 
 ## Decided while planning (2026-10-09)
 
@@ -609,16 +609,16 @@ the plan rewrites it test-first.
     against a secp256r1-only server, completed; a 1,119-byte server share refused. The
     first ClientHello carried key shares for X25519MLKEM768 (1,216 bytes) and X25519
     (32).
-- **S2, the real grd on testhost (127.0.0.1:3389): it takes the hybrid.** Natively and as
+- **S2, the real GNOME Remote Desktop on testhost (127.0.0.1:3389): it takes the hybrid.** Natively and as
   wasm in node, each run sent the X.224 Connection Request, got `RDP_NEG_RSP flags=0x0b
   selectedProtocol=PROTOCOL_HYBRID`, and completed TLS 1.3 with
   `TLS13_CHACHA20_POLY1305_SHA256`.
   - The design's order (hybrid first, both key shares): X25519MLKEM768, no retry.
   - X25519 first, hybrid second: a HelloRetryRequest naming X25519MLKEM768, then the
-    hybrid. grd prefers the hybrid, as step P of the proxy TLS design found.
+    hybrid. GNOME Remote Desktop prefers the hybrid, as step P of the proxy TLS design found.
   - X25519 alone: X25519, no retry. The hybrid alone: the hybrid, no retry.
-  - AES-128-GCM offered first: grd chose it. It follows the client's suite order.
-  - The server's pin in every run was `sha256//<grd's pin>`,
+  - AES-128-GCM offered first: GNOME Remote Desktop chose it. It follows the client's suite order.
+  - The server's pin in every run was `sha256//<GNOME Remote Desktop's pin>`,
     exactly the pin testhost's deployment sets.
   - Handshake time on testhost: 7 ms natively, about 33 ms as wasm in node, under load.
   - Against `openssl s_server` 3.6.4 on a Mac, the wasm build also did TLS 1.2 with
@@ -665,7 +665,7 @@ from `make wasm` on a Mac grew from 672,109 to 1,440,143 bytes raw (+768,034), f
 (+222,269). The plan's limit of about 600 KB raw was exceeded; the compressed growth,
 which is what a browser downloads, is within the 260 to 350 KB estimated above, and the
 maintainer accepted it on 2026-10-10. S1's 550 KB raw was a bare crate built with
-`opt-level = "s"`, LTO and one codegen unit; the workspace builds the WASM with cargo's
+`opt-level = "s"`, LTO and one codegen unit; the workspace builds the wasm with cargo's
 default release profile (opt-level 3, no LTO), and the build links more than S1 did (the
 webpki chain check the roots policy needs, the three verifiers, the frame reader). Which
 of those accounts for how much is measured below.
@@ -711,7 +711,7 @@ which S3 put at 10 to 20% for `s`: about 330 MB/s instead of 400 against a sessi
 2.5 MB/s. **Not adopted (2026-10-16):** the compressed size is what a browser downloads
 and was accepted on 2026-10-10; and either change is a performance change, which the
 tree's rule measures with criterion natively, where a wasm32-only profile is invisible.
-If a size profile is wanted later, the rule for benchmarking the WASM itself (a timing
+If a size profile is wanted later, the rule for benchmarking the wasm itself (a timing
 in the browser suite, say) goes into CLAUDE.md first, then the benchmark, then the
 profile, in that order of commits.
 
@@ -727,18 +727,18 @@ as it stood is kept here so the fallbacks stay on record.
   - Record the build steps the Makefile needs.
   - **If it cannot be made to build on both:** fall back to alternative A below. The
     hybrid group carries over unchanged.
-- **S2. The real grd.**
-  - Run the hybrid group and the ring configuration natively against grd on testhost: the
+- **S2. The real GNOME Remote Desktop.**
+  - Run the hybrid group and the ring configuration natively against GNOME Remote Desktop on testhost: the
     X.224 exchange first, then the handshake.
   - Then run them once in a browser, through a proxy hacked into a pipe.
-  - Record the group grd picks, whether it sends a HelloRetryRequest, and the suite and
+  - Record the group GNOME Remote Desktop picks, whether it sends a HelloRetryRequest, and the suite and
     version.
-  - **If grd refuses the hybrid:** fix the group. Interop with aws-lc-rs should already
+  - **If GNOME Remote Desktop refuses the hybrid:** fix the group. Interop with aws-lc-rs should already
     have caught a layout error.
 - **S3. The numbers.**
   - Speed: ring's AES-GCM against ChaCha20-Poly1305, decrypting records in Chrome,
     Safari and Firefox. This decides the suite order (above).
-  - Size: how much the WASM grows, raw, gzip and brotli. If it is far past the research
+  - Size: how much the wasm grows, raw, gzip and brotli. If it is far past the research
     estimate of 260 to 350 KB compressed, look at `opt-level` and wasm-opt before going
     on.
   - The roots frame's size from testhost's and a Mac's system bundles.
@@ -778,11 +778,11 @@ All are written before the code they cover.
   - `--handshake-timeout` is refused as an unknown flag;
   - the existing Origin, slot, allowlist, limit and logging tests are unchanged.
   - `proxy_logging.rs` still finds no relayed marker in the log.
-- **Live:** `docs/test-server.md`'s loop against grd on testhost:
+- **Live:** `docs/test-server.md`'s loop against GNOME Remote Desktop on testhost:
   - a login;
   - the handover redirect;
   - a clipboard round trip;
-  - a wrong pin, whose refusal shows grd's pin in the page;
+  - a wrong pin, whose refusal shows GNOME Remote Desktop's pin in the page;
   - the insecure warning.
 
   `make check` passes on testhost and on a Mac.
@@ -797,7 +797,7 @@ One logical change per commit, on a branch from master.
 4. The frame's writer and reader.
 5. `web`: the ring configuration, the hybrid group, `web::Client`, and the shared
    behaviour tests. Nothing uses it yet.
-6. **The switch, in one commit:** the proxy sends the frame and pipes, and the WASM does
+6. **The switch, in one commit:** the proxy sends the frame and pipes, and the wasm does
    the TLS. The proxy's X.224 relay, its TLS client, the control frame and
    `--handshake-timeout` go. Master never has a page and a proxy that disagree.
 7. Docs.
@@ -830,7 +830,7 @@ deployment's note on where a new pin shows.
   protection against a middlebox that tampers with the WebSocket but not the page,
   which is an odd attacker.
 - **The browser offering X25519 alone.** Rejected by D3.
-- **Webpki-roots built into the WASM, or no default policy.** Rejected by D4. The first
+- **Webpki-roots built into the wasm, or no default policy.** Rejected by D4. The first
   grows the bundle and differs from the proxy's roots. The second breaks today's
   flag-less default and `make serve`.
 
@@ -841,10 +841,10 @@ server's TLS (RDCleanPath), the model this design replaces.
 
 Measured on a Mac: rustc 1.98.1, node 26.5 (V8), OpenSSL 3.6.4.
 
-- **rustls in browser WASM.** rustls 0.23.45 with `std` builds for
+- **rustls in WebAssembly in the browser.** rustls 0.23.45 with `std` builds for
   `wasm32-unknown-unknown`. It needs rustls-pki-types' `web` feature: without it,
   `UnixTime::now` does not compile.
-- **Handshakes against a stand-in for grd.** In V8, rustls on a pure-Rust provider with
+- **Handshakes against a stand-in for GNOME Remote Desktop.** In V8, rustls on a pure-Rust provider with
   an `ml-kem` plus `x25519-dalek` hybrid completed handshakes against `openssl s_server`
   with Fedora's DEFAULT groups and suites:
   - X25519 alone: no retry.
@@ -853,7 +853,7 @@ Measured on a Mac: rustc 1.98.1, node 26.5 (V8), OpenSSL 3.6.4.
   - ChaCha20 first: chosen.
 
   Each took 11 to 13 ms on loopback.
-- **grd's TLS settings.** FreeRDP's `tls.c` sets no TLS 1.3 suites and no
+- **GNOME Remote Desktop's TLS settings.** FreeRDP's `tls.c` sets no TLS 1.3 suites and no
   `SSL_OP_CIPHER_SERVER_PREFERENCE`, so OpenSSL follows the client's suite order. That
   was read in source, and confirmed only against the stand-in.
 - **Providers.**

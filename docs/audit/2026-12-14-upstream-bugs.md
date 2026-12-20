@@ -18,7 +18,7 @@ already reported, and a report ready to paste.
   for GNOME issues only the title, description and state were read.
 - "Read from code" means the cause comes from reading source, not from a
   measurement. Each entry says which parts were measured.
-- The machine the measurements ran on is called "the test host" throughout.
+- The machine the measurements ran on is testhost throughout.
   The lab guests (XRDP, GRD-SW, W10, W11, WS2016, WS2019, WS2025, lab-w11) are
   virtual machines.
 
@@ -32,7 +32,7 @@ remo's references point into the remo repository:
 
 | Project | Tracker | What its guide or template asks for |
 |---|---|---|
-| GNOME (gnome-remote-desktop, mutter, gnome-shell, gdm, gnome-session) | gitlab.gnome.org/GNOME/<module>/-/issues | https://handbook.gnome.org/issues/reporting.html. Before filing: check it happens on one of the two newest stable releases or main, and search open and closed issues. In the report: a specific title, one problem per report, steps, expected and actual, how often, the version and distribution, and a stack trace for a crash. Feature requests: say why the feature matters. |
+| GNOME (GNOME Remote Desktop, Mutter, GNOME Shell, GDM, gnome-session) | gitlab.gnome.org/GNOME/<module>/-/issues | https://handbook.gnome.org/issues/reporting.html. Before filing: check it happens on one of the two newest stable releases or main, and search open and closed issues. In the report: a specific title, one problem per report, steps, expected and actual, how often, the version and distribution, and a stack trace for a crash. Feature requests: say why the feature matters. |
 | FreeRDP | github.com/FreeRDP/FreeRDP/issues | Templates `bug_report.md`, `feature_request.md` and `backport.md`. A bug report has: Describe the bug, To Reproduce, Expected behavior, Screenshots, and Application details (version, command line, `/buildconfig`, the OS on each side, a `/log-level:TRACE` log if available). |
 | PipeWire | gitlab.freedesktop.org/pipewire/pipewire/-/issues | Its template was not read. Give the PipeWire and WirePlumber versions, the distribution and logs. Backport requests are filed as issues: #5460 is a closed 1.6 backport request. |
 | xrdp | github.com/neutrinolabs/xrdp/issues | Form `bug_report.yml`: xrdp version, `xrdp -v` output, OS and version, installation method, backend, desktop environment, environment, client, area(s), steps to reproduce, expected, actual, anything else. |
@@ -63,25 +63,25 @@ Status words:
 
 | # | Project | Summary | Status | remo reference |
 |---|---|---|---|---|
-| UP-01 | FreeRDP | 3.34.2's channel PDU tracker discards every fragmented static channel message (server side), killing cliprdr | Filed #14538; fixed on master by revert ad1dbac0, not yet released | none in the repository (the test host has held FreeRDP at 3.34.1 since 2026-12-09) |
+| UP-01 | FreeRDP | 3.34.2's channel PDU tracker discards every fragmented static channel message (server side), killing cliprdr | Filed #14538; fixed on master by revert ad1dbac0, not yet released | none in the repository (testhost has held FreeRDP at 3.34.1 since 2026-12-09) |
 | UP-02 | FreeRDP | Client Core Data without the optional tail logs a warning and a 14-line backtrace every connection | To file (low) | `docs/design/2026-10-30-client-core-data-tail.md` |
 | UP-03 | FreeRDP | `WTSVirtualChannelOpen` compares channel names case-sensitively, by prefix | To file (low, read from code) | `docs/design/2026-09-28-clipboard.md` |
 | UP-04 | FreeRDP | Progressive Reduce-Extrapolate: the first-level corner is clamped to 16 bits, so a whole corner is lost | To file (low) | SC-31 |
-| UP-05 | gnome-remote-desktop | Microphone source gives silence for a whole recording (suspend-on-idle race) | To file (draft ready) | SC-39 |
-| UP-06 | gnome-remote-desktop | Unicode keyboard events: `<` and `>` typed as `z` and `x`; surrogate pairs dropped | To file (#381 related) | `docs/design/2026-10-20-phone-step-3.md` |
-| UP-07 | gnome-remote-desktop | NVENC stream declares a non-square sample aspect ratio | To file | `docs/testing/test-server.md` |
-| UP-08 | gnome-remote-desktop | Large Pointer updates sent whatever the client advertised | To file (low) | BUG-051 |
-| UP-09 | gnome-remote-desktop | Clipboard text beyond ASCII arrives as `\uXXXX` with WinPR 3.32.2 or later | Filed #389, #395; MR !455 open | SC-24 |
-| UP-10 | gnome-remote-desktop | 4 s deadline for a Format Data Response drops large or slow pastes | Feature request | SC-35 |
-| UP-11 | gnome-remote-desktop | Uncapped H.264 and a frame window that grows with its own backlog crowd out sound | Feature request | `docs/design/2026-12-11-a-paste-that-cuts-the-sound.md` |
-| UP-12 | gnome-remote-desktop | Forced 256-sample quantum plus no real-time priority in remote sessions gives holes in sound | Filed #373; MR !437 open | RC-8 |
-| UP-13 | gnome-remote-desktop | `disable-animations` reaches applications as prefers-reduced-motion | Feature request (#124 closed as expected) | SC-38 |
-| UP-14 | gnome-remote-desktop | Documented `openssl` command makes a CA certificate with no subjectAltName | Feature request (docs, low) | `docs/design/2026-09-23-server-pinning.md` |
+| UP-05 | GNOME Remote Desktop | Microphone source gives silence for a whole recording (suspend-on-idle race) | To file (draft ready) | SC-39 |
+| UP-06 | GNOME Remote Desktop | Unicode keyboard events: `<` and `>` typed as `z` and `x`; surrogate pairs dropped | To file (#381 related) | `docs/design/2026-10-20-phone-step-3.md` |
+| UP-07 | GNOME Remote Desktop | NVENC stream declares a non-square sample aspect ratio | To file | `docs/testing/test-server.md` |
+| UP-08 | GNOME Remote Desktop | Large Pointer updates sent whatever the client advertised | To file (low) | BUG-051 |
+| UP-09 | GNOME Remote Desktop | Clipboard text beyond ASCII arrives as `\uXXXX` with WinPR 3.32.2 or later | Filed #389, #395; MR !455 open | SC-24 |
+| UP-10 | GNOME Remote Desktop | 4 s deadline for a Format Data Response drops large or slow pastes | Feature request | SC-35 |
+| UP-11 | GNOME Remote Desktop | Uncapped H.264 and a frame window that grows with its own backlog crowd out sound | Feature request | `docs/design/2026-12-11-a-paste-that-cuts-the-sound.md` |
+| UP-12 | GNOME Remote Desktop | Forced 256-sample quantum plus no real-time priority in remote sessions gives holes in sound | Filed #373; MR !437 open | RC-8 |
+| UP-13 | GNOME Remote Desktop | `disable-animations` reaches applications as prefers-reduced-motion | Feature request (#124 closed as expected) | SC-38 |
+| UP-14 | GNOME Remote Desktop | Documented `openssl` command makes a CA certificate with no subjectAltName | Feature request (docs, low) | `docs/design/2026-09-23-server-pinning.md` |
 | UP-15 | PipeWire | Backport 52b23384 (suspend state sync) to 1.6 | To file (draft ready) | SC-39 |
-| UP-16 | mutter | X11 cursors not reloaded when the Xwayland scale changes | Filed #5239, MR !5498 open | SC-42 |
-| UP-17 | mutter | X11 cursor stops updating while screencasting | Filed #5188 | SC-43 |
-| UP-18 | mutter | X11 window X holds off screen takes no clicks after a stored negative position | Needs investigation | SC-44 |
-| UP-19 | gnome-shell | Screenshot D-Bus call segfaults gnome-shell when the session has no monitor | To file | none in the repository (a crash on the test host, 2026-12-14) |
+| UP-16 | Mutter | X11 cursors not reloaded when the Xwayland scale changes | Filed #5239, MR !5498 open | SC-42 |
+| UP-17 | Mutter | X11 cursor stops updating while screencasting | Filed #5188 | SC-43 |
+| UP-18 | Mutter | X11 window X holds off screen takes no clicks after a stored negative position | Needs investigation | SC-44 |
+| UP-19 | GNOME Shell | Screenshot D-Bus call segfaults GNOME Shell when the session has no monitor | To file | none in the repository (a crash on testhost, 2026-12-14) |
 | UP-20 | GDM / gnome-session | Remote sign-in over a local session fails after Force Stop | Filed gdm#1103 (closed), gnome-session !186 open, LP #2169088 | none in the repository |
 | UP-21 | xrdp | A dead `thinclient_drives` FUSE mount outlives its session; every later chansrv drops pasted files | To file | SC-17 |
 | UP-22 | xrdp | chansrv ends and the session lives on without clipboard or sound | Needs investigation | SC-11 |
@@ -105,12 +105,12 @@ Status words:
 | UP-40 | Microsoft (MS-RDPEA, Windows) | Windows sets up sound only for a client that also opens rdpdr | To file (spec feedback) | SC-19 |
 | UP-41 | Microsoft (Windows) | Input sent within about 170 ms of a Display Control resize is dropped | To file (low) | SC-40 |
 | UP-42 | Microsoft (Windows) | Format List answered before the session clipboard has taken the offer | To file (low) | SC-23 |
-| UP-43 | Ubuntu | gnome-remote-desktop 46.3 starts before gdm and never hands over; fixed upstream in 50.0 | To file (SRU request) | SC-2 |
-| UP-44 | Ubuntu | gnome-remote-desktop 46.3 ignores a requested scale, then reads presses at twice their place | Needs investigation | SC-41 |
-| UP-45 | Fedora | freerdp 3.34.2-1.fc45 carries UP-01; ask for the revert | To file | the test host's FreeRDP hold |
+| UP-43 | Ubuntu | GNOME Remote Desktop 46.3 starts before GDM and never hands over; fixed upstream in 50.0 | To file (SRU request) | SC-2 |
+| UP-44 | Ubuntu | GNOME Remote Desktop 46.3 ignores a requested scale, then reads presses at twice their place | Needs investigation | SC-41 |
+| UP-45 | Fedora | `freerdp` 3.34.2-1.fc45 carries UP-01; ask for the revert | To file | testhost's FreeRDP hold |
 | UP-46 | Fedora | nodejs segfaults at `Intl.Segmenter` without nodejs-full-i18n | Filed RHBZ 2548696 (and older ones) | `tools/ci/Containerfile` |
 | UP-47 | SolidCraft | On X11, a stored window position is restored unchecked, off screen | Needs investigation | SC-44 |
-| UP-48 | gnome-remote-desktop | The system daemon aborts in `on_connection_timed_out` when a routed connection (a rejoin) is not taken over within 30 s | To file (draft ready) | SC-45 |
+| UP-48 | GNOME Remote Desktop | The system daemon aborts in `on_connection_timed_out` when a routed connection (a rejoin) is not taken over within 30 s | To file (draft ready) | SC-45 |
 
 The appendix lists what was looked at and not proposed.
 
@@ -134,11 +134,11 @@ The appendix lists what was looked at and not proposed.
 - **Optional comment** on #14538, if wanted. The issue is closed, so this is only
   a data point:
 
-> Same with gnome-remote-desktop 51.0 on Fedora 45 (freerdp-libs 3.34.2-1.fc45):
+> Same with GNOME Remote Desktop 51.0 on Fedora 45 (freerdp-libs 3.34.2-1.fc45):
 > the first client cliprdr message over 1600 bytes logs `totalLength 1600 changed
 > to 974 midway, discarding`, then `cliprdr_server_thread: CheckEventHandle
 > failed with error 13`, and the clipboard is dead for the rest of the
-> connection. gnome-remote-desktop then logs "Client did not send format data
+> connection. GNOME Remote Desktop then logs "Client did not send format data
 > response (Timeout reached)". Holding freerdp-libs and libwinpr at 3.34.1
 > mends it. Fedora's 3.34.2 package has no patch, so a 3.34.3 with ad1dbac0
 > would help distributions.
@@ -151,7 +151,7 @@ The appendix lists what was looked at and not proposed.
   - On the wire, `length` is the whole message's length in every chunk
     (MS-RDPBCGR 2.2.6.1.1). So the check compared made-up per-piece lengths.
   - The rail and rdpdr servers read through the same tracker.
-- **Workaround in use:** on the test host, freerdp-libs and libwinpr are held at
+- **Workaround in use:** on testhost, freerdp-libs and libwinpr are held at
   `2:3.34.1-1.fc45` by a dnf versionlock since 2026-12-09.
 
 ### UP-02. Client Core Data without the optional tail: a warning and a 14-line backtrace each connection
@@ -165,7 +165,7 @@ The appendix lists what was looked at and not proposed.
 > **Title:** Server logs a warning with a backtrace for every client whose Client Core Data omits the optional fields
 >
 > **Versions:** FreeRDP 3.32.2 (Fedora 45, freerdp-libs-3.32.2-1.fc45) with
-> gnome-remote-desktop 51.0. The same code is in 3.34.2.
+> GNOME Remote Desktop 51.0. The same code is in 3.34.2.
 >
 > **Describe the bug:** `gcc_read_client_core_data` reads the optional fields of
 > TS_UD_CS_CORE (MS-RDPBCGR 2.2.1.3.2) in a `do { } while (0)`. Each field is
@@ -182,7 +182,7 @@ The appendix lists what was looked at and not proposed.
 > It is followed by 14 `winpr_log_backtrace_ex` lines. The connection is not
 > affected: the function breaks out of the block and returns TRUE.
 >
-> On one gnome-remote-desktop host this was the most frequent FreeRDP warning:
+> On one GNOME Remote Desktop host this was the most frequent FreeRDP warning:
 > 291 times in a day, once per connection, about 4400 journal lines a day with
 > the backtraces.
 >
@@ -222,7 +222,7 @@ The appendix lists what was looked at and not proposed.
 > client channel whose name merely starts with the requested one.
 >
 > MS-RDPECLIP 2.1 names the channel `CLIPRDR`, and Windows clients send names in
-> various cases. A client that sends `CLIPRDR` would not get gnome-remote-desktop's
+> various cases. A client that sends `CLIPRDR` would not get GNOME Remote Desktop's
 > or KRdp's clipboard. A server opening `rdpsnd` would also open a client channel
 > named, for example, `rdpsnd2`.
 >
@@ -291,7 +291,7 @@ The appendix lists what was looked at and not proposed.
 
 ---
 
-## gnome-remote-desktop
+## GNOME Remote Desktop
 
 ### UP-05. Microphone: "Remoteaudio Source" gives silence for a whole recording
 
@@ -312,16 +312,16 @@ The appendix lists what was looked at and not proposed.
 >
 > **Versions**
 >
-> - gnome-remote-desktop 51.0 (Fedora 45, 51.0-2.fc45); `src/grd-rdp-dvc-audio-input.c` is byte for byte the same on master today
+> - GNOME Remote Desktop 51.0 (Fedora 45, 51.0-2.fc45); `src/grd-rdp-dvc-audio-input.c` is byte for byte the same on master today
 > - PipeWire 1.6.11 (Fedora 45, 1.6.11-1.fc45; the code in question is the same in 1.6.12 and at the head of the 1.6 branch), WirePlumber 0.5.19
 > - Firefox 160.0 as the recording application, through pipewire-pulse
 > - remote login (system daemon, GDM, handover daemon), an RDP client that redirects a microphone
 >
 > **What happens**
 >
-> An application records from "Remoteaudio Source" and gets nothing but zeros for as long as it records, while the RDP client is sending sound: AUDIO_INPUT is opened, the Open Reply is S_OK, and Data PDUs keep arriving (about 100 a second). Nothing in gnome-remote-desktop's log tells such a recording from one that works.
+> An application records from "Remoteaudio Source" and gets nothing but zeros for as long as it records, while the RDP client is sending sound: AUDIO_INPUT is opened, the Open Reply is S_OK, and Data PDUs keep arriving (about 100 a second). Nothing in GNOME Remote Desktop's log tells such a recording from one that works.
 >
-> While the source is in that state, a second recorder that connects to it makes PipeWire fail the new link with `error get output format: No such file or directory`; the stream goes to the error state and gnome-remote-desktop tears the audio input down, so the microphone is gone for the rest of the connection:
+> While the source is in that state, a second recorder that connects to it makes PipeWire fail the new link with `error get output format: No such file or directory`; the stream goes to the error state and GNOME Remote Desktop tears the audio input down, so the microphone is gone for the rest of the connection:
 >
 > ```
 > [RDP.AUDIO_INPUT] PipeWire stream state changed from streaming to error
@@ -332,7 +332,7 @@ The appendix lists what was looked at and not proposed.
 >
 > **How often**
 >
-> On a virtual machine with 4 processors and nothing else running: 4 of 33 recordings silent when Firefox starts one every few seconds, and in 1 of 3 such sessions the microphone was then lost for the connection. The first recording after sign-in, with Firefox just started: 7 of 15. With `PIPEWIRE_DEBUG` at level 4 for pw.node, pw.port, pw.link and mod.client-node in the daemon and in gnome-remote-desktop, which slows both: 7 of 7, and the microphone lost at the eighth.
+> On a virtual machine with 4 processors and nothing else running: 4 of 33 recordings silent when Firefox starts one every few seconds, and in 1 of 3 such sessions the microphone was then lost for the connection. The first recording after sign-in, with Firefox just started: 7 of 15. With `PIPEWIRE_DEBUG` at level 4 for pw.node, pw.port, pw.link and mod.client-node in the daemon and in GNOME Remote Desktop, which slows both: 7 of 7, and the microphone lost at the eighth.
 >
 > **Steps**
 >
@@ -356,9 +356,9 @@ The appendix lists what was looked at and not proposed.
 >
 > 3. Repeat every few seconds. Some recordings are all zeros.
 >
-> **Cause, traced with PIPEWIRE_DEBUG on both the daemon and gnome-remote-desktop**
+> **Cause, traced with PIPEWIRE_DEBUG on both the daemon and GNOME Remote Desktop**
 >
-> Firefox deactivates and activates its capture stream again a few milliseconds after it starts it. Times below are from one silent start; P is the PipeWire daemon, G gnome-remote-desktop's handover daemon.
+> Firefox deactivates and activates its capture stream again a few milliseconds after it starts it. Times below are from one silent start; P is the PipeWire daemon, G GNOME Remote Desktop's handover daemon.
 >
 > ```
 > 54.8156 P  pw_impl_node_set_state: set state (suspended) suspended -> running      # links 53 -> 70 negotiated, ports paused
@@ -415,9 +415,9 @@ The appendix lists what was looked at and not proposed.
 
 - **Optional attachment:** the pw-cat reproduction, section 3 of the maintainer's draft of 2026-12-04,
   kept outside the repository. It uses PipeWire's own tools, with
-  no gnome-remote-desktop, RDP or browser. Results: 8 of 81 silent with the
+  no GNOME Remote Desktop, RDP or browser. Results: 8 of 81 silent with the
   property, 0 of 45 without it. It needs `tone.py` and `corkflap.py` attached.
-- **Workaround in use:** on the test host and the lab's GNOME guest,
+- **Workaround in use:** on testhost and the lab's GNOME guest,
   `/etc/pipewire/client.conf.d/50-remo-grd-microphone.conf` contains:
   `stream.rules = [ { matches = [ { node.name = "grd_remote_audio_source" } ] actions = { update-props = { node.suspend-on-idle = false } } } ]`
 
@@ -437,7 +437,7 @@ The appendix lists what was looked at and not proposed.
 
 > **Title:** RDP Unicode keyboard events: a keysym found only at level 4 is typed without its modifiers (`<` and `>` give `z` and `x` on Swedish and other `latin`-based layouts)
 >
-> **Affected version:** gnome-remote-desktop 51.0 (Fedora 45). `pick_keycode_for_keysym_in_current_group` and `apply_level_modifiers` in `src/grd-session.c` are identical on main (checked 2026-12-14).
+> **Affected version:** GNOME Remote Desktop 51.0 (Fedora 45). `pick_keycode_for_keysym_in_current_group` and `apply_level_modifiers` in `src/grd-session.c` are identical on main (checked 2026-12-14).
 >
 > **Bug summary:** with the Swedish layout (`se`), a TS_FP_UNICODE_KEYBOARD_EVENT for U+003C `<` types `z`, and U+003E `>` types `x`. Measured at the GDM greeter's "Not listed?" field through a remote-login connection, reading the text back over the clipboard. `abcXYZ019`, `åäöÅÄÖ`, `€ß`, `ł` and most ASCII punctuation are typed correctly.
 >
@@ -473,7 +473,7 @@ The appendix lists what was looked at and not proposed.
 
 > **Title:** NVENC AVC420: SPS declares a non-square sample aspect ratio (darWidth/darHeight set to the surface size while encoding the aligned size)
 >
-> **Affected version:** gnome-remote-desktop 51.0 (Fedora 45), NVIDIA path (`src/grd-hwaccel-nvidia.c`).
+> **Affected version:** GNOME Remote Desktop 51.0 (Fedora 45), NVIDIA path (`src/grd-hwaccel-nvidia.c`).
 >
 > **Bug summary:**
 > - `grd_hwaccel_nvidia_create_nvenc_session` encodes the surface aligned to 16 x 64 (`encodeWidth` and `encodeHeight` = `aligned_width` and `aligned_height`). It sets `darWidth = surface_width` and `darHeight = surface_height` (lines 431 to 434).
@@ -504,7 +504,7 @@ The appendix lists what was looked at and not proposed.
 
 > **Title:** RDP: cursors larger than 96 x 96 are sent as Large Pointer Updates even when the client did not advertise the Large Pointer Capability Set
 >
-> **Affected version:** gnome-remote-desktop 51.0 (`submit_cursor_fastpath`, `src/grd-rdp-cursor-renderer.c`).
+> **Affected version:** GNOME Remote Desktop 51.0 (`submit_cursor_fastpath`, `src/grd-rdp-cursor-renderer.c`).
 >
 > **Bug summary:** a cursor over 96 x 96 goes out as `PointerLarge` (MS-RDPBCGR 2.2.9.1.2.1.11). Nothing checks the client's `TS_LARGE_POINTER_CAPABILITYSET` (2.2.7.2.7, `LARGE_POINTER_FLAG_96x96` and `LARGE_POINTER_FLAG_384x384`). The large pointer update exists for clients that advertised it. A client without it cannot parse the fast-path update type 0x0C, and may drop the cursor or the connection. Cursors over 384 pixels already fall back to the default system pointer (line 369), so the same fallback, or a scaled-down `PointerNew`, could serve clients without the capability.
 >
@@ -523,11 +523,11 @@ The appendix lists what was looked at and not proposed.
   - MR !455, "clipboard-rdp: Use UTF-8 text format when converting with WinPR"
     (open, updated 2026-12-07).
     https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/merge_requests/455
-  - FreeRDP #14112 was closed as gnome-remote-desktop's bug.
+  - FreeRDP #14112 was closed as GNOME Remote Desktop's bug.
     https://github.com/FreeRDP/FreeRDP/issues/14112
 - **Status:** filed. An optional comment on #395 or !455 adds remo's versions:
 
-> Also seen with gnome-remote-desktop 46.3 (Ubuntu 24.04) and 51.0 (Fedora 45),
+> Also seen with GNOME Remote Desktop 46.3 (Ubuntu 24.04) and 51.0 (Fedora 45),
 > with FreeRDP/WinPR 3.32.2 and later, from a browser-based client.
 > `åäö ÅÄÖ ü ß € 漢字 🦀 éè ñ` offered as CF_UNICODETEXT arrived in the
 > session's browser as `åäö …`, the emoji as its two UTF-16
@@ -557,9 +557,9 @@ The appendix lists what was looked at and not proposed.
 
 > **Title:** RDP clipboard: a text whose upload takes over 4 s is pasted as nothing (MAX_WAIT_TIME_MS counts from the request, not from the last data received)
 >
-> **Affected version:** gnome-remote-desktop 51.0 (Fedora 45), FreeRDP 3.33/3.34. The same constant is on main.
+> **Affected version:** GNOME Remote Desktop 51.0 (Fedora 45), FreeRDP 3.33/3.34. The same constant is on main.
 >
-> **Bug summary:** the server starts a 4000 ms timer at its CB_FORMAT_DATA_REQUEST (`MAX_WAIT_TIME_MS`, `src/grd-clipboard-rdp.c`). FreeRDP hands the response to gnome-remote-desktop only once the last chunk has arrived. So a response that takes longer than 4 s to upload is dropped, although its data has been arriving the whole time. The server logs:
+> **Bug summary:** the server starts a 4000 ms timer at its CB_FORMAT_DATA_REQUEST (`MAX_WAIT_TIME_MS`, `src/grd-clipboard-rdp.c`). FreeRDP hands the response to GNOME Remote Desktop only once the last chunk has arrived. So a response that takes longer than 4 s to upload is dropped, although its data has been arriving the whole time. The server logs:
 >
 > `Possible protocol violation: Client did not send format data response (Timeout reached)`
 >
@@ -579,7 +579,7 @@ The appendix lists what was looked at and not proposed.
 > - Scale the deadline with the announced size.
 > - Make the deadline much longer for a request an application is waiting on.
 
-- **Workaround in remo:** documented as a gnome-remote-desktop workaround
+- **Workaround in remo:** documented as a GNOME Remote Desktop workaround
   (`docs/design/2026-11-24-a-text-that-arrives-late.md`). The last chunk of a
   late answer is kept back until the application's own request comes, then sent
   at once.
@@ -600,7 +600,7 @@ The appendix lists what was looked at and not proposed.
 
 > **Title:** RDP: a burst of large H.264 pictures delays audio by up to a second; the frame window grows with the round trip its own pictures lengthen
 >
-> **Affected version:** gnome-remote-desktop 51.0 (Fedora 45), NVIDIA encoder. The same code is on main.
+> **Affected version:** GNOME Remote Desktop 51.0 (Fedora 45), NVIDIA encoder. The same code is on main.
 >
 > **Bug summary:**
 > - A paste that makes a terminal scroll changes most of the window. Each picture is 100 to 300 KiB.
@@ -648,7 +648,7 @@ The appendix lists what was looked at and not proposed.
     `src/grd-rdp-audio-output-stream.c` on main.
 - **Status:** filed. Comment to add on !437 (data supporting it):
 
-> Another data point for this MR. Fedora 45 VM, gnome-remote-desktop 51.0, 4
+> Another data point for this MR. Fedora 45 VM, GNOME Remote Desktop 51.0, 4
 > vCPUs, remote login; the guest was busy while the tone played (42 to 97 %
 > processor, 75 % at the median: Firefox starting, GNOME's file indexer and the
 > desktop's own start). A 3 s 440/880 Hz tone played in Firefox had holes of
@@ -669,7 +669,7 @@ The appendix lists what was looked at and not proposed.
 > priority by hand (`chrt`, round robin 20) cut the runs with a broken tone
 > from 5 of 8 to 1 of 8.
 >
-> Ubuntu 24.04's grd 46.3, under the same 256-sample cycles on a less loaded
+> Ubuntu 24.04's GNOME Remote Desktop 46.3, under the same 256-sample cycles on a less loaded
 > guest, had no holes in 4 runs.
 
 - **Workaround in use:** the lab guest's account is in the `pipewire` group
@@ -678,7 +678,7 @@ The appendix lists what was looked at and not proposed.
 ### UP-13. `disable-animations` reaches applications as prefers-reduced-motion (SC-38)
 
 - **Where:** gitlab.gnome.org/GNOME/gnome-remote-desktop/-/issues (feature
-  request). It may belong with gnome-shell instead.
+  request). It may belong with GNOME Shell instead.
 - **Already reported:** #124, "Animation missing when screen is shareing with
   FreeRDP backend", was closed with the label "3. Expected Behavior" (2022).
   https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/work_items/124
@@ -689,11 +689,11 @@ The appendix lists what was looked at and not proposed.
 
 > **Title:** Remote sessions: make disable-animations configurable, or keep it from reaching applications as prefers-reduced-motion
 >
-> **Versions:** gnome-remote-desktop 51.0, gnome-shell 51.1, xdg-desktop-portal-gnome 51.0, Chrome 159 (Fedora 45).
+> **Versions:** GNOME Remote Desktop 51.0, GNOME Shell 51.1, xdg-desktop-portal-gnome 51.0, Chrome 159 (Fedora 45).
 >
 > **What happens:**
-> - gnome-remote-desktop starts every session with `disable-animations` true (`src/grd-session.c`, `grd_session_start` area; line 1703 on main).
-> - gnome-shell turns animations off while that remote-access handle exists (`_shouldEnableAnimations` in `js/ui/main.js`).
+> - GNOME Remote Desktop starts every session with `disable-animations` true (`src/grd-session.c`, `grd_session_start` area; line 1703 on main).
+> - GNOME Shell turns animations off while that remote-access handle exists (`_shouldEnableAnimations` in `js/ui/main.js`).
 > - The settings portal then reports `org.gnome.desktop.interface enable-animations` as false, while the user's own setting reads true.
 > - Browsers turn that into `prefers-reduced-motion: reduce`, so web applications in the session (for example a web dashboard) drop their own animations.
 > - The RDP client has no say.
@@ -702,7 +702,7 @@ The appendix lists what was looked at and not proposed.
 >
 > **Suggestion:** a setting (gsettings or grdctl) to keep animations, or keep the shell's own animations off without changing what the portal reports to applications.
 >
-> **Workarounds known:** Chrome's `--force-prefers-no-reduced-motion`; gnome-shell's `--force-animations` (which also brings back the shell's animations).
+> **Workarounds known:** Chrome's `--force-prefers-no-reduced-motion`; GNOME Shell's `--force-animations` (which also brings back the shell's animations).
 
 ### UP-14. The documented `openssl` command makes a CA:TRUE certificate with no subjectAltName
 
@@ -710,7 +710,7 @@ The appendix lists what was looked at and not proposed.
 - **Already reported:** not found. Searched certificate, self-signed,
   subjectAltName, basic constraints.
 - **Status:** feature request (docs, low).
-- **What was measured:** the test host's grd certificate is `CN=<host>`, Basic
+- **What was measured:** testhost's GNOME Remote Desktop certificate is `CN=<host>`, Basic
   Constraints `critical, CA:TRUE`, no subjectAltName. How it was made is not
   recorded. It matches what the documented command makes:
   - The `openssl req -x509` example in `docs/configuration.md` (51.0) makes
@@ -757,7 +757,7 @@ The appendix lists what was looked at and not proposed.
 >
 > **Versions**
 >
-> - gnome-remote-desktop 51.1 (Fedora 45, 51.1-1.fc45); `src/grd-rdp-server.c` and `src/grd-throttler.c` are the same on main
+> - GNOME Remote Desktop 51.1 (Fedora 45, 51.1-1.fc45); `src/grd-rdp-server.c` and `src/grd-throttler.c` are the same on main
 > - Remote login: system daemon, GDM, handover daemons
 >
 > **What happens**
@@ -816,9 +816,9 @@ The appendix lists what was looked at and not proposed.
 
 > **Title:** 1.6: backport 52b23384 (impl-node: correctly synchronize suspend state with remote node)
 >
-> A stream with `node.suspend-on-idle = true` that is paused before its pending Start has completed ends up running with no format on its ports: `suspend_node()` returns early because `info.state` is still `suspended`, only a Pause is sent, the client's node suspends itself on that Pause and clears its ports' formats, and the next Start skips the negotiation because the server's ports are still `paused`. Seen with gnome-remote-desktop 51's microphone source and Firefox (gnome-remote-desktop report: link). With 52b23384 applied to 1.6.11 it no longer happens (2 silent starts of 20 where 1.6.11 as released gave 7 of 7 under the same logging; the two left are a Pause followed by a Start before the idle state completed, which this commit does not address). Could it go into the 1.6 branch?
+> A stream with `node.suspend-on-idle = true` that is paused before its pending Start has completed ends up running with no format on its ports: `suspend_node()` returns early because `info.state` is still `suspended`, only a Pause is sent, the client's node suspends itself on that Pause and clears its ports' formats, and the next Start skips the negotiation because the server's ports are still `paused`. Seen with GNOME Remote Desktop 51's microphone source and Firefox (GNOME Remote Desktop report: link). With 52b23384 applied to 1.6.11 it no longer happens (2 silent starts of 20 where 1.6.11 as released gave 7 of 7 under the same logging; the two left are a Pause followed by a Start before the idle state completed, which this commit does not address). Could it go into the 1.6 branch?
 >
-> A reproduction with PipeWire's own tools, no gnome-remote-desktop:
+> A reproduction with PipeWire's own tools, no GNOME Remote Desktop:
 >
 > ```sh
 > python3 tone.py | pw-cat -p --raw --rate 44100 --channels 2 --format s16 \
@@ -830,11 +830,11 @@ The appendix lists what was looked at and not proposed.
 
 - **Note:** the remaining order of events (a Pause then a Start before idle
   completes) is not fixed by 52b23384. It could be a separate issue once the
-  gnome-remote-desktop side is settled.
+  GNOME Remote Desktop side is settled.
 
 ---
 
-## mutter
+## Mutter
 
 ### UP-16. X11 cursors are not reloaded when the Xwayland scale changes (SC-42)
 
@@ -848,7 +848,7 @@ The appendix lists what was looked at and not proposed.
     https://gitlab.gnome.org/GNOME/mutter/-/merge_requests/5498
 - **Status:** filed. Comment to add on #5239:
 
-> Also seen in GNOME remote-login sessions (gnome-remote-desktop 51.0, mutter
+> Also seen in GNOME remote-login sessions (GNOME Remote Desktop 51.0, Mutter
 > 51.1/51.2, Fedora 45). The remote client sets the monitor scale at connection
 > time and may change it mid-session (from 200 % to 100 % and back, for example
 > a phone and then a desktop). X11 applications then keep the pointer size of the
@@ -858,7 +858,7 @@ The appendix lists what was looked at and not proposed.
 > next scale change. A user service that does that on each scale change works
 > around it here.
 
-- **Workaround in use:** a small reload program on the test host bumps
+- **Workaround in use:** a small reload program on testhost bumps
   `cursor-size` and back when the scale changes.
 
 ### UP-17. X11 cursor stops updating while screencasting (SC-43)
@@ -866,13 +866,13 @@ The appendix lists what was looked at and not proposed.
 - **Where:** gitlab.gnome.org/GNOME/mutter
 - **Already reported:** yes. #5188, "X11 cursor stops updating while
   screencasting" (open, updated 2026-11-13). It was filed for remote-login
-  sessions with gnome-remote-desktop, mutter 50.5, NixOS.
+  sessions with GNOME Remote Desktop, Mutter 50.5, NixOS.
   https://gitlab.gnome.org/GNOME/mutter/-/work_items/5188
-- **Status:** filed. remo's audit attributes it to a regression from mutter MR
+- **Status:** filed. remo's audit attributes it to a regression from Mutter MR
   !5207 ("backends/cursor: Make software cursor overlay visibility per-view",
-  merged 2026-09-02), present from mutter 50.5 on. Optional comment:
+  merged 2026-09-02), present from Mutter 50.5 on. Optional comment:
 
-> Seen on mutter 51.1 and 51.2 (Fedora 45) with gnome-remote-desktop 51.0 remote
+> Seen on Mutter 51.1 and 51.2 (Fedora 45) with GNOME Remote Desktop 51.0 remote
 > login. Over an X11 window, the pointer the RDP client receives stops following
 > shape changes; a resize arrow stays after leaving the border.
 
@@ -882,25 +882,25 @@ The appendix lists what was looked at and not proposed.
   `meta-stream-source-virtual.c`, Xwayland `xwayland-cursor.c`), not from a
   bisect.
 
-### UP-18. An X11 window that X holds off screen takes no clicks (SC-44, mutter part)
+### UP-18. An X11 window that X holds off screen takes no clicks (SC-44, Mutter part)
 
 - **Where:** gitlab.gnome.org/GNOME/mutter (and the application, UP-47).
-- **Already reported:** not found by title, in mutter or in the application.
+- **Already reported:** not found by title, in Mutter or in the application.
   Searched "Xwayland negative", "USPosition", "window off screen xwayland",
   "X11 window position".
 - **Status:** needs investigation. It was not reproduced:
-  - On the lab's Fedora guest (mutter 51.1), a window asked for at -4052,0 was
+  - On the lab's Fedora guest (Mutter 51.1), a window asked for at -4052,0 was
     placed at 0,64 by X's word too, and took clicks.
-- **What was seen on the test host** (mutter 51.2, Xwayland 24.1.15, one
+- **What was seen on testhost** (Mutter 51.2, Xwayland 24.1.15, one
   monitor at scale 2, X screen 3600 x 2018):
   - An undecorated 3600 x 1922 X11 window with `USPosition` -4052,0 was shown
     over the work area. X said it was at root -4052,0.
   - X's pointer stayed at x 0 over no window, so no click reached it.
   - Read from code:
-    - mutter sends X a position only when its placement differs from its own
+    - Mutter sends X a position only when its placement differs from its own
       record, and for a new window that record starts empty
       (`meta_window_x11_move_resize_internal`, `need_move_client`).
-    - If mutter places the window at 0,0, X is never told and keeps -4052.
+    - If Mutter places the window at 0,0, X is never told and keeps -4052.
 - **What was seen in the lab:**
   - A window that X holds left of 0 takes every press at one column.
   - A window that carries a stored negative position is sent off screen after a
@@ -913,9 +913,9 @@ The appendix lists what was looked at and not proposed.
 
 ---
 
-## gnome-shell
+## GNOME Shell
 
-### UP-19. Screenshot D-Bus call segfaults gnome-shell when the session has no monitor
+### UP-19. Screenshot D-Bus call segfaults GNOME Shell when the session has no monitor
 
 - **Where:** gitlab.gnome.org/GNOME/gnome-shell/-/issues
 - **Already reported:** not found.
@@ -928,11 +928,11 @@ The appendix lists what was looked at and not proposed.
 - **Status:** to file.
 - **Report:**
 
-> **Title:** Screenshot: gnome-shell crashes in write_screenshot_thread when the stage has no monitor (NULL image after "Failed to create 0x0 texture")
+> **Title:** Screenshot: GNOME Shell crashes in write_screenshot_thread when the stage has no monitor (NULL image after "Failed to create 0x0 texture")
 >
-> **Affected version:** gnome-shell 51.2-1.fc45, mutter 51.2-1.fc45, cairo 1.18.6-1.fc45, Fedora 45. `src/shell-screenshot.c` is the same on main.
+> **Affected version:** GNOME Shell 51.2-1.fc45, Mutter 51.2-1.fc45, cairo 1.18.6-1.fc45, Fedora 45. `src/shell-screenshot.c` is the same on main.
 >
-> **Environment:** a GNOME session started by gnome-remote-desktop's remote login (51.0-2.fc45), after the RDP client had disconnected. The session keeps running with no monitor.
+> **Environment:** a GNOME session started by GNOME Remote Desktop's remote login (51.0-2.fc45), after the RDP client had disconnected. The session keeps running with no monitor.
 >
 > **Steps:**
 > 1. In such a session, call `org.gnome.Shell.Screenshot.Screenshot (false, false, "/tmp/shot.png")` from a process the sender check accepts. Here it was a test tool that had asked for the name `org.gnome.SettingsDaemon.MediaKeys` on the session bus, one of the two callers the method allows.
@@ -991,15 +991,15 @@ The appendix lists what was looked at and not proposed.
     target" (open, updated 2026-12-07).
     https://gitlab.gnome.org/GNOME/gnome-session/-/merge_requests/186
   - Ubuntu LP #2169088. The gnome-session (Ubuntu) task is "In Progress, High";
-    the gnome-remote-desktop task is "Fix Released"; the gnome-remote-desktop
+    the GNOME Remote Desktop task is "Fix Released"; the GNOME Remote Desktop
     (Ubuntu) task is "Invalid". https://bugs.launchpad.net/bugs/2169088
 - **Status:** filed. Optional comment on !186 (remo's reading, not upstream's):
 
-> Seen on Fedora 45 too (GDM 51.1.1, gnome-session 51.0, gnome-shell 51.1,
-> gnome-remote-desktop 51.0). Only the remote-over-local direction fails here.
+> Seen on Fedora 45 too (GDM 51.1.1, gnome-session 51.0, GNOME Shell 51.1,
+> GNOME Remote Desktop 51.0). Only the remote-over-local direction fails here.
 >
 > A possible reason it is deterministic for a remote sign-in: the login screen
-> fades out for 250 ms before it starts a session. gnome-shell turns animations
+> fades out for 250 ms before it starts a session. GNOME Shell turns animations
 > off while a remote-access session is active (`_shouldEnableAnimations`), so the
 > remote greeter skips that fade and starts the new session inside the D-Bus
 > restart.
@@ -1010,7 +1010,7 @@ The appendix lists what was looked at and not proposed.
 > - Local over remote: the bus stopped 29 ms after the old session was removed,
 >   and the local session started fine.
 
-- **Workaround in use:** sign out at the test host's own screen before
+- **Workaround in use:** sign out at testhost's own screen before
   connecting remotely. If Force Stop was used, connect a second time.
 
 ---
@@ -1024,7 +1024,7 @@ The appendix lists what was looked at and not proposed.
   "thinclient_drives Transport endpoint", "stale fuse mount".
   - Related: #3814, "xrdp-chansrv cannot reattach to an existing XRDP session
     after the original chansrv process disappears" (closed).
-  - gnome-remote-desktop's analogous fix is MR !439, "Clean up stale clipboard
+  - GNOME Remote Desktop's analogous fix is MR !439, "Clean up stale clipboard
     FUSE mounts on startup" (open).
 - **Status:** to file.
 - **Report:**
@@ -1055,7 +1055,7 @@ The appendix lists what was looked at and not proposed.
 > | New session after a chansrv killed mid-connection | none | `mkdir ... failed (File exists)`, `failed to add clip dir item` |
 > | Same session after `fusermount3 -u` of the dead mount, client reconnected | whole, same SHA-256 | nothing new |
 >
-> **Suggested fix:** at chansrv start, if the mount point fails `stat()` with ENOTCONN, unmount it lazily (`fusermount3 -u -z`) before `xfuse_init`, as gnome-remote-desktop's MR !439 does. If file transfer is unavailable, announce no file formats, so the client does not offer files that will be dropped.
+> **Suggested fix:** at chansrv start, if the mount point fails `stat()` with ENOTCONN, unmount it lazily (`fusermount3 -u -z`) before `xfuse_init`, as GNOME Remote Desktop's MR !439 does. If file transfer is unavailable, announce no file formats, so the client does not offer files that will be dropped.
 >
 > **Workaround:** `fusermount3 -u ~/thinclient_drives` on the server, then reconnect.
 
@@ -1316,7 +1316,7 @@ filing. Each needs a minimal test page that shows the fault without remo.
 - **Where:** https://issues.chromium.org/issues/new
 - **Status:** needs investigation. The Chrome version was not recorded, and the
   cause in Chrome is inferred from the result.
-- **What was seen:** grd's NVENC stream declares a non-square SAR (UP-07), so a
+- **What was seen:** GNOME Remote Desktop's NVENC stream declares a non-square SAR (UP-07), so a
   1280-wide frame has `displayWidth` 1331. Drawn at the visible size with
   `drawImage(frame, 0, 0, 1280, 800)`:
   - Chrome on Windows smeared every vertical edge over two pixels. A one-pixel
@@ -1351,7 +1351,7 @@ filing. Each needs a minimal test page that shows the fault without remo.
   produced no frames and no error for two minutes, while the same stream decoded
   in software. On Linux without a hardware decoder, each attempt gave an
   OperationError, which is the expected behaviour.
-- **To do:** reproduce with a fixed stream (grd's AVC420), and record the macOS,
+- **To do:** reproduce with a fixed stream (GNOME Remote Desktop's AVC420), and record the macOS,
   Chrome and Mac model. Also record whether `isConfigSupported` said yes.
 
 ### UP-35. A full-screen window at 150 % is sized in whole CSS pixels, one row past the screen (SC-26)
@@ -1528,7 +1528,7 @@ the same channel, framed as a question) applies.
 > - The server sends ResetGraphics 30 to 60 ms after the layout PDU, then keeps changing to the new desktop. Its first picture of the new desktop comes 48 to 230 ms after the reset.
 > - Of 37 taps sent while a desktop went from 1120 x 1498 at 175 % to 2240 x 2996 at 350 %, 11 were never seen by the application, all sent within 169 ms of the reset.
 > - None of the 18 taps sent later was lost, and none of 5 on the way back.
-> - gnome-remote-desktop sends ResetGraphics only once the change is done, and loses none.
+> - GNOME Remote Desktop sends ResetGraphics only once the change is done, and loses none.
 >
 > **Expected:** input after ResetGraphics applies to the new desktop, or is applied once the change completes. Alternatively, document when a client may send input again.
 
@@ -1557,7 +1557,7 @@ the same channel, framed as a question) applies.
 
 ## Ubuntu
 
-### UP-43. gnome-remote-desktop 46.3 starts before gdm and never hands over (SC-2)
+### UP-43. GNOME Remote Desktop 46.3 starts before GDM and never hands over (SC-2)
 
 - **Where:** https://bugs.launchpad.net/ubuntu/+source/gnome-remote-desktop/+filebug
   (an SRU request for noble).
@@ -1568,34 +1568,34 @@ the same channel, framed as a question) applies.
     The fix is in 50.0 and later and on the gnome-50 branch.
     https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/work_items/272
     https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/merge_requests/387
-  - Launchpad: no bug found for noble. Searched gnome-remote-desktop (Ubuntu)
+  - Launchpad: no bug found for noble. Searched `gnome-remote-desktop` (Ubuntu)
     for "GetManagedObjects" and "handover"; the hits are other problems on
     50.2.
 - **Status:** to file (SRU request).
 - **Report:**
 
-> **Title:** [noble] Remote Login takes no sign-in after boot: gnome-remote-desktop starts before gdm (fixed upstream by MR !387)
+> **Title:** [noble] Remote Login takes no sign-in after boot: GNOME Remote Desktop starts before GDM (fixed upstream by MR !387)
 >
-> **Release:** Ubuntu 24.04, gnome-remote-desktop 46.3 (lab VM, 2026-11-16).
+> **Release:** Ubuntu 24.04, GNOME Remote Desktop 46.3 (lab VM, 2026-11-16).
 >
-> **Impact:** after a boot, no RDP client can sign in through Remote Login. The client is accepted by the system daemon and waits for a redirect that never comes. FreeRDP 3.33.1 is ended by the server with ERRINFO_LOGOFF_BY_USER. The same client works against Fedora's gnome-remote-desktop 51.
+> **Impact:** after a boot, no RDP client can sign in through Remote Login. The client is accepted by the system daemon and waits for a redirect that never comes. FreeRDP 3.33.1 is ended by the server with ERRINFO_LOGOFF_BY_USER. The same client works against Fedora's GNOME Remote Desktop 51.
 >
-> gnome-remote-desktop starts about a second before gdm. Its query of gdm's displays is refused (`Error calling GetManagedObjects() when name owner ... came back`), it reads them only when gdm's name appears, and it then tells every greeter `No connection waiting for handover`.
+> GNOME Remote Desktop starts about a second before GDM. Its query of GDM's displays is refused (`Error calling GetManagedObjects() when name owner ... came back`), it reads them only when GDM's name appears, and it then tells every greeter `No connection waiting for handover`.
 >
-> **Test plan:** boot, then connect with any RDP client to Remote Login. It should reach the GDM greeter. Restarting `gnome-remote-desktop.service` after gdm is up mends it, which shows the cause.
+> **Test plan:** boot, then connect with any RDP client to Remote Login. It should reach the GDM greeter. Restarting `gnome-remote-desktop.service` after GDM is up mends it, which shows the cause.
 >
 > **Fix:** upstream commit 55f976492a7f2e6fb9b7ef011df46888d5f6b9ce (MR !387), in 50.0 and later.
 >
-> **Where problems could occur:** the system daemon's start-up and gdm proxy acquisition.
+> **Where problems could occur:** the system daemon's start-up and GDM proxy acquisition.
 >
-> **Workaround:** order the service after gdm (`After=gdm.service`), or restart it once gdm is up.
+> **Workaround:** order the service after GDM (`After=gdm.service`), or restart it once GDM is up.
 
-### UP-44. gnome-remote-desktop 46.3 ignores a requested scale, then reads presses at twice their place (SC-41)
+### UP-44. GNOME Remote Desktop 46.3 ignores a requested scale, then reads presses at twice their place (SC-41)
 
-- **Where:** Launchpad, gnome-remote-desktop (Ubuntu).
+- **Where:** Launchpad, `gnome-remote-desktop` (Ubuntu).
 - **Status:** needs investigation. It is not known whether a size change alone
   causes it, and the 46.3 code was not read.
-- **What was seen** (Ubuntu 24.04, gnome-remote-desktop 46.3, through
+- **What was seen** (Ubuntu 24.04, GNOME Remote Desktop 46.3, through
   MS-RDPEDISP):
   - A desktop asked for at 175 % is given the pixels at a scale of 1, so
     everything is smaller.
@@ -1611,11 +1611,11 @@ the same channel, framed as a question) applies.
 
 ## Fedora
 
-### UP-45. freerdp 3.34.2-1.fc45 carries UP-01: ask for the revert
+### UP-45. `freerdp` 3.34.2-1.fc45 carries UP-01: ask for the revert
 
-- **Where:** https://bugzilla.redhat.com, product Fedora, component freerdp
+- **Where:** https://bugzilla.redhat.com, product Fedora, component `freerdp`
   (versions 45 and 44).
-- **Already reported:** not found. The 15 newest freerdp bugs were checked; there
+- **Already reported:** not found. The 15 newest `freerdp` bugs were checked; there
   are only release notices and CVEs. Bodhi:
   - freerdp-3.34.2-1.fc45 is stable (2026-12-08).
   - freerdp-3.34.2-1.fc44 is in testing.
@@ -1628,7 +1628,7 @@ the same channel, framed as a question) applies.
 > **Version:** freerdp-libs-3.34.2-1.fc45 (and fc44 in testing).
 >
 > **Steps:**
-> 1. Run gnome-remote-desktop (or KRdp) with any RDP client and clipboard sharing on.
+> 1. Run GNOME Remote Desktop (or KRdp) with any RDP client and clipboard sharing on.
 > 2. Copy a text of about 1000 characters on the client and paste it in the session.
 >
 > **Actual:** the server logs
@@ -1705,12 +1705,12 @@ already known, too thin to file, or of unclear ownership.
 | Chromium | Reserved shortcuts (Ctrl+W and others) are not delivered to pages outside full screen | By design (crbug 41081444, 40501396; deliberate since Chrome 4). remo uses full screen with Keyboard Lock. |
 | Firefox | macOS ISO key swap | remo's design cites Mozilla bug 1755096 as where Firefox swaps the keys back. That was not measured, and the bug reads UNCONFIRMED (last changed 2022-03-19). Nothing to report unless Firefox is checked on an ISO Mac keyboard. |
 | Firefox | `KeyboardEvent.code` for the arrow keys is `Convert`, `NonConvert`, empty and `NumpadEnter` in a browser inside an xrdp session (SC-21) | Owner unclear. xrdp's X server uses XFree86 keycodes (rules base, model pc104), and Firefox maps hardware keycodes as evdev. `key` is right. Needs a look at Chrome in the same session before deciding between xrdp and Firefox. |
-| GNOME (mutter or Firefox) | At 150 %, presses read 1 to 2 px up and left (SC-27) | No single rounding rule fits the ten samples; owner unclear. |
-| gnome-remote-desktop | System mode leaves greeter sessions behind (20 sessions, 879 processes, 28.7 GB on 2026-10-30) | Condition unknown. Possibly related to #318, "Failed NLA reconnect leaves orphaned GDM greeter holding screen lock" (open). Needs a reproduction. |
-| gnome-remote-desktop | An empty client Format List leaves the server's selection as it was | Consistent with the code (`grd_clipboard_update_server_mime_type_list`). Arguable, not a bug. |
-| gnome-remote-desktop | No Format List for a copy offering none of its 11 types; it drops what it fetched at every client Format List | A Format List means the clipboard changed, so this is reasonable. remo adapted. |
-| gnome-remote-desktop | Sends no Set Error Info; re-creates every surface for any layout, unchanged ones included; ignores RDPGFX queueDepth | Allowed by the specifications. Maybe worth a feature request one day. |
-| gnome-remote-desktop | Sends PTR_DEFAULT only for cursors over 384 px | By design (RDP's maximum). |
+| GNOME (Mutter or Firefox) | At 150 %, presses read 1 to 2 px up and left (SC-27) | No single rounding rule fits the ten samples; owner unclear. |
+| GNOME Remote Desktop | System mode leaves greeter sessions behind (20 sessions, 879 processes, 28.7 GB on 2026-10-30) | Condition unknown. Possibly related to #318, "Failed NLA reconnect leaves orphaned GDM greeter holding screen lock" (open). Needs a reproduction. |
+| GNOME Remote Desktop | An empty client Format List leaves the server's selection as it was | Consistent with the code (`grd_clipboard_update_server_mime_type_list`). Arguable, not a bug. |
+| GNOME Remote Desktop | No Format List for a copy offering none of its 11 types; it drops what it fetched at every client Format List | A Format List means the clipboard changed, so this is reasonable. remo adapted. |
+| GNOME Remote Desktop | Sends no Set Error Info; re-creates every surface for any layout, unchanged ones included; ignores RDPGFX queueDepth | Allowed by the specifications. Maybe worth a feature request one day. |
+| GNOME Remote Desktop | Sends PTR_DEFAULT only for cursors over 384 px | By design (RDP's maximum). |
 | FreeRDP | SIMD and portable colour conversion round differently | Known trade-off; remo forces the portable path in its oracle. |
 | Microsoft (MS-RDPEGFX, MS-RDPRFX) | The Progressive worked example differs from the equations by one in places | No section or values recorded. Too thin to file. |
 | Microsoft (Windows) | H.264 SPS says full range with no colour description | Legal: MS-RDPEGFX fixes BT.709. The client-side problem is Chrome's (UP-31). A colour description would be kind, but nothing is wrong. |
@@ -1718,8 +1718,8 @@ already known, too thin to file, or of unclear ownership.
 | Microsoft (Windows) | 30 fps cap (DWMFRAMEINTERVAL); AES-GCM chosen whatever the client prefers (SC-34) | By design and configurable; Schannel's suite order is its own choice. |
 | Microsoft (Windows) | Sound breaks for seconds during a large upload (SC-36) | Open in remo; not attributed. |
 | xrdp | A text that takes over about 1 s to upload is pasted as nothing (SC-37) | Whose wait it is is unknown; next step is to read `sesman/chansrv/clipboard.c`. |
-| xorgxrdp | A 32 bpp cursor with alpha is sent with an all-zero AND mask (SC-14) | MS-RDPBCGR says nothing about alpha; Windows and grd differ. remo reads alpha first. Not a clear bug. |
+| xorgxrdp | A 32 bpp cursor with alpha is sent with an all-zero AND mask (SC-14) | MS-RDPBCGR says nothing about alpha; Windows and GNOME Remote Desktop differ. remo reads alpha first. Not a clear bug. |
 | Xfce, libXcursor | The pointer keeps the size the session was born with (SC-15) | `CursorThemeSize` 0 lets libXcursor size from the screen; by design. Set a size in Xfce. |
 | ring (Rust crate) | Accepts RSA moduli from 2041 bits (rounds to octets) | A stated property, documented in remo; not a bug report. |
-| NVIDIA | NVENC encodes H.264 only up to 4096 pixels a side on the test host's GPU; kernel module mismatch after a driver update | Hardware limit and host administration; not bugs. |
-| gnome-remote-desktop | `CAP_VERSION_106_ERR` (0x000A0601) advertised | An earlier MS-RDPEGFX revision's value, handled by everyone; not a bug. |
+| NVIDIA | NVENC encodes H.264 only up to 4096 pixels a side on testhost's GPU; kernel module mismatch after a driver update | Hardware limit and host administration; not bugs. |
+| GNOME Remote Desktop | `CAP_VERSION_106_ERR` (0x000A0601) advertised | An earlier MS-RDPEGFX revision's value, handled by everyone; not a bug. |

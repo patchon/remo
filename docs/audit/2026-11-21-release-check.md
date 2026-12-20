@@ -22,13 +22,13 @@ ignores; the scripts that made them are beside them.
 | ID | What | Where | State |
 |---|---|---|---|
 | RC-1 | The gate fails on Fedora 45 as it is today. Fedora 45's updates carry Rust 1.100.0 since 2026-11-09, where testhost and `make ci`'s cached image have 1.99. Under 1.100, `cargo fmt --check` wants one expression inside a macro's closure on one line, which 1.99's rustfmt leaves as written, and clippy's `redundant_clone` names three clones in test code. | `remo-tls/tests/refusals.rs`, `remo-wasm/tests/session_loop.rs`, `remo-core/src/protocol/cliprdr/handler.rs` and `pdu.rs` | Corrected: the line written as 1.100 wants it, which 1.99 accepts, and the three clones removed. `make check_timed` passes in a fresh Fedora 45 container with 1.100.0 and on testhost with 1.99. |
-| RC-2 | The changelog's Known limits said that Progressive, ClearCodec and Planar are not decoded, that a gnome-remote-desktop without a hardware encoder shows no picture, and that Windows servers are not tested. All three have been untrue since 2026-11-16. | `changelog.md` | Corrected, with a Tested with section. Its heading's date is RC-9's. |
+| RC-2 | The changelog's Known limits said that Progressive, ClearCodec and Planar are not decoded, that a GNOME Remote Desktop without a hardware encoder shows no picture, and that Windows servers are not tested. All three have been untrue since 2026-11-16. | `changelog.md` | Corrected, with a Tested with section. Its heading's date is RC-9's. |
 | RC-3 | The README sent a reader to Logs through "the connection's name on the session bar", which has opened nothing since 2026-11-12; said 18 fuzz targets where there are 25; named, for a server that sends no video, the legacy path's codecs alone; and said Fedora 45 packages Rust 1.99. | `readme.md` | Corrected. |
 | RC-4 | The development guide listed seven browser suites (there are eight, `webcrypto_browser`), nine benches of core's (ten, `gfx_codecs`), eighteen fuzz targets (25), and said nothing of the test suite. | `docs/development.md` | Corrected, with a section on the suite's targets. |
 | RC-5 | The proxy's README said the relay ignores every text message. It acts on three of the page's: the note on how the session before ended, the debug lines under `--log-browser-debug`, and the ping it answers. | `remo-proxy/readme.md`, How a session ends | Corrected. |
-| RC-6 | `rustix` 1.1.5 has an advisory, RUSTSEC-2026-0486 (unsound, its xattr functions). It is in the lock through `proptest`'s `tempfile` alone, a dev-dependency: nothing that ships compiles it in. `cargo audit` finds no vulnerability in either lock (1555 advisories, 266 and 71 crates). | `Cargo.lock` | Corrected 2026-11-22: `cargo update -p rustix`, to 1.1.6, the advisory's patched version. Cargo 1.99 also moved four Windows-only entries from `windows-sys` 0.61.2 to 0.52.0, both already in the lock; nothing built here or shipped compiles either. |
-| RC-7 | The README's sample of one whole session's log was of 2026-11-07. The page has since come to fetch more files (the robot's pictures), so a session today writes more `http` lines than the sample showed. | `readme.md`, Logging | Corrected 2026-11-22: recorded again against testhost's own server with the command the README gives, a proxy of `d0253cb` and `tools/perf_session.py` signing the test account in and out. Six more `http` lines, and the websocket layer's `start_send error` line at a browser's close is gone; every other line has the shape it had. |
-| RC-8 | The sound check fails on gnome-remote-desktop on Fedora in about half its runs: 7 of the 13 runs that played, the night of 2026-11-21, where the same check passed 7 of 7 on gnome-remote-desktop on Ubuntu and once each on Windows 10, 11, Server 2025 and xrdp. The tone has holes of 256 samples of silence, which are in the Opus packets the server sent and in the guest's own sound output before gnome-remote-desktop captures it. | The lab's Fedora guest (GRD-SW) | Cause found 2026-11-22, below: gnome-remote-desktop makes the guest's audio run in cycles of 256 samples, a remote session's audio threads get no real-time priority, and on this guest they miss cycles. Not remo's to correct; the check stays as it is. The lab's guest is given that priority since 2026-11-22 (the lab's template), and the check passes there: 7 of the 7 runs that played. Open: whether to report it upstream. |
+| RC-6 | `rustix` 1.1.5 has an advisory, RUSTSEC-2026-0486 (unsound, its xattr functions). It is in the lock through `proptest`'s `tempfile` alone, a dev-dependency: nothing that ships compiles it in. `cargo audit` finds no vulnerability in either lock (1555 advisories, 266 and 71 crates). | `Cargo.lock` | Corrected 2026-11-22: `cargo update -p rustix`, to 1.1.6, the advisory's patched version. cargo 1.99 also moved four Windows-only entries from `windows-sys` 0.61.2 to 0.52.0, both already in the lock; nothing built here or shipped compiles either. |
+| RC-7 | The README's sample of one whole session's log was of 2026-11-07. The page has since come to fetch more files (the robot's pictures), so a session today writes more `http` lines than the sample showed. | `readme.md`, Logging | Corrected 2026-11-22: recorded again against testhost's own server with the command the README gives, a proxy of `d0253cb` and `tools/perf_session.py` signing the test account in and out. Six more `http` lines, and the WebSocket layer's `start_send error` line at a browser's close is gone; every other line has the shape it had. |
+| RC-8 | The sound check fails on GNOME Remote Desktop on Fedora in about half its runs: 7 of the 13 runs that played, the night of 2026-11-21, where the same check passed 7 of 7 on GNOME Remote Desktop on Ubuntu and once each on Windows 10, 11, Server 2025 and xrdp. The tone has holes of 256 samples of silence, which are in the Opus packets the server sent and in the guest's own sound output before GNOME Remote Desktop captures it. | The lab's Fedora guest (GRD-SW) | Cause found 2026-11-22, below: GNOME Remote Desktop makes the guest's audio run in cycles of 256 samples, a remote session's audio threads get no real-time priority, and on this guest they miss cycles. Not remo's to correct; the check stays as it is. The lab's guest is given that priority since 2026-11-22 (the lab's template), and the check passes there: 7 of the 7 runs that played. Open: whether to report it upstream. |
 | RC-9 | A tag `v0.1.0` exists already, here and on origin: a tag of 2026-11-09 on `c3d31d1`, which master was 219 commits past on 2026-11-22. The changelog describes master (the bitmap codecs, the Windows servers, the test suite, the browser's own AES-GCM), not that commit, and `make image_push` gives an image `:0.1.0` only from the tagged commit. The registry holds an image of that commit too, pushed 2026-11-09 as `:c3d31d15`, `:0.1.0` and `:latest`, its package private as the repository is; no GitHub release exists. This check did not look at the tags or the registry on the night, and its Not checked said the image is not pushed. Found 2026-11-22, when the maintainer asked what the changelog's date was about. | `git tag`, `changelog.md`, ghcr.io | Corrected 2026-11-22, the maintainer's choice (the other was a first release named 0.2.0): the changelog's heading gives 2026-11-22, and the tag is moved to the merge this row came with, the old one (tag object `bdbfba3`) deleted here and on origin; nobody outside had the tag, the repository being private. Open: the registry's `:0.1.0` and `:latest` are still the image of `c3d31d1` until `make image_push` runs from the tagged commit, which waits for the maintainer's word with the rest of the release; a commit after the tag moves it again. |
 
 ## RC-8: holes in the sound from GNOME on Fedora
@@ -48,13 +48,13 @@ phase of both sides steps as 256 samples put in would make it (-125 degrees
 at 440 Hz and +110 at 880, measured -122 to -127 and +108 to +113), and the
 tone ends 256 samples late a hole. The night's "jump of a third of a cycle"
 was this. The holes are in the guest's own recording of its sink at the same
-places, so they are there before gnome-remote-desktop captures anything: the
-page plays what it is sent, and gnome-remote-desktop sends what the guest
+places, so they are there before GNOME Remote Desktop captures anything: the
+page plays what it is sent, and GNOME Remote Desktop sends what the guest
 played. A few holes differ between the two recordings of one run (silence in
 the tone's place with no step, or 256 samples lost): each capture misses
 cycles of its own too.
 
-**Where 256 comes from.** gnome-remote-desktop's capture stream sets
+**Where 256 comes from.** GNOME Remote Desktop's capture stream sets
 `node.force-quantum` to 256 (`src/grd-rdp-audio-output-stream.c`, line 274
 in 51.0, the same line in 46.3; read off the running node too), so while a
 client takes sound the guest's whole audio graph runs in cycles of 256
@@ -62,7 +62,7 @@ samples, where PipeWire's own setting in a virtual machine is a minimum of
 1024 (`clock.min-quantum`, read off both guests). A node that does not
 finish inside a cycle misses it, and `pw-top` counts that as an error: in
 the 12 runs as the guest is, Firefox's stream counted 1 to 17 errors during
-the 3 s tone, gnome-remote-desktop's and the recorder's 2 to 10 each.
+the 3 s tone, GNOME Remote Desktop's and the recorder's 2 to 10 each.
 
 **No real-time priority in a remote session.** Every audio thread of the
 account's desktop is an ordinary thread (`TS`), on both GNOME guests. The
@@ -103,7 +103,7 @@ either, the processors were 41 % busy at the middle, no node counted an
 error in 4 runs and the tone was whole.
 
 **So:** the cause is the three together, a cycle of 256 samples asked for by
-gnome-remote-desktop, audio threads that are given no real-time priority in
+GNOME Remote Desktop, audio threads that are given no real-time priority in
 a remote session, and a guest too busy to run them in time without it. The
 cycle made 1024 removed the holes; the other two, each taken away, thinned
 them.
@@ -116,9 +116,9 @@ them.
   the Fedora guest by another account all differ, and none was tested.
 - Whether a person hears it. 5 ms of silence in a tone is a click; in speech
   or music it was not listened to.
-- testhost's own gnome-remote-desktop, which runs the same line on hardware:
+- testhost's own GNOME Remote Desktop, which runs the same line on hardware:
   not measured.
-- With 1024 forced against gnome-remote-desktop's own 256, what it sent was
+- With 1024 forced against GNOME Remote Desktop's own 256, what it sent was
   wrong in another way (142 packets, and in the run looked at the tone 4.7 %
   low from 0.64 s on, the same bytes in two runs). The forcing's own doing, not looked into: it
   showed that the sink is whole at 1024, and is no remedy as made.
@@ -138,7 +138,7 @@ into), and the 7 that played passed, the tone whole in each. The Ubuntu
 guest is left as it is.
 
 **Still open**, the maintainer's to decide: whether to report to
-gnome-remote-desktop that a forced quantum of 256 leaves holes where the
+GNOME Remote Desktop that a forced quantum of 256 leaves holes where the
 session's PipeWire has no real-time priority, which a remote session has
 not unless its account is given it as above.
 
@@ -169,7 +169,7 @@ not unless its account is given it as above.
 
 ## The suite's replays
 
-Every recording at hand, 27 of them from eight servers (gnome-remote-desktop
+Every recording at hand, 27 of them from eight servers (GNOME Remote Desktop
 on Fedora and on Ubuntu, xrdp, Windows 10 and 11, Windows Server 2016, 2019
 and 2025), through the page and the proxy of `d0253cb`, one run each
 (`suite.sh`, its lines in `summary.txt`, a log a recording):
@@ -198,7 +198,7 @@ result.
 
 Every live check of the suite (`tools/suite/live.py`, through the lab's own
 script, as the lab's account on a desktop of its own) on six guests: Windows
-Server 2025, Windows 11, Windows 10, xrdp, and gnome-remote-desktop on
+Server 2025, Windows 11, Windows 10, xrdp, and GNOME Remote Desktop on
 Fedora and on Ubuntu. One run each, 52 runs, between 00:54 and 01:25 on
 2026-11-22 (`live.sh`, its lines in `live-summary.txt`, a log a run). The
 two GNOME guests have no `shot`: GNOME on Wayland gives a script no
@@ -227,7 +227,7 @@ The three that fail, and one that passes late:
   characters beyond ASCII on their way to the remote desktop, which arrive
   as `\u` escapes; the other four texts that way and all six back are
   whole. This is SC-24 of `docs/audit/2026-11-16-server-compatibility.md`,
-  gnome-remote-desktop's conversion through WinPR since FreeRDP 3.32.2,
+  GNOME Remote Desktop's conversion through WinPR since FreeRDP 3.32.2,
   which that audit says fails the check on both guests until it is fixed
   upstream. Nothing new, and nothing of remo's.
 - **`sound` on GNOME on Fedora** is RC-8, with what was measured of it.

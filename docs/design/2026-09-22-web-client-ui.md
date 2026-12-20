@@ -175,7 +175,7 @@ computes and discards:
 checkbox, becomes a field on `LoginOptions`, and decides whether `rdpsnd` and
 `AUDIO_PLAYBACK_DVC` are named in the GCC channel list at login
 (`remo-core/src/client/login.rs:313`). Off by default, which stops
-gnome-remote-desktop capturing the session's audio on every connect.
+GNOME Remote Desktop capturing the session's audio on every connect.
 
 The session cannot change it: the channels are negotiated during login, so the
 session bar shows a marker, not a control, and it says why on hover.

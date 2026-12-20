@@ -99,13 +99,13 @@ Each: context, options, recommendation, effort, risk. The rows they attach to ar
 - Done (2026-10-31): `protocol::pdu::error_info` (2.2.5.1.1's codes, one table), `RdpError::Disconnected(ErrorInfo)` beside `Closed`, additive; the page says the reason and does not reconnect.
 
 ### D-12 — `desktopResizeFlag` and the Confirm Active after a reactivation (COR-007)
-- Options: (a) echo the server's size in the Confirm Active; (b) advertise 0; (c) leave (no server in reach reactivates at another size; grd uses RDPGFX).
+- Options: (a) echo the server's size in the Confirm Active; (b) advertise 0; (c) leave (no server in reach reactivates at another size; GNOME Remote Desktop uses RDPGFX).
 - Recommendation: (a), small and spec-shaped, once the spec's text (3.2.5.3.13.2) is read. Effort: S.
 - Decision (2026-10-31, the maintainer, asked item by item): (a): the Confirm Active echoes the server's size, after 3.2.5.3.13.2 is read.
 - Done (2026-10-31): the Confirm Active echoes the Demand Active's desktop size, after 1.3.1.3 and 2.2.7.1.2 were read (3.2.5.3.13.2 has no text on the size; the Demand Active's Bitmap Capability Set names it).
 
 ### D-13 — `RDPGFX_CAPS_FLAG_SCALEDMAP_DISABLE` (COR-010)
-- Options: (a) advertise the flag (grd then maps unscaled, which is what the code does); (b) honour `MapSurfaceToScaledOutput`'s target size. Recommendation: (a), after reading 2.2.3.6–2.2.3.10. Effort: S.
+- Options: (a) advertise the flag (GNOME Remote Desktop then maps unscaled, which is what the code does); (b) honour `MapSurfaceToScaledOutput`'s target size. Recommendation: (a), after reading 2.2.3.6–2.2.3.10. Effort: S.
 - Decision (2026-10-31, the maintainer, asked item by item): (a): advertise the flag, after 2.2.3.6 to 2.2.3.10 are read.
 - Done (2026-10-31): the flag advertised, after 2.2.3.6 to 2.2.3.10 were read: the 10.7 set alone carries the flag.
 
@@ -118,7 +118,7 @@ Each: context, options, recommendation, effort, risk. The rows they attach to ar
 
 ### D-15 — Advertise `AVC_THINCLIENT` while AVC444's auxiliary view is dropped (CH-13)
 - Context: the client advertises AVC444 and drops the chroma view; `RDPGFX_CAPS_FLAG_AVC_THINCLIENT` tells a server to prefer AVC420.
-- Options: (a) set it until CH-13 is built; (b) leave (grd sends AVC420 regardless; a Windows server would send AVC444 and get 4:2:0).
+- Options: (a) set it until CH-13 is built; (b) leave (GNOME Remote Desktop sends AVC420 regardless; a Windows server would send AVC444 and get 4:2:0).
 - Recommendation: (a), one flag, after reading 2.2.3.6+. Effort: S.
 - Decision (2026-10-31, the maintainer, asked item by item): (a): set the flag until CH-13 is built.
 - Done (2026-10-31): not done, on the specification's text: MS-RDPEGFX 2.2.3.6 says the flag "indicates that the client prefers the MPEG-4 AVC/H.264 Codec in YUV444 mode", the opposite of the premise above (a preference for AVC420), so setting it would ask for more of the view CH-13 drops. The reason stands beside the flags and in CH-13's row.
@@ -133,7 +133,7 @@ Each: context, options, recommendation, effort, risk. The rows they attach to ar
 ### D-17 — `DOMAIN\user` typed into Connect to (COR-001)
 - Context: `parseTarget` keeps everything before the last `@` as the user, and its own test says so in words (`store.test.mjs`: "a domain\user is the user", with the one-field card of 2026-10-19), while core's `Credentials::user` doc asks for the domain in `domain`, never as a prefix; a Windows domain refuses the uppercased whole under the generic text, so the person reads a wrong password. The card has a Domain field of its own under Sign-in.
 - Options: (a) split a leading `DOMAIN\` off into the domain for that Connect (the Domain field's value yielding to it), the test rewritten to say so; (b) refuse it in the parser's words, pointing at the Domain field; (c) leave, and let the Connect to placeholder or Sign-in's subtitle say the domain goes in Domain.
-- Recommendation: (a): it is what the Windows spelling means, and a UPN keeps its own `@` as today. Not done in this pass because the parser's test states the present behaviour as a choice, which a review leaves to its author. Effort: S. Risk: none against grd, which takes no domain.
+- Recommendation: (a): it is what the Windows spelling means, and a UPN keeps its own `@` as today. Not done in this pass because the parser's test states the present behaviour as a choice, which a review leaves to its author. Effort: S. Risk: none against GNOME Remote Desktop, which takes no domain.
 - Decision (2026-10-31, the maintainer, asked item by item): (a): a leading `DOMAIN\` goes into the domain for that Connect.
 - Done (2026-10-31): a leading `DOMAIN\` is the domain for that Connect, the Domain field yielding to it; the parser's test says so.
 

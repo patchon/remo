@@ -5,14 +5,14 @@ The maintainer's ask (2026-10-21): files moved between this computer and the rem
 
 ## The way there is the clipboard
 
-grd has two channels that could carry files, and only one does:
+GNOME Remote Desktop has two channels that could carry files, and only one does:
 
 - **Device redirection (`rdpdr`, MS-RDPEFS)** would show a folder of this computer inside
-  the session, as Windows' own client does. grd 51's `rdpdr` serves smart cards alone
+  the session, as Windows' own client does. GNOME Remote Desktop 51's `rdpdr` serves smart cards alone
   (`grd-rdp-smartcard.c`, and no drive device in its binary), so this is not open.
-- **The clipboard's file streams (MS-RDPECLIP)** are what grd supports: a file list as
+- **The clipboard's file streams (MS-RDPECLIP)** are what GNOME Remote Desktop supports: a file list as
   the named format `FileGroupDescriptorW` (2.2.5.2.3.1, `FILEDESCRIPTORW`), and its
-  bytes through File Contents Request and Response (2.2.5.3, 2.2.5.4). grd mounts a
+  bytes through File Contents Request and Response (2.2.5.3, 2.2.5.4). GNOME Remote Desktop mounts a
   client's files with FUSE and offers them to GNOME as `x-special/gnome-copied-files`,
   and turns a GNOME copy of files into a file list for the client
   (`grd-clipboard-rdp.c`, `grd-rdp-fuse-clipboard.c`).
@@ -20,16 +20,16 @@ grd has two channels that could carry files, and only one does:
 Through the proxy nothing changes: the files travel inside the session's TLS, which the
 proxy relays and cannot read.
 
-## Spike (2026-10-21, grd 51.0, the test account at 1280 × 800)
+## Spike (2026-10-21, GNOME Remote Desktop 51.0, the test account at 1280 × 800)
 
 A throwaway hook in core (every clipboard message received kept, a raw send on the
 channel, the client's general flags with `CB_STREAM_FILECLIP_ENABLED` and
 `CB_FILECLIP_NO_FILE_PATHS`) and a live test that drove the Files app in the session
 with keys. Reverted; nothing of it is in the tree.
 
-- **Capabilities.** grd logged `Client capabilities: long format names, stream file
+- **Capabilities.** GNOME Remote Desktop logged `Client capabilities: long format names, stream file
   clip, file clip no file paths`.
-- **Download** (a file copied in the Files app, fetched here): grd's Format List named
+- **Download** (a file copied in the Files app, fetched here): GNOME Remote Desktop's Format List named
   `FileGroupDescriptorW` (id 0xd014) and CF_UNICODETEXT. The Format Data Response for
   0xd014 was one `FILEDESCRIPTORW`, 604 bytes, flags 0x4064 (attributes, write time,
   size, progress UI), size and name right. A FILECONTENTS_SIZE request answered the
@@ -37,8 +37,8 @@ with keys. Reverted; nothing of it is in the tree.
   whatever its size, so throughput followed the range: 20 MiB in 109 s at 4 KiB, 6.8 s
   at 64 KiB, 3.4 s at 128 KiB, 0.85 s at 512 KiB and 0.43 s at 1 MiB (48.6 MB/s). Every
   copy matched by SHA-256. No Lock Clipboard Data was needed (no `CB_CAN_LOCK_CLIPDATA`;
-  grd logs `FileContentsRequest does not have a clipDataId` and serves it).
-- **Upload** (a file offered here, pasted in another folder of the Files app): grd
+  GNOME Remote Desktop logs `FileContentsRequest does not have a clipDataId` and serves it).
+- **Upload** (a file offered here, pasted in another folder of the Files app): GNOME Remote Desktop
   answered the Format List OK, asked for `FileGroupDescriptorW`'s data once, never for a
   size, and read the 20 MiB as 160 ranges of 128 KiB, one at a time: 2.3 s and 4.3 s in
   two runs (9.2 and 4.8 MB/s). The pasted file matched by SHA-256.
@@ -49,7 +49,7 @@ with keys. Reverted; nothing of it is in the tree.
 ## What the numbers mean away from the LAN
 
 Both directions are one request in flight, so each range costs a round trip. Uploads
-are grd's 128 KiB a round trip: at 40 ms that is at most about 3 MB/s, and grd sets it.
+are GNOME Remote Desktop's 128 KiB a round trip: at 40 ms that is at most about 3 MB/s, and GNOME Remote Desktop sets it.
 Downloads are the client's choice of range size, up to core's message cap
 (`MAX_CLIPRDR_MESSAGE_LEN`, a 1 MiB range's response exactly), and of how many ranges
 are in flight, which the spike did not try.
@@ -69,7 +69,7 @@ are in flight, which the spike did not try.
    drop as the second way; a folder needs its entry walked (`FileSystemDirectoryEntry`,
    or `getAsFileSystemHandle`), which the design measures on paste as well as drop.
    macOS not measured yet.
-2. **Several ranges in flight** on a download, and what grd does with them.
+2. **Several ranges in flight** on a download, and what GNOME Remote Desktop does with them.
 3. **Saving a download**: the File System Access API's pickers in Chrome and Edge write
    to disk as bytes arrive; elsewhere a download is held in memory, so it needs a cap.
 4. **Several files and folders**: a `FILEDESCRIPTORW` list with directories, and names

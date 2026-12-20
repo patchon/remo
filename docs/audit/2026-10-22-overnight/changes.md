@@ -114,7 +114,7 @@ Chronological. Each row is one change of the audit's work, in the batch or line 
 | 108 | large pointer track (2026-10-23) | `remo-core/src/client/fastpath.rs`, `testing.rs`, `client/mod.rs` | The fast-path Large Pointer update (0x0C, MS-RDPBCGR 2.2.9.1.2.1.11) is read into `PointerEvent::Update`, through the fragment reassembly, with one mask tail shared with the New Pointer. | BUG-051, PROTO-012 |
 | 109 | same track | `remo-core/src/protocol/pdu/caps.rs`, `tests/client_pointer_rgba.rs` | LARGE_POINTER_FLAG_384x384 advertised (2.2.7.2.7), with a build-time check that MaxRequestSize is at least 608,299. | BUG-051 |
 | 110 | same track | `remo-core/src/client/{event,fastpath}.rs`, `remo-wasm/src/deliver.rs` | `PointerEvent::fault` is the one check; the fast-path parse drops an undrawable pointer under the PDU's line bound and `to_rgba` writes no line. | BUG-006 (pointer half) |
-| 111 | same track | `remo-core/src/client/fastpath.rs` | A comment at the filter says why PTR_DEFAULT stays dropped, with grd's source as evidence. | PROTO-012 |
+| 111 | same track | `remo-core/src/client/fastpath.rs` | A comment at the filter says why PTR_DEFAULT stays dropped, with GNOME Remote Desktop's source as evidence. | PROTO-012 |
 | 112 | NTLM track (2026-10-23), merged alone | same files | NTLM deployed alone (rows 106 and 107, merged on their own). | PROTO-013 |
 | 113 | echo words (2026-10-23) | `static/input.mjs`, `static/input.test.mjs`, `remo-core/tests/page_spellings.rs` | The card says "The connection was changed on its way" for a refused protocol echo, its spelling held to core's by a guard. | DEC-REQ-003 |
 | 114 | same work | `docs/design/2026-10-19-connect-details.md` | The design's list of texts the card explains gains the echo. From the review. | DEC-REQ-003 |
@@ -130,7 +130,7 @@ Chronological. Each row is one change of the audit's work, in the batch or line 
 | 124 | same track | same | The drop's paste rule (`dropPaste`). | DEC-031 |
 | 125 | same track | `static/index.html`, tests | The overlay over the stage while files are dragged. | DEC-031 |
 | 126 | same track | same | The popover's "On the remote clipboard" box. | DEC-031 |
-| 127 | same track | same | A drop pastes into the active window once grd answers its list. | DEC-031 |
+| 127 | same track | same | A drop pastes into the active window once GNOME Remote Desktop answers its list. | DEC-031 |
 | 128 | same track | `static/input.test.mjs` | A citation of the drag data store's protected mode. | DEC-031 |
 | 129 | same track | `static/input.mjs`, tests | From the review: an answer settles the latest offer sent, as core reports. | DEC-031 |
 | 130 | same track | `static/input.mjs`, `static/index.html`, tests | From the review: every dropped item is taken while the drop dispatches (`dropEntries`). | DEC-031 |

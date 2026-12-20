@@ -2,7 +2,7 @@
 
 2026-11-18. The test suite's lag check on its first Linux recordings
 (SC-22 of `docs/audit/2026-11-16-server-compatibility.md`): the page fell
-1.7 s behind a gnome-remote-desktop with no hardware encoder while a page
+1.7 s behind a GNOME Remote Desktop with no hardware encoder while a page
 with a video in it scrolled, and missed the 100 ms budget on xrdp too. The
 picture was right at every hold; it was late.
 
@@ -96,9 +96,9 @@ in gzip (0.8 %), 515,057 to 521,712 in brotli (1.3 %).
 **Where the server sends H.264 nothing changed**, which is the working
 rules' benchmark for a change to the bundle as a whole:
 `tools/perf_session.py`'s scroll workload against testhost's
-gnome-remote-desktop, which has a hardware encoder, the bundle before and
+GNOME Remote Desktop, which has a hardware encoder, the bundle before and
 the bundle after served by two proxies and alternated, three runs of each,
-the wasm's main-thread time a websocket message:
+the wasm's main-thread time a WebSocket message:
 
 | | before | after |
 |---|---|---|

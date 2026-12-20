@@ -5,7 +5,7 @@ performance and fuzz its parsers.
 
 The [architecture](architecture.md) page explains how the code is put
 together and why, and describes each of the seven crates. The
-[testing guides](testing/readme.md) cover the gnome-remote-desktop server
+[testing guides](testing/readme.md) cover the GNOME Remote Desktop server
 the work is checked against, and the checks that need a real server or
 browser. The working rules are in `CLAUDE.md`, with the
 reasons behind them in `docs/design/` and `docs/audit/`.
@@ -131,7 +131,7 @@ Scripts follow a style guide, and a change to one is not done until its
 checker passes:
 
 - Shell scripts follow
-  [google's shell style guide](https://google.github.io/styleguide/shellguide.html):
+  [Google's Shell Style Guide](https://google.github.io/styleguide/shellguide.html):
   Bash, two-space indents, lines within 80 columns, a comment block over
   each function, `[[ ]]` for tests, `local` variables, and a `main` function
   called last.
@@ -254,7 +254,7 @@ $ > make live_capture
 | `RDP_USER`, `RDP_PASSWORD` | The credentials. |
 | `RDP_DOMAIN` | The domain, if any. |
 | `RDP_WINDOW_SIZE` | The desktop size to ask for. |
-| `RDP_SERVER_PIN`, `RDP_SERVER_CA` or `RDP_INSECURE_SERVER_TLS` | How to check the server's certificate. A gnome-remote-desktop server needs `RDP_SERVER_PIN`. |
+| `RDP_SERVER_PIN`, `RDP_SERVER_CA` or `RDP_INSECURE_SERVER_TLS` | How to check the server's certificate. A GNOME Remote Desktop server needs `RDP_SERVER_PIN`. |
 
 The [test server guide](testing/test-server.md) describes the server, and
 the [clipboard guide](testing/clipboard.md) the variables `live_clipboard`

@@ -14,7 +14,7 @@ Every lab Windows guest, asked for its suites in its own order
 2016, 2019 and 2025 offer no ChaCha20-Poly1305 at all, and put AES-256-GCM
 first and AES-128-GCM second, under TLS 1.3 (`TLS_AES_256_GCM_SHA384`) and
 under TLS 1.2 (`TLS_ECDHE_*_WITH_AES_256_GCM_SHA384`). Schannel takes its
-own order, where gnome-remote-desktop takes the client's, so the browser's
+own order, where GNOME Remote Desktop takes the client's, so the browser's
 ChaCha20 first (S2 and S3 of `docs/design/2026-10-09-browser-tls.md`)
 changes nothing there. Windows 11 and Server 2025 speak TLS 1.3; Windows
 10, Server 2016 and 2019 TLS 1.2 alone (the compatibility round's table).
@@ -62,7 +62,7 @@ with ring where there is none.
    ChaCha20 stays ring's and first in the offer.
 2. **A record decrypted ahead.** Bytes from the socket are cut into TLS
    records (RFC 8446 5.1, RFC 5246 6.2: a 5-byte header, a record split
-   across websocket messages kept until whole). For each record of the
+   across WebSocket messages kept until whole). For each record of the
    current key, the record's nonce and additional data are made as the
    version has them: under TLS 1.3 the nonce is the key's iv XOR the
    sequence number and the additional data the record's header (RFC 8446
@@ -251,11 +251,11 @@ Each session said at its end that the browser had decrypted 16,568 to
 key, which arrived before the key was installed.
 
 So ring's AES has left the main thread, and a Windows server's AES-GCM now
-costs the page about what grd's ChaCha20 does. The browser's path costs some
+costs the page about what GNOME Remote Desktop's ChaCha20 does. The browser's path costs some
 of the main thread in its own right: in the live runs about 35 ms a second
 is `decrypt` itself, the call and its binding, about 29 µs a record. The
 spike's 16 KiB records promised less, but Windows sends about 1,200 records
-a second, mostly one a websocket message of about 1.5 KB (the proxy relayed
+a second, mostly one a WebSocket message of about 1.5 KB (the proxy relayed
 22,736 messages for 35 MB in one session), each its own decrypt, so a batch
 a message would gain nothing. The rest is the decrypter's comparison and
 copy, the futures' glue and the collector. Handing `decrypt` views of the

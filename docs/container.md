@@ -18,7 +18,7 @@ flowchart LR
     subgraph host ["The remote computer"]
         direction LR
         remo("remo container")
-        grd("gnome-remote-desktop")
+        grd("GNOME Remote Desktop")
         volume[("remo volume<br/>HTTPS certificate")]
     end
     browser -- "HTTPS · port 8443" --> remo
@@ -44,7 +44,7 @@ wherever the commands below say `127.0.0.1`.
 > This setup is meant for your own network. Before you open it up to the
 > internet, put a gateway in front of it that signs people in and has a
 > proper certificate. The
-> [step-by-step guide to deploying with cloudflare and nginx](example-deployment-nginx-cloudflare.md)
+> [step-by-step guide to deploying with Cloudflare and nginx](example-deployment-nginx-cloudflare.md)
 > sets one up, and the [proxy reference](proxy.md#behind-an-auth-gateway)
 > says what any gateway has to do.
 

@@ -1,7 +1,7 @@
 # A picture kept where it was decoded
 
 2026-11-20, the maintainer's ask: a YouTube video full screen on testhost's own
-desktop (gnome-remote-desktop, H.264 from the GPU) is "almost lag free, it's
+desktop (GNOME Remote Desktop, H.264 from the GPU) is "almost lag free, it's
 hard to see that I'm over RDP", and the same on Windows 11 and Windows Server
 2025 "doesn't feel smooth at all"; explain it, and fix what is ours. It
 revises `docs/design/2026-11-17-a-video-among-the-desktop.md`, whose section
@@ -19,7 +19,7 @@ frame at its END_FRAME:
 - **Windows sends 32 frames a second, its own cap** (MS-RDPBCGR says
   nothing of a rate; Microsoft documents a default of 30 for remote
   sessions, raised by the `DWMFRAMEINTERVAL` value). Every lab recording of
-  Windows 10, 11, 2016 and 2025 tops out at 32 or 33; gnome-remote-desktop
+  Windows 10, 11, 2016 and 2025 tops out at 32 or 33; GNOME Remote Desktop
   sends up to 59 (the lab's Fedora, no hardware encoder), xrdp 25.
 - **The first 4.5 s of the video are Progressive tiles** at 3.4 MB a second,
   then the video's rectangle comes as AVC420 at 1.8 MB a second. Every
@@ -47,7 +47,7 @@ conversion to RGBA 1.8, `extract_region` 1.1 and the pixels' copy into the
 wasm 1.1. Every one of them is the read-back of 2026-11-17: the page decodes
 the picture, copies it out of the frame, hands it to core, core puts it on
 its surface and hands it back as a bitmap, and the page draws the bitmap.
-None of it happens for gnome-remote-desktop's pictures, which the page draws
+None of it happens for GNOME Remote Desktop's pictures, which the page draws
 straight from the decoder in its worker.
 
 The maintainer's own Monitor, from Chrome on a Windows computer over the
@@ -114,7 +114,7 @@ decoded, and its pixels go to core only when core takes them.**
    not count the pictures it shows for core.
 
 What stays: a surface that has had nothing but H.264 is the page's to draw
-straight from the decoder, as before (gnome-remote-desktop); a frontend that
+straight from the decoder, as before (GNOME Remote Desktop); a frontend that
 decodes nothing (the live harness) is never asked, and a picture's
 rectangles stay what core does not hold, as since SC-19.
 
@@ -187,7 +187,7 @@ busy time of the page's main thread over the pictures it showed:
 The scrolled page's video is small and read once a frame, so it saves
 little there; what it costs is the page's own tiles. A full-screen video,
 which nothing reads, now costs the page's main thread what a picture of
-gnome-remote-desktop's does: the chunk's way to the worker.
+GNOME Remote Desktop's does: the chunk's way to the worker.
 
 Live, the page signed in from headless Chrome on testhost to the same server
 playing the same scene, closed-loop:
@@ -200,7 +200,7 @@ playing the same scene, closed-loop:
 
 What is left of the throttled 40 % is mostly TLS: Windows Server 2025
 chose TLS_AES_256_GCM_SHA384 though the browser offers ChaCha20 first
-(Schannel takes its own order, where grd takes the client's), and ring
+(Schannel takes its own order, where GNOME Remote Desktop takes the client's), and ring
 decrypts AES-GCM in software on wasm32, five to seven times slower than
 ChaCha20 (S3 of `docs/design/2026-10-09-browser-tls.md`). The replay's
 server takes the browser's ChaCha20, so `replay.py cost` does not see it.

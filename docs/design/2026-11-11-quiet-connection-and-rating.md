@@ -9,7 +9,7 @@ words.
 A connection gone silent is ended as lost after `LINK_SILENT_MS` (20 s) of
 hearing nothing from a server that kept asking for round trips (R2-19 of
 `docs/audit/2026-11-06-release-review/`, `linkWatch`). Twenty seconds is
-about 28 times the longest gap measured between grd's requests on a still
+about 28 times the longest gap measured between GNOME Remote Desktop's requests on a still
 desktop, so a stall the network recovers from is let be; but for those 20 s
 the page looked live. Now, on the way there:
 

@@ -13,7 +13,7 @@ what it has to catch by itself, since no person can.
 
 Steps 1 to 6 of section 12 are built, and step 7 in part (2026-11-18).
 Layer 1: every guest of the lab that signs in (Windows 10, 11, Server
-2016, 2019 and 2025, gnome-remote-desktop on Fedora and Ubuntu, xrdp) is
+2016, 2019 and 2025, GNOME Remote Desktop on Fedora and Ubuntu, xrdp) is
 recorded at rest and scrolling a page under a video, and every recording
 replays to the page equal to FreeRDP's desktop, or within section 5's
 bound, at one hold a second and at every frame (sections 13, 14 and 23),
@@ -89,7 +89,7 @@ It is an example of `remo-live` (`session_replay`), as the recorder is
 (`session_record`): the harness crate, never a build that ships. Its TLS is
 rustls's server on aws-lc-rs with `remo-live`'s fixture certificate, both
 dev-dependencies there already. It takes the browser's first suite,
-ChaCha20-Poly1305, as gnome-remote-desktop does, or with `--suite`
+ChaCha20-Poly1305, as GNOME Remote Desktop does, or with `--suite`
 (`replay.py --server-suite`, since 2026-11-20) AES-256-GCM alone under TLS
 1.3 or 1.2, as a Windows server takes it whatever the browser offers: the
 recording holds the session's bytes after TLS, so the suite is the
@@ -211,7 +211,7 @@ so there the drawn patterns and layer 1 carry the picture.
 
 - **The suite's desktop is its own test account's, never the maintainer's**. On Windows 10 and 11, where one person at a time has the
   desktop, a guest someone else is signed in to is left alone and said so.
-  gnome-remote-desktop's own credential in the lab is used to
+  GNOME Remote Desktop's own credential in the lab is used to
   reach its sign-in window and for nothing else (section 18).
 - **A recording holds everything the server sent**: the screen, sound, a
   redirect's one-time credential, a clipboard if it was shared. It holds
@@ -396,7 +396,7 @@ found the relay holding a steady stream for up to twice the delay asked
 (298 ms at the median for 150): it read the next chunk only once the one
 before had been sent. It is a delay line now.
 
-Measured 2026-11-18 on the test host, Chrome 158 headless, the scenes
+Measured 2026-11-18 on testhost, Chrome 158 headless, the scenes
 recorded on the lab's guests, 1280 x 800:
 
 | Recording | Counts | Median | 95 in 100 | Longest |
@@ -415,7 +415,7 @@ are back, so the times hold the reading back too.
 What it is not: the server's share and the network's, which a live
 measure has to take (the page's own Key to picture in Monitor, and a
 stage that answers a key); the picture in motion held to a frame's state;
-and a surface the server codes whole as H.264, gnome-remote-desktop's,
+and a surface the server codes whole as H.264, GNOME Remote Desktop's,
 where core's run of the recording decodes no picture and so reads no
 strip. Those are layer 3's next steps.
 
@@ -537,7 +537,7 @@ the paste is judged, the session window's Largest text has to read the
 size the connection was given, and another size chosen there, by a press
 on its choice, has to be what the control and Statistics then say and
 what the wasm says it set, in the page's Logs (`largest_text_faults`).
-gnome-remote-desktop 46.3 on Ubuntu fails the tone's own check with a
+GNOME Remote Desktop 46.3 on Ubuntu fails the tone's own check with a
 paste of 256 KiB or more whatever the page does, the sound broken where it
 is made (section 15 of `2026-11-23-a-paste-in-slices.md`).
 
@@ -549,7 +549,7 @@ show a window of their own first, and the suite reached neither until
 
 - **xrdp** takes no password in the login without CredSSP, and shows its
   own sign-in window with the user filled in and the cursor in Password.
-- **gnome-remote-desktop**, as a remote login, is three connections: the
+- **GNOME Remote Desktop**, as a remote login, is three connections: the
   login is the daemon's, with the daemon's own credential, and ends at
   once with a redirect (MS-RDPBCGR 2.2.13.1) to GNOME's sign-in window;
   there a person signs in, and a second redirect leads to their desktop.
@@ -577,7 +577,7 @@ the live checks (`tools/suite/live.py --sign-in`), steps parted by spaces:
 
 **Who signs in** (section 8, amended by the maintainer's word of
 2026-11-18): the desktop the suite uses is its own test account's,
-and the only sessions it ends are that account's. gnome-remote-desktop's
+and the only sessions it ends are that account's. GNOME Remote Desktop's
 own credential in the lab is used to reach its sign-in
 window and for nothing else. It was kept out because the suite logs its
 own account off before a run, and a sign-in as the account someone sits
@@ -593,7 +593,7 @@ in takes their session over.
   0x03, so none is taken for another.
 - Server Core Data says back the protocols a login asked for
   (2.2.1.4.2), and core holds a server to that (3.2.5.3.4). A login
-  following gnome-remote-desktop's redirect asks for RDSTLS too, so
+  following GNOME Remote Desktop's redirect asks for RDSTLS too, so
   core's own run of a connection logs in with the redirect the
   connection before it ended with (`Play::follows`, `Play::login`), for
   the holds and for its graphics capture alike. Run without, the login
@@ -670,7 +670,7 @@ runs as wasm in a browser.
 
 **A replay is open-loop, and that is the stricter test.** It plays what
 the server sent the recorder, at the pace it sent it, whatever the page
-acknowledges. gnome-remote-desktop paces by acknowledgements, so the
+acknowledges. GNOME Remote Desktop paces by acknowledgements, so the
 live server sends a slower page fewer pictures, and the delay there is
 bounded by its window rather than growing; what a person sees live is
 not measured yet (a key to its picture on a live server, not built). What
@@ -735,7 +735,7 @@ the screen one pixel to one there too.
 
 **What it found, 2026-11-18.** Every guest of the lab passes at every
 size: Windows 10, 11, Server 2016 (with its updates), 2019 and 2025,
-gnome-remote-desktop on Fedora and on Ubuntu, and xrdp, and Server 2025
+GNOME Remote Desktop on Fedora and on Ubuntu, and xrdp, and Server 2025
 and Fedora's GNOME at two pixels to one as well (up to 3840 x 2160). On
 every one the browser shows every pixel of the desktop the page holds,
 exactly. The page's pixels against the scene's:
@@ -744,7 +744,7 @@ exactly. The page's pixels against the scene's:
 |---|---|---|
 | Windows Server 2016, 2019 and 2025, Windows 10 | none | 0 |
 | Windows 11 | none, but 63 at 1920 x 1080 | 57 |
-| gnome-remote-desktop, Fedora and Ubuntu (Progressive, no hardware encoder) | about 60 % | 22 |
+| GNOME Remote Desktop, Fedora and Ubuntu (Progressive, no hardware encoder) | about 60 % | 22 |
 | xrdp (Progressive) | about 60 % | 24 |
 
 Every one of those is still the scene's colour: a lossy codec's error in
@@ -807,7 +807,7 @@ server that escapes the text fails, character for character.
 and xrdp pass, all six texts each way, the 60,000 characters whole. Both
 GNOME guests fail two texts going to the remote desktop, the one beyond
 ASCII and the one with a C1 control: FreeRDP's WinPR has escaped every
-character beyond ASCII since 3.32.2, which gnome-remote-desktop's
+character beyond ASCII since 3.32.2, which GNOME Remote Desktop's
 conversion goes through (SC-24, upstream's). Two faults of the check's own
 were found and mended: the scene's reports went with `keepalive`, whose
 64 KiB a paste of the long text with CR LF line breaks passes, so that
@@ -830,7 +830,7 @@ page says Reconnected the guest's paste, by keys alone again, has to be
 that second text. Both texts are ASCII, SC-24 being no part of what it
 asks. **Shown to see a fault**: `--away-no-copy` copies nothing during
 the cut, and the guest pastes the text from before. What it found on the
-lab's gnome-remote-desktop 51.0: the page as it was failed, nothing
+lab's GNOME Remote Desktop 51.0: the page as it was failed, nothing
 offered once back and the old text pasted; with the copy kept for the
 session's return, 3 runs of 3 pass.
 
@@ -848,7 +848,7 @@ offer, for a newer copy there; with core's rule for lists that cross,
 automatic mode's steps (Statistics' Clipboard: the copies heard and the
 reads made of them), a desktop Chrome's numbers to read a phone's against.
 
-**Run against gnome-remote-desktop alone.** On the lab's Windows 11 the
+**Run against GNOME Remote Desktop alone.** On the lab's Windows 11 the
 check does not pass as written, with the delay or without (one run each,
 2026-12-07): the page is back in 3 to 4 s and offers the copy, the keys
 are sent 0.2 s later, and the guest says nothing of them, no paste and no
@@ -921,8 +921,8 @@ not looked into.
 |---|---|---|---|
 | Windows Server 2025 | 29 ms | 32 ms | 33 ms |
 | Windows 11 | 30 ms | 46 ms | 47 ms |
-| gnome-remote-desktop, Fedora | 46 ms | 63 ms | 69 ms |
-| gnome-remote-desktop, Ubuntu | 46 ms | 63 ms | 72 ms |
+| GNOME Remote Desktop, Fedora | 46 ms | 63 ms | 69 ms |
+| GNOME Remote Desktop, Ubuntu | 46 ms | 63 ms | 72 ms |
 | Windows Server 2016 | 46 ms | 72 ms | 81 ms |
 | xrdp | 47 ms | 74 ms | 74 ms |
 | Windows Server 2019 | 47 ms | 80 ms | 97 ms |
@@ -966,8 +966,8 @@ pixel of any hold is one level of luma and one of chroma.
 
 | Server | Holds | Equal | Within the bound | With H.264 |
 |---|---|---|---|---|
-| gnome-remote-desktop, Fedora | 979 | 979 | 0 | 0 |
-| gnome-remote-desktop, Ubuntu | 945 | 945 | 0 | 0 |
+| GNOME Remote Desktop, Fedora | 979 | 979 | 0 | 0 |
+| GNOME Remote Desktop, Ubuntu | 945 | 945 | 0 | 0 |
 | xrdp | 550 | 550 | 0 | 0 |
 | Windows 11 | 672 | 381 | 291 | 479 |
 | Windows 10 | 622 | 563 | 59 | 427 |
@@ -1023,8 +1023,8 @@ H.264 shows whole frames alone:
 
 | Recording | Pictures shown | Frames among them | Of FreeRDP's | No frame's end |
 |---|---|---|---|---|
-| gnome-remote-desktop, Fedora, scrolled | 641 | 641 | 979 | 0 |
-| gnome-remote-desktop, Ubuntu, scrolled | 656 | 656 | 945 | 0 |
+| GNOME Remote Desktop, Fedora, scrolled | 641 | 641 | 979 | 0 |
+| GNOME Remote Desktop, Ubuntu, scrolled | 656 | 656 | 945 | 0 |
 | xrdp, scrolled | 539 | 539 | 550 | 0 |
 | Windows Server 2016, scrolled | 528 | 528 | 547 | 0 (273 of 802 before) |
 | the eight at rest or still (both GNOMEs, xrdp, Windows 10, 11, Server 2016, 2019, 2025) | 4 to 140 | all | | 0 |
@@ -1078,7 +1078,7 @@ What the guests do, each told to the check (section 18's rule):
 
 **What it found, 2026-11-19.** Every guest passes `sizes` and `input` at
 1.25 and at 1.5: Windows 10, 11, Server 2016, 2019 and 2025,
-gnome-remote-desktop on Fedora and on Ubuntu, and xrdp, up to 2880 x 1620.
+GNOME Remote Desktop on Fedora and on Ubuntu, and xrdp, up to 2880 x 1620.
 At every size the browser's screen is the page's own pixels, one to one.
 `--soften` at 1.5 fails at every size, as it must.
 
@@ -1110,8 +1110,8 @@ check's proxy and the server.
 | Windows Server 2016 | 147 | 82 |
 | Windows Server 2019 | 159 | 80 |
 | Windows Server 2025 | 110 | 64.4 |
-| gnome-remote-desktop, Fedora | 146 | 81.9 |
-| gnome-remote-desktop, Ubuntu | 131 | 64.4 |
+| GNOME Remote Desktop, Fedora | 146 | 81.9 |
+| GNOME Remote Desktop, Ubuntu | 131 | 64.4 |
 | xrdp | 137 | 73 |
 
 Every key and press reached the guest and showed its count. Each stall

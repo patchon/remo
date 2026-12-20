@@ -76,14 +76,14 @@ past them.
 ## 3. What a server makes of a larger desktop
 
 This is the server's, and the rule above does not change for it. On
-testhost, gnome-remote-desktop 51.0 with an NVIDIA RTX 4070 Ti:
+testhost, GNOME Remote Desktop 51.0 with an NVIDIA RTX 4070 Ti:
 
 - **NVIDIA's H.264 encoder takes up to 4096 pixels a side.** Measured
   2026-12-14 with ffmpeg's `h264_nvenc` on testhost's own card: two frames
   of 3440 and of 4096 wide were encoded, and 4112, 4300 and 5160 were
   refused (`No capable devices found`); GStreamer's `nvautogpuh264enc`
   says `width: [ 160, 4096 ]`, `height: [ 64, 4096 ]`.
-- **Past it gnome-remote-desktop encodes the monitor in RemoteFX
+- **Past it GNOME Remote Desktop encodes the monitor in RemoteFX
   Progressive on its processor.** Read in 51.0's
   `src/grd-rdp-dvc-graphics-pipeline.c`: a surface gets an NVENC session
   only where `grd_hwaccel_nvidia_create_nvenc_session` succeeds, and
@@ -103,7 +103,7 @@ testhost, gnome-remote-desktop 51.0 with an NVIDIA RTX 4070 Ti:
 
 On 2026-12-14, with the page as it ships (a release build, through the
 lab's own proxy) in headless Chrome against the lab's Fedora guest,
-gnome-remote-desktop 51.0 with no hardware encoder, at its sign-in screen
+GNOME Remote Desktop 51.0 with no hardware encoder, at its sign-in screen
 (`tools/browser_repro.py --display`). The tool's window came out 1760 x
 1333 page pixels where 1720 x 1300 was asked, and 3480 x 1333 for 3440 x
 1300; the page asks by the window it measures.
@@ -191,7 +191,7 @@ the video worker drew into a store of the desktop's own pixels and drew
 that into the box's device pixels with `drawImage` at that
 `imageSmoothingQuality`, once an animation frame after any draw.
 
-Measured on 2026-12-14 against the lab's Fedora guest (gnome-remote-desktop
+Measured on 2026-12-14 against the lab's Fedora guest (GNOME Remote Desktop
 51.0, its sign-in screen) in headless Chrome at a display ratio of 1, a
 window of 1760 x 1333, each amount and each way of shrinking one session;
 the page's own picture (`pageshot`) compared with a Lanczos and a box

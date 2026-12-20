@@ -20,8 +20,8 @@ xrdp and Server 2016, the spike before it for the two GNOMEs):
 | Recording | Pictures the page showed | Two frames in one |
 |---|---|---|
 | xrdp | 538 | 0 |
-| gnome-remote-desktop, Ubuntu | 649 | 0 |
-| gnome-remote-desktop, Fedora | 674 | 0 |
+| GNOME Remote Desktop, Ubuntu | 649 | 0 |
+| GNOME Remote Desktop, Fedora | 674 | 0 |
 | Windows Server 2016 | 802 | 273 |
 
 Each of Server 2016's that the spike kept was, pixel for pixel, the frame

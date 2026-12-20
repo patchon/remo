@@ -67,9 +67,9 @@ one against committed code, FAK-01, was fixed on its own.
 ### FAK-01. A decode report before its frame's END_FRAME was dropped (medium)
 
 - [x] `frame_decoded` looked only at frames already ended, so a report for the frame
-  still open was ignored and that frame never acknowledged, which stops grd. It happens
+  still open was ignored and that frame never acknowledged, which stops GNOME Remote Desktop. It happens
   when END_FRAME comes in a later message than the frame's H.264 and the page drops the
-  chunk at once. grd sends a frame in one message, so it was not seen against it. Fixed:
+  chunk at once. GNOME Remote Desktop sends a frame in one message, so it was not seen against it. Fixed:
   such reports count against the open frame.
 
 ## Refuted

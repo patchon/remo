@@ -37,11 +37,11 @@ workspace has 92 integration test files, each its own binary.
 
 ## Why it grows
 
-Cargo never deletes an artifact. A compile unit's directory name is a hash of
+cargo never deletes an artifact. A compile unit's directory name is a hash of
 its inputs: the toolchain, the dependency graph (each dependency's own hash),
 the profile, the features, the rustflags. When any of those changes, the unit
 is built again under a new hash and the old build stays, dead, since nothing
-will ask for that hash again. Cargo has no collector for `target/`; its
+will ask for that hash again. cargo has no collector for `target/`; its
 garbage collection (1.78 and later) covers the global registry cache alone.
 
 `remo-core` alone had 1,561 fingerprint directories, from 46 compile units
@@ -103,7 +103,7 @@ pays that back; the global setting is off since 2026-11-02.
   the project stays in its folder.
 
   Corrected 2026-11-06 (R1-18, `docs/audit/2026-11-06-release-review/`): the
-  premise above is wrong. Cargo writes a unit's fingerprint files,
+  premise above is wrong. cargo writes a unit's fingerprint files,
   `invoked.timestamp` among them, only when it builds the unit again, and
   cargo-sweep 0.8.0 dates a unit by the newest access time of the files in
   its fingerprint directory (`fingerprint.rs`, `last_used_time`), which every

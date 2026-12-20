@@ -15,7 +15,7 @@ them to sign in again, and the old tab came back by itself
 moments later. Read off testhost's logs (times CET):
 
 - The tab's session opened at 12:54:13 and was cut on the way at 15:38:19
-  (the proxy: `browser side ended, no close frame`; gnome-remote-desktop:
+  (the proxy: `browser side ended, no close frame`; GNOME Remote Desktop:
   the connection died).
 - From 15:38 to 15:54 nothing from that tab reached the proxy. The note the
   tab sent when it was back says 6 attempts.

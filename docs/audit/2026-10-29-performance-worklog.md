@@ -12,7 +12,7 @@ one logical change per commit.
 
 ### The display path, server to glass
 
-1. **grd** encodes each monitor as one H.264 AVC420 stream (from a hardware
+1. **GNOME Remote Desktop** encodes each monitor as one H.264 AVC420 stream (from a hardware
    encoder), each picture a Wire-To-Surface-1 into an unmapped 64-aligned
    surface, then SurfaceToSurface onto the mapped one, inside START_FRAME..
    END_FRAME, as RDPGFX PDUs in ZGFX raw blocks, in DYNVC DATA_FIRST/DATA
@@ -20,7 +20,7 @@ one logical change per commit.
    its own MCS Send Data Indication, X.224 Data and TPKT frame, inside TLS
    records (ChaCha20-Poly1305 with the browser).
 2. **The proxy** (`remo-proxy`) relays the TCP byte stream unread: each
-   `read_buf` of up to `READ_CHUNK` (32 KiB) becomes one websocket Binary
+   `read_buf` of up to `READ_CHUNK` (32 KiB) becomes one WebSocket Binary
    message (`relay`, `read_frame`, `lib.rs`). TCP_NODELAY is set both ways.
    Measured cost: 1.4% of a core at 300 KB/s.
 3. **The browser's socket** (`remo-wasm/src/transport.rs`): `onmessage`
@@ -41,7 +41,7 @@ one logical change per commit.
    `deliver_h264`: `annexb_to_avcc` (in place for 4-byte start codes), then
    a fresh `Uint8Array` on the JS heap and one `onH264(chunk)` call.
    About ten copies of every byte; measured at 0.1 to 0.3 ms of main-thread
-   time per websocket message and 0.1 ms from the last byte of a frame to
+   time per WebSocket message and 0.1 ms from the last byte of a frame to
    `decode()`.
 5. **The page** (`surfaceDecoders`, `static/input.mjs`): one `VideoDecoder`
    per surface, `optimizeForLatency: true`, `hardwareAcceleration:
@@ -56,7 +56,7 @@ one logical change per commit.
    acknowledgements: every chunk is reported through `decodeLedger` ->
    `controller.frame_decoded(frameId)` -> the input queue -> core, which
    sends the RDPGFX ack when a frame's chunks are all reported.
-6. **Legacy bitmaps** (not what grd sends): `Bitmap::to_rgba` in core, an
+6. **Legacy bitmaps** (not what GNOME Remote Desktop sends): `Bitmap::to_rgba` in core, an
    `ImageData` view of wasm memory, `putImageData`.
 
 ### The input path
@@ -75,14 +75,14 @@ gates) -> `controller.key_down` -> the same queue. Measured: 0.2 ms from
 
 | queue | producer -> consumer | bound | overflow |
 |---|---|---|---|
-| websocket inbound (`InboundTx` -> `Inbound`) | `onmessage` -> session task | none (a message is an arbitrary slice of the stream); depth reported past 4 MiB and shown by the bar | n/a |
+| WebSocket inbound (`InboundTx` -> `Inbound`) | `onmessage` -> session task | none (a message is an arbitrary slice of the stream); depth reported past 4 MiB and shown by the bar | n/a |
 | plaintext (`Tunnel::plain`) | rustls -> core's exact reads | follows the most ever unread | n/a |
 | input queue (`RdpController` -> `session::run`) | page -> task | none; moves coalesced per batch | n/a |
 | decode ledger (per surface) | `accept` -> `output` | 64 chunks or 1 s, then reported | reported, so the ack is never lost |
 | presenter (per surface) | `output` -> rAF | one frame; older closed and counted dropped | dropped (the newest wins) |
 | RDPGFX acks | core | `MAX_FRAMES_AWAITING_DECODE` 256 | acked anyway |
 | held H.264 events (unplaced surfaces) | core | 16 | oldest handed on |
-| proxy -> browser websocket write buffer | relay | `MAX_WS_WRITE_BUFFER` | the session ends |
+| proxy -> browser WebSocket write buffer | relay | `MAX_WS_WRITE_BUFFER` | the session ends |
 
 ### Timers while a session runs
 
@@ -94,13 +94,13 @@ asked for only when a frame waits.
 ## 2. How it is measured
 
 - `tools/browser_repro.py` drives headless Chrome over CDP against the
-  proxy and gnome-remote-desktop on testhost; `--perf` wraps `VideoDecoder`
+  proxy and GNOME Remote Desktop on testhost; `--perf` wraps `VideoDecoder`
   and `drawImage` with timestamps.
 - `tools/perf_session.py` (this pass's harness)
   signs the test account in at the greeter, runs workloads (idle, hover,
   a maximized terminal scrolling `seq`, typing) and records per window:
   frames submitted/decoded/painted, decode latency, output-to-draw,
-  last-websocket-byte-to-decode, draw gaps, websocket message sizes and
+  last-websocket-byte-to-decode, draw gaps, WebSocket message sizes and
   per-message main-thread cost (handler plus the microtask the task runs
   in), long tasks and long animation frames, Event Timing for UI clicks,
   CPU per Chrome process type and for the proxy, JS and wasm heap, and a
@@ -113,7 +113,7 @@ asked for only when a frame waits.
   host's GPU (`SystemInfo.getInfo`: 2d_canvas, gpu_compositing and
   webgl `enabled`); every number below says which.
 - `netem_relay.py`: a userspace TCP relay with one-way delay, jitter and a
-  rate cap between the proxy and grd, for the RTT scenarios (no root here).
+  rate cap between the proxy and GNOME Remote Desktop, for the RTT scenarios (no root here).
 - Lessons from the first runs, so nobody repeats them: (1) `yes` with a
   constant line is no scroll workload, since every row is identical and the
   picture stops changing once the screen is full; `seq` is. (2) The test
@@ -131,7 +131,7 @@ asked for only when a frame waits.
 ## 3. Baselines (testhost, 2026-10-29)
 
 Machine: testhost (x86_64), Fedora 45, Google Chrome stable
-(`--headless=new`), gnome-remote-desktop 51, loopback network.
+(`--headless=new`), GNOME Remote Desktop 51, loopback network.
 
 ### Criterion (native, the algorithm's shape, not the browser's speed)
 
@@ -159,7 +159,7 @@ processing 4 to 14 ms (the first opening of the session window 13.8 ms).
 Memory: wasm linear memory 12.6 MB, JS heap 3 to 11 MB, flat across the run.
 Page load on loopback: 2.7 MB in four uncompressed files, `init()`
 (instantiateStreaming of 1.88 MB with names) 7.5 ms. First picture 4.2 s
-after Connect, which is grd's handover.
+after Connect, which is GNOME Remote Desktop's handover.
 
 ### Synthetic: presenting a CPU-decoded I420 frame, 2D canvas `drawImage`, wall time
 
@@ -192,7 +192,7 @@ is what the table is for.
 | 3880x2192 | 946 of 979 (51 fps) | 8.0 / 14.9 ms | 23.3% (4.6 ms) | 38% | 91 / 43 | 74.6 MB |
 
 At every size: no queueing (`queue_max` 0), no long task; 0.1 to 0.3 ms of
-main thread per websocket message; key to wire 0.1 to 0.2 ms; key to decoded
+main thread per WebSocket message; key to wire 0.1 to 0.2 ms; key to decoded
 picture p50 26.7 ms at 1280x800 (the server's frame clock dominates); UI
 clicks during the scroll 3 to 13 ms of processing. The 4K desktop also
 grew the page to 9.9k DOM nodes (to be looked at: the log's lines).
@@ -215,7 +215,7 @@ from one tree: 1,437,690 bytes raw (was 1,640,868, -12.4%), gzip -9 573,625
 
 The session at 3840x2160, the scroll workload (`tools/perf_session.py
 --maximize --display "Fit to browser window"`): the wasm's main-thread time
-per websocket message (`ws.task_ms_total` over `ws.messages`), the
+per WebSocket message (`ws.task_ms_total` over `ws.messages`), the
 `onmessage` handler's own, and the frames painted a second.
 
 | run | build | us a message | handler us | frames painted / s |
@@ -275,7 +275,7 @@ add latency and was not done.
 | 1280x800 | 928 of 935 (52 fps) | 3.1 ms | 9.4% | 3.3% (0.64 ms a frame) | 299 ms over 4,458 messages (0.07 ms) | 35 / 15 |
 | 3880x2192 | 928 of 932 (52 fps) | 8.1 ms | 37.6% | 24.3% (4.7 ms a frame) | 844 ms over 9,900 messages (0.09 ms) | 91 / 43 |
 
-The wasm pipeline (`task_ms_total`, the microtask each websocket message
+The wasm pipeline (`task_ms_total`, the microtask each WebSocket message
 wakes) is 1.6% of the main thread at 1280x800 and 4.7% at 4K, ChaCha20 the
 largest named function in it at 0.3 to 0.7%.
 
@@ -294,7 +294,7 @@ largest named function in it at 0.3 to 0.7%.
   thread 0.5 to 2 ms a frame, so input handlers and the page's own UI no
   longer wait behind each picture's upload.
 - F5. `RdpgfxHandler::on_create_surface` allocates and zeroes `w*h*4` bytes
-  for every surface, including the two per monitor grd only ever sends
+  for every surface, including the two per monitor GNOME Remote Desktop only ever sends
   H.264 into, whose pixels core never fills (`pixels_held` goes false at the
   first picture): 2 x 34 MB at 3880x2192, which is the 74.6 MB of wasm
   memory, against 12.5 MB at 1280x800. A lazily allocated buffer saves that
@@ -370,19 +370,19 @@ Chrome's `--use-angle=gl-egl` makes headless Chrome use the host GPU.
   lines and text nodes; by element count the page holds 1.6k elements of
   which the log 0.5k after a session, flat. Nothing to do.
 - Idle: the renderer at 5.4% of a core with a session up (Chrome's own
-  baseline included), the main thread 0.5% busy, 2 websocket messages a
+  baseline included), the main thread 0.5% busy, 2 WebSocket messages a
   second from the server. The page's one 500 ms timer costs under 0.1 ms a
   tick. Nothing to do.
 - The wasm pipeline (about ten copies of every byte, 0.07 to 0.09 ms of
-  main thread a websocket message, 1.6% of the main thread at 1280x800 and
+  main thread a WebSocket message, 1.6% of the main thread at 1280x800 and
   4.7% at 4K) is not where the time goes; the copies are not worth
   restructuring the read path for, as the 2026-09 audit concluded.
 - The proxy: 1.4 to 3% of a core at 300 KB/s to 1 MB/s, one 32 KiB read
-  a websocket message, TCP_NODELAY both ways. Nothing to do.
+  a WebSocket message, TCP_NODELAY both ways. Nothing to do.
 - The input path: 0.1 to 0.2 ms from a key to the wire at every size and
   RTT, no event over 32 ms of Event Timing duration under load. Nothing
   to do.
-- Frame acknowledgements pace grd as designed: no queue builds up at any
+- Frame acknowledgements pace GNOME Remote Desktop as designed: no queue builds up at any
   RTT (at most 5 messages at 200 ms), and a lost frame is never
   overtaken before it is decoded. Nothing to do.
 
@@ -426,7 +426,7 @@ Chrome's `--use-angle=gl-egl` makes headless Chrome use the host GPU.
 ### A. Summary
 
 Three changes landed, each measured before and after on testhost
-against gnome-remote-desktop:
+against GNOME Remote Desktop:
 
 - the proxy serves its page compressed: 2.79 MB -> 0.74 MB a visit;
 - core allocates a surface's pixels at the first write: 74.6 MB -> under
@@ -504,7 +504,7 @@ without it is a software-raster number and says so in the harness's log.
 doctests, the wasm32 builds) and on the whole once all three had landed
 (3,134 Rust tests in 102 suites, 3 ignored, the JS tests, the doctests
 and the wasm32 builds, 2 min 47 s wall on testhost). The live loop ran on
-each change's page against grd (the greeter, sign-in, a 4K scroll,
+each change's page against GNOME Remote Desktop (the greeter, sign-in, a 4K scroll,
 typing), and once more on all three together as `make proxy` built it
 (2026-10-30):
 the page and its worker module came brotli-compressed, the worker path was

@@ -30,8 +30,8 @@ went unseen.
   walked by `dropEntries`, which takes every item's entry before its first await: after
   the drop event returns the drag data store is protected, HTML 6.11.3, and a walk that
   read the items in turn took the first alone). The page then waits for the server's answer to that offer's Format List
-  (MS-RDPECLIP 2.2.3.2, Format List Response), reported by core (section 3). grd sets
-  its selection in Mutter synchronously before it answers (grd 51.0,
+  (MS-RDPECLIP 2.2.3.2, Format List Response), reported by core (section 3). GNOME Remote Desktop sets
+  its selection in Mutter synchronously before it answers (GNOME Remote Desktop 51.0,
   `update_server_format_list` calls `grd_clipboard_update_server_mime_type_list`, whose
   `grd_session_set_selection` is `..._call_set_selection_sync`, then
   `ServerFormatListResponse`), so after the answer a paste reads the new list.

@@ -85,7 +85,7 @@ its own choice: a Connect from it after the session ended asks for the card's.
 *Amended 2026-11-06 (R1-40 of the release review,
 `docs/audit/2026-11-06-release-review/`):* the second exception is a clipboard
 switched off for the session (Paused, `docs/design/2026-10-22-clipboard-paused.md`).
-Every attempt, the one afresh after a rejoin grd did not take included, asks
+Every attempt, the one afresh after a rejoin GNOME Remote Desktop did not take included, asks
 for it paused and keeps the direction it will resume, since the session it
 brings back had stopped sharing and said so; the card's direction would have
 turned sharing back on with nothing said but `Reconnected`. A Connect from the
@@ -112,7 +112,7 @@ the browser (a laptop woken on another network, an address that roamed) fires
 no close event until the operating system gives up, minutes later (Chromium's
 45 s keepalive and the kernel's probes, about 7.5 minutes idle, or some 15 of
 retransmissions once a key waits for its acknowledgement), and the session sat
-frozen and Connected meanwhile, though grd's round-trip requests (MS-RDPBCGR
+frozen and Connected meanwhile, though GNOME Remote Desktop's round-trip requests (MS-RDPBCGR
 2.2.14.1.1), which come every 70 to 700 ms on a still desktop as on a busy
 one, had stopped within the first second. The page now watches for it,
 one rule (`linkWatch` in `input.mjs`) over the half-second tick's readings of
@@ -124,7 +124,7 @@ then hears nothing, no request and no byte, for 20 s of readings each on time,
 is ended by the page as lost (`{ kind: 'lost' }`, the line `the connection went
 silent: nothing heard from the server for 20 s` in Logs), its rejoin token kept,
 and the reconnect runs as for a 1006. 20 s is about 28 times the longest gap
-measured between grd's requests, so a stall the network recovers from is let
+measured between GNOME Remote Desktop's requests, so a stall the network recovers from is let
 be, and a wrong call costs a rejoin, which lands back in the session. A hidden
 page, a reading more than a second late (a blocked thread, a laptop asleep), a
 redirect and a new login, whose count starts at 0, start the count over; a
@@ -183,12 +183,12 @@ is looked at again.
   again always goes.
 - **So is a server not back yet** (2026-11-06, R1-49 of
   `docs/audit/2026-11-06-release-review/`). After the target's leg broke
-  (1011 `server side failed`, grd crashing and systemd restarting it), the
+  (1011 `server side failed`, GNOME Remote Desktop crashing and systemd restarting it), the
   reconnect's first attempt can find the server not listening yet, and the
   proxy closes 1011 `target unavailable`, its dial refused. During a
   reconnect that is the connection still lost, for the same reason as a
   socket that never opens: the next delay waits, and a rejoin keeps its
-  token, since grd never saw it (`reconnectPlan`, `rejoinDropped`). Until
+  token, since GNOME Remote Desktop never saw it (`reconnectPlan`, `rejoinDropped`). Until
   then the token was dropped, an attempt went at once without it, met the
   same refusal and gave up, so the eight attempts over two minutes were one
   or two in a second. A first Connect and a live session's end are as they
@@ -259,7 +259,7 @@ backoff, Linux doubling the retry interval up to two minutes while the Mac
 slept: the Mac's own segments were acknowledged, so the mouse moves reached
 GNOME, but nothing came down until testhost's backed-off retransmit fired, a
 minute or two of a black picture with no reaction. Read off the page's Logs
-(a sign-in at 17:13:48 while hidden, three clipboard lists gnome-remote-desktop
+(a sign-in at 17:13:48 while hidden, three clipboard lists GNOME Remote Desktop
 sent at 17:15:28 and 17:15:33, by its own timeouts, delivered at 17:16:14)
 and testhost's journal. Before 2026-11-26 a closed lid made no sessions and
 opening it fired one fresh connection at once, which is the behaviour the
@@ -291,7 +291,7 @@ Chrome says `clipboardchange` once, as the page gets the focus again
 moment. The page read the clipboard only where there was a session to
 offer it to (`autoReading`), so the copy was heard and dropped, nothing
 said it again once the session was back, and the remote desktop went on
-holding the text offered before: gnome-remote-desktop fetches an offered
+holding the text offered before: GNOME Remote Desktop fetches an offered
 text at once, and GNOME keeps it when the connection that offered it goes.
 A keyboard's Ctrl+V mends that by itself, since its paste event offers
 this computer's clipboard then and there; a paste made on the remote
@@ -319,7 +319,7 @@ session is back:
   always empty), a copy made while its first login runs included.
 
 Checked by page runs that fail without it, and against the lab's
-gnome-remote-desktop 51.0 by `live.py clipboard --away`: in a session that
+GNOME Remote Desktop 51.0 by `live.py clipboard --away`: in a session that
 syncs automatically, a text is copied here and pasted there by keys alone,
 the connection is cut, another text is copied here while it is down, and
 once the page is back the guest's paste, by keys alone again, has to be
@@ -375,7 +375,7 @@ nothing. The page's log of that login's clipboard, core's lines:
 26.401  the server asked for format 13, answered FAIL        the paste
 ```
 
-gnome-remote-desktop announces the clipboard it holds straight after it
+GNOME Remote Desktop announces the clipboard it holds straight after it
 answers a connection's first list: the list at 26.101, of the text it
 kept from before the cut. Core took every server list for a newer copy on
 the remote desktop and forgot its own offer at it. But this list was sent
@@ -416,7 +416,7 @@ own copy as it did and not every copy it makes for the session's rest.
 Held by core's tests of the order above (the offer kept, the text answered
 at each request, nothing said of the crossed list, the next list after
 the answer a newer copy as before) and of the wait's end. On the lab's
-gnome-remote-desktop 51.0, `live.py clipboard --away --delay-ms 40`:
+GNOME Remote Desktop 51.0, `live.py clipboard --away --delay-ms 40`:
 2 runs of 2 failed before, the guest pasting nothing; 3 runs of 3 pass
 with the rule, the guest pasting the text copied during the cut, the
 login's lines then
@@ -504,7 +504,7 @@ Turning it on by default on a touch screen, and turning it on during a
 session at a tap (the prompt needs one, and a session's mode is settled
 at Connect today), are the maintainer's to decide.
 
-Checked on the lab's gnome-remote-desktop 51.0 with the page made a
+Checked on the lab's GNOME Remote Desktop 51.0 with the page made a
 phone's by Chrome's own emulation (448 x 857 at a ratio of 2, touch, no
 hover): with Sync automatically off the notice is in the activity at
 go-live, Settings' badge is on and the Sharing box reads `Off · Set when

@@ -7,13 +7,13 @@ Status: decided 2026-10-30, the maintainer's ask: A simple loading screen, a spi
 A connection to testhost takes 4.5 s from Connect to the first picture, of
 which the client's own share is half a second (measured on 2026-10-30,
 with the server's journal): 0.28 s to log in to the
-system daemon, 3.5 s of silence while gdm starts a greeter session, its
-gnome-shell and a handover daemon for this one connection, 0.2 s for the
+system daemon, 3.5 s of silence while GDM starts a greeter session, its
+GNOME Shell and a handover daemon for this one connection, 0.2 s for the
 redirected login, 0.45 s to the greeter's first frame. The page shows the
 card's Connecting spinner for the first 0.3 s and then a black canvas with
 an amber dot for four seconds.
 
-**gnome-remote-desktop says nothing** in that time: between the first
+**GNOME Remote Desktop says nothing** in that time: between the first
 session's Font Map and the Server Redirection PDU no PDU crosses. **A
 Windows server can say what it is doing**: the Server Status Info PDU
 (MS-RDPBCGR 2.2.5.2, `PDUTYPE2_STATUS_INFO_PDU` 54, a 4-byte `statusCode`)
@@ -56,7 +56,7 @@ latter with INFO_LOGONNOTIFY in the Info Packet (2.2.1.11.1.1).
   machine, Monitoring the virtual machine again; Signed in to the server
   (logged-on); and a logon error by its type. An unknown code is "The
   server reports status N". Nothing says what the server is doing when it
-  has not said: during grd's silence the line stays "Signed in, waiting for
+  has not said: during GNOME Remote Desktop's silence the line stays "Signed in, waiting for
   the server's desktop".
 - **Built 2026-10-30** as written below; the view's start moved to the
   press of Connect the same day (the amendment below).
@@ -71,8 +71,8 @@ latter with INFO_LOGONNOTIFY in the Info Packet (2.2.1.11.1.1).
   until the first picture is drawn (the first
   `decoded` report or legacy bitmap of the session), and while a reconnect
   waits, with the bar's reconnect words as its line. A redirect before any
-  picture (the initial connect's, while gdm starts a greeter) shows it too; a
-  redirect *after* a picture — grd's greeter handing over to the desktop —
+  picture (the initial connect's, while GDM starts a greeter) shows it too; a
+  redirect *after* a picture — GNOME Remote Desktop's greeter handing over to the desktop —
   keeps the last frame rather than flashing the spinner over it, which read
   like a reconnect (the maintainer, 2026-11-01; the signal is `shownPicture`,
   a picture drawn since the card last showed, not an inference that it is a
@@ -108,7 +108,7 @@ latter with INFO_LOGONNOTIFY in the Info Packet (2.2.1.11.1.1).
   present (never the user name a Logon Info carries: nothing of it is
   needed, and the Logging conventions keep names out). Each has fixtures
   from the spec's layout and a property that feeds it arbitrary bytes.
-  FreeRDP ignores both flags (grd's behaviour measured unchanged in the
+  FreeRDP ignores both flags (GNOME Remote Desktop's behaviour measured unchanged in the
   headless loop). Its first real check is the day a Windows server is in
   reach.
 
@@ -161,8 +161,8 @@ is the new span.
 
 - **Parsing the log lines for stages.** Text coupling; core knows the
   stages and says them once.
-- **Inferring grd's greeter.** The page could guess that a session with no
-  picture and a redirect on the way is gdm starting a greeter; it does not
+- **Inferring GNOME Remote Desktop's greeter.** The page could guess that a session with no
+  picture and a redirect on the way is GDM starting a greeter; it does not
   know, and the words stay with what it knows.
 - **A toast or an overlay with history.** The quiet-bar design stands: one
   line now, the whole story in Logs.

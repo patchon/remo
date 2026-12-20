@@ -24,7 +24,7 @@ is the only "single sign-on" the tree has now.
    (IdP) over OAuth 2.0 / OpenID Connect and then reaches the page and `/ws`. This
    replaces nginx's basic auth. It is a solved problem with off-the-shelf parts.
 2. **SSO into the RDP session.** No RDP password is typed at all. Whether this is
-   possible depends on the RDP server first. The answer for gnome-remote-desktop 51 is
+   possible depends on the RDP server first. The answer for GNOME Remote Desktop 51 is
    Kerberos, and only for a client that already holds a ticket, which the browser
    does not.
 
@@ -40,8 +40,8 @@ after the OIDC sign-in, hands the browser an RDP credential it holds for that id
   Building OIDC into the proxy is possible but adds an HTTP client, a token parser, a
   cookie and a second TLS client configuration to a security-sensitive binary, for what
   a gateway already does.
-- SSO into the session: **Kerberos inside CredSSP is the one path Windows, grd and
-  FreeRDP-based servers share** (xrdp has no CredSSP). grd 51 accepts a Kerberos ticket
+- SSO into the session: **Kerberos inside CredSSP is the one path Windows, GNOME Remote Desktop and
+  FreeRDP-based servers share** (xrdp has no CredSSP). GNOME Remote Desktop 51 accepts a Kerberos ticket
   for `TERMSRV/<host>` (a FreeIPA-style setup). In system mode it hands the mapped local
   user to the login as `preauthenticated-user`, which by every sign in the code is SSO
   into the desktop (GDM's side not yet read). Windows takes Kerberos
@@ -49,13 +49,13 @@ after the OIDC sign-in, hands the browser an RDP credential it holds for that id
   is the OS's, and the browser has no access to one, so in the browser Kerberos would
   still need the password typed.
 - The identity-aware relay works, but it turns the gateway's cookie into the key to an
-  RDP account. For grd in system mode the credential it would hold is grd's own shared
+  RDP account. For GNOME Remote Desktop in system mode the credential it would hold is GNOME Remote Desktop's own shared
   system credential, not an OS account, which makes it a much smaller step than it looks;
   the person still types their OS password at the GDM login screen inside the session.
 
 The recommendation (section 4) is OIDC at the gateway now, the proxy learning to name the
 signed-in user next, and Kerberos in a native client as the one route to real SSO into a
-grd desktop, a phase dropped with that client on 2026-10-18. The browser gets no RDP SSO
+GNOME Remote Desktop desktop, a phase dropped with that client on 2026-10-18. The browser gets no RDP SSO
 from any of them.
 
 ## The setting today
@@ -85,14 +85,14 @@ Evidence for what the design must keep. **source** throughout, the last item als
 - **Core speaks TLS and CredSSP with NTLM only**: `REQUESTED_PROTOCOLS` is
   `PROTOCOL_SSL | PROTOCOL_HYBRID` (`x224.rs:43`), and RDSTLS is not implemented
   (`protocol/redirection.rs:14-17`).
-- **grd in system mode** (`docs/test-server.md`, "Credentials"): the first login uses the
-  system credential from `grdctl --system rdp set-credentials`, which "is grd's own and
+- **GNOME Remote Desktop in system mode** (`docs/test-server.md`, "Credentials"): the first login uses the
+  system credential from `grdctl --system rdp set-credentials`, which "is GNOME Remote Desktop's own and
   not an OS account ... It only reaches the login screen". A Server Redirection then
   hands the client to the per-user daemon with a one-time user name and password.
 
 That last point shapes section 3. On the deployment this tree serves, the RDP password
 the page asks for is one shared secret in front of GDM. The person's real authentication
-is GDM's, inside the session, and with NTLM no RDP mechanism reaches it. grd 51's
+is GDM's, inside the session, and with NTLM no RDP mechanism reaches it. GNOME Remote Desktop 51's
 Kerberos login is the exception (section 2).
 
 ## 1. SSO to the page and the relay
@@ -215,9 +215,9 @@ Small, testable, and each optional:
    the trusted header (404 without one), which the page reads at load and puts in the
    User field only when the chosen connection has none. The page must treat the answer
    as a suggestion: the IdP's `preferred_username` need not be the RDP account's name,
-   and for grd in system mode the RDP user is the shared system user, not the person.
+   and for GNOME Remote Desktop in system mode the RDP user is the shared system user, not the person.
    A per-connection switch ("use my sign-in name") is cleaner than guessing. Value for
-   grd in system mode: none; for a Windows host whose accounts match the IdP's: a little.
+   GNOME Remote Desktop in system mode: none; for a Windows host whose accounts match the IdP's: a little.
 5. **Per-user allowlists.** `--allow-for <user>=<host:port>`, or a rules file, so the
    relay dials a target only for the users named for it. This is the one item that
    changes the proxy's rule "No check is skipped because of it": the header would then
@@ -362,8 +362,8 @@ MS-RDPBCGR 2.2.1.1.1 defines, among `requestedProtocols`, `PROTOCOL_RDSTLS` (0x4
 redirection scenarios" (5.4.5.3). Its Authentication Request carries the redirection
 GUID, user, domain and an encrypted password, each of which "SHOULD be acquired from"
 the Server Redirection PDU (2.2.17.2). It is the transport for a credential the server
-already issued. grd's handover daemon turns it on (`FreeRDP_RdstlsSecurity`,
-`grd-session-rdp.c:1663`). Core would need it only if grd ever stops sending the
+already issued. GNOME Remote Desktop's handover daemon turns it on (`FreeRDP_RdstlsSecurity`,
+`grd-session-rdp.c:1663`). Core would need it only if GNOME Remote Desktop ever stops sending the
 password in clear inside TLS. **source**
 
 **RDSAAD** authenticates "a user to an Azure AD-joined device or to a Hybrid Azure
@@ -401,7 +401,7 @@ the browser it is the one RDP SSO that could work, since the token comes from an
 sign-in rather than the OS; it is also large, Windows-only and hostage to a client id.
 **inferred**
 
-### Kerberos inside CredSSP (Active Directory, FreeIPA, and grd 51)
+### Kerberos inside CredSSP (Active Directory, FreeIPA, and GNOME Remote Desktop 51)
 
 CredSSP's inner exchange is SPNEGO (RFC 4178), which can carry Kerberos (RFC 4121)
 instead of NTLM. A client with a TGT from the OS login gets a `TERMSRV/<host>` service
@@ -427,10 +427,10 @@ client's Kerberos credentials on the client and has the server call back over a 
 channel for each use, so the credential never lands on the server. It presupposes
 Kerberos already working on the client. **source** (MS-RDPEAR overview)
 
-### gnome-remote-desktop
+### GNOME Remote Desktop
 
-This section corrects the expectation this study began with, "nothing beyond a password". grd 51
-has **Kerberos**, in system mode as well. The evidence is read from grd master
+This section corrects the expectation this study began with, "nothing beyond a password". GNOME Remote Desktop 51
+has **Kerberos**, in system mode as well. The evidence is read from GNOME Remote Desktop master
 `19a3efc` (2026-10-17, past the 51.0 tag). **source**
 
 - `GRD_RDP_AUTH_METHOD_CREDENTIALS` and `GRD_RDP_AUTH_METHOD_KERBEROS`
@@ -445,7 +445,7 @@ has **Kerberos**, in system mode as well. The evidence is read from grd master
   (`populate_pre_authenticated_user`, `grd-session-rdp.c:1118-1149`), and the daemon
   passes the name on to the login side as `preauthenticated-user`
   (`grd-daemon-system.c:619-727`). Headless and screen-share modes require the principal
-  to be the user running grd (`:1210-1222`). The handover daemon also enables RDSTLS
+  to be the user running GNOME Remote Desktop (`:1210-1222`). The handover daemon also enables RDSTLS
   (`:1663`).
 - The NTLM path stays as `docs/test-server.md` describes: the shared system credential,
   then the one-time credential in clear inside TLS with `LB_PASSWORD_IS_PK_ENCRYPTED` set
@@ -453,16 +453,16 @@ has **Kerberos**, in system mode as well. The evidence is read from grd master
 
 How GDM uses `preauthenticated-user` was not read. The name and the code around it say
 that GDM's greeter logs the mapped user in without a password, which would make a
-Kerberos login to grd in system mode SSO all the way into the desktop. **inferred**;
+Kerberos login to GNOME Remote Desktop in system mode SSO all the way into the desktop. **inferred**;
 confirming it against GDM's source or on a FreeIPA-enrolled test box is step 0 of any
 phase that relies on it.
 
-The FreeRDP server library grd builds on (master `e837418`, 2026-10-17) does RDSTLS
+The FreeRDP server library GNOME Remote Desktop builds on (master `e837418`, 2026-10-17) does RDSTLS
 (`connection.c:1504`, `peer.c:823`) and Kerberos (`credssp_auth_setup_server` with
 `KerberosKeytab`) server side. It does not do RDSAAD, which `aad.c` implements for the
 client only. A server-side RDSTLS state-machine flaw that skipped the credential check
 was fixed in FreeRDP 3.30.0 (Red Hat lists it as CVE-2026-73241). Using RDSTLS against
-grd needs a FreeRDP with that fix. **source**
+GNOME Remote Desktop needs a FreeRDP with that fix. **source**
 
 So for this tree's server, in the browser: the page cannot reach the OS's ticket.
 Kerberos would replace NTLM but not the password, since the page would have to get a TGT
@@ -529,7 +529,7 @@ as if typed:
   core's dependency list). Who writes it is a design of its own (an admin CLI; never a
   web form on the proxy).
 - **Rotation.** A changed password on the host must change the store in the same step
-  (for grd, `grdctl` and the store together), or the login fails where nobody can fix it.
+  (for GNOME Remote Desktop, `grdctl` and the store together), or the login fails where nobody can fix it.
 - **In the page.** The credential lives in memory only, for the duration of `connect()`'s
   call, the way the typed password does now; never in `localStorage`, never in the
   connection entry, never in the debug overlay or the status line, never in a console
@@ -537,23 +537,23 @@ as if typed:
   and `Credentials` has no `Debug` and is wiped on drop.
 - **In the logs.** That a credential was handed out (subject, target), never what.
 
-### Against grd's one-time credentials
+### Against GNOME Remote Desktop's one-time credentials
 
-grd already does a form of this for the second half of a system-mode login: the system
+GNOME Remote Desktop already does a form of this for the second half of a system-mode login: the system
 daemon, after the first login, mints a one-time user and password for the per-user
 daemon and hands them to the client inside TLS (MS-RDPBCGR 2.2.13.1). They are good for
 one reconnect. The identity-aware relay would hold the *first* half, which in system mode
-is grd's shared system credential: one secret for everyone, not an OS account, that only
+is GNOME Remote Desktop's shared system credential: one secret for everyone, not an OS account, that only
 reaches the GDM greeter (`docs/test-server.md`, "Credentials").
 
 That makes the relay much less alarming for this deployment than for a Windows host: the
 relay would hold one shared gate secret, which the gateway already guards in practice,
 and the person still authenticates to the OS at GDM. It removes one prompt of two. It
 does not give SSO into the desktop; GDM's password is still typed, inside the session.
-Only grd's Kerberos login (section 2) removes that second prompt, and only for a client
+Only GNOME Remote Desktop's Kerberos login (section 2) removes that second prompt, and only for a client
 holding a ticket.
 
-For a Windows host or a grd in user mode, the stored credential is the person's own
+For a Windows host or a GNOME Remote Desktop in user mode, the stored credential is the person's own
 account password, and the relay becomes a password vault reachable by a browser cookie.
 That is a much larger thing to run, and the IdP's sign-in protects it only as far as the
 cookie and the endpoint do.
@@ -576,7 +576,7 @@ and the page's per-connection "use my sign-in name" switch.
 grant access (open decision 3), preferably over a verified signed assertion rather than a
 bare name.
 
-**Phase 3, only for grd in system mode, if wanted: the relay holds the system
+**Phase 3, only for GNOME Remote Desktop in system mode, if wanted: the relay holds the system
 credential.** Section 3's design, scoped to one shared secret per target, so the page asks
 for nothing and the person meets GDM's prompt only. Before any code: the threat model
 written into CLAUDE.md (a gateway cookie reaches the greeter), the store's format and who
@@ -588,8 +588,8 @@ browser a Kerberos login would need the gateway to obtain a `TERMSRV/<host>` tic
 session key on the person's behalf (constrained delegation, S4U2Proxy) and hand them to the
 page, which then needs only to build the authenticator inside CredSSP, no KDC exchange of
 its own. Not designed; recorded so the option is not lost.* What follows is kept as it was
-written. This is the one route to SSO into a grd 51 desktop, and it serves Windows domains
-too. Step 0 is a spike: a FreeIPA realm (a container is enough), grd with a keytab,
+written. This is the one route to SSO into a GNOME Remote Desktop 51 desktop, and it serves Windows domains
+too. Step 0 is a spike: a FreeIPA realm (a container is enough), GNOME Remote Desktop with a keytab,
 FreeRDP's client with `/sec:nla` and a ticket from `kinit`. Measure whether GDM logs the
 `preauthenticated-user` in with no password. If it does not, the phase gives a Kerberos
 login to the greeter and nothing more, and stops there. If it does, it gets a design of
@@ -624,7 +624,7 @@ measured.
 ### Why
 
 After phases 0 and 3 one prompt is left: GDM's, inside the session, for the person's OS
-password. No RDP mechanism carries the gateway's OIDC identity to GDM. grd tells GDM a
+password. No RDP mechanism carries the gateway's OIDC identity to GDM. GNOME Remote Desktop tells GDM a
 user is already authenticated (`preauthenticated-user`) only after a Kerberos login
 (section 2). But GDM authenticates through PAM, and a PAM module that speaks OIDC lets
 the person answer GDM's prompt with the same IdP account they signed in to the gateway
@@ -632,12 +632,12 @@ with.
 
 It is not single sign-on. It is a second sign-in with the same identity: no OS password
 to remember, and the IdP's MFA and lockout at the desktop too. It needs no code in this
-tree. It is configuration of the RDP host, the box grd runs on.
+tree. It is configuration of the RDP host, the box GNOME Remote Desktop runs on.
 
 ### How a login would look
 
 1. The gateway's IdP sign-in (phase 0), silent if the IdP session lives.
-2. Connect. The page is given grd's system credential (phase 3), or the person types it.
+2. Connect. The page is given GNOME Remote Desktop's system credential (phase 3), or the person types it.
 3. GDM's greeter appears inside the session. The person picks "Not listed", types the
    IdP user name (`user@domain`) and picks the provider.
 4. The greeter shows a QR code and a short code (OAuth 2.0 Device Authorization Grant,
@@ -671,7 +671,7 @@ nothing from the RDP client. That is why it fits this tree. **inferred**
   - #1901: sometimes no device code after choosing the broker.
 
 For this deployment: testhost runs Fedora 45, which has no authd. The QR prompt's UI is
-in Ubuntu's GDM and gnome-shell; whether stock GNOME shows it was not read. Using authd
+in Ubuntu's GDM and GNOME Shell; whether stock GNOME shows it was not read. Using authd
 probably means an Ubuntu RDP host. **inferred**
 
 Unread: whether a later login takes the local password alone or asks the IdP again.
@@ -688,7 +688,7 @@ all, and the gain shrinks to its first login.
 - Presets exist for Google, GitHub, Microsoft, Okta and Keycloak. The IdP must support
   the device grant, which rules out GitLab, for example.
 - The result is an ordinary Kerberos login, so the same realm also opens section 2's
-  route: grd's Kerberos login and `preauthenticated-user`. This candidate leads towards
+  route: GNOME Remote Desktop's Kerberos login and `preauthenticated-user`. This candidate leads towards
   real SSO later; authd does not.
 
 The cost is running FreeIPA (a server, or a container for the spike) and enrolling the
@@ -710,18 +710,18 @@ read. **inferred**
 
 Before choosing, in a VM (not testhost):
 
-1. Ubuntu 24.04 or later, grd in system mode, authd with the Google broker.
+1. Ubuntu 24.04 or later, GNOME Remote Desktop in system mode, authd with the Google broker.
 2. Log in through the browser client.
 3. Measure:
    - Does the greeter show the QR code and the code in a remote (headless) GDM session?
    - Does the device flow complete?
    - What does the second login ask for: the local password, or the IdP again?
-   - Does grd's handover to the user's session still work after a PAM login that is
+   - Does GNOME Remote Desktop's handover to the user's session still work after a PAM login that is
      not a password?
 4. If authd fails any of these, or an Ubuntu host is not wanted, repeat with Fedora,
    a FreeIPA container with the Google or GitHub preset, and the host enrolled.
 
-A negative answer for both leaves phase 3 as the end of the road for a grd host
+A negative answer for both leaves phase 3 as the end of the road for a GNOME Remote Desktop host
 without Kerberos.
 
 ## Open decisions for the maintainer
@@ -733,13 +733,13 @@ without Kerberos.
 3. **May a trusted header grant access** (per-user allowlists), or only label the log?
    If grant: a bare name from `--trusted-proxy`, or only a signed assertion the proxy
    verifies (which brings in a JWT crate)?
-4. **`/whoami` and pre-fill.** Wanted, given that for grd in system mode the RDP user is
+4. **`/whoami` and pre-fill.** Wanted, given that for GNOME Remote Desktop in system mode the RDP user is
    not the person?
-5. **Phase 3.** Should the relay hold grd's system credential per target, accepting that
+5. **Phase 3.** Should the relay hold GNOME Remote Desktop's system credential per target, accepting that
    the gateway's cookie then reaches the GDM greeter?
 6. **Built-in OIDC (1b).** Rejected, or kept as a possible future for a gateway-less
    deployment?
-7. **Phase 4's spike.** Set up a FreeIPA realm beside the test server to measure grd 51's
+7. **Phase 4's spike.** Set up a FreeIPA realm beside the test server to measure GNOME Remote Desktop 51's
    Kerberos login and GDM's `preauthenticated-user`? Is that SSO into the desktop worth a
    Kerberos mechanism in core for a native client alone?
 8. **RDSAAD.** Out of scope while no Entra-joined host is in reach? If it is ever
@@ -767,7 +767,7 @@ without Kerberos.
 
 ## Sources
 
-Web pages fetched 2026-10-18. Source trees: gnome-remote-desktop master `19a3efc` and
+Web pages fetched 2026-10-18. Source trees: GNOME Remote Desktop master `19a3efc` and
 FreeRDP master `e837418`, both 2026-10-17. The MS-RDPBCGR pages are under
 `https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/`:
 
@@ -797,7 +797,7 @@ https://www.pomerium.com/docs/capabilities/getting-users-identity ; Cloudflare A
 https://developers.cloudflare.com/cloudflare-one/identity/authorization-cookie/validating-json/ ;
 CVE-2026-73241, https://access.redhat.com/security/cve/cve-2026-73241 .
 
-Source code: gnome-remote-desktop (https://gitlab.gnome.org/GNOME/gnome-remote-desktop)
+Source code: GNOME Remote Desktop (https://gitlab.gnome.org/GNOME/gnome-remote-desktop)
 `NEWS`, `docs/kerberos.md`, `src/grd-enums.h:52`, `src/grd-session-rdp.c:1118-1222,
 1595-1663`, `src/grd-daemon-system.c:607-727`; FreeRDP (https://github.com/FreeRDP/FreeRDP)
 `libfreerdp/core/aad.c`, `client/common/client.c`, `libfreerdp/core/settings.c`,

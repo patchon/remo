@@ -137,7 +137,7 @@ Four tries on 2026-11-03, each the maintainer's ask:
    on the dim with nothing around them.
 3. Where the remote desktop had text behind the middle it competed with the
    name, so a soft dark glow went behind the two (a radial gradient of black).
-   It was measured only over grd's dark greeter, where it helped; over a light
+   It was measured only over GNOME Remote Desktop's dark greeter, where it helped; over a light
    desktop, which the dim turns a mid grey, it was a black smudge (it looked very bad).
 4. back to a button on a panel darker than the background, holding the text: what is built now, below.
 
@@ -173,5 +173,5 @@ Four tries on 2026-11-03, each the maintainer's ask:
   as "close this question", the opposite of what the press does.
 
 The lesson of the third try, for the next look: check it over a light desktop
-as well as grd's dark greeter. The live check puts a white block under the
+as well as GNOME Remote Desktop's dark greeter. The live check puts a white block under the
 dim, over half the stage, so the question straddles both.

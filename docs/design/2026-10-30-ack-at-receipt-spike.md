@@ -9,7 +9,7 @@ deleted, so no commit carries it.
 ## The question
 
 `docs/design/2026-09-23-frame-acks.md` acknowledges an RDPGFX frame when the
-page's `VideoDecoder` has output it, not when core has read it, because grd
+page's `VideoDecoder` has output it, not when core has read it, because GNOME Remote Desktop
 paces itself by the acknowledgements and a slow decoder acknowledged on
 arrival let the backlog grow without bound (39 s behind after 20 s). That
 was measured on loopback, where the acknowledgement's own trip is nothing.
@@ -17,12 +17,12 @@ was measured on loopback, where the acknowledgement's own trip is nothing.
 On the test phone over the mobile network the picture ran at 30–57
 pictures a second where the LAN gave 60, with the pictures arriving in
 clumps (measured 2026-10-30). The round trip there is 50–200 ms. The
-acknowledgement grd waits for leaves the browser one decode later than it
+acknowledgement GNOME Remote Desktop waits for leaves the browser one decode later than it
 could: the decode (5–8 ms on the phone, 2–10 ms here) plus the wait until
 core's next `recv_event` sends what is due. Is that what holds the rate
 down, or is it the path?
 
-**Does acknowledging on receipt, which lets grd send the next frame a decode
+**Does acknowledging on receipt, which lets GNOME Remote Desktop send the next frame a decode
 earlier, raise the picture rate on a path with a 100 or 200 ms round trip,
 and what does it do to the latency and the queue?**
 
@@ -34,7 +34,7 @@ Two builds of the page, differing in one line of `remo-wasm/src/login.rs`:
 - **receipt** (the hack): `false`, so core acknowledges at END_FRAME as the
   live harness is acknowledged.
 
-Each against testhost's grd through `tools/netem_relay.py` on 127.0.0.1:3390
+Each against testhost's GNOME Remote Desktop through `tools/netem_relay.py` on 127.0.0.1:3390
 with a one-way delay of 50 ms and then 100 ms (round trips of 100 and
 200 ms, as the phone's), each with `tools/perf_session.py` at 1280 × 800,
 `--wait-scale 2`, the proxy on 127.0.0.1:9000 serving the build. The runs
@@ -87,7 +87,7 @@ Acknowledging on receipt gave 1 % fewer decoded frames at 100 ms and 11 %
 fewer at 200 ms, where the decoded build's own runs at 200 ms differ by
 10 %; the painted rate, the queue's depth and the key-to-picture times are
 the same to the millisecond. The decode is 2–10 ms against a round trip of
-100–200 ms, and grd keeps enough frames in flight that the acknowledgement's
+100–200 ms, and GNOME Remote Desktop keeps enough frames in flight that the acknowledgement's
 few milliseconds do not show. The frame-acks design stands as it is, and
 the hack went with its worktree.
 

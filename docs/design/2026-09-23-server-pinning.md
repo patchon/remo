@@ -18,7 +18,7 @@ line.
 
 ## The problem, measured
 
-gnome-remote-desktop generates its own certificate. On testhost it is:
+GNOME Remote Desktop generates its own certificate. On testhost it is:
 
     Issuer = Subject = CN=testhost
     X509v3 Basic Constraints: critical, CA:TRUE
@@ -137,7 +137,7 @@ self-signed server still fails.
 2. `remo-spki`'s `Pin` (built as `spki::Pin`: `from_sha256`, `of_certificate`,
    `sha256`; planned here as a `pin_matches` that never existed under that name),
    test-first, with proptests.
-3. The rustls verifier, test-first against a local rustls server presenting the grd
+3. The rustls verifier, test-first against a local rustls server presenting the GNOME Remote Desktop
    fixture by IP; then live against testhost.
 4. Proxy connector, test-first in `tests/proxy_relay.rs` (by IP, which fails today); then
    live through the page. **Open question for this step:** on macOS the proxy's TLS is
@@ -146,5 +146,5 @@ self-signed server still fails.
    Answered on 2026-09-30: MAC-04 was its test fixtures, and since the proxy TLS design's
    wave 2 the proxy's server leg, where the pin is checked, is rustls on a Mac as on
    Linux (its HTTPS listener followed in the same wave).
-5. Docs: README, CLAUDE.md, `docs/test-server.md` tell grd users to pass the server's own
+5. Docs: README, CLAUDE.md, `docs/test-server.md` tell GNOME Remote Desktop users to pass the server's own
    certificate, and correct the earlier "no extensions" wording.

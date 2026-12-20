@@ -28,7 +28,7 @@ being able to ask.
 
 ## What the spike found
 
-Both facts below are from a live session against the gnome-remote-desktop test
+Both facts below are from a live session against the GNOME Remote Desktop test
 server on 2026-09-22, not from documentation:
 
 - The server offers the channel: `[drdynvc] CREATE_REQ ch=3
@@ -167,7 +167,7 @@ The page's debounce is a pure function of (events, clock) and is tested in
 2. **Wire it up and find out.** Recognise the channel by name in `drdynvc`,
    keep the caps, add `RdpSession::request_desktop_size`, and send one layout
    PDU by hand against the test server. This is the step that establishes
-   whether gnome-remote-desktop honours a request, and it is deliberately the
+   whether GNOME Remote Desktop honours a request, and it is deliberately the
    smallest step that can. **If it does not, stop here and record it** —
    everything below is UI for a feature that would not work.
 3. **`RdpController::request_desktop_size`** through the input channel, the way

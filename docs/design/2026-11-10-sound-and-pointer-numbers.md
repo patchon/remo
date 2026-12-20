@@ -41,7 +41,7 @@ dark (`#151515`, musializer's) in every theme:
 - Each band's height scaled against the frame's loudest band, as musializer
   does, from a floor of -100 dB, but never against less than -70 dB
   (`bandShares`; speech through the 8192-sample transform peaks near -67 dB a
-  bin, measured against grd), so a near-silent hiss stays low rather than
+  bin, measured against GNOME Remote Desktop), so a near-silent hiss stays low rather than
   filling the box.
 - The heights eased at musializer's rate, 8 a second both ways, and a smear
   following them at 3 a second (`easeLevels`).
@@ -338,5 +338,5 @@ between them; it never gives way.
   and Input rows of `statisticsGroups`, `soundHelp`, `touchGestures`'
   `named`, the stored choices and `sessionTopicFor`.
 - The page's wiring: the guard on `controller.mouse_*` (`pointerGuard`), and
-  the visualizer and the charts checked against grd with sound playing on
+  the visualizer and the charts checked against GNOME Remote Desktop with sound playing on
   the remote desktop (docs/test-server.md).

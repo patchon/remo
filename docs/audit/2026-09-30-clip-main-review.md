@@ -33,11 +33,11 @@ is a defect, and ticked here when it lands.
   does complete it meets `Fetch::Idle` and is dropped with "a Format Data Response with
   no request in flight, ignored". The log first says "the server did not answer a
   request for 5 s; abandoned", which is false. The rationale in `mod.rs:60-70` and the
-  design's "The handler" ("grd answers FAIL at 4 s ... so an answer not in by 5 s is not
-  coming") covers when grd starts to answer, not how long the transfer takes: spike A's
+  design's "The handler" ("GNOME Remote Desktop answers FAIL at 4 s ... so an answer not in by 5 s is not
+  coming") covers when GNOME Remote Desktop starts to answer, not how long the transfer takes: spike A's
   100 kB copy came as 13 chunks of 16,256 bytes, and at the 1 MiB cap finishing in 5 s
   needs about 1.7 Mbit/s for the clipboard alone, on the TCP stream H.264 shares, after
-  grd's own read of up to 4 s. Reproduced on a scratch copy
+  GNOME Remote Desktop's own read of up to 4 s. Reproduced on a scratch copy
   (`tests/core_channels_cliprdr.rs`, `FakeClock`): request at 20 ms, then a 200,010-byte
   response in 13 grd-sized chunks 450 ms apart from 100 ms; at chunk 11 (5,050 ms)
   `not_copied == [Failed]` and there is no `RemoteText`. A whole answer read at 5,021 ms
@@ -138,7 +138,7 @@ is a defect, and ticked here when it lands.
   (`events.rs:146`), and `main.rs:413` reads the clipboard and pushes
   `InputCmd::ClipboardText`, gated only by `uses.reads` and
   `ClipboardWatch::should_offer`, which holds back only the launch text until the first
-  key or click. Nothing asks whether a client window has focus, and grd fetches an offer
+  key or click. Nothing asks whether a client window has focus, and GNOME Remote Desktop fetches an offer
   as it arrives. On macOS that is the designed behaviour, since SDL's Cocoa driver
   checks `changeCount` only in `-windowDidBecomeKey:`. X11 differs: in the SDL 2.26
   vendored in `sdl2-sys-0.38.0`, `SDL_x11events.c:689-702` calls
@@ -211,25 +211,25 @@ is a defect, and ticked here when it lands.
   storage in them, or at least in the functions that take a text. Or give the imported
   module an injected console in the page runs and search it for the marker.
 
-### protocol-2. The connect-time list is kept out by an order grd does not use (minor; lens: major)
+### protocol-2. The connect-time list is kept out by an order GNOME Remote Desktop does not use (minor; lens: major)
 
-- [x] Answered on 2026-09-30 by stating the rule grd's order gives, tested in that order: intent, not the answer, keeps the pull list out, and a key sent in the milliseconds between grd's OK and its list fetches it, decision 8's cost. The settle window that would close it is not taken, since it changes the wasm's session fixtures with the rule; the design says so. **Where:** `remo-core/src/protocol/cliprdr/handler.rs:450-462`
+- [x] Answered on 2026-09-30 by stating the rule GNOME Remote Desktop's order gives, tested in that order: intent, not the answer, keeps the pull list out, and a key sent in the milliseconds between GNOME Remote Desktop's OK and its list fetches it, decision 8's cost. The settle window that would close it is not taken, since it changes the wasm's session fixtures with the rule; the design says so. **Where:** `remo-core/src/protocol/cliprdr/handler.rs:450-462`
   (`Skip::NotAnswered`), `:200-212` (`on_input`'s comment) and `:832-852` (its test);
   `remo-core/tests/core_channels_cliprdr.rs:561-588`
   (`the_list_that_answers_the_empty_list_is_not_fetched`);
   `remo-core/src/protocol/cliprdr/mod.rs:20-25`; CLAUDE.md's clipboard bullet.
 
-  **Evidence:** decision 5 and CLAUDE.md say the list grd sends in answer to our empty
+  **Evidence:** decision 5 and CLAUDE.md say the list GNOME Remote Desktop sends in answer to our empty
   first list "is never fetched", and the mechanism is `answered`: a list that arrives
   before the server's Format List Response is `NotAnswered`. Spike A measured the other
-  order, "OK at +2 ms, then grd's own Format List for the current owner at +13 ms after
+  order, "OK at +2 ms, then GNOME Remote Desktop's own Format List for the current owner at +13 ms after
   Ready", and the design's handler rules repeat it. `answered` goes true at the OK
-  (`handler.rs:381-384`), so `NotAnswered` never matches grd's list; only the absence of
+  (`handler.rs:381-384`), so `NotAnswered` never matches GNOME Remote Desktop's list; only the absence of
   a key or button in the few ms between the OK and the list keeps it out, and
   `on_input`'s comment that a press "cannot make the list that answers it look like the
   user's copy" does not hold for a press in that gap. Both pinning tests send the list
-  before the OK, and their doc comments say grd does, against spike A; nothing tests
-  grd's order. On a scratch copy, in grd's order (caps, Monitor Ready, OK at 0, a press
+  before the OK, and their doc comments say GNOME Remote Desktop does, against spike A; nothing tests
+  GNOME Remote Desktop's order. On a scratch copy, in GNOME Remote Desktop's order (caps, Monitor Ready, OK at 0, a press
   at 5 ms, the list `[1,1,13,13]` at 11 ms) the client sent `[OK, 4.4.1]` and the answer
   came out as a `RemoteText`; without the press it sent only the OK. The design admits
   this near line 1390 ("would count as a copy"), and decision 7 covers only replayed
@@ -237,14 +237,14 @@ is a defect, and ticked here when it lands.
   about 6 ms, around 10 ms after Ready and usually before the first frame shows, and the
   result is the remote clipboard as it stood at connect written over the local one,
   which a hostile server can do after any key anyway (decision 8's cost). What is wrong
-  is the docs' "never", and tests pinned to an order grd does not use.
+  is the docs' "never", and tests pinned to an order GNOME Remote Desktop does not use.
 
-  **Fix:** tests first in grd's measured order (caps, Monitor Ready, OK, key, list) at
+  **Fix:** tests first in GNOME Remote Desktop's measured order (caps, Monitor Ready, OK, key, list) at
   handler and session level. Then recognise the pull list by where it falls in the init
   sequence (the first server list within a settle window after the answer is not
   fetched, whatever the intent), or count intent only from input after that window or
   that list, or state what the rule really guarantees. Correct the two existing tests
-  and the wording in CLAUDE.md and `mod.rs` ("the list grd sends before that answer").
+  and the wording in CLAUDE.md and `mod.rs` ("the list GNOME Remote Desktop sends before that answer").
 
 ### protocol-3. Two of the handler's skip rules are unpinned (minor)
 
@@ -317,7 +317,7 @@ is a defect, and ticked here when it lands.
   reads "1 made, 0 held, 0 dropped, 1 failed". CLAUDE.md: never claim more than the page
   knows. The reach is small: only Firefox 120-126 has `userActivation` without
   `ClipboardItem`, and only Firefox before 120 or Safari before 16.4 lacks
-  `userActivation`, all of them without WebCodecs, so against grd their canvas is black
+  `userActivation`, all of them without WebCodecs, so against GNOME Remote Desktop their canvas is black
   anyway.
 
   **Fix:** tell "not attempted" from "refused", and count or report a failure only for a

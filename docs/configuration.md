@@ -99,7 +99,7 @@ Every way to choose what is logged:
 | `?log=<level>` | remo's address | The same lines in the browser console too, at that level, `trace` included |
 
 One whole session at `debug`: remo-client loaded, a sign-in at
-gnome-remote-desktop's login screen, the hand-over to the user's desktop (grd
+GNOME Remote Desktop's login screen, the hand-over to the user's desktop (GNOME Remote Desktop
 moves the connection twice in one sign-in, and each move is a new
 WebSocket), a sign-out, and the proxy stopped. Run as
 `RUST_LOG=debug remo-proxy --listen 127.0.0.1:9620 --allow 127.0.0.1:3389 --server-pin sha256//AbC...=`:

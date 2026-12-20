@@ -4,7 +4,7 @@ Written 2026-10-23 at the end of the audit. `backlog.md` has every finding and i
 
 ## Outcome
 
-- **126 backlog rows**: 116 resolved, BUG-051 of them waiting for a desk check with a large cursor; 3 blocked; 5 rejected (DEC-REQ-005 the fifth, DEC-030); 2 discovered (BUG-053, PERF-002: TODO rows on the legacy bitmap path, which grd does not use). Every P1 is resolved (10).
+- **126 backlog rows**: 116 resolved, BUG-051 of them waiting for a desk check with a large cursor; 3 blocked; 5 rejected (DEC-REQ-005 the fifth, DEC-030); 2 discovered (BUG-053, PERF-002: TODO rows on the legacy bitmap path, which GNOME Remote Desktop does not use). Every P1 is resolved (10).
 - **85 changes** in ten batches, built one on the next, each test-first.
 - **Gate**: `make check` green on every batch and on all of them together.
 - **Browser tests**, never run in the audit's first half, now run here (DEC-023): 86 pass after fixing one that was already failing (TST-013).
@@ -31,17 +31,17 @@ Written 2026-10-23 at the end of the audit. `backlog.md` has every finding and i
 1. A reconnect after a drop whose attempt fails after opening keeps the session view and rejoins (BUG-011, the rejoin token).
 2. Cancel while Connect waits for Chrome's clipboard prompt.
 3. A paste of files from Explorer reaches the remote desktop (WASM-001: every file paste failed before).
-4. Pictures on grd unchanged: the legacy path, RDPGFX, the Share Control walk at login and in session (BUG-003/004/010, PROTO-004, REF-008).
-5. Login still completes against grd with each Channel Join Confirm checked (PROTO-008) and the Attach User Confirm's bit read (BUG-031).
-6. Audio plays (BUG-023, BUG-022's fragmentation is inert for grd's short replies).
+4. Pictures on GNOME Remote Desktop unchanged: the legacy path, RDPGFX, the Share Control walk at login and in session (BUG-003/004/010, PROTO-004, REF-008).
+5. Login still completes against GNOME Remote Desktop with each Channel Join Confirm checked (PROTO-008) and the Attach User Confirm's bit read (BUG-031).
+6. Audio plays (BUG-023, BUG-022's fragmentation is inert for GNOME Remote Desktop's short replies).
 7. Pick another size on the bar, then cut the connection (turn the network off for a few seconds): the reconnect lands at the picked size with no resize, and the card still shows its own (DEC-REQ-001).
-8. A session on grd shows its picture as before and never ends with "The picture from the remote desktop couldn't be read" (DEC-026; FreeRDP's compressor writes nothing the new checks refuse).
+8. A session on GNOME Remote Desktop shows its picture as before and never ends with "The picture from the remote desktop couldn't be read" (DEC-026; FreeRDP's compressor writes nothing the new checks refuse).
 
 ## Desk checks for the deploy of the live-server rows (DEC-029)
 
-1. Sign in as usual: the login completes, through both of grd's redirections (DEC-REQ-003: grd echoes the requested protocols; no "Server Core Data echoes" failure).
-2. Audio plays with audio on; with audio off, nothing changes for the person (PROTO-003: grd no longer sets up audio playback then).
-3. The picture, display resizing and the clipboard work as before (BUG-024: only Telemetry, Input and the camera enumerator are now refused; grd's journal at debug says so).
+1. Sign in as usual: the login completes, through both of GNOME Remote Desktop's redirections (DEC-REQ-003: GNOME Remote Desktop echoes the requested protocols; no "Server Core Data echoes" failure).
+2. Audio plays with audio on; with audio off, nothing changes for the person (PROTO-003: GNOME Remote Desktop no longer sets up audio playback then).
+3. The picture, display resizing and the clipboard work as before (BUG-024: only Telemetry, Input and the camera enumerator are now refused; GNOME Remote Desktop's journal at debug says so).
 4. A larger cursor (Settings, Accessibility, Cursor Size, at 200%) shows its own shape, not a hidden or stale one (BUG-051).
 
 ## Desk checks for the drop and the clipboard summary (DEC-031)
@@ -73,7 +73,7 @@ Written 2026-10-23 at the end of the audit. `backlog.md` has every finding and i
 
 1. The box's sentences, comma-free, each way; no "cannot be pasted" line.
 2. A folder of many files: the counter with sizes; cancel it, then Bring here.
-3. Save with the icon: it saves, the box says Empty, and Ctrl+V on the remote desktop pastes nothing. Note how long that paste takes to give up (grd and mutter's source suggest up to 15 s). The cross does the same.
+3. Save with the icon: it saves, the box says Empty, and Ctrl+V on the remote desktop pastes nothing. Note how long that paste takes to give up (GNOME Remote Desktop and Mutter's source suggest up to 15 s). The cross does the same.
 4. Drag a row into a Finder folder: it clears; drop a drag back on the page: it stays.
 5. Preferences, Files: bundling off gives a row a file; Tar gives one `.tar` that unpacks with its folders.
 6. Send files and cancel while the remote desktop pulls them: "Stopped", the remote paste fails with its message, and a later paste pastes nothing.
@@ -150,7 +150,7 @@ Driven 2026-10-25 on the deployed proxy itself: both pass, the fourth upgrade re
 
 ## Risks
 
-- Every change was verified by tests, the browser suite and fuzzing, not against a live server. The login-path changes (PROTO-008, BUG-031, REF-008, DEAD-004) are the ones a server could disagree with; FreeRDP's server, which grd uses, writes what the checks expect.
+- Every change was verified by tests, the browser suite and fuzzing, not against a live server. The login-path changes (PROTO-008, BUG-031, REF-008, DEAD-004) are the ones a server could disagree with; FreeRDP's server, which GNOME Remote Desktop uses, writes what the checks expect.
 - The batches were built one on the next; `changes.md` lists every change batch by batch.
 
 ## Desk checks for clipboard images in more formats (2026-10-25, DEC-046)
@@ -159,7 +159,7 @@ Driven 2026-10-25 on the deployed proxy itself: both pass, the fourth upgrade re
 2. Copy a JPEG in the remote's image viewer and paste here: the picture arrives (as PNG). The same with a GIF.
 3. Paste a JPEG here into GIMP on the remote desktop: the file's own bytes arrive (its size in GIMP's image properties matches the file's).
 4. With Sync automatically on, copy a screenshot here: it is on the remote clipboard without a paste; copy text on the remote desktop and back: no loop. The connection panel's Details should show the image offered once.
-5. A Windows server, when one is at hand: a transparent image pasted into Paint keeps its transparency (the CF_DIBV5 path), which grd cannot show.
+5. A Windows server, when one is at hand: a transparent image pasted into Paint keeps its transparency (the CF_DIBV5 path), which GNOME Remote Desktop cannot show.
 
 Run by the maintainer 2026-10-25 (Chrome on a Mac): 1 and 2 pass (a JPEG and a GIF copied on the remote desktop arrive, as PNG, which is what Preview is handed). 4 passes: a screenshot copied here is on the remote clipboard without a paste, text copied on either side arrives, and nothing loops. 3 failed as written: after a JPEG's picture was copied in Preview and pasted on the remote desktop, `wl-paste --list-types` named `image/png` and `image/bmp` alone. The check's premise was wrong, not the remote: The maintainer chose 2026-10-25 to keep the outbound JPEG and GIF names; no code change. Chrome hands a copied picture to the page as `image/png`, whatever it was on a Mac's clipboard, and a JPEG *file* copied in Finder comes with a file-system entry and goes as a file (A1 of the files design), so no path measured hands the page a JPEG to pass through. The outbound names stay in the code (tested, and offered only when the page has a JPEG or GIF); whether to keep them for a browser that hands the original, or take them out, is the maintainer's call (TODO). 5 needs a Windows server.
 
@@ -187,4 +187,4 @@ Hard-reload the page first, then a session with the clipboard shared both ways.
 6. On the phone: the popover scrolls down to the Files group.
 7. Your call: Reconnect automatically stays in Preferences, and the file settings are a group inside the clipboard popover rather than a popover of their own (both as the design proposed).
 
-Driven 2026-10-25 against grd at the greeter through a proxy built from the change: 1, 2's switch and its mirror, Tar's mirror and 5 pass. Left for the maintainer: all seven on the deployed page, the copies of 2 to 4 with files.
+Driven 2026-10-25 against GNOME Remote Desktop at the greeter through a proxy built from the change: 1, 2's switch and its mirror, Tar's mirror and 5 pass. Left for the maintainer: all seven on the deployed page, the copies of 2 to 4 with files.

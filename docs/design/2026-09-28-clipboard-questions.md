@@ -9,7 +9,7 @@ design ("Open questions", last paragraph).
 ## 1. Input queued while a session logs in
 
 **Why it comes up.** Decision 5 says core never fetches the list that answers our empty
-first list, which grd sends +13 ms after `Ready` when the remote clipboard has an owner
+first list, which GNOME Remote Desktop sends +13 ms after `Ready` when the remote clipboard has an owner
 (spike A). Core recognises it as a list that arrives before the server has answered that
 empty list. But the browser replays input queued during a login: the wasm's input queue
 lives across a redirect's re-login (`session.rs:235, 425-449`). A replayed click normally
@@ -28,7 +28,7 @@ the remote focus is, which is spike A's near miss, so dropping it is safer in ev
 session, and one rule for all sessions is simpler than one that depends on a setting.
 
 **Cost.** A behaviour change outside the clipboard, test-first in the wasm: keys typed
-during grd's 2.7 s greeter-to-session handover no longer reach the new session.
+during GNOME Remote Desktop's 2.7 s greeter-to-session handover no longer reach the new session.
 
 ## 2. Copy intent: which remote lists are fetched
 

@@ -28,7 +28,7 @@ header on the page, an endpoint).
 [Single sign-on, what is possible and what to
 build](docs/design/2026-10-17-single-sign-on.md) answers "SSO via OAuth?".
 OIDC belongs at the gateway (oauth2-proxy and nginx, no proxy code), and the
-proxy's next step is a trusted user header for its log lines. For grd 51,
+proxy's next step is a trusted user header for its log lines. For GNOME Remote Desktop 51,
 Kerberos is the only route into the session, and for the browser only the
 gateway-delegation route remains (the design's phase 4, for a client since
 removed, was dropped on 2026-10-18). Nine open decisions, none built.
@@ -72,12 +72,12 @@ Safari.
 
 The maintainer's wish of 2026-11-07, with the container (see the [container
 guide](docs/container.md)): today the pin is printed on the machine that runs
-gnome-remote-desktop, from its certificate file, and given to the container
+GNOME Remote Desktop, from its certificate file, and given to the container
 at its start. A `pin` mode of the image (or of the proxy) could do what the
 [test server guide](docs/testing/test-server.md) describes in words: send an
 X.224 Connection Request asking for TLS, finish the handshake, and print the
 SHA-256 of the certificate's key with the certificate's subject and dates, so
-a machine that cannot read grd's certificate file gets the pin too, with no
+a machine that cannot read GNOME Remote Desktop's certificate file gets the pin too, with no
 restart after a first connect. It needs a TLS client that reads a server's
 key without trusting it, which CLAUDE.md's one-verifier rule forbids in the
 binaries today, so an exception is written first and the code lives in
@@ -91,7 +91,7 @@ first time.
 ### USB devices a connection remembers
 
 The camera's and the microphone's switches are each connection's since
-2026-12-04 ([a camera, a microphone and usb devices from this
+2026-12-04 ([a camera, a microphone and USB devices from this
 computer](docs/design/2026-12-03-camera-microphone-and-usb.md), 11); a USB
 device is still picked each session. The browser keeps which devices the page
 may open (`navigator.usb.getDevices()`), and the page lists them with Share,
@@ -103,7 +103,7 @@ takes one.
 ### A smart card reader in the session
 
 Asked 2026-12-04, twice. RDP carries one as MS-RDPESC, the PC/SC calls over
-`rdpdr`, which Windows and gnome-remote-desktop 51 take (the same design,
+`rdpdr`, which Windows and GNOME Remote Desktop 51 take (the same design,
 10), and core already answers `rdpdr`'s initialization for sound. What is
 missing is the client's end: a web page has no PC/SC, by design. The Web
 Smart Card API's own explainer names remote access as a use, "letting the
@@ -128,7 +128,7 @@ The page's own round trip is to the proxy and back ([a round trip of our
 own](docs/design/2026-11-17-a-round-trip-of-our-own.md)), since the proxy is
 a pipe toward the server and reads nothing; where the proxy does not stand
 beside the server, a stall or a long way on that leg is seen only by a server
-that measures itself (gnome-remote-desktop). The kernel's own estimate for
+that measures itself (GNOME Remote Desktop). The kernel's own estimate for
 that socket (`TCP_INFO`'s `tcpi_rtt` on Linux, `TCP_CONNECTION_INFO` on
 macOS) could go back with the answer to the page's ping; reading it needs
 `unsafe` or a new dependency in the proxy, which is why it was left.
@@ -149,7 +149,7 @@ person hears.
 
 ### Tiles decoded on several threads
 
-A server that sends no H.264 (xrdp, a gnome-remote-desktop with no hardware
+A server that sends no H.264 (xrdp, a GNOME Remote Desktop with no hardware
 encoder) sends a scrolled page as the whole screen in Progressive tiles 30
 times a second, and core decodes them on the browser's main thread: about 30
 ms a screen of 1280 x 800 after [a screen of tiles in
@@ -220,7 +220,7 @@ gfx_replay` and `make suite_replay` over every recording after.
 Core hands a graphics message's bitmaps and its pictures on as two lists, so
 a frontend cannot tell which of the two the server drew last where they
 overlap inside one message. Since 2026-11-17 this is a surface of H.264 alone
-only (gnome-remote-desktop's), where a server sends no bitmap: on a surface
+only (GNOME Remote Desktop's), where a server sends no bitmap: on a surface
 core paints, as a Windows server's is, every picture is kept by the page and
 drawn at its step, in its place among the bitmaps (SC-34, after SC-20's
 read-back of every picture). If a server is seen to put both on a surface it
@@ -229,7 +229,7 @@ order, bitmaps and pictures both.
 
 ### A redirect password that is a cookie breaks the redirect
 
-`ServerRedirection` reads Password as UTF-16 text, as grd sends it, but
+`ServerRedirection` reads Password as UTF-16 text, as GNOME Remote Desktop sends it, but
 MS-RDPBCGR 2.2.13.1 allows an opaque cookie or encrypted blob to pass back
 unchanged: a Connection Broker's fails to parse or is cut at a NUL. Keeping
 it as bytes means `Credentials` (`client/options.rs`) carrying bytes into
@@ -239,7 +239,7 @@ Client Info. (inventory 2026-10-17, CL-27)
 
 The maintainer's ask of 2026-11-06, after reading up on NLA. Core's CredSSP
 carries NTLMv2 only (`protocol/nla/`): that is what a password sign-in to
-gnome-remote-desktop and to Windows outside a domain is, and Microsoft
+GNOME Remote Desktop and to Windows outside a domain is, and Microsoft
 deprecated NTLM in 2024, announcing IAKerb with a local KDC to replace it on
 machines outside a domain. Under this tree's protections (the exchange inside
 the browser's verified TLS, CredSSP's nonce-hashed key binding, the MIC) the
@@ -247,14 +247,14 @@ one weakness left is offline guessing of the password from a captured
 exchange, open only to an impostor under `--insecure-server-tls` (the
 readme's "Choose how the browser checks the RDP server"). What is known:
 
-- grd accepts Kerberos since 50.beta (single user) and 51.rc (system mode): a
+- GNOME Remote Desktop accepts Kerberos since 50.beta (single user) and 51.rc (system mode): a
   keytab for a `TERMSRV/<hostname>` principal, beside or instead of the NTLM
   SAM file (`src/grd-session-rdp.c:1592-1663` on `main` and in 51.0; its
   [Kerberos
   guide](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/blob/main/docs/kerberos.md),
   written for FreeIPA), system mode mapping the principal to a local user
   ([single sign-on, what is possible and what to
-  build](docs/design/2026-10-17-single-sign-on.md), its grd section). Windows
+  build](docs/design/2026-10-17-single-sign-on.md), its GNOME Remote Desktop section). Windows
   in a domain prefers Kerberos.
 - In the browser Kerberos replaces NTLMv2 but not the password: a page has no
   access to the OS's tickets, so the wasm gets a TGT itself, with the
@@ -278,7 +278,7 @@ readme's "Choose how the browser checks the RDP server"). What is known:
   hand-rolled primitives. Devolutions' `sspi` (pure Rust: NTLM, Kerberos,
   Negotiate, CredSSP; IronRDP's) is worth reading before writing one, not
   evaluated.
-- Next: a FreeIPA realm in a VM with grd 51 set up per its [Kerberos
+- Next: a FreeIPA realm in a VM with GNOME Remote Desktop 51 set up per its [Kerberos
   guide](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/blob/main/docs/kerberos.md),
   and an existing client (xfreerdp, mstsc) signing in to it with Kerberos, to
   see the whole path before any code here; then the choice between a KDC
@@ -359,7 +359,7 @@ slice only while `bufferedAmount` (WebSocket, the HTML standard) is under a
 slice or two, so that what else is sent crosses within a slice's time. Not
 tried: what a browser's own network stack and the kernel hold beyond
 `bufferedAmount`, which decides how much it helps; and a hidden tab, where
-the loop's tasks still run. It would also serve the gnome-remote-desktop
+the loop's tasks still run. It would also serve the GNOME Remote Desktop
 workaround's reading of when a text has arrived, which today costs a ping.
 
 ### A slow paste on xrdp
@@ -367,7 +367,7 @@ workaround's reading of when a text has arrived, which today costs a ping.
 SC-37 of the same audit: a text that takes over about a second to upload is
 pasted as nothing on xrdp 0.10.1. Whose wait gives up, xrdp's or the
 application's, is not known; reading `sesman/chansrv/clipboard.c` is the
-first step. If it is the application's, the gnome-remote-desktop workaround's
+first step. If it is the application's, the GNOME Remote Desktop workaround's
 way (every chunk but the last sent before the keys, the last one behind them)
 would mend it only if xrdp asks for the text before the paste, which was not
 looked at.
@@ -468,11 +468,11 @@ test suite), each shown to see a fault first.
 
 ## Test server
 
-### gnome-remote-desktop's system mode leaves greeter sessions behind on the test server
+### GNOME Remote Desktop's system mode leaves greeter sessions behind on the test server
 
-Every connection to the system daemon has gdm start a greeter session (a
+Every connection to the system daemon has GDM start a greeter session (a
 logind session of class greeter under a `gdm-greeter-N` user, with its own
-gnome-shell, Xwayland, pipewire and a handover daemon), which the handover's
+GNOME Shell, Xwayland, PipeWire and a handover daemon), which the handover's
 redirect leaves behind it; some stay. On 2026-10-30 testhost held 20 of them,
 the oldest from 2026-10-26, 879 processes and 28.7 GB, far fewer than the
 connections made, so the condition is unknown. Not this client's code. Next:
@@ -485,15 +485,15 @@ handover's redirect). Moved here 2026-11-02: since testhost's restart that
 day, one greeter session was left behind after dozens of connections, beside
 the login screen of testhost's own display.
 
-### Tell gnome-remote-desktop and PipeWire of the microphone that goes silent
+### Tell GNOME Remote Desktop and PipeWire of the microphone that goes silent
 
 SC-39 of [server
 compatibility](docs/audit/2026-11-16-server-compatibility.md) (2026-12-04) is
-theirs between them: gnome-remote-desktop sets `node.suspend-on-idle` on its
+theirs between them: GNOME Remote Desktop sets `node.suspend-on-idle` on its
 microphone source, and PipeWire leaves a node so set running with no format
 when its recorder pauses and resumes within milliseconds of starting. Two
 reports are drafted, with a reproduction that needs PipeWire's own tools
-alone: to gnome-remote-desktop, not to set the property on that stream, since
+alone: to GNOME Remote Desktop, not to set the property on that stream, since
 a pause already closes its channel and it loses nothing by it; and to
 PipeWire, to bring its commit 52b23384 to the 1.6 releases, with the second
 order of events that commit does not close. Not sent: the maintainer's "not
@@ -501,7 +501,7 @@ now" of 2026-12-04. The PipeWire rule in the [compatibility
 documentation](docs/compatibility.md#a-shared-microphone-can-stay-silent)
 stands in on a server meanwhile.
 
-### Tell gnome-remote-desktop of the sound that waits behind its pictures
+### Tell GNOME Remote Desktop of the sound that waits behind its pictures
 
 Read in 51.0 on 2026-12-11 ([a paste that cuts the
 sound](docs/design/2026-12-11-a-paste-that-cuts-the-sound.md), 6 and 7): its

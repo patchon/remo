@@ -1,7 +1,7 @@
 # The test server
 
 This page describes the RDP server remo is developed and checked against,
-gnome-remote-desktop in system mode, and how to check a change against it:
+GNOME Remote Desktop in system mode, and how to check a change against it:
 with a scripted sign-in, and with the browser checks that `make check`
 cannot run.
 
@@ -10,7 +10,7 @@ The other testing guides are listed in the [testing index](readme.md), and
 
 ## What the server does
 
-The test server is gnome-remote-desktop's Remote Login, its system mode: TLS,
+The test server is GNOME Remote Desktop's Remote Login, its system mode: TLS,
 Network Level Authentication with CredSSP and NTLM, and the picture as H.264
 over the graphics pipeline. Each of the points below took a round of
 debugging to understand.
@@ -79,13 +79,13 @@ a test server whose default output is a real speaker plays to it.
 - Its NTLM CHALLENGE flags are `0x60888235`, with no
   `NTLMSSP_NEGOTIATE_VERSION`.
 - It ignores the graphics pipeline's `queueDepth`
-  ([acknowledge an rdpgfx frame when it has been decoded](../design/2026-09-23-frame-acks.md)).
+  ([acknowledge an RDPGFX frame when it has been decoded](../design/2026-09-23-frame-acks.md)).
 
 ## Credentials
 
 - The system credential, set with
   `sudo grdctl --system rdp set-credentials <user> <password>`, belongs to
-  gnome-remote-desktop, not to an account on the computer. A name with no
+  GNOME Remote Desktop, not to an account on the computer. A name with no
   account behind it signs in, and follows the redirect.
 - It only reaches the login screen. Signing in to a desktop there takes a
   real account, so make a test account with no sudo rather than use your
@@ -168,7 +168,7 @@ $ > set -a; . ./.env; set +a
 $ > RDP_HOST=127.0.0.1 RDP_PORT=3389 RDP_SERVER_PIN='sha256//AbC...=' make live_login
 ```
 
-- It takes about 4 s against gnome-remote-desktop. Run it after anything
+- It takes about 4 s against GNOME Remote Desktop. Run it after anything
   that touches the connection sequence.
 - With `RUST_LOG=debug` it traces the whole sign-in and the first screen,
   with no display needed.

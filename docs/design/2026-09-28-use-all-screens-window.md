@@ -222,19 +222,19 @@ as spike 3's were; the names below identify them.
    has a rule against odd sizes for one desktop (`displaySize`, `store.mjs`):
    H.264's 4:2:0 planes have no odd side, and a server that pads the desktop to
    even leaves the picture on another grid from the pointer. Neither core nor
-   the Desk rounds a layout at login, since neither grd nor MS-RDPBCGR asks for
+   the Desk rounds a layout at login, since neither GNOME Remote Desktop nor MS-RDPBCGR asks for
    it (CLAUDE.md).
-   - grd's source takes such a monitor as asked and pads only inside the codec
-     (gnome-remote-desktop main at 8ef46be7 and mutter main at 50607074,
+   - GNOME Remote Desktop's source takes such a monitor as asked and pads only inside the codec
+     (GNOME Remote Desktop main at 8ef46be7 and Mutter main at 50607074,
      read 2026-09-28):
      - its monitor config checks 200..8192 and nothing else
        (`grd-rdp-monitor-config.c`, 73-74);
-     - mutter makes the virtual monitor at the size negotiated
+     - Mutter makes the virtual monitor at the size negotiated
        (`meta-stream-source-virtual.c`, 647-656);
-     - grd ignores a stream's size when it is not its monitor's, and warns
+     - GNOME Remote Desktop ignores a stream's size when it is not its monitor's, and warns
        `Unexpected video size change of PipeWire stream`
-       (`grd-rdp-layout-manager.c`, 380-387). So a monitor that mutter had
-       rounded would show in grd's journal;
+       (`grd-rdp-layout-manager.c`, 380-387). So a monitor that Mutter had
+       rounded would show in GNOME Remote Desktop's journal;
      - the encoder pads each surface to 16 columns and 64 rows
        (`grd-rdp-dvc-graphics-pipeline.c`, 270-284 and 1084-1085), which the
        page clips back to the surface's visible size (`surfaceClip`).
@@ -242,21 +242,21 @@ as spike 3's were; the names below identify them.
      size, so it was spiked (`check3.md`). A scratch copy of the page on testhost,
      with `store.mjs`'s `even()` returning the size unrounded, ran headless
      Chrome 155 at ratio 1 with "Two monitors in this window" over a stage of
-     2002 x 1001, whose halves are 1001 x 1001, against grd 51.0's greeter. An even control at 2000 x 1000, and item 6's own
+     2002 x 1001, whose halves are 1001 x 1001, against GNOME Remote Desktop 51.0's greeter. An even control at 2000 x 1000, and item 6's own
      1800 x 999 and 3840 x 1439, ran the same way. The copy was deleted
      afterwards.
    - All three criteria passed, odd and even:
-     - the parts back equal the layout sent, at both logins, and grd made
+     - the parts back equal the layout sent, at both logins, and GNOME Remote Desktop made
        mapped surfaces of 1001 x 1001, encoded at 1008 x 1024;
      - the primary's last column and row are opaque, every sample along x =
        1000 and y = 1000 at alpha 255. The decoded frames show the picture
        through column and row 1000 and the codec's padding from 1001, one
        pixel on from the control's;
-     - grd's journal has no `Unexpected video size change`, in any run or
+     - GNOME Remote Desktop's journal has no `Unexpected video size change`, in any run or
        anywhere that boot.
-   - Not determined: mutter's mode size itself, a logged-in desktop (the runs
+   - Not determined: Mutter's mode size itself, a logged-in desktop (the runs
      stayed at the greeter, with 2 to 5 pictures per surface), ratios other
-     than 1, grd's other encoder paths, hardware decoding, and an odd size
+     than 1, GNOME Remote Desktop's other encoder paths, hardware decoding, and an odd size
      mid-session over MS-RDPEDISP, which item 6 never sends.
    - So nothing rounds, and item 6's numbers stand, 999 and 1439 included. The
      desk check's logged-in runs read the last row again (below).
@@ -924,7 +924,7 @@ room with its proportions kept. The layout stays as it was sent at login
   - The line is one of two **standing lines**, with the hidden companion's
     ("Hidden windows"). Other code writes the same slot and clears it:
     `onStatus('connected')`, `'redirecting…'`, `sizeSettled`, the screens
-    changing, and the flow's `live` action. After grd's redirect, which every
+    changing, and the flow's `live` action. After GNOME Remote Desktop's redirect, which every
     desk run goes through, a line written once would be gone while the view
     stayed stretched.
   - So the text comes from state, by one pure helper in `store.mjs`,
@@ -1156,7 +1156,7 @@ room with its proportions kept. The layout stays as it was sent at login
     Cmd+T, or a click on another tab. Item 5's stranded tab was hidden, but
     still the active tab of its window.
   - The decoders, their ledgers and the acknowledgements all live in that
-    tab. If Chrome froze or discarded it, grd would stop, and the external display with it.
+    tab. If Chrome froze or discarded it, GNOME Remote Desktop would stop, and the external display with it.
   - Chrome's freezing and discarding rules for a background tab were not read
     for this item. The desk measures six minutes of it ("Checked at the
     desk"). If it finds the session frozen or discarded, master waits, and a
@@ -1456,7 +1456,7 @@ in the commit that adds that code, except where it says it is a pin.
       they pass at once. They are checked by mutation instead: with the
       fixture's view at item 5's top of 83, the layout's pins fail.
     - The 999 and 1439 in them are check 3's to stand behind, and check 3
-      found both drawn to their last row and column at grd's greeter.
+      found both drawn to their last row and column at GNOME Remote Desktop's greeter.
   - `view_measured`'s native tests, written first, against `windowed()` with
     its parts `(0, 340, 3600, 1998)` and `(3600, 0, 3840, 1600)`. Every number
     below was worked out with core's own functions in the scratch crate:
@@ -1641,11 +1641,11 @@ item 6 only after the desk check.
 ## Checked at the desk
 
 Mostly automated, with spike 3's harness approach and
-nobody at the keyboard, against grd on testhost: the system credential for the
+nobody at the keyboard, against GNOME Remote Desktop on testhost: the system credential for the
 greeter, and the test account for a GNOME session. **Logged-in checks can now
 be automated**: the test account's credential is in testhost's `.env` as
-`RDP_TEST_USER` and `RDP_TEST_PASSWORD`, so the harness logs in at grd's greeter through the page, as a
-user would, and grd's second redirect takes the session to that account's
+`RDP_TEST_USER` and `RDP_TEST_PASSWORD`, so the harness logs in at GNOME Remote Desktop's greeter through the page, as a
+user would, and GNOME Remote Desktop's second redirect takes the session to that account's
 desktop, where both monitors change. The automated run has DevTools attached,
 so what depends on nothing being attached is check 2's (the clicks, answered)
 or the by-hand pass's (possibly a background tab's freezing).
@@ -1675,7 +1675,7 @@ or the by-hand pass's (possibly a background tab's freezing).
     com.apple.spaces spans-displays`, not from `NSScreen`.
   - Both credentials go into the harness's environment, read from testhost's
     `.env` over SSH, and never into its output or its report. The target is
-    grd on testhost, port 3389.
+    GNOME Remote Desktop on testhost, port 3389.
   - **The test account.** Before it logs in, the harness checks over SSH that
     the account has no session running (`loginctl list-users`), since GDM
     otherwise asks to log that session out, and on 2026-09-28 doing so closed
@@ -1716,13 +1716,13 @@ or the by-hand pass's (possibly a background tab's freezing).
   - `Use all screens: the tab's corner is 0,126, from a pointer sample`;
   - the overlay's `layout sent` `7440 × 2338, 2 monitors`, `monitor 1` `3600,
     -340, 3840 × 1600` and `part 0` `0, 340, 3600 × 1998`, and the same after
-    grd's redirect to the greeter;
+    GNOME Remote Desktop's redirect to the greeter;
   - pictures at the greeter, where only the primary's picture changes
     (`docs/test-server.md`): view 0's `pictures` rising, and view 1's at 1 or
     more, its first full frame;
   - **the login**: it types the test account's name and password into the
     greeter through the event tap, on the tab's view, which shows the primary,
-    and presses Enter. After grd's second redirect: the same layout and parts
+    and presses Enter. After GNOME Remote Desktop's second redirect: the same layout and parts
     in the overlay; both views' `pictures` rising, with a desktop on both
     monitors; each view canvas's four corner pixels opaque, read over the
     protocol from the canvas in each window, which is a picture drawn to its
@@ -1843,7 +1843,7 @@ or the by-hand pass's (possibly a background tab's freezing).
     room it read, or a click through it that misses the clock: the fit and the
     pointer disagree, and nothing is merged.
   - A corner pixel not drawn on an odd monitor: check 3 was wrong about the
-    greeter's first frame or about grd, and nothing is merged until the even
+    greeter's first frame or about GNOME Remote Desktop, and nothing is merged until the even
     rule is designed.
   - The session frozen or discarded in the background: master waits, and a
     remedy is designed first (settled 9).
@@ -1890,7 +1890,7 @@ or the by-hand pass's (possibly a background tab's freezing).
 ### Checked on 2026-09-28 and 29
 
 - **Automated**, with the desk harness's `c_desk_auto.py` (kept outside the repository), Chrome
-  154 on macOS 26, the laptop and the external display, against grd on testhost with the system credential
+  154 on macOS 26, the laptop and the external display, against GNOME Remote Desktop on testhost with the system credential
   and the test account. A first full run on item 6's branch passed every check the design names as a blocker (Cmd+Tab 20
   of 20, the corner and the layout against the harness's own `Desk` in every
   configuration, the odd monitors drawn to their last row, a click through a stretched
@@ -1906,7 +1906,7 @@ or the by-hand pass's (possibly a background tab's freezing).
   physical Cmd+Tab included, all as expected. One observation, not a failure: a tab
   window made larger than at login shows the monitor at its login size with black
   around it, where the desktop client of the time (since removed), which asked the
-  server for a new size, filled its window. That is decision 2 as this item kept it; asking grd for a new layout
+  server for a new size, filled its window. That is decision 2 as this item kept it; asking GNOME Remote Desktop for a new layout
   mid-session is the follow-up (`todo.md`).
 
 ## Not in this step

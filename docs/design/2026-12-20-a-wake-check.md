@@ -25,7 +25,7 @@ showed):
   testhost had sent data the sleeping Mac never acknowledged, and Linux doubles
   the wait between retransmissions up to two minutes. What the page sent went
   up and was acknowledged, so the mouse reached GNOME; nothing came down until
-  testhost's next retransmission. Three clipboard lists gnome-remote-desktop sent
+  testhost's next retransmission. Three clipboard lists GNOME Remote Desktop sent
   at 17:15:28 and 17:15:33, by its own timeouts, reached the page together at
   17:16:14.
 - The silence watch said nothing. Its path cadence then armed only after the
@@ -65,7 +65,7 @@ silent connection is, its rejoin token kept, and reconnected at once
 - The page hidden again ends the wait. The watch's own conditions hold: a
   visible page, a session the reconnect would mend (Reconnect automatically on,
   outside Use all screens), no redirect under way.
-- 3 s: a healthy connection answers far sooner. gnome-remote-desktop asks for
+- 3 s: a healthy connection answers far sooner. GNOME Remote Desktop asks for
   a round trip every 70 to 700 ms, a Windows server sends a heartbeat every 1
   to 2 s, and the proxy answers a ping within a round trip, 4 ms on the LAN and
   under 200 ms through Cloudflare. It is the quiet threshold the watch already
@@ -130,8 +130,8 @@ the page was shown, reconnects in the background as before.
 
 ## 6. Measured
 
-On 2026-12-20, on the lab's gnome-remote-desktop guest (Fedora 45,
-gnome-remote-desktop 51.1) through `scripts/lab_suite.sh reconnect
+On 2026-12-20, on the lab's GNOME Remote Desktop guest (Fedora 45,
+GNOME Remote Desktop 51.1) through `scripts/lab_suite.sh reconnect
 lab-grd-fedora --wake`, headless Chrome on testhost:
 
 - This change: back 4.5, 4.4 and 4.6 s after the page was shown, 3 runs of
@@ -150,5 +150,5 @@ up ([a modifier the browser never let
 go](2026-12-18-a-modifier-the-browser-never-let-go.md)), so every typed
 password reached the guest in lower case. Fixed in the harnesses
 (`tools/browser_repro.py`, `tools/perf_session.py`); the live checks of
-gnome-remote-desktop and xrdp guests, whose sign-ins are typed, had failed
+GNOME Remote Desktop and xrdp guests, whose sign-ins are typed, had failed
 that way since 2026-12-18.

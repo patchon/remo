@@ -23,7 +23,7 @@ first. Nothing in between can read it.
 
 Network Level Authentication: [CredSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/e36b36f6-edf4-4df1-9905-9e53b7d7c7b7), carrying
 [NTLMv2](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/c50a85f0-5940-42d8-9e82-ed206902e919), Microsoft's older login protocol, which is what
-gnome-remote-desktop and Windows outside a domain use for a password sign-in.
+GNOME Remote Desktop and Windows outside a domain use for a password sign-in.
 It only runs inside the encrypted connection to the checked server, tied to
 that server's key, so it cannot be read or relayed along the way. Your
 password is sent only after the server has proven it already knows it.
@@ -67,7 +67,7 @@ decoding fails.
 Some servers send each changed part of the screen as a picture instead, and
 remo-client decodes those itself: ClearCodec, Planar and RemoteFX Progressive
 in the graphics pipeline, which is what Windows as installed, xrdp and a
-gnome-remote-desktop without a hardware encoder send, and on the older path
+GNOME Remote Desktop without a hardware encoder send, and on the older path
 interleaved RLE at 15, 16 and 24 bits per pixel, planar at 32, and
 [NSCodec](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/543fd1f1-8074-4122-8944-1017261810ca).
 

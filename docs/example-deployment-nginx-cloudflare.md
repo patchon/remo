@@ -25,7 +25,7 @@ flowchart TB
         ngt("<b>nginx</b><br/>127.0.0.1:8091<br/>plain HTTP on loopback")
         ngl("<b>nginx</b><br/>0.0.0.0:443, TLS<br/>basic auth<br/>your network only")
         proxy("<b>remo container</b><br/>127.0.0.1:8081")
-        grd[("<b>gnome-remote-desktop</b><br/>127.0.0.1:3389")]
+        grd[("<b>GNOME Remote Desktop</b><br/>127.0.0.1:3389")]
     end
 
     remote -- "HTTPS and WebSocket" --> edge
@@ -59,11 +59,11 @@ Each part has one job:
 | nginx, tunnel side | `127.0.0.1:8091` | Fixes the `Host` header, passes on your address, and limits the connections each client may open. |
 | nginx, your network | `0.0.0.0:443` | The same, plus HTTPS, basic authentication and a list of the local addresses it lets in. |
 | remo container | `127.0.0.1:8081` | Serves the page, checks the origin, the target and the first bytes of RDP, tells the browser how to check the server, and relays the session. |
-| gnome-remote-desktop | `127.0.0.1:3389` | The remote desktop. The browser's encryption ends here. |
+| GNOME Remote Desktop | `127.0.0.1:3389` | The remote desktop. The browser's encryption ends here. |
 
 > [!IMPORTANT]
 > Every part in between carries your session as the browser's encrypted
-> records, which only gnome-remote-desktop can read.
+> records, which only GNOME Remote Desktop can read.
 
 > [!NOTE]
 > The names and addresses on this page are examples. Replace
@@ -76,9 +76,9 @@ You will need:
 - the computer you connect to: an x86_64 computer running GNOME, here
   Fedora 44 or 45, which comes with podman.
 
-## 1. Set up gnome-remote-desktop
+## 1. Set up GNOME Remote Desktop
 
-Run gnome-remote-desktop in system mode. It shows the login screen first, and
+Run GNOME Remote Desktop in system mode. It shows the login screen first, and
 then hands the connection over to your own session:
 
 ```bash
@@ -97,13 +97,13 @@ $ > sudo grdctl --system status
 
 A few things to know about it:
 
-- The user name and password belong to gnome-remote-desktop, not to an
+- The user name and password belong to GNOME Remote Desktop, not to an
   account on the computer. They take you to the login screen, where you sign
   in with your real account.
-- gnome-remote-desktop makes itself a self-signed certificate. Take its pin
+- GNOME Remote Desktop makes itself a self-signed certificate. Take its pin
   as the container guide shows in [find the server's pin](container.md#2-find-the-servers-pin).
 - Keep port 3389 closed in the computer's firewall. The proxy reaches
-  gnome-remote-desktop on the computer itself.
+  GNOME Remote Desktop on the computer itself.
 
 ## 2. Run remo in a container
 
@@ -507,7 +507,7 @@ sign-in from a network that is down:
 
 ### The hand-over to your session is a second connection
 
-A few seconds after the first sign-in, gnome-remote-desktop redirects the
+A few seconds after the first sign-in, GNOME Remote Desktop redirects the
 browser to your own session, and the page opens a new WebSocket. Both
 connections pass Access and nginx.
 

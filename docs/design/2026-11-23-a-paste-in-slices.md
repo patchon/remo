@@ -19,7 +19,7 @@ closing NUL, so about 524,000 characters. It was set from four things. A
 server announces a message's length and the client has to hold the whole
 message before it can read it, so without a bound a server makes the browser
 hold what it likes. The wasm's memory never shrinks. Offering is sending,
-with no cancel (gnome-remote-desktop fetches an offered text at once). And
+with no cancel (GNOME Remote Desktop fetches an offered text at once). And
 nothing over 100 kB had been tried (spike A).
 
 ## 2. What the servers take
@@ -34,8 +34,8 @@ guest's copy to this browser's clipboard (read every half second):
 
 | Server | to it: 1, 2, 8, 32 MiB | from it: 1, 2, 8, 32 MiB |
 |---|---|---|
-| gnome-remote-desktop 51.0, Fedora 45 | 0.13, 0.19, 0.60, 2.21 | 0.78, 0.70, 0.81, 2.14 |
-| gnome-remote-desktop 46.3, Ubuntu 24.04 | 0.15, 0.22, 0.60, 2.21 | 0.71, 0.73, 0.79, 2.14 |
+| GNOME Remote Desktop 51.0, Fedora 45 | 0.13, 0.19, 0.60, 2.21 | 0.78, 0.70, 0.81, 2.14 |
+| GNOME Remote Desktop 46.3, Ubuntu 24.04 | 0.15, 0.22, 0.60, 2.21 | 0.71, 0.73, 0.79, 2.14 |
 | Windows Server 2025 | 0.14, 0.24, 0.69, 2.61 | 0.71, 0.73, 1.30, 3.46 |
 | Windows 11 | 0.16, 0.22, 0.73, 2.62 | 0.72, 0.73, 1.48, 4.95 |
 
@@ -48,13 +48,13 @@ shrinks, so each is the most so far):
 
 | Server | at the start | after 2 MiB | after 8 MiB | after 32 MiB |
 |---|---|---|---|---|
-| gnome-remote-desktop 51.0 | 25.7 | 25.7 | 49.8 | 145.8 |
+| GNOME Remote Desktop 51.0 | 25.7 | 25.7 | 49.8 | 145.8 |
 | Windows Server 2025 | 14.8 | 20.9 | 43.1 | 139.1 |
 | Windows 11 | 14.6 | 18.6 | 42.8 | 138.8 |
 
 About three times the text's size on the wire: the text is held encoded,
 copied into its response, cut into chunks that are the response again, and
-framed and encrypted a send at a time. On one of the gnome-remote-desktop
+framed and encrypted a send at a time. On one of the GNOME Remote Desktop
 runs the large pastes also read as a stall of the path and switched
 Typing's Automatic to whole key presses, which is true of them: nothing
 typed gets through while one is sent.
@@ -129,7 +129,7 @@ answered. Before: 9.99 ms the offer (100 MiB/s) and 350 µs the answer.
 **The answer's encryption** (`cargo bench -p remo-wasm --bench transport --
 tls_send`): `text_answer_1m`, a Format Data Response at the cap through
 core's framing and the tunnel, beside the file range's case. Before: 710 µs,
-17 websocket messages. On ring's native assembly here, where the browser
+17 WebSocket messages. On ring's native assembly here, where the browser
 has its portable C, so this weighs the framing and the copies.
 
 **The page, live** (`tools/suite/live.py sound --paste-bytes BYTES`,
@@ -151,8 +151,8 @@ Before, a paste at the cap, 2026-11-23:
 
 | Server | CPU | main thread held | the tone |
 |---|---|---|---|
-| gnome-remote-desktop 51.0 (ASCII) | as it is | 77 ms | whole |
-| gnome-remote-desktop 51.0 (ASCII) | 4 times slower | 176 ms | a gap of 201 ms |
+| GNOME Remote Desktop 51.0 (ASCII) | as it is | 77 ms | whole |
+| GNOME Remote Desktop 51.0 (ASCII) | 4 times slower | 176 ms | a gap of 201 ms |
 | Windows 11 | as it is | 68 ms | whole |
 | Windows 11 | 4 times slower | 154 ms | a gap of 105 ms |
 
@@ -190,7 +190,7 @@ them. `RdpSession::send_clipboard_slice` sends the next slice, and
 `clipboard_slices_waiting` says how many are left. A slice is at most 40
 chunks of one message, 64,000 bytes of it (`CLIPBOARD_SLICE_BYTES`): framed,
 40 chunks are 64,920 bytes, one send of at most a TPKT frame's 65,535, which
-in the browser is one websocket message. The chunks are cut a slice at a
+in the browser is one WebSocket message. The chunks are cut a slice at a
 time by the one writer of the CHANNEL_PDU_HEADER (`chunks_of`), so a
 message waiting is held once and never as a second copy in chunks. What
 crosses is what crosses without the option, chunk for chunk
@@ -279,8 +279,8 @@ seconds in):
 
 | Server | CPU | main thread held, before | after | the tone, before | after |
 |---|---|---|---|---|---|
-| gnome-remote-desktop 51.0 (ASCII) | as it is | 77 ms | 35 to 37 ms | whole | whole |
-| gnome-remote-desktop 51.0 (ASCII) | 4 times slower | 176 ms | 66 to 68 ms | a gap of 201 ms | whole |
+| GNOME Remote Desktop 51.0 (ASCII) | as it is | 77 ms | 35 to 37 ms | whole | whole |
+| GNOME Remote Desktop 51.0 (ASCII) | 4 times slower | 176 ms | 66 to 68 ms | a gap of 201 ms | whole |
 | Windows 11 | as it is | 68 ms | 42 ms | whole | whole |
 | Windows 11 | 4 times slower | 154 ms | 74 ms | a gap of 105 ms | whole |
 
@@ -290,7 +290,7 @@ run is held to 50 ms or to the suite's 100 ms for a key to its picture is
 the maintainer's to say.
 
 Where the megabyte's one task goes now, by moments on the page's clock
-(gnome-remote-desktop, full speed, milliseconds from the paste event):
+(GNOME Remote Desktop, full speed, milliseconds from the paste event):
 the browser's `getData` to 8; the page's own code to 12; the text into the
 wasm to 18; the wasm's offer, the keys and the page's hearing of it to 35.
 The last is 17 ms on a session's first paste and 8.5 ms on every later one
@@ -301,7 +301,7 @@ loop entered once does not leave that tier before it ends.
 ## 10. What a larger paste costs, measured
 
 A throwaway build of sections 7 and 8 with the limit at 32 MiB, the same
-check, gnome-remote-desktop 51.0, ASCII, 2026-11-23:
+check, GNOME Remote Desktop 51.0, ASCII, 2026-11-23:
 
 | Paste | CPU | main thread held | of it in `getData` | the tone | crossed in |
 |---|---|---|---|---|---|
@@ -325,7 +325,7 @@ drops for a moment for as long as the text is taken from the paste event
 computer and drops on one a quarter as fast, and 8 MiB drops on this one.
 
 **A paste that takes long to cross can arrive as nothing.** The page sends
-the paste chord's keys straight after its offer. gnome-remote-desktop asks
+the paste chord's keys straight after its offer. GNOME Remote Desktop asks
 for an offered text as its list arrives, and the application pasted into
 then waits for the whole of it. At 32 MiB on the slowed computer the answer
 took 2.7 s to leave, and the guest's browser pasted an empty text: its
@@ -448,8 +448,8 @@ is this table's "before"):
 
 | Server | CPU | the paste event's task, before | after | of it the browser's `getData` |
 |---|---|---|---|---|
-| gnome-remote-desktop 51.0 (ASCII) | as it is | 34.9 ms | 12.6 ms | 8.1 ms |
-| gnome-remote-desktop 51.0 (ASCII) | 4 times slower | 61.5 to 62.0 ms | 18.8 ms | 10.4 ms |
+| GNOME Remote Desktop 51.0 (ASCII) | as it is | 34.9 ms | 12.6 ms | 8.1 ms |
+| GNOME Remote Desktop 51.0 (ASCII) | 4 times slower | 61.5 to 62.0 ms | 18.8 ms | 10.4 ms |
 | Windows 11 | as it is | 42.4 ms | 15.2 ms | 11.1 ms |
 
 No task of 50 ms or more in any of them, where the slowed run had one of
@@ -459,7 +459,7 @@ sizes are measured with the setting (section 14).
 ## 13. The paste follows the text
 
 Section 10's second finding: the page sent the paste chord's keys straight
-after its offer, gnome-remote-desktop asked for the text as the list
+after its offer, GNOME Remote Desktop asked for the text as the list
 arrived, and the keys reached the application before the text had crossed.
 An application waits for a paste's data only so long: at 2.7 s the guest's
 browser pasted nothing. With the offer made a piece a task the keys could
@@ -494,7 +494,7 @@ decode. A text within a slice is queued whole in the call and its keys
 follow at once, as before: its answer is one send.
 
 The wait for the request, measured on the lab, the time from the list
-sent to the request read, by the page's log: gnome-remote-desktop 51.0
+sent to the request read, by the page's log: GNOME Remote Desktop 51.0
 6 ms, 46.3 5 ms, so 150 ms is some 25 times what it takes there; a request
 lost on the way and sent again would come after it, and the paste would
 then race the text as every paste did before. Windows 11 asked 159 ms
@@ -553,7 +553,7 @@ replaced before its pieces were in is said by the wasm as an offer not
 sent (`given-up`), ahead of the newer one, so the page's record of its
 offers stays in step.
 
-After, 2026-11-23, gnome-remote-desktop 51.0, ASCII, the tone ten seconds
+After, 2026-11-23, GNOME Remote Desktop 51.0, ASCII, the tone ten seconds
 and the paste two seconds in; section 10's table is the same runs before
 sections 12 to 14:
 
@@ -598,7 +598,7 @@ desktop is likely to be heard here the way an 8 MiB paste was.
 
 ## 15. What a guest adds itself
 
-On the lab's gnome-remote-desktop 46.3 (Ubuntu 24.04) the check fails with
+On the lab's GNOME Remote Desktop 46.3 (Ubuntu 24.04) the check fails with
 the tone no longer the tone: 64 % of what sounded at 440 Hz with 256 KiB
 pasted, 25 % with a megabyte, where 2 KiB leaves it whole. The page's
 blocks have no gap and its main thread no long task, and the same megabyte
@@ -606,7 +606,7 @@ with the page as it was before section 12 gives the same, 21 %. What the
 page plays is what the server sent, so the sound is broken where it is
 made or sent: in the guest, while its browser takes a megabyte into a text
 field, or in the server's handling of it. Which of the two was not looked
-into, and nothing in this client changes it. gnome-remote-desktop 51.0 on
+into, and nothing in this client changes it. GNOME Remote Desktop 51.0 on
 Fedora 45 does not do it.
 
 It matters for what set this work off. The maintainer's sound stuttered

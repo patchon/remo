@@ -310,8 +310,8 @@ What it changes on the wire:
   fields are in range. It does not say what scale the desktop then has. For every request the
   page makes, the desktop was last asked for 100% or for no scale (`scale_to_ask`, R13).
   So "the server keeps its scale" and "the server resets to 100%" give the same outcome here.
-  What grd does is measured at the wave 1 desk check, by the bytes sent and GNOME's scale.
-- **grd already gets zero pairs.** `Desk::follow` sends one for a 1x monitor (`FOLLOWED_PDU`,
+  What GNOME Remote Desktop does is measured at the wave 1 desk check, by the bytes sent and GNOME's scale.
+- **GNOME Remote Desktop already gets zero pairs.** `Desk::follow` sends one for a 1x monitor (`FOLLOWED_PDU`,
   `remo-wasm/tests/session_loop.rs:1354`), and so did the desktop client of the time on a
   1x display.
 - **Login bytes** do not change, since `login_scale` already asks core's `desktop_scale`.
@@ -569,10 +569,10 @@ is shared.**
   - Exporting only the size and hotspot while keeping `drawImage` would split the rule, which
     step 2 of the multi-monitor design warned against.
 - **The ratios, decided by the wave 0 spike.** `asked` changes mid-session, with the density
-  switch or with Fit on a display of another ratio. Whether gnome-remote-desktop sends its
+  switch or with Fit on a display of another ratio. Whether GNOME Remote Desktop sends its
   pointers again after a scale change has not been measured, and the spike measures it before
   anything is built.
-  - **If grd sends its pointers again at the new scale:** `ratios` is `[asked]`, and the
+  - **If GNOME Remote Desktop sends its pointers again at the new scale:** `ratios` is `[asked]`, and the
     cache knows only the current ratio.
   - **If it does not:** `ratios` is every ratio the desktop has been asked at this session,
     the current one included.
@@ -706,7 +706,7 @@ and 03, and gone with that client on 2026-10-18; the record below is history.)
   - **What is retired.** `RdpUI::shows` is retired with its two callers, `window.rs:646` and
     `ui.rs:665`, and `nv12_dest_rect` with its own.
 - **What it costs.** A server that mapped one surface across two monitors would be cut at the
-  first of them. grd sends one surface per monitor, the page's rule already assumes that, and
+  first of them. GNOME Remote Desktop sends one surface per monitor, the page's rule already assumes that, and
   CLAUDE.md says so.
 - **Not seen in the two-display setup.** Its own arrangement, the laptop and the external display side by side,
   does not trigger the defect. The stacked arrangement does.
@@ -940,7 +940,7 @@ In order, one commit for each step, with what each deletes.
 
 | step | on the wire | on screen |
 |---|---|---|
-| wave 1 scale (D3) | one-desktop MS-RDPEDISP requests at percents 1..=100: the last 8 bytes of the 56-byte PDU go from `64 00 00 00 64 00 00 00` to zeros, except the first request while the desktop was last asked for a scale over 100%; login unchanged | nothing, if grd keeps the desktop at 100% for a zero pair (measured at the desk) |
+| wave 1 scale (D3) | one-desktop MS-RDPEDISP requests at percents 1..=100: the last 8 bytes of the 56-byte PDU go from `64 00 00 00 64 00 00 00` to zeros, except the first request while the desktop was last asked for a scale over 100%; login unchanged | nothing, if GNOME Remote Desktop keeps the desktop at 100% for a zero pair (measured at the desk) |
 | wave 2 sdl2 (R12) | nothing | a stacked `--multimon` layout's padded monitor no longer paints its padding over the window below, and no longer takes that window's texture |
 | 3.1 size | Client Core Data's desktop size, and MS-RDPEDISP's `Width` and `Height`: +2 or 0 at whole percents, and up to 14 either way at other ratios; A's two TS_MONITOR_DEFs +2 or 0 in width, the right one's `left` +2 or 0, the union +4 or 0; every size at ratio 1 unchanged (R5) | the desktop asked for and drawn is the new size; at 4/3 and the like, the picture is no longer stretched once 3.2 lands |
 | 3.2 CSS size | nothing | the canvas box at core's exact size, up to half a device pixel over the stage (D1's table, checked at the desk right after this step); R15's two cases shown at the desktop's own size, where today a same-size resize leaves the picture stretched |
@@ -1100,7 +1100,7 @@ CLAUDE.md's parallel-agent rules apply.
       It grows with each wave's checks.
    3. **The three spikes**, with no repository change (Checked at the desk, "Wave 0"):
       - R8, fractional OS moves;
-      - R9, grd's pointers after a scale change;
+      - R9, GNOME Remote Desktop's pointers after a scale change;
       - R12, master's desktop client stacked.
    4. **Then, one commit each, on master:**
       - **This design**, with the spikes' answers, and with R8 and R9 settled accordingly.
@@ -1200,7 +1200,7 @@ CLAUDE.md's parallel-agent rules apply.
 The checks are automated, as item 7's were.
 - **The harness.** The desk harness, outside the repository: the `desk` tool with wave 0's commands,
   `geom_desk_auto.py`, and the harness's own Chrome, driven over DevTools.
-- **The desk.** The checks run against grd 51 on testhost, logged in as the test account, on the
+- **The desk.** The checks run against GNOME Remote Desktop 51 on testhost, logged in as the test account, on the
   laptop and the external display. `desk screens`, read on 2026-10-02, gives the laptop's display at 2x
   and the external display at 1x, to its right.
 - **The proxy.** The harness's own, as `clip_desk_auto.py` runs it: the branch built on testhost
@@ -1242,7 +1242,7 @@ The checks are automated, as item 7's were.
      colour pointer is about 16.9 KB and a 32 x 32 one about 4.2 KB.
 
   The outcomes:
-  - **New `0x0b` updates at the new scale** for the images shown before the change mean grd
+  - **New `0x0b` updates at the new scale** for the images shown before the change mean GNOME Remote Desktop
     sends its pointers again, and `ratios` is dropped from R9.
   - **Only `0x0a` updates for indexes sent at the old scale** mean the history stays.
 - **R12.**
@@ -1356,7 +1356,7 @@ The checks are automated, as item 7's were.
     comes and goes as it did with the desktop client of the time.
   - **Safari:** one window, driven by `clip_auto.py`'s OS-input mode, does the clock click.
 - **D2 and R9, the cursor.**
-  - On the laptop at 2x, each cursor's data URL is decoded: 32 x 32 for grd's 64.
+  - On the laptop at 2x, each cursor's data URL is decoded: 32 x 32 for GNOME Remote Desktop's 64.
   - During a Fit drag, held by `setWindowBounds` steps, the cursor's size is unchanged, where
     today it shrinks with the stretch.
   - Density turned off mid-session: each cursor shown over text, a link and the desktop is
@@ -1402,7 +1402,7 @@ The checks are automated, as item 7's were.
 3. **R8's premise.** Fractional positions were measured with DevTools input only. The wave 0
    spike decides with OS-made fractional moves, and with the trackpad if those come out
    whole.
-4. **The cursor after a ratio change (R9).** The wave 0 spike measures whether grd sends its
+4. **The cursor after a ratio change (R9).** The wave 0 spike measures whether GNOME Remote Desktop sends its
    pointers again.
    - **If it does not,** the ratio history is kept, at the price of core's "foreign" rule. That
      rule was tested on the desktop client of the time, but it could take an application's
@@ -1417,13 +1417,13 @@ The checks are automated, as item 7's were.
    Wave 2 keeps every `Desk` test unchanged. Step 1 keeps item 7's C run tests unchanged, over
    a fake `layout_desktop` that computes rather than looks up. Wave 3 reruns item 7's harness.
 6. **The desktop client's home window (R12).** A server that mapped one surface across two
-   monitors would be cut at the first. grd does not do that, and the page already assumes it.
-   The desktop client was checked against grd only.
+   monitors would be cut at the first. GNOME Remote Desktop does not do that, and the page already assumes it.
+   The desktop client was checked against GNOME Remote Desktop only.
 7. **A zero scale pair (D3).** MS-RDPEDISP 2.2.2.2.1 says the server MUST ignore it, and does
    not say what scale the desktop then has.
    - The page sends a zero pair only to a desktop last asked for 100% or for no scale. There,
      "kept" and "reset to 100%" are the same outcome.
-   - grd already gets zero pairs from `Desk::follow`, as it did from the desktop client of the
+   - GNOME Remote Desktop already gets zero pairs from `Desk::follow`, as it did from the desktop client of the
      time.
    - The wave 1 desk check reads the bytes sent and GNOME's scale, and watches for an ended
      session. It cannot see what a server does with a zero pair sent to a desktop at 200%,
@@ -1437,7 +1437,7 @@ The checks are automated, as item 7's were.
    - the whole, by the desk loop.
 
    `layout_desktop`'s fake computes its answer, so C's run tests exercise real layouts.
-9. **Wasm memory.** An `ImageData` from the wasm is a view of its memory, and the next call
+9. **The wasm's memory.** An `ImageData` from the wasm is a view of its memory, and the next call
    that grows memory detaches it. `onPointerUpdate` copies the pixels first, as C's handler
    does (WASM-04), and the guard checks for `image.data.slice()` before `pointer_update`.
 10. **Other work in flight.** As this is written the only other work is the clipboard's spike, a
@@ -1482,7 +1482,7 @@ wave 0's spikes, under the maintainer's go-ahead of the same day.
 4. **R8:** one window takes pointer events with capture. Built: the spike found fractional
    positions from OS input (below), so no trackpad sample is needed.
 5. **R9:** core's resampling replaces `drawImage`, and the cursor cache gets every ratio the
-   session's desktop has been asked at, since the spike found that grd does not send its
+   session's desktop has been asked at, since the spike found that GNOME Remote Desktop does not send its
    pointers again after a scale change (below).
 6. **R10:**
    - a visible side of 0 draws nothing;
@@ -1503,7 +1503,7 @@ wave 0's spikes, under the maintainer's go-ahead of the same day.
 
 Run unattended at the desk (the desk harness): the `desk` tool's new `move`,
 `move-by`, `down`, `up`, `drag` and `arrange`, the R8 spike in `r8_spike.py`, and the R9
-and R12 spikes as steps of `geom_desk_auto.py`, against grd 51 on testhost with master as of 2026-10-02.
+and R12 spikes as steps of `geom_desk_auto.py`, against GNOME Remote Desktop 51 on testhost with master as of 2026-10-02.
 
 - **R8: OS-made fractional moves reach `pointermove` with their fraction, and `mousemove`
   without it.** A loopback page with no session in the harness's Chrome at 100% zoom, 900 x
@@ -1513,11 +1513,11 @@ and R12 spikes as steps of `geom_desk_auto.py`, against grd 51 on testhost with 
   fractional), and the 15 `mousemove` events gave 450, 450, 450, 450, 451, ... 453 (none
   fractional), truncated. So pointer events carry what a pointer device gives below a CSS
   px, at 1x as well as 2x, and the page's `mousemove` listeners lose it.
-- **R9: grd does not send its pointers again after a scale change.** One window, Fit, density
+- **R9: GNOME Remote Desktop does not send its pointers again after a scale change.** One window, Fit, density
   on, on the laptop, `?log=debug`, logged in as the test account. The pointer was moved over
   six places of the desktop after each change, and core's `[fastpath] update_code=` lines
   were read from the change to 10 s after it.
-  - At login (200%), grd sent its pointer as a 16,401-byte chain (a 64 x 64 image) and then
+  - At login (200%), GNOME Remote Desktop sent its pointer as a 16,401-byte chain (a 64 x 64 image) and then
     cached index updates (`0x0a`).
   - Density off (3600 x 1998 at 200% to 1800 x 998 at 100%): no pointer update at all.
   - Density on again (back to 200%): none.
@@ -1545,7 +1545,7 @@ and R12 spikes as steps of `geom_desk_auto.py`, against grd 51 on testhost with 
 ## Wave 3's scrollbar check (2026-10-02)
 
 Run right after step 2 (on the page track's branch), unattended: `geom_desk_auto.py`'s
-`page-scrollbar`, one window, Fit, density on, logged at grd's greeter. Sixteen
+`page-scrollbar`, one window, Fit, density on, logged at GNOME Remote Desktop's greeter. Sixteen
 configurations (the external display at 25 to 175% zoom, the laptop at 67, 100, 110 and 125%), each with a
 sample right after Connect and 32 window sizes a point apart, each read once the canvas had
 settled.
@@ -1581,7 +1581,7 @@ a fixer after it, and merged one branch at a time; `make check` passed on testho
 Mac after each wave (113 test binaries at the end), and `wasm-pack test --headless
 --firefox remo-wasm` on testhost after waves 2 and 3 (`canvas_browser` 10, `deliver_browser`
 14, `desk_browser` 17 unchanged, `options_browser` 19, `transport_browser` 11). The desk
-checks ran unattended (the desk harness's `geom_desk_auto.py`), against grd 51 on
+checks ran unattended (the desk harness's `geom_desk_auto.py`), against GNOME Remote Desktop 51 on
 testhost, each judged by the page's own numbers, the bytes sent or the screen's pixels.
 
 - **D3, wave 1.** The bytes of every DISPLAYCONTROL_MONITOR_LAYOUT_PDU the page sent, read
@@ -1591,7 +1591,7 @@ testhost, each judged by the page's own numbers, the bytes sent or the screen's 
   did every resize after it, and on the external display every resize sent 100/100. On the branch: 200/100
   at 200%, 100/100 once when density went off and zeros for the resize after, 200/100 when it
   came back on, 100/100 once on the move to the external display and zeros for three resizes there. Every
-  request was answered, GNOME's scale followed (2, 1, 2, 1), and grd's journal had no ended
+  request was answered, GNOME's scale followed (2, 1, 2, 1), and GNOME Remote Desktop's journal had no ended
   session or refused layout. Core's line now says `with no scale`.
 - **R12, wave 2.** The stacked `--multimon` run of wave 0 on the branch: the external display's window held
   its own picture after login, with the overview open and closed, and a minute later, after
@@ -1609,7 +1609,7 @@ testhost, each judged by the page's own numbers, the bytes sent or the screen's 
   sent `[1 down, 2 down, 2 up, 1 up]`. In Safari, one window, the clock click opened the
   calendar too. (A right click on GNOME's empty desktop shows no menu, so the chord was
   judged by the wire.)
-- **D2 and R9, wave 3.** On the laptop at 2x every cursor grd sent (64 x 64) showed as a
+- **D2 and R9, wave 3.** On the laptop at 2x every cursor GNOME Remote Desktop sent (64 x 64) showed as a
   32 x 32 PNG, and after density was turned off mid-session still 32 x 32, the image drawn
   for 2 shown at the ratio it was drawn for.
 - **R10 and R11, wave 3.** In A at 2x the right monitor's first columns held its own picture

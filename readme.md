@@ -23,11 +23,11 @@
 
 ## What is remo
 
-With remo, you can connect to any supported [rdp](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/5073f4ed-1e93-45e1-b039-6e30c385867c)
+With remo, you can connect to any supported [RDP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/5073f4ed-1e93-45e1-b039-6e30c385867c)
 server directly from your browser.
 
-Normally you would need a remote desktop client, such as [windows' remote
-desktop connection](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/how-to-use-remote-desktop) or [remmina](https://remmina.org/), and use it to connect straight to the other
+Normally you would need a remote desktop client, such as [Windows' Remote
+Desktop Connection](https://support.microsoft.com/en-us/windows/experience/connectivity-networking/how-to-use-remote-desktop) or [Remmina](https://remmina.org/), and use it to connect straight to the other
 computer. With remo you will only need a modern browser.
 
 <p align="center">
@@ -65,7 +65,7 @@ computer. With remo you will only need a modern browser.
 - Not a VPN or a general tunnel. It only reaches the RDP servers you allow,
   and only carries RDP.
 - Not an RDP server. The computer you connect to needs its own, such as
-  gnome-remote-desktop's Remote Login, xrdp or Windows' Remote Desktop.
+  GNOME Remote Desktop's Remote Login, xrdp or Windows' Remote Desktop.
 
 ## Features
 
@@ -120,9 +120,9 @@ computer. With remo you will only need a modern browser.
 
 | Server | Status |
 |---|---|
-| [gnome-remote-desktop](https://gitlab.gnome.org/GNOME/gnome-remote-desktop) | Tested daily ([grd 51](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/tags/51.0), [Fedora](https://fedoraproject.org/) 45, H.264 through [NVENC](https://developer.nvidia.com/video-codec-sdk)); in the lab, grd 51 on Fedora 45 and grd 46 on [Ubuntu](https://ubuntu.com/) 24.04 without a hardware encoder |
+| [GNOME Remote Desktop](https://gitlab.gnome.org/GNOME/gnome-remote-desktop) | Tested daily ([GNOME Remote Desktop 51](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/tags/51.0), [Fedora](https://fedoraproject.org/) 45, H.264 through [NVENC](https://developer.nvidia.com/video-codec-sdk)); in the lab, GNOME Remote Desktop 51 on Fedora 45 and GNOME Remote Desktop 46 on [Ubuntu](https://ubuntu.com/) 24.04 without a hardware encoder |
 | [xrdp](https://github.com/neutrinolabs/xrdp) | Tested in the lab: xrdp 0.10.1 with xorgxrdp 0.10.2, [Debian](https://www.debian.org/) 13 |
-| [windows](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds) | Tested in the lab: Windows 10 22H2, Windows 11 26H2, Windows Server 2016 with its updates, Windows Server 2019 and 2025 |
+| [Windows](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/welcome-to-rds) | Tested in the lab: Windows 10 22H2, Windows 11 26H2, Windows Server 2016 with its updates, Windows Server 2019 and 2025 |
 | Windows without the May 2018 updates; Windows Server 2012 R2 and Windows 8.1 | [refused](docs/compatibility.md#windows) |
 
 Every codec these servers send is decoded, and in the lab each server is
@@ -141,7 +141,7 @@ each server and browser, with workarounds for known issues.
 ## Install
 
 The quickest way to run remo is its container image, on the computer you want
-to reach, with gnome-remote-desktop's Remote Login turned on:
+to reach, with GNOME Remote Desktop's Remote Login turned on:
 
 1. Find the server's pin, a fingerprint of its key:
 
@@ -188,7 +188,7 @@ before anything reaches remo. The gateway then also handles HTTPS
 with a real certificate, and remo listens on loopback behind it, its own
 default.
 
-- The [step-by-step guide to deploying with cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md)
+- The [step-by-step guide to deploying with Cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md)
   sets up sign-in with Google through Cloudflare Access and a tunnel from
   anywhere, and nginx with basic authentication on your own network.
 - The [proxy reference](docs/proxy.md#behind-an-auth-gateway) says
@@ -237,7 +237,7 @@ For people running remo:
   starting it at boot, and building it yourself
 - [configuration guide](docs/configuration.md): the proxy's flags,
   remo-client's address parameters, and logging
-- [deploying with cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md):
+- [deploying with Cloudflare and nginx](docs/example-deployment-nginx-cloudflare.md):
   a step-by-step guide to remo behind a gateway
 - [proxy reference](docs/proxy.md): every check and flag of the proxy
 - [compatibility](docs/compatibility.md): the servers and browsers remo works

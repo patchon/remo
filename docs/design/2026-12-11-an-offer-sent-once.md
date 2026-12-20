@@ -20,7 +20,7 @@ paste.
   was already offered, and core's echo rule compares an offer only with what
   the remote desktop last delivered, never with its own offer still held.
   Every offer sent is a new Format List (MS-RDPECLIP 2.2.3.1).
-- **gnome-remote-desktop drops its copy at every client Format List**: it
+- **GNOME Remote Desktop drops its copy at every client Format List**: it
   aborts its requests and forgets what it fetched of the client's clipboard
   (`grd-clipboard-rdp.c`, read in 51.0, lines 1015 to 1022), and asks
   for an offered text as the list arrives, so each list uploaded the whole
@@ -43,7 +43,7 @@ already can be found so.** The first version of this change held every offer
 equal to the one core holds offered, and the change's review (2026-12-11,
 four reviewers, each finding checked by another) found three faults in it:
 
-- **A copy the server does not announce.** gnome-remote-desktop sends a client
+- **A copy the server does not announce.** GNOME Remote Desktop sends a client
   no Format List for a copy on the remote desktop that offers none of the
   eleven types it knows (`grd-session.c`, 51.0, lines 1172 to 1215:
   text/plain, text/plain;charset=utf-8, UTF8_STRING, text/html, image/bmp,
@@ -61,7 +61,7 @@ four reviewers, each finding checked by another) found three faults in it:
   though the remote clipboard is still ours. Every later paste of the text was
   still offered, let its keys go at once, and the application's request had
   the whole text cross again, late again.
-- **The few milliseconds after the server's answer.** gnome-remote-desktop asks
+- **The few milliseconds after the server's answer.** GNOME Remote Desktop asks
   for an offered text 5 to 6 ms after it answers the list. A paste in that gap
   read the list answered with nothing leaving and let its keys go ahead of the
   text it had yet to ask for.
@@ -124,7 +124,7 @@ are, and the server's requests are answered from it as before.
 **The paste's hold** lets a still-offered paste's keys go at `left` while
 something leaves; at once with the list answered and the data asked for;
 `PASTE_ASKED_MS` (150 ms) after a list answered and not yet asked for, as
-after an offer sent's answer, so that gnome-remote-desktop's request, a few
+after an offer sent's answer, so that GNOME Remote Desktop's request, a few
 milliseconds behind its answer, holds them until its text has left; and
 otherwise as after an offer sent. It matches an offer's outcome to its own
 offer by the offer's place in the page's record of the remote clipboard
@@ -141,7 +141,7 @@ already offered, N refused`, and `already offered` in Images.
 
 ## 4. On real servers
 
-- **gnome-remote-desktop**: the copy it fetched at the automatic offer stays
+- **GNOME Remote Desktop**: the copy it fetched at the automatic offer stays
   valid, so the paste is served from it; a text whose fetch took longer than
   its 4 s keeps its held last chunk, which the application's own request
   then sends at once.
@@ -163,7 +163,7 @@ the review (section 3), one run each:
 On the lab's LAN a second crossing of 2 MB costs little time (master's paste
 crossed in 0.12 s, this build's in 0.09 s); on an upload as slow as the
 maintainer's it is the whole text again before the paste's keys go, and a
-text past gnome-remote-desktop's 4 s then meets the late text's workaround a
+text past GNOME Remote Desktop's 4 s then meets the late text's workaround a
 second time.
 
 The clipboard checks the change could touch pass on lab-grd-fedora with it,
@@ -184,7 +184,7 @@ an image and its handle identity).
 - The mark relies on the browser saying `clipboardchange` for each copy made
   here: a new copy of the very text core holds that Chrome did not report
   would be pasted as still offered, and after a copy on the remote desktop
-  that gnome-remote-desktop did not announce the remote desktop would paste
+  that GNOME Remote Desktop did not announce the remote desktop would paste
   its own. Chrome reports a copy whenever the system clipboard changes; this
   was read, not measured.
 - Without automatic mode a second paste of one text sends it again.

@@ -84,7 +84,7 @@ Recommended: no.
 **Decided by the maintainer, 2026-11-06:** no.
 
 ### RD-12 Suppress Output while the tab is hidden (R2-20, P-34)
-Decoding and network drop to nothing in a hidden tab, but grd's round-trip pings stop with the
+Decoding and network drop to nothing in a hidden tab, but GNOME Remote Desktop's round-trip pings stop with the
 pictures and the proxy's idle timeout then ends a session hidden longer than it.
 Recommended: after the release, a spike first.
 **Decided by the maintainer, 2026-11-06:** after the release, a spike first.

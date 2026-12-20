@@ -18,7 +18,7 @@ mode reads local images (a mark on the page's writes, where ClipboardItem
 takes web custom formats); CF_DIBV5 with alpha offered; JPEG and GIF both
 ways, a pasted one as itself. Still out, each for a reason the design gives:
 TIFF, GIF animation, HTML with pictures, 1 to 16 bpp and run-length DIBs,
-CF_DIBV5 alpha into a remote that is grd (it ignores the entry). Before:
+CF_DIBV5 alpha into a remote that is GNOME Remote Desktop (it ignores the entry). Before:
 Automatic mode reading local images (A2: Chrome transcodes the PNG it writes,
 so the echo digest cannot see the page's own write); offering `CF_DIBV5` with
 alpha; HTML (`0xD010`) and other image formats (JPEG, GIF, TIFF, low-depth
@@ -31,7 +31,7 @@ step").
 [What the page says while it
 connects](docs/design/2026-10-30-connect-progress.md): the Status Info PDU
 and the Save Session Info PDU are read blind but to the spec (fixtures from
-its layout and a property each), gnome-remote-desktop sends neither, and the
+its layout and a property each), GNOME Remote Desktop sends neither, and the
 logon-error words name the type until a Windows server shows which it sends
 (the design's open item 1). Read off the suite's recordings on 2026-11-21
 (`session_replay` at `debug` over w10, w11, ws2016, ws2019 and ws2025): an
@@ -60,12 +60,12 @@ directly and weakens SEC-01's rule, so it needs its own design.
 
 ### AVC444 v1 chroma frames are refused, not combined
 
-gnome-remote-desktop never sends AVC444 to this client, so the test needs
+GNOME Remote Desktop never sends AVC444 to this client, so the test needs
 another server (a Windows server that picks v1): measured 2026-11-02
-against grd 51.0 on testhost, a spike logging each WireToSurface1's codec id
+against GNOME Remote Desktop 51.0 on testhost, a spike logging each WireToSurface1's codec id
 over a signed-in session with a flooded terminal saw 799 pictures, every one
 AVC420 (`0x000B`), none AVC444 (`0x000E`) or AVC444v2 (`0x000F`), though
-grd's journal says it accepts our capability set 10.7 with AVC444 allowed
+GNOME Remote Desktop's journal says it accepts our capability set 10.7 with AVC444 allowed
 (`CapsAdvertise ... H264 (AVC444): true`). The spike was reverted. LC=2 of
 AVC444 (0x000E) needs the MS-RDPEGFX 3.3.8.3.2 auxiliary layout, which
 differs from v2's 3.3.8.3.3; until it is implemented and checked against a
@@ -95,7 +95,7 @@ should say which codec through the session's status, once a channel as its
 warning is, and the loading view say it in `noPicture`'s place ([a picture
 from every server](docs/design/2026-11-16-a-picture-from-every-server.md),
 section 5). No server of the round reaches it since Progressive is decoded (a
-gnome-remote-desktop without a hardware encoder was the case this item first
+GNOME Remote Desktop without a hardware encoder was the case this item first
 named, 2026-11-08); it is for the next codec
 
 ### A 4K first frame in Progressive holds the browser's main thread for 0.6 s
@@ -103,7 +103,7 @@ named, 2026-11-08); it is for the next codec
 Measured on 2026-11-16 ([a picture from every
 server](docs/design/2026-11-16-a-picture-from-every-server.md), section 6):
 two tasks of about 360 ms and 250 ms at 3880 x 2192 from a
-gnome-remote-desktop without a hardware encoder; 65 ms at 1280 x 800; a tile
+GNOME Remote Desktop without a hardware encoder; 65 ms at 1280 x 800; a tile
 costs about 60 microseconds natively, `cargo bench -p remo-core --bench
 gfx_codecs`). First the cost of a `Bitmap` and a draw call a tile in the
 page's path (one bitmap a region, or drawing from the surface), then decoding
