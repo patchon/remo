@@ -736,13 +736,28 @@ class Run:
                 br.press_key(self.page, "Digit" + ch)
             elif ch.isalpha() and ch.isascii():
                 if ch.isupper():
+                    # Shift's flag on every event while it is down, as
+                    # browser_repro's type_text gives it: the page lets go of
+                    # a modifier an event says is up.
                     br.key_event(
-                        self.page, "keyDown", "ShiftLeft", "Shift", 16
+                        self.page,
+                        "keyDown",
+                        "ShiftLeft",
+                        "Shift",
+                        16,
+                        modifiers=8,
                     )
                     br.key_event(
-                        self.page, "keyDown", "Key" + ch, ch, ord(ch), ch
+                        self.page, "keyDown", "Key" + ch, ch, ord(ch), ch, 8
                     )
-                    br.key_event(self.page, "keyUp", "Key" + ch, ch, ord(ch))
+                    br.key_event(
+                        self.page,
+                        "keyUp",
+                        "Key" + ch,
+                        ch,
+                        ord(ch),
+                        modifiers=8,
+                    )
                     br.key_event(self.page, "keyUp", "ShiftLeft", "Shift", 16)
                 else:
                     br.press_key(self.page, "Key" + ch.upper())

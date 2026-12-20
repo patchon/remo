@@ -1295,9 +1295,17 @@ def type_text(page, text):
             press_key(page, "Digit" + ch)
         elif ch.isalpha() and ch.isascii():
             if ch.isupper():
-                key_event(page, "keyDown", "ShiftLeft", "Shift", 16)
-                key_event(page, "keyDown", "Key" + ch, ch, ord(ch), ch)
-                key_event(page, "keyUp", "Key" + ch, ch, ord(ch))
+                # Every event made while Shift is down says so (its
+                # `modifiers`, Shift's 8), as a keyboard's do: the page lets
+                # go of a modifier an event says is up (docs/design/
+                # 2026-12-18-a-modifier-the-browser-never-let-go.md), and
+                # without the flag it let go of Shift before each capital, so
+                # a sign-in typed its password in lower case (2026-12-20).
+                key_event(
+                    page, "keyDown", "ShiftLeft", "Shift", 16, modifiers=8
+                )
+                key_event(page, "keyDown", "Key" + ch, ch, ord(ch), ch, 8)
+                key_event(page, "keyUp", "Key" + ch, ch, ord(ch), modifiers=8)
                 key_event(page, "keyUp", "ShiftLeft", "Shift", 16)
             else:
                 press_key(page, "Key" + ch.upper())
