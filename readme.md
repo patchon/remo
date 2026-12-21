@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#compatibility">Compatibility</a> ·
   <a href="#install">Install</a> ·
@@ -20,6 +21,13 @@
 </p>
 
 ---
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/gnome-desktop-dark.webp">
+    <img src="docs/images/screenshots/gnome-desktop-light.webp" alt="A GNOME desktop in a browser tab, with Files, a terminal and remo's session bar over the top">
+  </picture>
+</p>
 
 ## What is remo
 
@@ -66,6 +74,48 @@ computer. With remo you will only need a modern browser.
   and only carries RDP.
 - Not an RDP server. The computer you connect to needs its own, such as
   GNOME Remote Desktop's Remote Login, xrdp or Windows' Remote Desktop.
+
+## Screenshots
+
+Connect from the card, with your most recent connections a click away:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/card-dark.webp">
+    <img src="docs/images/screenshots/card-light.webp" width="420" alt="remo's card: Connect to, Password, Connect, and five saved connections">
+  </picture>
+</p>
+
+Windows 11 in the same browser tab, its Start menu and all:
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows-start-dark.webp">
+    <img src="docs/images/screenshots/windows-start-light.webp" alt="Windows 11's Start menu open in remo">
+  </picture>
+</p>
+
+The sound from the remote desktop, drawn as it plays:
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/sound-dark.webp">
+    <img src="docs/images/screenshots/sound-light.webp" alt="The session's Sound settings, with the Visualizer drawing the sound that plays">
+  </picture>
+</p>
+
+On a phone, with the session bar where your thumb is:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/phone-dark.webp">
+    <img src="docs/images/screenshots/phone-light.webp" width="560" alt="remo on a phone: the card, and a session with the session bar at the bottom">
+  </picture>
+</p>
+
+> [!TIP]
+> [All the screenshots](docs/screenshots.md) show the settings, Monitor, Logs
+> and GNOME's overview too, in both themes.
 
 ## Features
 
@@ -228,6 +278,8 @@ For people using remo:
 - [client guide](docs/client.md): connecting, the session bar, every
   setting, and remo on a phone
 - [features](docs/features.md): everything remo can do
+- [screenshots](docs/screenshots.md): remo on GNOME, on Windows 11 and on a
+  phone
 
 For people running remo:
 
