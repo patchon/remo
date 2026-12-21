@@ -3,10 +3,13 @@
 # Versioned pre-commit hook. Enable once per clone with:
 #   git config core.hooksPath .githooks
 #
-# Runs fmt --check and the workspace clippy, a fast subset of `make lint`
+# Refuses staged files that name a term of the private list
+# (.githooks/private_terms.py; CLAUDE.md, Working rules), then runs
+# fmt --check and the workspace clippy, a fast subset of `make lint`
 # (which also runs clippy per crate, BT-D4, and cargo doc -D warnings);
 # `make check` stays the gate. Skip in an emergency with
-# `git commit --no-verify`.
+# `git commit --no-verify`, which the pre-push hook's own check still
+# catches before the commit leaves.
 #
 # Written to Google's Shell Style Guide, and held to shellcheck.
 
@@ -16,6 +19,8 @@ main() {
   local top tool staged
   top="$(git rev-parse --show-toplevel)"
   cd "${top}"
+
+  python3 .githooks/private_terms.py staged
 
   # Nothing to check unless the commit touches Rust code or a manifest.
   staged="$(git diff --cached --name-only --diff-filter=ACMR)"

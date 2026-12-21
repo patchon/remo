@@ -954,11 +954,13 @@ class ScriptStyle(unittest.TestCase):
 
     def test_the_tree_has_its_shell_scripts(self):
         """The guard above finds scripts by their first line: it sees the
-        four the tree has, so it would see a fifth."""
+        six the tree has, so it would see a seventh."""
         self.assertEqual(
             tracked_shell_scripts(),
             [
+                ".githooks/commit-msg",
                 ".githooks/pre-commit",
+                ".githooks/pre-push",
                 "container/entrypoint.sh",
                 "remo-proxy/tests/fixtures/make-certs.sh",
                 "tools/fuzz_run.sh",

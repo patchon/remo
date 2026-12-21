@@ -776,7 +776,8 @@ fmt:
 # its rules in full so that every release of ruff gives the same answer.
 # Either tool missing fails the gate rather than skipping it, as a missing
 # JavaScript runtime fails test_js.
-SHELL_SCRIPTS := .githooks/pre-commit container/entrypoint.sh \
+SHELL_SCRIPTS := .githooks/commit-msg .githooks/pre-commit .githooks/pre-push \
+	container/entrypoint.sh \
 	remo-proxy/tests/fixtures/make-certs.sh tools/fuzz_run.sh
 
 lint_scripts:
@@ -852,6 +853,7 @@ test_tools:
 	$(STEP) python3 -m doctest tools/suite/devices.py
 	$(STEP) python3 -m doctest tools/suite/live_usb.py
 	$(STEP) python3 -m doctest tools/usb_gadget.py
+	$(STEP) python3 -m doctest .githooks/private_terms.py
 	$(STEP) python3 tools/makefile_test.py
 	$(STEP) python3 tools/container_test.py
 
