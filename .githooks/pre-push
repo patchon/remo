@@ -4,7 +4,9 @@
 #   git config core.hooksPath .githooks
 #
 # Refuses a push whose commits, files or tag name a term of the private
-# list (.githooks/private_terms.py; CLAUDE.md, Working rules), so that a
+# list (.githooks/private_terms.py), or whose commit messages name a
+# commit by a hash that no history here holds and the message does not
+# link (.githooks/commit_refs.py; CLAUDE.md, Working rules), so that a
 # commit made past the other hooks, or in another clone, is caught before
 # it leaves this machine.
 #
@@ -13,18 +15,22 @@
 set -euo pipefail
 
 #######################################
-# Hold everything the push adds to the private list.
+# Hold everything the push adds to the private list, and its commit
+# messages' hashes to the history.
 # Arguments:
 #   The remote's name and its URL, as git gives them.
 # Inputs:
 #   The refs being pushed, one a line, on standard input.
 # Returns:
-#   Non-zero when the push adds a private term.
+#   Non-zero when the push adds a private term or a hash no history
+#   here holds.
 #######################################
 main() {
-  local top
+  local top refs
   top="$(git rev-parse --show-toplevel)"
-  python3 "${top}/.githooks/private_terms.py" push "$1"
+  refs="$(cat)"
+  python3 "${top}/.githooks/private_terms.py" push "$1" <<<"${refs}"
+  python3 "${top}/.githooks/commit_refs.py" push "$1" <<<"${refs}"
 }
 
 main "$@"

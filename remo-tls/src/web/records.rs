@@ -434,7 +434,7 @@ mod tests {
 
     // A TLS 1.2 record of AES-128-GCM sealed at sequence number 5 by
     // another implementation (Python's `cryptography`, AESGCM), under the
-    // key 10..1f, the salt a0a1a2a3 and the explicit nonce 5, over RFC 5246
+    // key 10..1f, the salt a0..a3 and the explicit nonce 5, over RFC 5246
     // section 6.2.3.3's additional data.
     const TLS12_KEY: &[&str] = &["101112131415161718191a1b1c1d1e1f"];
     const TLS12_SALT: &[&str] = &["a0a1a2a3"];

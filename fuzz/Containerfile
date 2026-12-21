@@ -11,8 +11,9 @@
 
 # Rust nightly on Debian 13, slim, pinned by the digest of its image index,
 # which names every architecture's image; its rustc is 1.102.0-nightly
-# (fb83c26bd 2026-12-12). Change the tag and its digest together: the
-# digest is what is pulled.
+# (fb83c26bd 2026-12-12,
+# https://github.com/rust-lang/rust/commit/fb83c26bd). Change the tag and
+# its digest together: the digest is what is pulled.
 ARG REGISTRY=docker.io/rustlang
 ARG RUST_TAG=nightly-trixie-slim
 ARG RUST_SHA=2bb7de1d45e3ace30159ed403b5c23431e967802fad01393b7361c3a390c8af0

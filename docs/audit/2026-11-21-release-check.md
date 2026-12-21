@@ -1,6 +1,6 @@
 # Audit 2026-11-21: a check before the first release
 
-Scope: master as it stood on the evening of 2026-11-21 (`d0253cb`), held to
+Scope: master as it stood on the evening of 2026-11-21 (`ff26901`), held to
 what a release needs (CLAUDE.md, Releases and Working rules): the release
 documents against the code, and everything that can be tested without a
 person. Asked for by the maintainer for the night ("is there anything you
@@ -27,9 +27,9 @@ ignores; the scripts that made them are beside them.
 | RC-4 | The development guide listed seven browser suites (there are eight, `webcrypto_browser`), nine benches of core's (ten, `gfx_codecs`), eighteen fuzz targets (25), and said nothing of the test suite. | `docs/development.md` | Corrected, with a section on the suite's targets. |
 | RC-5 | The proxy's README said the relay ignores every text message. It acts on three of the page's: the note on how the session before ended, the debug lines under `--log-browser-debug`, and the ping it answers. | `remo-proxy/readme.md`, How a session ends | Corrected. |
 | RC-6 | `rustix` 1.1.5 has an advisory, RUSTSEC-2026-0486 (unsound, its xattr functions). It is in the lock through `proptest`'s `tempfile` alone, a dev-dependency: nothing that ships compiles it in. `cargo audit` finds no vulnerability in either lock (1555 advisories, 266 and 71 crates). | `Cargo.lock` | Corrected 2026-11-22: `cargo update -p rustix`, to 1.1.6, the advisory's patched version. cargo 1.99 also moved four Windows-only entries from `windows-sys` 0.61.2 to 0.52.0, both already in the lock; nothing built here or shipped compiles either. |
-| RC-7 | The README's sample of one whole session's log was of 2026-11-07. The page has since come to fetch more files (the robot's pictures), so a session today writes more `http` lines than the sample showed. | `readme.md`, Logging | Corrected 2026-11-22: recorded again against testhost's own server with the command the README gives, a proxy of `d0253cb` and `tools/perf_session.py` signing the test account in and out. Six more `http` lines, and the WebSocket layer's `start_send error` line at a browser's close is gone; every other line has the shape it had. |
+| RC-7 | The README's sample of one whole session's log was of 2026-11-07. The page has since come to fetch more files (the robot's pictures), so a session today writes more `http` lines than the sample showed. | `readme.md`, Logging | Corrected 2026-11-22: recorded again against testhost's own server with the command the README gives, a proxy of `ff26901` and `tools/perf_session.py` signing the test account in and out. Six more `http` lines, and the WebSocket layer's `start_send error` line at a browser's close is gone; every other line has the shape it had. |
 | RC-8 | The sound check fails on GNOME Remote Desktop on Fedora in about half its runs: 7 of the 13 runs that played, the night of 2026-11-21, where the same check passed 7 of 7 on GNOME Remote Desktop on Ubuntu and once each on Windows 10, 11, Server 2025 and xrdp. The tone has holes of 256 samples of silence, which are in the Opus packets the server sent and in the guest's own sound output before GNOME Remote Desktop captures it. | The lab's Fedora guest (GRD-SW) | Cause found 2026-11-22, below: GNOME Remote Desktop makes the guest's audio run in cycles of 256 samples, a remote session's audio threads get no real-time priority, and on this guest they miss cycles. Not remo's to correct; the check stays as it is. The lab's guest is given that priority since 2026-11-22 (the lab's template), and the check passes there: 7 of the 7 runs that played. Open: whether to report it upstream. |
-| RC-9 | A tag `v0.1.0` exists already, here and on origin: a tag of 2026-11-09 on `c3d31d1`, which master was 219 commits past on 2026-11-22. The changelog describes master (the bitmap codecs, the Windows servers, the test suite, the browser's own AES-GCM), not that commit, and `make image_push` gives an image `:0.1.0` only from the tagged commit. The registry holds an image of that commit too, pushed 2026-11-09 as `:c3d31d15`, `:0.1.0` and `:latest`, its package private as the repository is; no GitHub release exists. This check did not look at the tags or the registry on the night, and its Not checked said the image is not pushed. Found 2026-11-22, when the maintainer asked what the changelog's date was about. | `git tag`, `changelog.md`, ghcr.io | Corrected 2026-11-22, the maintainer's choice (the other was a first release named 0.2.0): the changelog's heading gives 2026-11-22, and the tag is moved to the merge this row came with, the old one (tag object `bdbfba3`) deleted here and on origin; nobody outside had the tag, the repository being private. Open: the registry's `:0.1.0` and `:latest` are still the image of `c3d31d1` until `make image_push` runs from the tagged commit, which waits for the maintainer's word with the rest of the release; a commit after the tag moves it again. |
+| RC-9 | A tag `v0.1.0` exists already, here and on origin: a tag of 2026-11-09 on `5fe5e0f`, which master was 219 commits past on 2026-11-22. The changelog describes master (the bitmap codecs, the Windows servers, the test suite, the browser's own AES-GCM), not that commit, and `make image_push` gives an image `:0.1.0` only from the tagged commit. The registry holds an image of that commit too, pushed 2026-11-09 as `:c3d31d15` (the commit's name before the history was rewritten on 2026-12-21), `:0.1.0` and `:latest`, its package private as the repository is; no GitHub release exists. This check did not look at the tags or the registry on the night, and its Not checked said the image is not pushed. Found 2026-11-22, when the maintainer asked what the changelog's date was about. | `git tag`, `changelog.md`, ghcr.io | Corrected 2026-11-22, the maintainer's choice (the other was a first release named 0.2.0): the changelog's heading gives 2026-11-22, and the tag is moved to the merge this row came with, the old tag deleted here and on origin; nobody outside had the tag, the repository being private. Open: the registry's `:0.1.0` and `:latest` are still the image of `5fe5e0f` until `make image_push` runs from the tagged commit, which waits for the maintainer's word with the rest of the release; a commit after the tag moves it again. |
 
 ## RC-8: holes in the sound from GNOME on Fedora
 
@@ -171,7 +171,7 @@ not unless its account is given it as above.
 
 Every recording at hand, 27 of them from eight servers (GNOME Remote Desktop
 on Fedora and on Ubuntu, xrdp, Windows 10 and 11, Windows Server 2016, 2019
-and 2025), through the page and the proxy of `d0253cb`, one run each
+and 2025), through the page and the proxy of `ff26901`, one run each
 (`suite.sh`, its lines in `summary.txt`, a log a recording):
 
 | Check | What it holds | Result |
@@ -250,14 +250,14 @@ it`. It did not happen again and was not looked into.
   this release, and no release waits for a check in Safari or Firefox
   (CLAUDE.md, Browser page).
 - The macOS gate, which is a Mac's own `make check`. Run since, on
-  2026-11-22, on `e2b418f` in a scratch copy of the commit: `make
+  2026-11-22, on `9edaf79` in a scratch copy of the commit: `make
   preflight`, the locked fetches of the workspace and the fuzz crate and
   `make check_timed` pass on macOS 26.7.1 on Apple Silicon with Rust
   1.99.1, no suite failing. The Mac's own default toolchain was 1.98.1,
   under the manifests' `rust-version`, so 1.99.1 was installed beside it.
 - GitHub's workflow, which runs only when started by hand.
 - The README's Container steps against the registry: the image there is
-  of `c3d31d1` (RC-9), not of master, so `podman run … ghcr.io/patchon/remo`
+  of `5fe5e0f` (RC-9), not of master, so `podman run … ghcr.io/patchon/remo`
   was run on the image built here.
 - Fedora 44: its packages were read (Rust 1.99.1 in its updates), nothing
   was built there.

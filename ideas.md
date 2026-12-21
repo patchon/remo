@@ -495,7 +495,7 @@ when its recorder pauses and resumes within milliseconds of starting. Two
 reports are drafted, with a reproduction that needs PipeWire's own tools
 alone: to GNOME Remote Desktop, not to set the property on that stream, since
 a pause already closes its channel and it loses nothing by it; and to
-PipeWire, to bring its commit 52b23384 to the 1.6 releases, with the second
+PipeWire, to bring its commit [52b23384](https://gitlab.freedesktop.org/pipewire/pipewire/-/commit/52b23384e06b3c95613431b02c208e73664a1efe) to the 1.6 releases, with the second
 order of events that commit does not close. Not sent: the maintainer's "not
 now" of 2026-12-04. The PipeWire rule in the [compatibility
 documentation](docs/compatibility.md#a-shared-microphone-can-stay-silent)

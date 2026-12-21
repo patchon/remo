@@ -118,7 +118,8 @@ impl LocalDisplay {
 /// (`grd_rdp_monitor_config_new_from_client_data`), and a desktop size there
 /// over 8192 either way closes the connection
 /// (`create_monitor_config_from_client_core_data`, then
-/// `rdp_peer_capabilities`; GNOME GitLab main at 8ef46be7, read 2026-09-26).
+/// `rdp_peer_capabilities`; GNOME GitLab main at 8ef46be7, read 2026-09-26:
+/// <https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/commit/8ef46be7>).
 /// So core's login makes Core Data's size the union only while it fits
 /// within 8192 each way, and the primary's size otherwise (decided
 /// 2026-10-03, MS-RDPBCGR 3.3.5.3.3): grd then serves one monitor, the

@@ -676,7 +676,7 @@ section kept (the tool's docstring says how), on a Mac. Code grew from 600,633 t
 1,306,389 bytes (+705,756) and the data section from 63,035 to 127,610 (+64,575),
 together +770,331, the shipped +768,034 within wasm-bindgen's few kilobytes of drift.
 By crate, code bytes: rustls 260,688; ring 151,221 (88,237 Rust and 62,984 C: P-256 and
-P-384 field arithmetic, ed25519, the bitsliced AES, X25519, the signature algorithms the
+P-384 field arithmetic, Ed25519, the bitsliced AES, X25519, the signature algorithms the
 verifiers accept); webpki 60,612 (12,396 of it the CRL parser, which nothing feeds a CRL
 but which the verifier links); `core` and `alloc` +87,776 (instantiations the TLS crates
 ask for: formatting, `Vec`, sorting); `remo_wasm` +75,845 (`Tunnel::feed` 45,493,

@@ -854,6 +854,8 @@ test_tools:
 	$(STEP) python3 -m doctest tools/suite/live_usb.py
 	$(STEP) python3 -m doctest tools/usb_gadget.py
 	$(STEP) python3 -m doctest .githooks/private_terms.py
+	$(STEP) python3 -m doctest .githooks/commit_refs.py
+	$(STEP) python3 .githooks/commit_refs.py tree
 	$(STEP) python3 tools/makefile_test.py
 	$(STEP) python3 tools/container_test.py
 

@@ -14,7 +14,7 @@ part at the old.
 
 The suite's motion check (the suite's design, 24) replays a recording at its
 own pace and reads the page's whole canvas at every animation frame. On
-master `0045e99`, the scrolled page under a video (the check's own run for
+master `c2afdbf`, the scrolled page under a video (the check's own run for
 xrdp and Server 2016, the spike before it for the two GNOMEs):
 
 | Recording | Pictures the page showed | Two frames in one |

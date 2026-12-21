@@ -225,7 +225,7 @@ as spike 3's were; the names below identify them.
    the Desk rounds a layout at login, since neither GNOME Remote Desktop nor MS-RDPBCGR asks for
    it (CLAUDE.md).
    - GNOME Remote Desktop's source takes such a monitor as asked and pads only inside the codec
-     (GNOME Remote Desktop main at 8ef46be7 and Mutter main at 50607074,
+     (GNOME Remote Desktop main at [8ef46be7](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/commit/8ef46be70ff55433576238955c18111eacd756b8) and Mutter main at [50607074](https://gitlab.gnome.org/GNOME/mutter/-/commit/50607074f7f40a6ad28245357e0eaf42c6deee59),
      read 2026-09-28):
      - its monitor config checks 200..8192 and nothing else
        (`grd-rdp-monitor-config.c`, 73-74);

@@ -125,7 +125,7 @@ The appendix lists what was looked at and not proposed.
   - https://github.com/FreeRDP/FreeRDP/issues/14538, "3.34.2: fragmented PDU
     checks reject every multi-chunk server channel PDU and stop cliprdr". It
     was filed by a KRdp user and closed on 2026-12-10 (milestone 3.35.0).
-  - Fixed on master by ad1dbac0a175c85d9158c8322167ce84369500e2, "Revert
+  - Fixed on master by [ad1dbac0](https://github.com/FreeRDP/FreeRDP/commit/ad1dbac0a175c85d9158c8322167ce84369500e2), "Revert
     "[utils,pdu-tracker] add fragmented PDU checks"" (2026-12-10). It changes
     `libfreerdp/utils/channel_pdu_tracker.c` only.
   - The newest release is still 3.34.2 (2026-12-07), so no release has the fix.
@@ -807,7 +807,7 @@ The appendix lists what was looked at and not proposed.
   (closed).
 - **Already reported:** not found. Searched "suspend-on-idle", "suspend state",
   "52b23384", "backport".
-  - 52b23384 (MR !2758, merged 2026-03-23, fixes #5026) is on master only.
+  - [52b23384](https://gitlab.freedesktop.org/pipewire/pipewire/-/commit/52b23384e06b3c95613431b02c208e73664a1efe) (MR !2758, merged 2026-03-23, fixes #5026) is on master only.
   - It is in no tag. The newest tag is 1.6.12 (2026-11-26), and it is not on the
     1.6 branch (checked through the API on 2026-12-14).
 - **Status:** to file. The draft is ready; it is the second part of the
@@ -924,7 +924,7 @@ The appendix lists what was looked at and not proposed.
   - #5702 (SEGV in cogl_texture_get_height after a screenshot, closed 2024) is
     a different path.
   - The code is unchanged on main: `src/shell-screenshot.c`, newest change
-    8c100ef8 on 2026-09-29.
+    [8c100ef8](https://gitlab.gnome.org/GNOME/gnome-shell/-/commit/8c100ef8fba043f7122b8bc21551d5a5a036046e) on 2026-09-29.
 - **Status:** to file.
 - **Report:**
 
@@ -1564,7 +1564,7 @@ the same channel, framed as a question) applies.
 - **Already reported:** fixed upstream.
   - Upstream issue #272, "Sometimes Remote Login cannot make handover to GDM
     login screen" (closed), was fixed by MR !387, "daemon-system: Watch for gdm
-    bus name before acquiring proxies" (merged 2026-03-14, commit 55f97649).
+    bus name before acquiring proxies" (merged 2026-03-14, commit [55f97649](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/commit/55f976492a7f2e6fb9b7ef011df46888d5f6b9ce)).
     The fix is in 50.0 and later and on the gnome-50 branch.
     https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/work_items/272
     https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/merge_requests/387
@@ -1640,7 +1640,7 @@ the same channel, framed as a question) applies.
 >
 > **Expected:** as with 3.34.1.
 >
-> **Upstream:** https://github.com/FreeRDP/FreeRDP/issues/14538, fixed on master by ad1dbac0a175c85d9158c8322167ce84369500e2 (reverts bea74d6847; touches only `libfreerdp/utils/channel_pdu_tracker.c`), milestone 3.35.0, not yet released.
+> **Upstream:** https://github.com/FreeRDP/FreeRDP/issues/14538, fixed on master by ad1dbac0a175c85d9158c8322167ce84369500e2 (reverts [bea74d6847](https://github.com/FreeRDP/FreeRDP/commit/bea74d6847ce868d3b9bb0de421e78beea8c0a84); touches only `libfreerdp/utils/channel_pdu_tracker.c`), milestone 3.35.0, not yet released.
 >
 > **Workaround:** `dnf versionlock` freerdp-libs and libwinpr at 3.34.1.
 

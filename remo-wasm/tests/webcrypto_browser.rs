@@ -52,7 +52,7 @@ const RFC8448_APP_PLAIN: &[&str] = &[
 ];
 
 // A TLS 1.2 record of AES-128-GCM sealed at sequence number 5 by Python's
-// `cryptography` (AESGCM), under the key 10..1f, the salt a0a1a2a3 and the
+// `cryptography` (AESGCM), under the key 10..1f, the salt a0..a3 and the
 // explicit nonce 5.
 const TLS12_KEY: &[&str] = &["101112131415161718191a1b1c1d1e1f"];
 const TLS12_SALT: &[&str] = &["a0a1a2a3"];

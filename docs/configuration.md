@@ -20,7 +20,7 @@ container and the standalone unit in the [installation guide](install.md) listen
 | **Help** | | |
 | `-h` | | Print every flag with one line each |
 | `--help` | | Print every flag with the reasons behind it |
-| `--version` | | Print the version and the commit it was built from, such as `remo-proxy 0.1.0 (1a2b3c4d 2026-11-09)` |
+| `--version` | | Print the version and the commit it was built from, such as `remo-proxy 0.1.0 (de68914c 2026-12-20)` |
 | `-V` | | The same as `--version` |
 | **Listening** | | |
 | `--listen <ADDR>` | `127.0.0.1:8081` | The address and port to listen on. Bind another address only on purpose: the proxy signs in nobody. |

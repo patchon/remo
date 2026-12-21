@@ -1,7 +1,7 @@
 # About's links, and a visualizer that fills its room
 
 Decided 2026-11-11, the maintainer's asks from screenshots of the phone
-(testhost's deployment of `6aebdcb`).
+(testhost's deployment of `d19dc06`).
 
 ## 1. The visualizer fills the Sound page
 

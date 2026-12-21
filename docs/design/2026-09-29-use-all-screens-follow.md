@@ -82,7 +82,7 @@ What it measured:
   the same layout, a known limit: GNOME's own monitor arrangement need not follow the
   layout sent. The surfaces and parts matched the request every time.
 
-What it read (GNOME Remote Desktop at 8ef46be7, the installed version):
+What it read (GNOME Remote Desktop at [8ef46be7](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/commit/8ef46be70ff55433576238955c18111eacd756b8), the installed version):
 - `disp_monitor_layout` (`grd-rdp-dvc-display-control.c`, 102) terminates the session,
   `ERRINFO_BAD_MONITOR_DATA`, for a layout PDU before the caps, for more monitors than
   MaxNumMonitors, and for a layout its monitor config refuses: a side outside 200..8192

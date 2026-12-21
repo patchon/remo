@@ -19,9 +19,9 @@ there:
    end, squeezing the title and subtitle into a column of a few words a
    line.
 4. About named the whole commit (40 characters, wrapping over two lines),
-   linked the source as `github.com/patchon/remo at c0ffee4d` (wrapping
-   too), and said `Third-party notices` with a line under it repeating
-   what the heading said.
+   linked the source as `github.com/patchon/remo at` and the commit's
+   first 8 characters (wrapping too), and said `Third-party notices`
+   with a line under it repeating what the heading said.
 
 ## 1. The topic row: icons, and the shown topic's word
 

@@ -457,7 +457,7 @@ still the test's for its life.
 ### MAC-11. Three proxy tests failed now and then on a loaded Mac (fixed)
 
 - [x] Found 2026-12-19 on a MacBook Pro (10 cores, macOS 26.7.4, rustc 1.99.1),
-  with the proxy's code as at `d72aeba7`, unchanged since 2026-12-04, and a
+  with the proxy's code as at `33c7e4b8`, unchanged since 2026-12-04, and a
   `make check` that passed on the same Mac on 2026-12-13. The load average was
   about 6 at the time, Spotlight indexing. Each test failed once and passed
   every other time:

@@ -1012,7 +1012,7 @@ Windows Server 2016's scrolled page with `--forget 10`, after the fix
 below, 51 of the page's pictures were no frame, and the check failed.
 
 **What it found, 2026-11-18** (SC-25 of the server compatibility audit):
-on master `0045e99`, 273 of the 802 pictures Windows Server 2016's
+on master `c2afdbf`, 273 of the 802 pictures Windows Server 2016's
 scrolled page showed were no frame's end: each, pixel for pixel, the
 frame before it or the frame after it, up a median 17 ms and at most
 42 ms. Core handed on what it painted as each message came, frame open or

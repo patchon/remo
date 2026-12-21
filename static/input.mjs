@@ -7814,8 +7814,9 @@ export function copyChord(e, mac) {
 /// leaves out of its activation triggering input events (6.4.2), and a
 /// modifier on its own, which Chromium leaves out as well
 /// (KeyboardEventManager::KeyEvent and KeycodeConverter::IsDomKeyForModifier,
-/// crbug.com/709765, read at e1647b21 on 2026-09-29). The names are UI
-/// Events KeyboardEvent key Values, 3.2 and 3.3.
+/// crbug.com/709765, read at e1647b21 on 2026-09-29,
+/// https://chromium.googlesource.com/chromium/src/+/e1647b21615b8cd25efc9528dfea040b1eef7de3).
+/// The names are UI Events KeyboardEvent key Values, 3.2 and 3.3.
 const NO_ACTIVATION_KEYS = new Set(['Escape', 'Accel', 'Alt', 'AltGraph', 'CapsLock', 'Control', 'Fn', 'FnLock',
   'Hyper', 'Meta', 'NumLock', 'ScrollLock', 'Shift', 'ShiftLevel5', 'Super', 'Symbol', 'SymbolLock']);
 
@@ -9036,9 +9037,10 @@ export function inputRecord({ events, send }) {
 ///   overlay-key-only state on any event of another key while the overlay
 ///   key is down, a release as much as a press
 ///   (`process_special_modifier_key`, src/core/keybindings.c, main at
-///   888a7b7d, read 2026-09-27), so a real keyboard would open nothing
-///   either. (A decision: the design names only the case with nothing in
-///   between.)
+///   888a7b7d, read 2026-09-27,
+///   https://gitlab.gnome.org/GNOME/mutter/-/commit/888a7b7dac0c58612007c46bbad75de9f9437f48),
+///   so a real keyboard would open nothing either. (A decision: the
+///   design names only the case with nothing in between.)
 /// - `drop(view)`, at that view's blur and the other releases the record
 ///   has, forgets a press held back there, so a Command dropped by a blur
 ///   sends nothing at all. `clear()` forgets every one.

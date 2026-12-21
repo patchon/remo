@@ -366,19 +366,19 @@ The server's side of a failure: on Windows, Event Viewer's
 
 | Server | Build of remo | S0 | S1 | S2 | S3 | S4 | S5 | S6 | S7 | S8 | S9 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| W11 | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
-| WS25 | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
-| W10 | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
-| WS19 (2019) | `bbe82e41` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
-| WS19 (2016, unpatched) | `bbe82e41` | refused as designed (SC-8) | refused as designed (SC-8) | | | | | | | | |
-| R-OLD (Server 2012 R2) | `bbe82e41` | refused as designed (SC-9) | refused as designed (SC-9) | | | | | | | | |
-| XRDP | `bbe82e41` | ok | fails (SC-3, SC-4) | | | | | | | | |
-| GRD-SW | `bbe82e41` | ok | fails (SC-3) | | | | | | | | |
-| GRD-U | `bbe82e41` | ok (SC-2) | fails (SC-3) | | | | | | | | |
+| W11 | `d95d5db1` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| WS25 | `d95d5db1` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| W10 | `d95d5db1` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| WS19 (2019) | `d95d5db1` | ok | partial as installed (SC-6); ok with the AVC 444 policy | | | | | | | | |
+| WS19 (2016, unpatched) | `d95d5db1` | refused as designed (SC-8) | refused as designed (SC-8) | | | | | | | | |
+| R-OLD (Server 2012 R2) | `d95d5db1` | refused as designed (SC-9) | refused as designed (SC-9) | | | | | | | | |
+| XRDP | `d95d5db1` | ok | fails (SC-3, SC-4) | | | | | | | | |
+| GRD-SW | `d95d5db1` | ok | fails (SC-3) | | | | | | | | |
+| GRD-U | `d95d5db1` | ok (SC-2) | fails (SC-3) | | | | | | | | |
 
 ### What each server negotiates (S0, 2026-11-16)
 
-From `RUST_LOG=debug make live_login` at master `bbe82e4` with SC-1's fix,
+From `RUST_LOG=debug make live_login` at master `d95d5db` with SC-1's fix,
 the harness's native client. Every guest was trusted by its pin; with no
 pin each login was refused naming it (R-CERT), the two GNOME Remote Desktop guests'
 certificates as a CA used as an end entity, as testhost's is.
@@ -439,7 +439,7 @@ certificate that is no CA, where GNOME Remote Desktop's is a CA used as an end e
 
 ### What each server sends (S1, headless, 2026-11-16)
 
-Headless Chrome through the round's proxy, the page of `bbe82e41`, 1280 x
+Headless Chrome through the round's proxy, the page of `d95d5db1`, 1280 x
 800, each run about 13 s. Every run reached `Connected` in under a second
 and the session bar; none showed a picture.
 
@@ -927,7 +927,7 @@ core skips.
   (1) a pause that comes while the node's Start has not been answered:
   PipeWire 1.6's `suspend_node()` returns at once because the node's state
   still reads suspended, and only a Pause goes out (mended on PipeWire's
-  master by its commit 52b23384 of 2026-03-23, "impl-node: correctly
+  master by its commit [52b23384](https://gitlab.freedesktop.org/pipewire/pipewire/-/commit/52b23384e06b3c95613431b02c208e73664a1efe) of 2026-03-23, "impl-node: correctly
   synchronize suspend state with remote node", which is in no 1.6 release
   up to 1.6.12); (2) a pause followed by a start before the daemon has
   completed the idle state: the pending idle is cancelled, and the daemon's

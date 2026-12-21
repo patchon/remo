@@ -4,23 +4,28 @@
 #   git config core.hooksPath .githooks
 #
 # Refuses a commit message that names a term of the private list
-# (.githooks/private_terms.py; CLAUDE.md, Working rules).
+# (.githooks/private_terms.py), or a commit by a hash that no history
+# here holds and the message does not link (.githooks/commit_refs.py;
+# CLAUDE.md, Working rules).
 #
 # Written to Google's Shell Style Guide, and held to shellcheck.
 
 set -euo pipefail
 
 #######################################
-# Hold the commit message to the private list.
+# Hold the commit message to the private list and its hashes to the
+# history.
 # Arguments:
 #   The file git wrote the commit message to.
 # Returns:
-#   Non-zero when the message names a private term.
+#   Non-zero when the message names a private term or a commit no
+#   history here holds.
 #######################################
 main() {
   local top
   top="$(git rev-parse --show-toplevel)"
   python3 "${top}/.githooks/private_terms.py" message "$1"
+  python3 "${top}/.githooks/commit_refs.py" message "$1"
 }
 
 main "$@"

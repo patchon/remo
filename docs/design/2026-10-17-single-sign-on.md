@@ -431,7 +431,7 @@ Kerberos already working on the client. **source** (MS-RDPEAR overview)
 
 This section corrects the expectation this study began with, "nothing beyond a password". GNOME Remote Desktop 51
 has **Kerberos**, in system mode as well. The evidence is read from GNOME Remote Desktop master
-`19a3efc` (2026-10-17, past the 51.0 tag). **source**
+[`19a3efc`](https://gitlab.gnome.org/GNOME/gnome-remote-desktop/-/commit/19a3efcf4557e61ba80b31d1ec05857634ec486c) (2026-10-17, past the 51.0 tag). **source**
 
 - `GRD_RDP_AUTH_METHOD_CREDENTIALS` and `GRD_RDP_AUTH_METHOD_KERBEROS`
   (`src/grd-enums.h:52`): credentials go to FreeRDP as an NTLM SAM file, Kerberos as a
@@ -457,7 +457,7 @@ Kerberos login to GNOME Remote Desktop in system mode SSO all the way into the d
 confirming it against GDM's source or on a FreeIPA-enrolled test box is step 0 of any
 phase that relies on it.
 
-The FreeRDP server library GNOME Remote Desktop builds on (master `e837418`, 2026-10-17) does RDSTLS
+The FreeRDP server library GNOME Remote Desktop builds on (master [`e837418`](https://github.com/FreeRDP/FreeRDP/commit/e837418ca15a43104d1505cd7f0470f56cb55ae8), 2026-10-17) does RDSTLS
 (`connection.c:1504`, `peer.c:823`) and Kerberos (`credssp_auth_setup_server` with
 `KerberosKeytab`) server side. It does not do RDSAAD, which `aad.c` implements for the
 client only. A server-side RDSTLS state-machine flaw that skipped the credential check

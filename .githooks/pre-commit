@@ -4,7 +4,8 @@
 #   git config core.hooksPath .githooks
 #
 # Refuses staged files that name a term of the private list
-# (.githooks/private_terms.py; CLAUDE.md, Working rules), then runs
+# (.githooks/private_terms.py) or a commit no history here holds
+# (.githooks/commit_refs.py; CLAUDE.md, Working rules), then runs
 # fmt --check and the workspace clippy, a fast subset of `make lint`
 # (which also runs clippy per crate, BT-D4, and cargo doc -D warnings);
 # `make check` stays the gate. Skip in an emergency with
@@ -21,6 +22,7 @@ main() {
   cd "${top}"
 
   python3 .githooks/private_terms.py staged
+  python3 .githooks/commit_refs.py staged
 
   # Nothing to check unless the commit touches Rust code or a manifest.
   staged="$(git diff --cached --name-only --diff-filter=ACMR)"

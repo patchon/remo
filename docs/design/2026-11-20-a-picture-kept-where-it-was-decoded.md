@@ -174,7 +174,7 @@ before and after are in section 7.
 ## 7. Measured after
 
 `replay.py cost` on the recordings of Windows Server 2025 at 1920 x 1080,
-headless Chrome on testhost, before (master `04d4768`) and after, each second's
+headless Chrome on testhost, before (master `ed1a890`) and after, each second's
 busy time of the page's main thread over the pictures it showed:
 
 | | Before | After |

@@ -91,7 +91,7 @@ at that moment. Nothing waits, and no timer is involved.
   which shows the check can see the fault.
   Run on 2026-12-18 in headless Chrome against lab-xrdp: with this change the field showed
   `a` and Logs said `let go of ShiftLeft: the browser sent no release, and the next event said
-  it was up`; with the build before it (a1aa153) the field showed `A` and Logs said nothing,
+  it was up`; with the build before it (642f349) the field showed `A` and Logs said nothing,
   which is the maintainer's fault seen in the lab. The crops of the field's first character were
   compared byte for byte, `a` and `A` differing.
 - On the maintainer's Mac, after the deploy: a screenshot with Cmd+Shift+4, then a click on

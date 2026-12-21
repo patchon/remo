@@ -139,7 +139,7 @@ lab-grd-fedora --wake`, headless Chrome on testhost:
   where they were and presses landing. The time is the wake's own reading,
   at most half a second after the page shows, the 3 s, the reconnect's first
   delay of 1 s and a sign-in of under half a second on the lab's network.
-- The build before (`683f5596`, deployed then): back 20.9 s after the page
+- The build before (`c8401af6`, deployed then): back 20.9 s after the page
   was shown, past the 10 s, so the check fails, as it has to: its watch
   took the connection for lost 20 s on.
 
