@@ -22,23 +22,19 @@
 ---
 
 <p align="center">
-  <picture>
+  <a href="docs/screenshots.md#before-you-connect"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/start-page-dark.webp">
-    <img src="docs/images/screenshots/start-page-light.webp" width="49%" alt="remo's start page: Connect to, Password, Connect, and five saved connections">
-  </picture>
-  <picture>
+    <img src="docs/images/screenshots/start-page-light.webp" width="49%" alt="remo's start page: Connect to, Password, Connect, and five saved connections"></picture></a>
+  <a href="docs/screenshots.md#before-you-connect"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/settings-dark.webp">
-    <img src="docs/images/screenshots/settings-light.webp" width="49%" alt="remo's settings window at Display, with Desktop size and its choices">
-  </picture>
+    <img src="docs/images/screenshots/settings-light.webp" width="49%" alt="remo's settings window at Display, with Desktop size and its choices"></picture></a>
   <br>
-  <picture>
+  <a href="docs/screenshots.md#in-a-session"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/monitor-dark.webp">
-    <img src="docs/images/screenshots/monitor-light.webp" width="49%" alt="A GNOME desktop in remo, with the session window's Monitor charting what the session received and sent">
-  </picture>
-  <picture>
+    <img src="docs/images/screenshots/monitor-light.webp" width="49%" alt="A GNOME desktop in remo, with the session window's Monitor charting what the session received and sent"></picture></a>
+  <a href="docs/screenshots.md#on-windows-11"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows-start-dark.webp">
-    <img src="docs/images/screenshots/windows-start-light.webp" width="49%" alt="A Windows 11 desktop in remo, with its Start menu open">
-  </picture>
+    <img src="docs/images/screenshots/windows-start-light.webp" width="49%" alt="A Windows 11 desktop in remo, with its Start menu open"></picture></a>
 </p>
 
 > [!TIP]
