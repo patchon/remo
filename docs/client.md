@@ -23,7 +23,7 @@ the [compatibility documentation](compatibility.md).
 
 ### Connect
 
-1. Open remo's address in your browser.
+1. Open remo's address in your browser, which shows remo's start page.
 2. In **Connect to**, type your user name and the computer's name, as
    `alice@desktop.example`.
    - Add the port after a colon if it is not the usual 3389, as
@@ -39,20 +39,20 @@ they do on any other site.
 
 ### When a connection fails
 
-A box under the card says what went wrong and what to try. Its **Details**
-link opens the log of the attempt, with every step and the exact error, which
-is what to include when you report a problem.
+A message under **Connect** says what went wrong and what to try. Its
+**Details** link opens the log of the attempt, with every step and the exact
+error, which is what to include when you report a problem.
 
 ### Saved connections
 
 Each computer you connect to is saved the first time its session starts,
 under the computer's name, with its settings and without the password.
 
-- The card shows your most recent connections as chips, up to six on a
+- The start page shows your most recent connections as chips, up to six on a
   computer and four on a phone. Click a chip to choose it, then type the
   password.
-- **All**, shown once there are more connections than the card holds, opens
-  the full list, where you can rename, delete and search them.
+- **All**, shown once there are more connections than the start page shows,
+  opens the full list, where you can rename, delete and search them.
 - The dot on a chip picks the connection's colour. The session bar wears
   that colour, so you can tell at a glance which computer a tab shows.
 
@@ -315,7 +315,7 @@ A finger works the remote mouse:
   the page checks the connection at once and reconnects within a few seconds
   if it gets no answer.
 - When the remote desktop ends the session itself, for example because you
-  signed in somewhere else, the card says why, and the page does not
+  signed in somewhere else, the start page says why, and the page does not
   reconnect.
 - When remo sits behind a sign-in, such as Cloudflare Access, and that
   sign-in runs out, the page says you seem to be signed out of your sign-in

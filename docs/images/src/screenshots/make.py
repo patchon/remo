@@ -227,7 +227,7 @@ async def relay(specs):
 # in the window's shape, `phone` the phone's card and session side by side.
 PUBLISHED = [
     ("gnome-desktop", "desktop", ["session"]),
-    ("card", "card", ["card"]),
+    ("start-page", "card", ["card"]),
     ("windows-start", "desktop", ["w11-start"]),
     ("sound", "desktop", ["sound"]),
     ("phone", "phone", ["phone-card", "phone-session"]),

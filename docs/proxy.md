@@ -274,8 +274,8 @@ is not needed behind one.
 - A `Content-Security-Policy` the gateway adds is enforced together with the
   page's own. One that does not allow the page's inline script and style
   hashes, `'self'` and `'wasm-unsafe-eval'`, such as a common
-  `default-src 'self'`, stops the whole page, and the card then only shows a
-  line saying the page could not start.
+  `default-src 'self'`, stops the whole page, and the start page then only
+  shows a line saying the page could not start.
 
 #### HTTP basic authentication
 
@@ -318,7 +318,7 @@ than a page load:
   session with `401` or `403`.
 - When a connection fails before it opens, the page asks the proxy's address
   for `/proxy.json` without following redirects. A redirect or a `401` there
-  means the sign-in has run out. A Connect from the card then says the user
+  means the sign-in has run out. Connect on the start page then says the user
   seems to be signed out and should reload the page. A session that is
   reconnecting offers **Sign in again**, which signs in in a small window and
   then reconnects by itself. A `403`, or a `/proxy.json` the gateway lets
@@ -604,9 +604,9 @@ is version 3.
 
 ### Where a refusal shows
 
-A refusal shows in the box under the page's card, and in full in the page's
-Logs, which the box's Details button opens. Where a pin would let the server
-in, the message includes the server's pin.
+A refusal shows in the message under Connect on the start page, and in full
+in the page's Logs, which the message's Details button opens. Where a pin
+would let the server in, the message includes the server's pin.
 
 The proxy's log does not have it: the proxy sees no handshake, so it logs
 neither a refusal nor what a session agreed on. A refused session ends there
@@ -1105,8 +1105,8 @@ would also need `allow="window-management; fullscreen"`.
 #### A CSP sandbox without allow-popups
 
 The page cannot see this before it tries: `window.open` returns nothing, and
-the page shows its card again, saying it couldn't use all screens because the
-browser blocked the second window.
+remo goes back to its start page, saying it couldn't use all screens because
+the browser blocked the second window.
 
 When the tab stays an ordinary window, the default on macOS, the window is
 opened in Connect's own click, so this shows before anything is full screen.

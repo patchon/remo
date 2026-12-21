@@ -50,12 +50,13 @@ The Windows key opens the remote desktop's own Start menu.
 
 ## Before you connect
 
-The page you connect from, with your most recent connections as chips.
+The start page, where you connect, with your most recent connections as
+chips.
 
 <p>
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/screenshots/card-dark.webp">
-    <img src="images/screenshots/card-light.webp" alt="remo's card: Connect to, Password, Connect, and five saved connections">
+    <source media="(prefers-color-scheme: dark)" srcset="images/screenshots/start-page-dark.webp">
+    <img src="images/screenshots/start-page-light.webp" alt="remo's start page: Connect to, Password, Connect, and five saved connections">
   </picture>
 </p>
 
@@ -106,6 +107,6 @@ thumb is.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/screenshots/phone-dark.webp">
-    <img src="images/screenshots/phone-light.webp" width="560" alt="remo on a phone: the card, and a session with the session bar at the bottom">
+    <img src="images/screenshots/phone-light.webp" width="560" alt="remo on a phone: the start page, and a session with the session bar at the bottom">
   </picture>
 </p>

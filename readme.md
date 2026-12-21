@@ -23,8 +23,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/card-dark.webp">
-    <img src="docs/images/screenshots/card-light.webp" width="49%" alt="remo's card: Connect to, Password, Connect, and five saved connections">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/start-page-dark.webp">
+    <img src="docs/images/screenshots/start-page-light.webp" width="49%" alt="remo's start page: Connect to, Password, Connect, and five saved connections">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/settings-dark.webp">

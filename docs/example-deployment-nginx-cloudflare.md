@@ -502,7 +502,8 @@ sign-in from a network that is down:
 - If the session drops later and has to reconnect, the page says you seem to
   be signed out of your sign-in provider. Press **Sign in again**, sign in
   in the window that opens, and the session comes back by itself.
-- If you press **Connect** with the sign-in expired, the card says the same.
+- If you press **Connect** with the sign-in expired, the start page says the
+  same.
   Reload the page to sign in again, then connect.
 
 ### The hand-over to your session is a second connection
