@@ -7,8 +7,9 @@ picture follows your page's light or dark theme. Everything named in them
 
 ## On GNOME
 
-The session bar floats over the remote desktop: the connection's signal and
-name, then its controls.
+The session bar floats over the remote desktop with the connection's signal,
+its name and the controls. It goes on any edge you drag it to, and can hide
+when you don't need it.
 
 <p>
   <picture>
@@ -49,7 +50,7 @@ The Windows key opens the remote desktop's own Start menu.
 
 ## Before you connect
 
-The card, with your most recent connections as chips.
+The page you connect from, with your most recent connections as chips.
 
 <p>
   <picture>
@@ -70,15 +71,6 @@ connection.
 
 ## In a session
 
-The Visualizer draws the sound as it plays: Glow, Bars or Mountains.
-
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="images/screenshots/sound-dark.webp">
-    <img src="images/screenshots/sound-light.webp" alt="The session's Sound settings, with the Visualizer drawing the sound that plays">
-  </picture>
-</p>
-
 Monitor draws the last minute of the session as live charts.
 
 <p>
@@ -97,9 +89,19 @@ Logs lists every line of the last attempt and of the session.
   </picture>
 </p>
 
+The visualizer draws the sound as it plays.
+
+<p>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="images/screenshots/sound-dark.webp">
+    <img src="images/screenshots/sound-light.webp" alt="The session's Sound settings, with the Visualizer drawing the sound that plays">
+  </picture>
+</p>
+
 ## On a phone
 
-The card and a session on a phone, with the session bar on the bottom edge.
+remo works on a phone too, with the session bar at the bottom where your
+thumb is.
 
 <p align="center">
   <picture>

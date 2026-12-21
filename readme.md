@@ -42,8 +42,7 @@
 </p>
 
 > [!TIP]
-> The [screenshots page](docs/screenshots.md) has more: GNOME's overview,
-> the sound, Logs and remo on a phone, each in light and dark.
+> For more images, see the [screenshots page](docs/screenshots.md).
 
 ## What is remo
 
@@ -252,8 +251,8 @@ For people using remo:
 - [client guide](docs/client.md): connecting, the session bar, every
   setting, and remo on a phone
 - [features](docs/features.md): everything remo can do
-- [screenshots](docs/screenshots.md): remo on GNOME, on Windows 11 and on a
-  phone
+- [screenshots](docs/screenshots.md): remo on GNOME, Windows 11 and a phone,
+  its settings and more
 
 For people running remo:
 
