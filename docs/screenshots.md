@@ -45,7 +45,8 @@ The same page and the same bar on a Windows server.
   <sub>Full size: <a href="images/screenshots/windows-desktop-light.webp?raw=true">light</a> · <a href="images/screenshots/windows-desktop-dark.webp?raw=true">dark</a></sub>
 </p>
 
-The Windows key opens the remote desktop's own Start menu.
+<a id="windows-start"></a>The Windows key opens the remote desktop's own Start
+menu.
 
 <p>
   <picture>
@@ -58,8 +59,8 @@ The Windows key opens the remote desktop's own Start menu.
 
 ## Before you connect
 
-The start page, where you connect, with your most recent connections as
-chips.
+<a id="start-page"></a>The start page, where you connect, with your most recent
+connections as chips.
 
 <p>
   <picture>
@@ -70,8 +71,8 @@ chips.
   <sub>Full size: <a href="images/screenshots/start-page-light.webp?raw=true">light</a> · <a href="images/screenshots/start-page-dark.webp?raw=true">dark</a></sub>
 </p>
 
-The settings, saved as you change them, for one connection or for every
-connection.
+<a id="settings"></a>The settings, saved as you change them, for one connection
+or for every connection.
 
 <p>
   <picture>
@@ -84,7 +85,7 @@ connection.
 
 ## In a session
 
-Monitor draws the last minute of the session as live charts.
+<a id="monitor"></a>Monitor draws the last minute of the session as live charts.
 
 <p>
   <picture>
