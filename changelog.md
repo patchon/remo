@@ -2,7 +2,7 @@
 
 This file lists what each release of remo brings, newest first.
 
-## 0.1.0 (2026-12-20)
+## 0.1.0 (2026-12-21)
 
 The first release of remo: Remote Desktop in the browser, made of
 remo-client, the app in the browser, and remo-proxy, the program that serves
