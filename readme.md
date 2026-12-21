@@ -77,45 +77,52 @@ computer. With remo you will only need a modern browser.
 
 ## Screenshots
 
-Connect from the card, with your most recent connections a click away:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/card-dark.webp">
-    <img src="docs/images/screenshots/card-light.webp" width="420" alt="remo's card: Connect to, Password, Connect, and five saved connections">
-  </picture>
-</p>
-
-Windows 11 in the same browser tab, its Start menu and all:
-
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows-start-dark.webp">
-    <img src="docs/images/screenshots/windows-start-light.webp" alt="Windows 11's Start menu open in remo">
-  </picture>
-</p>
-
-The sound from the remote desktop, drawn as it plays:
-
-<p>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/sound-dark.webp">
-    <img src="docs/images/screenshots/sound-light.webp" alt="The session's Sound settings, with the Visualizer drawing the sound that plays">
-  </picture>
-</p>
-
-On a phone, with the session bar where your thumb is:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/phone-dark.webp">
-    <img src="docs/images/screenshots/phone-light.webp" width="560" alt="remo on a phone: the card, and a session with the session bar at the bottom">
-  </picture>
-</p>
+<table>
+  <tr>
+    <td width="25%">
+      <a href="docs/images/screenshots/monitor-light.webp">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/monitor-dark.webp">
+          <img src="docs/images/screenshots/monitor-light.webp" width="100%" alt="Monitor's live charts of what the session received and sent">
+        </picture>
+      </a>
+    </td>
+    <td width="25%">
+      <a href="docs/images/screenshots/windows-start-light.webp">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows-start-dark.webp">
+          <img src="docs/images/screenshots/windows-start-light.webp" width="100%" alt="Windows 11's Start menu open in remo">
+        </picture>
+      </a>
+    </td>
+    <td width="25%">
+      <a href="docs/images/screenshots/settings-light.webp">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/settings-dark.webp">
+          <img src="docs/images/screenshots/settings-light.webp" width="100%" alt="remo's settings window at Display, with Desktop size and its choices">
+        </picture>
+      </a>
+    </td>
+    <td width="25%">
+      <a href="docs/images/screenshots/card-light.webp">
+        <picture>
+          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/card-dark.webp">
+          <img src="docs/images/screenshots/card-light.webp" width="100%" alt="remo's card: Connect to, Password, Connect, and five saved connections">
+        </picture>
+      </a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Monitor</td>
+    <td align="center">Windows 11</td>
+    <td align="center">Settings</td>
+    <td align="center">The card</td>
+  </tr>
+</table>
 
 > [!TIP]
-> [All the screenshots](docs/screenshots.md) show the settings, Monitor, Logs
-> and GNOME's overview too, in both themes.
+> [All the screenshots](docs/screenshots.md) show the sound, Logs, GNOME's
+> overview and remo on a phone too, in both themes.
 
 ## Features
 

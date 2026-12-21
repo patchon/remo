@@ -51,10 +51,10 @@ The Windows key opens the remote desktop's own Start menu.
 
 The card, with your most recent connections as chips.
 
-<p align="center">
+<p>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/screenshots/card-dark.webp">
-    <img src="images/screenshots/card-light.webp" width="420" alt="remo's card: Connect to, Password, Connect, and five saved connections">
+    <img src="images/screenshots/card-light.webp" alt="remo's card: Connect to, Password, Connect, and five saved connections">
   </picture>
 </p>
 

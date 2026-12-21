@@ -54,7 +54,8 @@ python3 docs/images/src/screenshots/make.py publish recordings/screenshots/chose
 
 - a window's pictures at 1760 pixels wide, twice the 880 that GitHub shows at
   most;
-- the card cut out round its card;
+- the card cut out round its card, in the window's shape so that it sits in
+  a row with the others;
 - a phone's card and session side by side;
 - the corners rounded, and a thin outline round the card and the phones so
   that their light versions stand out on a white page.

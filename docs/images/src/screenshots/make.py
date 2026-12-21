@@ -37,7 +37,7 @@ hold a remote screen, which git ignores there until they are chosen.
 makes the pictures the readme and docs/screenshots.md show (PUBLISHED) from
 the chosen pictures in RAW, named as the runs name them: 1760 pixels wide
 for a 1440 x 900 window (twice the 880 GitHub shows at most), the card cut
-round its card, a phone's card and session side by side, the corners
+round its card in the window's shape, a phone's card and session side by side, the corners
 rounded, as WebP, into docs/images/screenshots/ unless --to says otherwise.
 """
 
@@ -223,8 +223,8 @@ async def relay(specs):
 
 
 # What `publish` makes: each name, light and dark, from the runs' pictures
-# of the same scheme. `desktop` is a whole window, `card` the card cut out,
-# `phone` the phone's card and session side by side.
+# of the same scheme. `desktop` is a whole window, `card` the card cut out
+# in the window's shape, `phone` the phone's card and session side by side.
 PUBLISHED = [
     ("gnome-desktop", "desktop", ["session"]),
     ("card", "card", ["card"]),
@@ -288,6 +288,29 @@ def content_box(image, margin):
 
 def union(a, b):
     return (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+
+
+def window_shaped(box, size):
+    """The box grown about its middle to the window's shape (`size`), so
+    that a row of pictures is one height, and moved to lie inside it.
+
+    >>> window_shaped((100, 100, 300, 260), (1600, 1000))
+    (72, 100, 328, 260)
+    >>> window_shaped((0, 0, 200, 400), (1600, 1000))
+    (0, 0, 640, 400)
+    """
+    left, top, right, bottom = box
+    width, height = right - left, bottom - top
+    ratio = size[0] / size[1]
+    if width / height < ratio:
+        width = round(height * ratio)
+    else:
+        height = round(width / ratio)
+    x = (left + right - width) // 2
+    y = (top + bottom - height) // 2
+    x = min(max(0, x), size[0] - width)
+    y = min(max(0, y), size[1] - height)
+    return (x, y, x + width, y + height)
 
 
 def published(kind, pictures, box=None):
@@ -359,9 +382,12 @@ def publish(raw, to):
         # One box for both schemes, so the two pictures are one size.
         box = None
         if kind == "card":
-            box = union(
-                content_box(schemes["light"][0], 120),
-                content_box(schemes["dark"][0], 120),
+            box = window_shaped(
+                union(
+                    content_box(schemes["light"][0], 120),
+                    content_box(schemes["dark"][0], 120),
+                ),
+                schemes["light"][0].size,
             )
         for which, pictures in schemes.items():
             image = published(kind, pictures, box)
