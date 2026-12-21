@@ -239,12 +239,15 @@ PUBLISHED = [
 ]
 # A window's pictures are taken at twice 1440 pixels and shown at 1760.
 SHOWN_SCALE = 1760 / 2880
+# Their corners' radius at 1760 pixels: 10 pixels where the readme shows
+# two to a row, 20 on the screenshots page.
+CORNER = 40
 
 
 def rounded(image, radius, outline=False):
     """The image with its corners cut round, transparent outside them, and
     with `outline` a thin grey line round it, which a light picture needs
-    to stand out from a white page."""
+    to stand out from a white page and a dark one from a dark page."""
     edge = (0, 0, image.width - 1, image.height - 1)
     mask = Image.new("L", image.size, 0)
     ImageDraw.Draw(mask).rounded_rectangle(edge, radius, fill=255)
@@ -316,10 +319,10 @@ def window_shaped(box, size):
 def published(kind, pictures, box=None):
     """One published picture from the runs' `pictures` of one scheme."""
     if kind == "desktop":
-        return rounded(scaled(pictures[0], SHOWN_SCALE), 18)
+        return rounded(scaled(pictures[0], SHOWN_SCALE), CORNER, outline=True)
     if kind == "card":
         return rounded(
-            scaled(pictures[0].crop(box), SHOWN_SCALE), 18, outline=True
+            scaled(pictures[0].crop(box), SHOWN_SCALE), CORNER, outline=True
         )
     # Two phones' screens, each with its corners round, a gap between.
     gap = 80

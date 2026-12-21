@@ -9,7 +9,6 @@
 </p>
 
 <p align="center">
-  <a href="#screenshots">Screenshots</a> ·
   <a href="#features">Features</a> ·
   <a href="#compatibility">Compatibility</a> ·
   <a href="#install">Install</a> ·
@@ -22,12 +21,29 @@
 
 ---
 
-<p>
+<p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/gnome-desktop-dark.webp">
-    <img src="docs/images/screenshots/gnome-desktop-light.webp" alt="A GNOME desktop in a browser tab, with Files, a terminal and remo's session bar over the top">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/card-dark.webp">
+    <img src="docs/images/screenshots/card-light.webp" width="49%" alt="remo's card: Connect to, Password, Connect, and five saved connections">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/settings-dark.webp">
+    <img src="docs/images/screenshots/settings-light.webp" width="49%" alt="remo's settings window at Display, with Desktop size and its choices">
+  </picture>
+  <br>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/monitor-dark.webp">
+    <img src="docs/images/screenshots/monitor-light.webp" width="49%" alt="A GNOME desktop in remo, with the session window's Monitor charting what the session received and sent">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows-start-dark.webp">
+    <img src="docs/images/screenshots/windows-start-light.webp" width="49%" alt="A Windows 11 desktop in remo, with its Start menu open">
   </picture>
 </p>
+
+> [!TIP]
+> The [screenshots page](docs/screenshots.md) has more: GNOME's overview,
+> the sound, Logs and remo on a phone, each in light and dark.
 
 ## What is remo
 
@@ -74,55 +90,6 @@ computer. With remo you will only need a modern browser.
   and only carries RDP.
 - Not an RDP server. The computer you connect to needs its own, such as
   GNOME Remote Desktop's Remote Login, xrdp or Windows' Remote Desktop.
-
-## Screenshots
-
-<table>
-  <tr>
-    <td width="25%">
-      <a href="docs/images/screenshots/monitor-light.webp">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/monitor-dark.webp">
-          <img src="docs/images/screenshots/monitor-light.webp" width="100%" alt="Monitor's live charts of what the session received and sent">
-        </picture>
-      </a>
-    </td>
-    <td width="25%">
-      <a href="docs/images/screenshots/windows-start-light.webp">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/windows-start-dark.webp">
-          <img src="docs/images/screenshots/windows-start-light.webp" width="100%" alt="Windows 11's Start menu open in remo">
-        </picture>
-      </a>
-    </td>
-    <td width="25%">
-      <a href="docs/images/screenshots/settings-light.webp">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/settings-dark.webp">
-          <img src="docs/images/screenshots/settings-light.webp" width="100%" alt="remo's settings window at Display, with Desktop size and its choices">
-        </picture>
-      </a>
-    </td>
-    <td width="25%">
-      <a href="docs/images/screenshots/card-light.webp">
-        <picture>
-          <source media="(prefers-color-scheme: dark)" srcset="docs/images/screenshots/card-dark.webp">
-          <img src="docs/images/screenshots/card-light.webp" width="100%" alt="remo's card: Connect to, Password, Connect, and five saved connections">
-        </picture>
-      </a>
-    </td>
-  </tr>
-  <tr>
-    <td align="center">Monitor</td>
-    <td align="center">Windows 11</td>
-    <td align="center">Settings</td>
-    <td align="center">The card</td>
-  </tr>
-</table>
-
-> [!TIP]
-> [All the screenshots](docs/screenshots.md) show the sound, Logs, GNOME's
-> overview and remo on a phone too, in both themes.
 
 ## Features
 

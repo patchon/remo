@@ -57,8 +57,8 @@ python3 docs/images/src/screenshots/make.py publish recordings/screenshots/chose
 - the card cut out round its card, in the window's shape so that it sits in
   a row with the others;
 - a phone's card and session side by side;
-- the corners rounded, and a thin outline round the card and the phones so
-  that their light versions stand out on a white page.
+- the corners rounded, with a thin outline round each picture so that it
+  stands out on a white page and on a dark one.
 
 If the hook's private-terms check (`git config hooks.privateTerms`) would
 refuse a picture's compressed bytes, which can hold a term's letters by
