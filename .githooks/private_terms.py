@@ -2,12 +2,18 @@
 
 The repository names nobody's machines, accounts or life (CLAUDE.md,
 Working rules). The words that rule guards cannot be listed here, since
-the list would put them in the tree, so they live in a file outside it,
-which `git config hooks.privateTerms` names: one regular expression a
-line, matched without regard to case, `#` starting a comment. With no
-such setting nothing is checked; with a setting whose file is missing,
-everything is refused, so that a list moved away is not a guard turned
-off unseen.
+the list would put them in the tree, so they live in files outside it,
+which `git config hooks.privateTerms` names, a value for each: a general
+list of the words no repository may name, set once for all of them
+(`git config --global`), and the repository's own list, set in its clone
+(`git config --add`), which may add words and may excuse one of the
+general list that is this repository's to name, by a line that starts
+with `!`. A list is one regular expression a line, matched without regard
+to case, `#` starting a comment; the lists are read as one. An excuse
+lets through only what it matches whole, so `!acme` excuses "acme" and
+not "acme-7". With no list named nothing is checked; with a list named
+whose file is missing, everything is refused, so that a list moved away
+is not a guard turned off unseen.
 
 The hooks in this directory run it:
 
@@ -27,42 +33,90 @@ import sys
 ZERO = "0" * 40
 
 
-def read_patterns(text):
-    """The list's expressions as one pattern, or None for an empty list.
+def read_list(text):
+    """A list's expressions: those it refuses, and those it excuses.
 
-    >>> p = read_patterns('# a comment\\n\\nfoo\\nbar(?!@x)\\n')
-    >>> bool(p.search('a FOO here')), bool(p.search('bar@x'))
-    (True, False)
-    >>> read_patterns('# nothing\\n') is None
+    >>> read_list('# a comment\\n\\nfoo\\n  !bar \\nbaz(?!@x)\\n')
+    (['foo', 'baz(?!@x)'], ['bar'])
+    >>> read_list('# nothing\\n')
+    ([], [])
+    """
+    refused, excused = [], []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("!"):
+            excused.append(line[1:].strip())
+        else:
+            refused.append(line)
+    return refused, excused
+
+
+class Terms:
+    """The lists' words as one check: what they refuse, less what they excuse.
+
+    >>> terms = Terms.of(['host-a\\nacme\\nacme-\\\\d+', '!acme'])
+    >>> terms.found('made by ACME'), terms.found('it ran on acme-7')
+    (None, 'acme-7')
+    >>> terms.found('acme on host-a'), terms.found('nothing here')
+    ('host-a', None)
+    >>> Terms.of(['# nothing\\n', '!acme']) is None
     True
     """
-    lines = [
-        line.strip()
-        for line in text.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ]
-    if not lines:
-        return None
-    return re.compile("|".join(f"(?:{line})" for line in lines), re.I)
+
+    def __init__(self, refused, excused):
+        self.any = re.compile("|".join(f"(?:{e})" for e in refused), re.I)
+        self.each = [re.compile(e, re.I) for e in refused]
+        self.excused = [re.compile(e, re.I) for e in excused]
+
+    @classmethod
+    def of(cls, texts):
+        """The lists' texts as one check, or None where none refuses a word."""
+        refused, excused = [], []
+        for text in texts:
+            more, less = read_list(text)
+            refused += more
+            excused += less
+        return cls(refused, excused) if refused else None
+
+    def found(self, line):
+        """The first word of the line that is refused, or None.
+
+        Each word is looked for on its own, so that one excused where it
+        stands does not hide another that begins there.
+        """
+        if not self.any.search(line):
+            return None
+        first = None
+        for pattern in self.each:
+            for match in pattern.finditer(line):
+                word = match.group(0)
+                if any(e.fullmatch(word) for e in self.excused):
+                    continue
+                if first is None or match.start() < first[0]:
+                    first = (match.start(), word)
+                break
+        return first and first[1]
 
 
-def hits(pattern, data):
+def hits(terms, data):
     """Each line of the bytes that holds a term, as (line, what it matched).
 
-    >>> p = read_patterns('host-a\\nacme')
-    >>> hits(p, b'one\\nwe ran it on Host-A\\nACME and host-a\\n')
+    >>> terms = Terms.of(['host-a\\nacme\\nwidgetco', '!widgetco'])
+    >>> hits(terms, b'one\\nwe ran it on Host-A\\nACME and host-a\\n')
     [(2, 'Host-A'), (3, 'ACME')]
-    >>> hits(p, b'\\x00\\xffbinary with acme inside')
+    >>> hits(terms, b'\\x00\\xffbinary with acme inside')
     [(1, 'acme')]
-    >>> hits(p, b'nothing here')
+    >>> hits(terms, b'nothing here, widgetco')
     []
     """
     found = []
     text = data.decode("utf-8", "replace")
     for number, line in enumerate(text.split("\n"), 1):
-        match = pattern.search(line)
-        if match:
-            found.append((number, match.group(0)))
+        word = terms.found(line)
+        if word is not None:
+            found.append((number, word))
     return found
 
 
@@ -107,29 +161,29 @@ def message_of(data):
     return data.partition(b"\n\n")[2]
 
 
-def check_staged(pattern):
+def check_staged(terms):
     names = git(
         "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"
     ).split(b"\0")
     objects, out = Objects(), []
     for name in filter(None, names):
         path = name.decode("utf-8", "surrogateescape")
-        out += report("file name", hits(pattern, name))
+        out += report("file name", hits(terms, name))
         _, data = objects.read(":" + path)
-        out += report(path, hits(pattern, data))
+        out += report(path, hits(terms, data))
     return out
 
 
-def check_message(pattern, path):
+def check_message(terms, path):
     with open(path, "rb") as f:
         data = f.read()
     kept = b"\n".join(
         line for line in data.split(b"\n") if not line.startswith(b"#")
     )
-    return report("commit message", hits(pattern, kept))
+    return report("commit message", hits(terms, kept))
 
 
-def check_push(pattern, remote, lines):
+def check_push(terms, remote, lines):
     objects, out, seen = Objects(), [], set()
     for line in lines:
         parts = line.split()
@@ -142,7 +196,7 @@ def check_push(pattern, remote, lines):
             span = [f"{remote_sha}..{local}"]
         kind, data = objects.read(local)
         if kind == "tag":
-            out += report(f"tag {parts[0]}", hits(pattern, message_of(data)))
+            out += report(f"tag {parts[0]}", hits(terms, message_of(data)))
         listed = git("rev-list", "--objects", *span).decode().splitlines()
         for entry in listed:
             name, _, path = entry.partition(" ")
@@ -152,37 +206,40 @@ def check_push(pattern, remote, lines):
             kind, data = objects.read(name)
             if kind == "commit":
                 where = f"commit {name[:12]} message"
-                out += report(where, hits(pattern, message_of(data)))
+                out += report(where, hits(terms, message_of(data)))
             elif kind == "blob":
                 where = f"{path} in {name[:12]}"
-                out += report(where, hits(pattern, data))
-                out += report("file name", hits(pattern, path.encode()))
+                out += report(where, hits(terms, data))
+                out += report("file name", hits(terms, path.encode()))
     return out
 
 
 def main(argv):
     try:
-        listed = git("config", "--path", "--get", "hooks.privateTerms")
+        listed = git("config", "--path", "--get-all", "hooks.privateTerms")
     except subprocess.CalledProcessError:
         return 0
-    list_path = listed.decode().strip()
-    if not os.path.isfile(list_path):
-        print(
-            f"private_terms: the list hooks.privateTerms names, {list_path},"
-            " is not there; refusing until it is",
-            file=sys.stderr,
-        )
-        return 1
-    with open(list_path, encoding="utf-8") as f:
-        pattern = read_patterns(f.read())
-    if pattern is None:
+    list_paths = listed.decode().splitlines()
+    texts = []
+    for list_path in list_paths:
+        if not os.path.isfile(list_path):
+            print(
+                f"private_terms: a list hooks.privateTerms names, {list_path},"
+                " is not there; refusing until it is",
+                file=sys.stderr,
+            )
+            return 1
+        with open(list_path, encoding="utf-8") as f:
+            texts.append(f.read())
+    terms = Terms.of(texts)
+    if terms is None:
         return 0
     if argv[1:2] == ["staged"]:
-        out = check_staged(pattern)
+        out = check_staged(terms)
     elif argv[1:2] == ["message"] and len(argv) == 3:
-        out = check_message(pattern, argv[2])
+        out = check_message(terms, argv[2])
     elif argv[1:2] == ["push"] and len(argv) == 3:
-        out = check_push(pattern, argv[2], sys.stdin.read().splitlines())
+        out = check_push(terms, argv[2], sys.stdin.read().splitlines())
     else:
         print(__doc__, file=sys.stderr)
         return 2
@@ -190,8 +247,9 @@ def main(argv):
         print(line, file=sys.stderr)
     if out:
         print(
-            f"private_terms: refused; the list is {list_path} (CLAUDE.md:"
-            " the repository names nobody's machines, accounts or life)",
+            f"private_terms: refused; the lists are {', '.join(list_paths)}"
+            " (CLAUDE.md: the repository names nobody's machines, accounts"
+            " or life)",
             file=sys.stderr,
         )
         return 1

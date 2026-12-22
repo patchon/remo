@@ -338,24 +338,37 @@ def published(kind, pictures, box=None):
 
 
 def private_terms():
-    """The commit hook's own check, with the list of private terms
-    `git config hooks.privateTerms` names, or None where none is set: a
-    compressed picture can hold a term's letters by chance, which the hook
-    would refuse."""
-    path = subprocess.run(
-        ["git", "-C", ROOT, "config", "--path", "hooks.privateTerms"],
+    """The commit hook's own check, with the lists of private terms
+    `git config hooks.privateTerms` names, or None where none is set or
+    they refuse nothing: a compressed picture can hold a term's letters by
+    chance, which the hook would refuse."""
+    paths = subprocess.run(
+        [
+            "git",
+            "-C",
+            ROOT,
+            "config",
+            "--path",
+            "--get-all",
+            "hooks.privateTerms",
+        ],
         capture_output=True,
         text=True,
         check=False,
-    ).stdout.strip()
-    if not path:
+    ).stdout.splitlines()
+    if not paths:
         return None
     sys.path.insert(0, os.path.join(ROOT, ".githooks"))
     import private_terms as hook  # noqa: PLC0415  only where a list is set
 
-    with open(path, encoding="utf-8") as f:
-        patterns = hook.read_patterns(f.read())
-    return lambda data: bool(hook.hits(patterns, data))
+    texts = []
+    for path in paths:
+        with open(path, encoding="utf-8") as f:
+            texts.append(f.read())
+    terms = hook.Terms.of(texts)
+    if terms is None:
+        return None
+    return lambda data: bool(hook.hits(terms, data))
 
 
 def save_webp(image, path, refused):
