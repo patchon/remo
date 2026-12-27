@@ -159,6 +159,8 @@ pub struct RdpSession<T: Transport> {
     rdpdr_channel: Option<u16>,
     rdpdr_handler: crate::protocol::rdpdr::RdpdrHandler,
     rdpdr_reassembly: Reassembly,
+    /// Whether the login asked for printing.
+    printing: bool,
     /// Channel ID assigned to the "rdpsnd" static virtual channel
     rdpsnd_channel: Option<u16>,
     /// RDPSND protocol state machine
@@ -1080,7 +1082,8 @@ impl<T: Transport> RdpSession<T> {
         if pushed.cut || matches!(pushed.outcome, Outcome::Dropped { .. }) {
             self.rdpsnd_handler.message_lost();
         }
-        let Some(assembled) = message_or_drop("rdpsnd", pushed) else {
+        let Some(assembled) = message_or_drop("rdpsnd", channel::MAX_CHANNEL_MESSAGE_LEN, pushed)
+        else {
             return Ok(None);
         };
         let (response, event) = self.rdpsnd_handler.process_data(&assembled);
@@ -1100,17 +1103,70 @@ impl<T: Transport> RdpSession<T> {
     /// message lost in reassembly is dropped with its warning; a transport
     /// error sending an answer ends the session, as on every channel.
     async fn handle_rdpdr_data(&mut self, data: &[u8]) -> Result<(), RdpError> {
+        let cap = self.rdpdr_handler.message_cap();
+        self.rdpdr_reassembly.set_cap(cap);
+        let open = self.rdpdr_reassembly.assembling();
         let pushed = self.rdpdr_reassembly.push(data);
-        let Some(assembled) = message_or_drop(crate::protocol::rdpdr::RDPDR, pushed) else {
-            return Ok(());
-        };
-        for reply in self.rdpdr_handler.process(&assembled) {
-            let chunks = virtual_channel_chunks(&reply, CHANNEL_CHUNK_LENGTH, false);
+        // A chain that is over without its message is a message lost.
+        let ended = open && !self.rdpdr_reassembly.assembling();
+        let lost = pushed.cut || matches!(pushed.outcome, Outcome::Dropped { .. });
+        let message = message_or_drop(crate::protocol::rdpdr::RDPDR, cap, pushed);
+        if lost || (ended && message.is_none()) {
+            self.rdpdr_handler.message_lost();
+        }
+        let replies = message.map_or_else(Vec::new, |m| self.rdpdr_handler.process(&m));
+        self.send_rdpdr(replies).await
+    }
+
+    /// Queue what the printer brought and send `messages` on `rdpdr`, each a
+    /// static channel message of its own.
+    async fn send_rdpdr(&mut self, messages: Vec<Vec<u8>>) -> Result<(), RdpError> {
+        self.pending_events.extend(
+            self.rdpdr_handler
+                .take_events()
+                .into_iter()
+                .map(RdpEvent::Printer),
+        );
+        for message in messages {
+            let chunks = virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, false);
             if let (Some(chunks), Some(ch)) = (chunks, self.rdpdr_channel) {
                 self.send_chunks(ch, &chunks).await?;
             }
         }
         Ok(())
+    }
+
+    /// Put a printer called `name` in the session, whose jobs come as
+    /// [`RdpEvent::Printer`]
+    /// (docs/design/2026-12-27-printing-to-this-computer.md). At any time:
+    /// before the server is ready for devices it goes with their list. `id`
+    /// is the frontend's, a new one each time a printer is shared again.
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Protocol`] when this session's login did not ask for
+    /// printing, the server assigned no device channel, or a printer is
+    /// shared already; otherwise the transport's.
+    pub async fn share_printer(&mut self, id: u32, name: &str) -> Result<(), RdpError> {
+        if !self.printing || self.rdpdr_channel.is_none() {
+            return Err(RdpError::Protocol(
+                "this session has no channel for a printer".into(),
+            ));
+        }
+        let Some(messages) = self.rdpdr_handler.share_printer(id, name) else {
+            return Err(RdpError::Protocol("a printer is shared already".into()));
+        };
+        self.send_rdpdr(messages).await
+    }
+
+    /// Take the printer out of the session. A job it was printing fails.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn unshare_printer(&mut self) -> Result<(), RdpError> {
+        let messages = self.rdpdr_handler.unshare_printer();
+        self.send_rdpdr(messages).await
     }
 
     /// Handle data arriving on the drdynvc virtual channel.
@@ -1140,7 +1196,8 @@ impl<T: Transport> RdpSession<T> {
         if pushed.cut || matches!(pushed.outcome, Outcome::Dropped { .. }) {
             self.drdynvc_handler.static_message_lost()?;
         }
-        let Some(assembled) = message_or_drop("drdynvc", pushed) else {
+        let Some(assembled) = message_or_drop("drdynvc", channel::MAX_CHANNEL_MESSAGE_LEN, pushed)
+        else {
             return Ok((
                 GraphicsOut::default(),
                 vec![],
@@ -2369,15 +2426,14 @@ impl<T: Transport> RdpSession<T> {
     }
 }
 
-/// The message a chunk completed on rdpsnd or drdynvc, which wait for no
+/// The message a chunk completed on rdpsnd, rdpdr or drdynvc, which wait for no
 /// answer, so a chain cut on the way is nothing to them. A chain dropped
 /// over the cap is theirs to say: `Reassembly` answers `Dropped` without a
 /// word, and this is the chain's one line.
-fn message_or_drop(channel: &str, pushed: channel::Pushed) -> Option<Vec<u8>> {
+fn message_or_drop(channel: &str, cap: usize, pushed: channel::Pushed) -> Option<Vec<u8>> {
     if let Outcome::Dropped { announced, .. } = pushed.outcome {
         log::warn!(
-            "[{channel}] channel PDU announces {announced} bytes, more than the {} a message can hold, dropped",
-            channel::MAX_CHANNEL_MESSAGE_LEN
+            "[{channel}] channel PDU announces {announced} bytes, more than the {cap} a message can hold, dropped"
         );
     }
     pushed.message()
@@ -2561,6 +2617,7 @@ mod tests {
             rdpsnd_reassembly: Reassembly::new("rdpsnd", channel::MAX_CHANNEL_MESSAGE_LEN),
             rdpdr_channel: None,
             rdpdr_handler: crate::protocol::rdpdr::RdpdrHandler::new(),
+            printing: false,
             rdpdr_reassembly: Reassembly::new(
                 crate::protocol::rdpdr::RDPDR,
                 crate::protocol::rdpdr::MAX_RDPDR_MESSAGE_LEN,
@@ -3088,6 +3145,7 @@ mod tests {
         };
         use crate::client::surface::{CMDTYPE_FRAME_MARKER, SURFCMD_FRAMEACTION_END};
         use crate::protocol::autodetect::SEC_AUTODETECT_REQ;
+        use crate::protocol::rdpepc::PrinterEvent;
         use crate::protocol::redirection::{
             LB_LOAD_BALANCE_INFO, LB_NOREDIRECT, LB_USERNAME, SEC_REDIRECTION_PKT,
         };
@@ -4311,6 +4369,69 @@ mod tests {
                 ],
                 "the announce reply, the name, and the device list at the logged-on packet"
             );
+        }
+
+        /// A printer shared during a session: announced on its channel, and
+        /// a job's parts handed on as events, a write of 256 KiB, as
+        /// Windows sends them, taken whole.
+        #[test]
+        fn a_print_job_reaches_the_frontend() {
+            const RDPDR_CHANNEL: u16 = 1011;
+            let (mut session, inbox, sent) = session();
+            session.rdpdr_channel = Some(RDPDR_CHANNEL);
+            assert!(block_on(session.share_printer(1, "remo")).is_err());
+            session.printing = true;
+            block_on(session.share_printer(1, "remo")).unwrap();
+            assert!(block_on(session.share_printer(2, "remo")).is_err());
+            let request = |file: u32, major: u32, body: &[u8]| {
+                let mut m = vec![0x72, 0x44, 0x52, 0x49];
+                for field in [1, file, 0, major, 0] {
+                    m.extend_from_slice(&u32::to_le_bytes(field));
+                }
+                m.extend_from_slice(body);
+                m
+            };
+            let page = vec![7u8; 256 * 1024];
+            let mut write = (page.len() as u32).to_le_bytes().to_vec();
+            write.extend_from_slice(&[0; 28]);
+            write.extend_from_slice(&page);
+            let messages = [
+                request(0, 0, &[0; 32]),
+                request(1, 4, &write),
+                request(1, 2, &[0; 32]),
+            ];
+            for message in &messages {
+                let total = message.len() as u32;
+                let pieces: Vec<_> = message.chunks(16_000).collect();
+                for (i, piece) in pieces.iter().enumerate() {
+                    let mut flags = if i == 0 { CHANNEL_FLAG_FIRST } else { 0 };
+                    if i + 1 == pieces.len() {
+                        flags |= CHANNEL_FLAG_LAST;
+                    }
+                    inbox
+                        .borrow_mut()
+                        .extend(mcs_indication(RDPDR_CHANNEL, &vchan(total, flags, piece)));
+                }
+            }
+            let mut events = Vec::new();
+            for _ in 0..3 {
+                match block_on(session.recv_event()).unwrap() {
+                    RdpEvent::Printer(event) => events.push(event),
+                    _ => panic!("not the printer's event"),
+                }
+            }
+            assert_eq!(
+                events,
+                [
+                    PrinterEvent::Started { job: 1 },
+                    PrinterEvent::Data {
+                        job: 1,
+                        bytes: page.into()
+                    },
+                    PrinterEvent::Ended { job: 1 },
+                ]
+            );
+            assert_eq!(sent.borrow().len(), 3, "each request is answered");
         }
 
         #[test]

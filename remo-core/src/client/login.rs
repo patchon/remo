@@ -313,8 +313,13 @@ impl<T: Transport> RdpSession<T> {
             );
         }
 
-        if !options.audio {
-            // A channel cannot be given back once it is named, and naming it
+        if !options.audio && !options.printer {
+            // A login that may print names it even with the sound off: a
+            // Windows server starts no device redirection without it
+            // (measured 2026-12-28 on Windows 11 and Server 2025: `rdpdr`
+            // joined and never a Server Announce Request). Client Info then
+            // says INFO_NOAUDIOPLAYBACK all the same, and nothing reads the
+            // channel. Otherwise a channel cannot be given back once it is named, and naming it
             // is what starts the capture (see `LoginOptions::audio`).
             client_data.channels.retain(|c| c.name != "rdpsnd");
         }
@@ -326,12 +331,12 @@ impl<T: Transport> RdpSession<T> {
                 options: CLIPRDR_OPTIONS,
             });
         }
-        if options.audio {
-            // Device redirection, of no device: a Windows server sets sound
-            // up only for a client whose `rdpdr` initialization has run
-            // (`protocol::rdpdr`, SC-19), so it is named with the sound and
-            // read by the session. Last, so the channels before it keep
-            // the ids they had.
+        if options.audio || options.printer {
+            // Device redirection, for a printer the frontend may share
+            // (`protocol::rdpepc`), and with sound alone of no device: a
+            // Windows server sets sound up only for a client whose `rdpdr`
+            // initialization has run (`protocol::rdpdr`, SC-19). Last, so
+            // the channels before it keep the ids they had.
             client_data.channels.push(Channel {
                 name: RDPDR.into(),
                 options: RDPDR_OPTIONS,
@@ -567,7 +572,7 @@ impl<T: Transport> RdpSession<T> {
             RDPDR,
             server_data.static_channel_id(&client_data.channels, RDPDR),
             &in_use,
-            "a Windows server sets no sound up",
+            "a Windows server sets no sound up, and there is no printing",
         );
         in_use.push((rdpdr_channel, RDPDR));
         let clipboard = options.clipboard.and_then(|direction| {
@@ -596,7 +601,8 @@ impl<T: Transport> RdpSession<T> {
             height,
             kbd_layout,
             frag_buf: super::fastpath::FragmentChain::default(),
-            rdpsnd_channel,
+            // Named for the printer's sake alone, it is nobody's to read.
+            rdpsnd_channel: rdpsnd_channel.filter(|_| options.audio),
             rdpsnd_handler: {
                 let mut h = RdpsndHandler::new();
                 h.set_announce_opus(options.audio_opus);
@@ -606,6 +612,7 @@ impl<T: Transport> RdpSession<T> {
             rdpdr_channel,
             rdpdr_handler: RdpdrHandler::new(),
             rdpdr_reassembly: Reassembly::new(RDPDR, MAX_RDPDR_MESSAGE_LEN),
+            printing: options.printer,
             drdynvc_channel,
             msg_channel,
             autodetect,
@@ -2318,6 +2325,27 @@ mod tests {
         );
         assert_eq!(session.rdpdr_channel, None);
         assert!(names(&sent, b"drdynvc"), "the other channels still go out");
+    }
+
+    /// A login that may print with the sound off names `rdpsnd` beside
+    /// `rdpdr`, since a Windows server starts no device redirection without
+    /// it, and has no sound: no channel is read as sound's.
+    #[test]
+    fn printing_without_sound_names_the_sounds_channel_and_has_none() {
+        let script = Script {
+            channels: vec![CHANNELS[0], CHANNELS[1], 1007],
+            ..Script::default()
+        };
+        let (server, transport) = Harness::new(&script.complete());
+        let mut printing = options();
+        printing.audio = false;
+        printing.printer = true;
+        let session = login_ready(transport, &printing);
+        assert_eq!(session.rdpdr_channel, Some(1007));
+        let sent = server.sent().concat();
+        assert!(names(&sent, b"rdpdr"));
+        assert!(names(&sent, b"rdpsnd"));
+        assert_eq!(session.rdpsnd_channel, None);
     }
 
     /// The default is what every caller got before there was a choice.

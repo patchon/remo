@@ -999,6 +999,54 @@ fn seed_rdpsnd() {
     write(&d, "wave2_unnegotiated.bin", &framed(&[wave]));
 }
 
+// ── rdpdr ────────────────────────────────────────────────────────────────
+
+/// Device redirection's initialization, the server taking the printer, and
+/// a job (MS-RDPEPC 4.1.7 to 4.1.9's layouts); then the printer taken away
+/// in the middle of one, an empty message being the person's switch.
+fn seed_rdpdr() {
+    let d = dir("rdpdr");
+    let request = |file: u32, major: u32, body: &[u8]| {
+        let mut v = vec![0x72, 0x44, 0x52, 0x49];
+        for field in [1, file, 0, major, 0] {
+            v.extend_from_slice(&u32::to_le_bytes(field));
+        }
+        v.extend_from_slice(body);
+        v
+    };
+    let announce = [0x72, 0x44, 0x6e, 0x49, 1, 0, 12, 0, 7, 0, 0, 0];
+    let logged_on = [0x72, 0x44, 0x4c, 0x55];
+    let confirm = [0x72, 0x44, 0x43, 0x43, 1, 0, 12, 0, 7, 0, 0, 0];
+    let accepted = [0x72, 0x44, 0x72, 0x64, 1, 0, 0, 0, 0, 0, 0, 0];
+    let create = request(0, 0, &[0; 32]);
+    let mut part = 8u32.to_le_bytes().to_vec();
+    part.extend_from_slice(&[0; 28]);
+    part.extend_from_slice(b"%PDF-1.7");
+    let part = request(1, 4, &part);
+    let close = request(1, 2, &[0; 32]);
+    write(
+        &d,
+        "job.bin",
+        &framed(&[
+            &announce, &confirm, &logged_on, &accepted, &create, &part, &part, &close,
+        ]),
+    );
+    write(
+        &d,
+        "taken_away.bin",
+        &framed(&[
+            &announce,
+            &logged_on,
+            &create,
+            &part,
+            &[],
+            &part,
+            &[],
+            &create,
+        ]),
+    );
+}
+
 // ── drdynvc ──────────────────────────────────────────────────────────────
 
 /// DVC PDUs (MS-RDPEDYC 2.2): the session's own fixtures' graphics and
@@ -1832,6 +1880,7 @@ fn main() {
     seed_rdpedisp();
     seed_rdstls();
     seed_drdynvc();
+    seed_rdpdr();
     seed_zgfx();
     seed_rle();
     seed_rdpgfx();

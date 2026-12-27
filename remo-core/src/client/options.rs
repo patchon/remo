@@ -456,6 +456,16 @@ pub struct LoginOptions {
     /// Off in [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
     /// [`rejoin`](Self::rejoin).
     pub usb: bool,
+    /// Whether the frontend may put a printer in the session
+    /// (MS-RDPEPC; docs/design/2026-12-27-printing-to-this-computer.md): the
+    /// login names the `rdpdr` static channel, and `rdpsnd` with it even
+    /// with [`audio`](Self::audio) off, without which a Windows server
+    /// starts no device redirection; the session is silent all the same.
+    /// Nothing is in the session until
+    /// [`RdpSession::share_printer`](crate::RdpSession::share_printer). Off in
+    /// [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
+    /// [`rejoin`](Self::rejoin).
+    pub printer: bool,
     /// The frontend's [`Clock`], or `None`: then no clipboard request
     /// expires by age, every key or button event since the server answered
     /// the first Format List counts as the user's copy intent, and an offer
@@ -524,6 +534,7 @@ impl LoginOptions {
             camera: false,
             microphone: false,
             usb: false,
+            printer: false,
             clock: None,
             stage_sink: None,
             network_sink: None,
@@ -554,7 +565,7 @@ impl LoginOptions {
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
     /// control-character mode, text limit, images, files and slices, the
-    /// devices (camera, microphone, USB) and the clock are kept.
+    /// devices (camera, microphone, USB, printer) and the clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of

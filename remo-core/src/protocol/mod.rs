@@ -25,6 +25,7 @@ pub mod rdpdr;
 pub mod rdpeai;
 pub mod rdpecam;
 pub mod rdpedisp;
+pub mod rdpepc;
 pub mod rdpeusb;
 pub mod rdpgfx;
 pub mod rdpsnd;

@@ -1,6 +1,6 @@
 # Printing to this computer
 
-Decided 2026-12-27, the maintainer's yes to section 8; nothing of it is built. It is the first two
+Decided 2026-12-27, the maintainer's yes to section 8; core's part (sections 2 and 3) built 2026-12-28. It is the first two
 steps of the plan agreed that day: the shared groundwork for device redirection, then printers. Shared
 folders come after it on the same groundwork.
 
@@ -40,16 +40,22 @@ behind a question for a file name. Every page was US Letter.
 Today core names `rdpdr` only with sound, answers its initialization and announces no device
 (`protocol/rdpdr.rs`, SC-19). What changes:
 
-- The channel is named when the login asks for sound **or** for printing. With sound alone, every byte
-  sent stays what it is today, held by a test.
-- The handler keeps a list of devices, each with its id and kind, and announces them once the user
-  is logged on (MS-RDPEFS 3.2.5.1.5, 3.2.5.1.9). It reads the server's answer for each (2.2.2.1).
+- The channel is named when the login asks for sound **or** for printing. With sound alone, every
+  byte sent stays what it is today, held by the existing tests.
+- **Printing with the sound off names the sound's channel, `rdpsnd`, too** (measured 2026-12-28):
+  Windows 11 and Server 2025 joined `rdpdr` without it and never began device redirection, and with
+  it both printed. Client Info says INFO_NOAUDIOPLAYBACK all the same, nothing reads the channel and
+  the session is silent. GNOME Remote Desktop goes by that flag before it captures any sound (read
+  in 51.0 and in FreeRDP 3.34.1's reading of Client Info).
+- The handler keeps the printer the person shares and announces it once the user is logged
+  on (MS-RDPEFS 3.2.5.1.5, 3.2.5.1.9). It reads the server's answer (2.2.2.1).
 - A Device I/O Request (2.2.1.4) goes to the device its id names. One for an unknown device, or of
   a kind that device does not take, is answered with a failure and never left unanswered, since the
   server waits for its completion.
 - **A message may be up to 1 MiB while a printer is announced, and 4,096 bytes otherwise**, as
   today. Windows' largest was 256 KiB of data and 56 bytes of headers; the specification sets no
-  limit. The memory is taken as chunks arrive, never on the word of an announced length.
+  limit. A message's buffer is made at its first chunk, so 1 MiB is the most an announced length
+  can take.
 
 It is written so that a drive is one more kind of device. Nothing of drives is built here.
 
@@ -59,8 +65,8 @@ It is written so that a drive is one more kind of device. Nothing of drives is b
   answers each at once and hands the frontend `Started`, `Data` and `Ended`; it keeps no document.
 - At most 4 jobs open at a time and 128 MiB a job. Past either the request is refused and the page
   is told why. These two numbers are choices, not measurements.
-- The printer cache messages (2.2.2.3 to 2.2.2.6) are ignored, and XPS is never offered, so a
-  Set XPS Mode (2.2.2.2) ends printing for the session with a warning.
+- The printer cache messages (2.2.2.3 to 2.2.2.6) are ignored, and so is a Set XPS Mode
+  (2.2.2.2), XPS never being offered. Section 4's check catches a job that is not a PDF.
 - **A document is the person's, under the clipboard's privacy rules**: never logged, stored or put
   in Statistics. Lines give counts, sizes and outcomes, and the types that carry it print lengths.
 
@@ -113,8 +119,7 @@ Each step starts with its failing tests and is a commit of its own.
 
 1. The lab questions above, with throwaway code. Done.
 2. The groundwork. Tests from the annotated examples (MS-RDPEPC 4.1, MS-RDPEFS 4), properties over
-   arbitrary bytes, a fuzz target, and the sound-only login unchanged byte for byte. The sound check
-   is run again on Windows, since its sound depends on this channel.
+   arbitrary bytes, a fuzz target (`rdpdr`), and the sound-only login unchanged byte for byte.
 3. Print jobs in core and the wasm.
 4. The page: the setting, the card and their tests.
 5. A live check, `live.py print`: a page of known text printed in the guest, and the PDF that
