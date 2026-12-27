@@ -1,16 +1,17 @@
-//! Device redirection's initialization, with no device to redirect
-//! (MS-RDPEFS 1.3.1).
+//! Device redirection (MS-RDPEFS): its initialization (1.3.1), and the one
+//! device this client has, a printer (`protocol::rdpepc`;
+//! docs/design/2026-12-27-printing-to-this-computer.md).
 //!
-//! This client redirects nothing: no drive, printer, port or smart card. It
-//! runs the `rdpdr` channel's initialization all the same, in a session
-//! that asked for sound, because a Windows server sets sound up only for a
-//! client on whose `rdpdr` channel the initialization has run: without it
-//! Windows Server 2025 sent no Server Audio Formats on `rdpsnd` and asked
-//! for no audio dynamic channel, where it asked FreeRDP, which registers
-//! `rdpdr` whenever sound is on ("rdpsnd requires rdpdr to be registered",
-//! `client/common/cmdline.c`), for both (measured 2026-11-17, SC-19 of
-//! docs/audit/2026-11-16-server-compatibility.md). MS-RDPEA says nothing of
-//! it. gnome-remote-desktop and xrdp set sound up without it.
+//! A session that asked for sound alone redirects nothing: no drive,
+//! printer, port or smart card. It runs the `rdpdr` channel's
+//! initialization all the same, because a Windows server sets sound up only
+//! for a client on whose `rdpdr` channel the initialization has run:
+//! without it Windows Server 2025 sent no Server Audio Formats on `rdpsnd`
+//! and asked for no audio dynamic channel, where it asked FreeRDP, which
+//! registers `rdpdr` whenever sound is on ("rdpsnd requires rdpdr to be
+//! registered", `client/common/cmdline.c`), for both (measured 2026-11-17,
+//! SC-19 of docs/audit/2026-11-16-server-compatibility.md). MS-RDPEA says
+//! nothing of it. gnome-remote-desktop and xrdp set sound up without it.
 //!
 //! The exchange (1.3.1), every message under the Shared Header (2.2.1.1):
 //!
@@ -21,13 +22,19 @@
 //! 3. Server Client ID Confirm (2.2.2.6).
 //! 4. Server User Logged On (2.2.2.5), from a server that has it, after
 //!    which the client sends its Client Device List Announce Request
-//!    (2.2.2.9, 3.2.5.1.9), here of no device; to a server without it the
-//!    list goes after the Client ID Confirm.
+//!    (2.2.2.9, 3.2.5.1.9), of the printer if there is one by then and of no
+//!    device otherwise; to a server without it the list goes after the
+//!    Client ID Confirm.
+//!
+//! After it a printer may be announced and removed at any time (3.2.5.1.9,
+//! 2.2.3.2), and each Device I/O Request (2.2.1.4) is answered, since the
+//! server waits for its completion.
 //!
 //! The client's name is a fixed one: a browser does not know its
 //! computer's, and none of the person's is sent.
 
 use crate::core::lines::{log_per_message, PerMessage};
+use crate::protocol::rdpepc::{Completion, IoRequest, JobFailure, Printer, PrinterEvent};
 
 /// The static virtual channel's name (MS-RDPEFS 2.1).
 pub const RDPDR: &str = "rdpdr";
@@ -35,10 +42,14 @@ pub const RDPDR: &str = "rdpdr";
 /// and encrypted as RDP data is, as `rdpsnd`'s are, and not compressed.
 pub const RDPDR_OPTIONS: u32 = 0xC000_0000;
 
-/// The most a reassembled message of this channel may be. Its
-/// initialization messages are under a hundred bytes; with no device
-/// announced nothing longer is owed a reading.
+/// The most a reassembled message of this channel may be with no printer
+/// shared. Its initialization messages are under a hundred bytes, and
+/// nothing longer is owed a reading.
 pub const MAX_RDPDR_MESSAGE_LEN: usize = 4096;
+/// The same with a printer shared. Windows 10, 11 and Server 2016 to 2025
+/// send a job 256 KiB a write, under 56 bytes of headers (measured
+/// 2026-12-27); the specification sets no limit.
+pub const MAX_RDPDR_PRINTING_MESSAGE_LEN: usize = 1024 * 1024;
 
 const RDPDR_CTYP_CORE: u16 = 0x4472;
 const PAKID_CORE_SERVER_ANNOUNCE: u16 = 0x496E;
@@ -48,6 +59,12 @@ const PAKID_CORE_DEVICELIST_ANNOUNCE: u16 = 0x4441;
 const PAKID_CORE_SERVER_CAPABILITY: u16 = 0x5350;
 const PAKID_CORE_CLIENT_CAPABILITY: u16 = 0x4350;
 const PAKID_CORE_USER_LOGGEDON: u16 = 0x554C;
+const PAKID_CORE_DEVICE_REPLY: u16 = 0x6472;
+const PAKID_CORE_DEVICE_IOREQUEST: u16 = 0x4952;
+const PAKID_CORE_DEVICE_IOCOMPLETION: u16 = 0x4943;
+const PAKID_CORE_DEVICELIST_REMOVE: u16 = 0x444D;
+
+const STATUS_NO_SUCH_DEVICE: u32 = 0xC000_000E;
 
 /// The protocol's major version, the only one (2.2.2.2).
 const VERSION_MAJOR: u16 = 0x0001;
@@ -85,6 +102,14 @@ pub struct RdpdrHandler {
     announced: bool,
     /// The device list has been sent: once an initialization.
     listed: bool,
+    /// The printer the person shares, announced with the device list or at
+    /// once after it.
+    printer: Option<Printer>,
+    /// The first id the next printer's jobs may have, so that none is given
+    /// twice in a session.
+    next_job: u32,
+    /// What the printer brought, for the session to take.
+    events: Vec<PrinterEvent>,
     lines: PerMessage,
 }
 
@@ -93,6 +118,64 @@ impl RdpdrHandler {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Share a printer under `id`, called `name` in the session. Answers with
+    /// the messages to send: none before the device list has gone, which it
+    /// then goes with. `None` when a printer is shared already.
+    pub fn share_printer(&mut self, id: u32, name: &str) -> Option<Vec<Vec<u8>>> {
+        if self.printer.is_some() {
+            return None;
+        }
+        let printer = Printer::new(id, name, self.next_job);
+        let list = device_list_of(Some(&printer));
+        self.printer = Some(printer);
+        Some(if self.listed { vec![list] } else { Vec::new() })
+    }
+
+    /// Take the printer back: its open jobs fail, and the server is told
+    /// (Client Drive Device List Remove, 2.2.3.2, which "can accept ... any
+    /// removed device").
+    pub fn unshare_printer(&mut self) -> Vec<Vec<u8>> {
+        let Some(mut printer) = self.printer.take() else {
+            return Vec::new();
+        };
+        self.next_job = printer.next_job();
+        self.events.extend(printer.fail_jobs(JobFailure::Removed));
+        if !self.listed {
+            return Vec::new();
+        }
+        let mut remove = header(PAKID_CORE_DEVICELIST_REMOVE);
+        remove.extend_from_slice(&1u32.to_le_bytes()); // DeviceCount
+        remove.extend_from_slice(&printer.id().to_le_bytes());
+        vec![remove]
+    }
+
+    /// What the printer brought since this was last asked, in order.
+    pub fn take_events(&mut self) -> Vec<PrinterEvent> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// The most the next message may be.
+    #[must_use]
+    pub fn message_cap(&self) -> usize {
+        if self.printer.is_some() {
+            MAX_RDPDR_PRINTING_MESSAGE_LEN
+        } else {
+            MAX_RDPDR_MESSAGE_LEN
+        }
+    }
+
+    /// A message of the channel was lost on its way. It may have been a
+    /// write, so no open job is a whole document any more.
+    pub fn message_lost(&mut self) {
+        self.fail_jobs(JobFailure::Lost);
+    }
+
+    fn fail_jobs(&mut self, why: JobFailure) {
+        if let Some(printer) = &mut self.printer {
+            self.events.extend(printer.fail_jobs(why));
+        }
     }
 
     /// Take one reassembled message of the channel and answer with the
@@ -120,8 +203,7 @@ impl RdpdrHandler {
                 self.lines,
                 Debug,
                 "another component",
-                "[rdpdr] a message for component 0x{component:04x} ignored: this client \
-                 redirects no device"
+                "[rdpdr] a message for component 0x{component:04x} ignored"
             );
             return Vec::new();
         }
@@ -142,13 +224,19 @@ impl RdpdrHandler {
                 log::debug!("[rdpdr] the server says the user is logged on");
                 self.device_list()
             }
+            PAKID_CORE_DEVICE_REPLY if self.printer.is_some() => {
+                self.on_device_reply(message);
+                Vec::new()
+            }
+            PAKID_CORE_DEVICE_IOREQUEST if self.printer.is_some() || self.next_job > 0 => {
+                self.on_io_request(message)
+            }
             other => {
                 log_per_message!(
                     self.lines,
                     Debug,
                     "unhandled packet",
-                    "[rdpdr] packet 0x{other:04x} of {} bytes ignored: this client redirects \
-                     no device",
+                    "[rdpdr] packet 0x{other:04x} of {} bytes ignored",
                     message.len()
                 );
                 Vec::new()
@@ -183,6 +271,7 @@ impl RdpdrHandler {
         self.announced = true;
         self.listed = false;
         self.server_says_logged_on = false;
+        self.fail_jobs(JobFailure::Lost);
 
         let mut reply = header(PAKID_CORE_CLIENTID_CONFIRM);
         reply.extend_from_slice(&VERSION_MAJOR.to_le_bytes());
@@ -235,16 +324,89 @@ impl RdpdrHandler {
         vec![reply]
     }
 
+    /// The Server Device Announce Response (2.2.2.1).
+    fn on_device_reply(&mut self, message: &[u8]) {
+        let (Some(id), Some(status)) = (u32_at(message, 4), u32_at(message, 8)) else {
+            log::warn!(
+                "[rdpdr] a Server Device Announce Response of {} bytes is cut short",
+                message.len()
+            );
+            return;
+        };
+        if self.printer.as_ref().map(Printer::id) != Some(id) {
+            return;
+        }
+        self.events.push(if status == 0 {
+            log::info!("[rdpdr] the server took the printer");
+            PrinterEvent::Accepted
+        } else {
+            log::warn!("[rdpdr] the server refused the printer, status 0x{status:08x}");
+            PrinterEvent::Refused { status }
+        });
+    }
+
+    /// A Device I/O Request (2.2.1.4), answered with its completion
+    /// (2.2.1.5): the printer's by the printer, any other device's by a
+    /// refusal. One without a whole header names no request to answer.
+    fn on_io_request(&mut self, message: &[u8]) -> Vec<Vec<u8>> {
+        let (Some(device), Some(file), Some(completion_id), Some(major), Some(body)) = (
+            u32_at(message, 4),
+            u32_at(message, 8),
+            u32_at(message, 12),
+            u32_at(message, 16),
+            message.get(24..),
+        ) else {
+            log::warn!(
+                "[rdpdr] a Device I/O Request of {} bytes is cut short, not answered",
+                message.len()
+            );
+            self.fail_jobs(JobFailure::Lost);
+            return Vec::new();
+        };
+        let request = IoRequest { file, major, body };
+        let (completion, event) = match &mut self.printer {
+            Some(printer) if printer.id() == device => printer.answer(request),
+            _ => (Completion::refused(STATUS_NO_SUCH_DEVICE), None),
+        };
+        match &event {
+            Some(PrinterEvent::Started { job }) => log::info!("[rdpdr] print job {job} began"),
+            Some(PrinterEvent::Ended { job }) => log::info!("[rdpdr] print job {job} is whole"),
+            Some(PrinterEvent::Failed { job, why }) => {
+                log::warn!("[rdpdr] print job {job} failed: {why:?}");
+            }
+            Some(PrinterEvent::TooManyJobs) => {
+                log::warn!("[rdpdr] a print job refused: too many are open");
+            }
+            _ => log::trace!("[rdpdr] request 0x{major:x}, {} bytes", body.len()),
+        }
+        self.events.extend(event);
+        let mut reply = header(PAKID_CORE_DEVICE_IOCOMPLETION);
+        reply.extend_from_slice(&device.to_le_bytes());
+        reply.extend_from_slice(&completion_id.to_le_bytes());
+        reply.extend_from_slice(&completion.status.to_le_bytes());
+        reply.extend_from_slice(&completion.tail);
+        vec![reply]
+    }
+
     /// The Client Device List Announce Request (2.2.2.9) of no device, once
     /// an initialization.
     fn device_list(&mut self) -> Vec<Vec<u8>> {
         if std::mem::replace(&mut self.listed, true) {
             return Vec::new();
         }
-        let mut list = header(PAKID_CORE_DEVICELIST_ANNOUNCE);
-        list.extend_from_slice(&0u32.to_le_bytes()); // DeviceCount
-        vec![list]
+        vec![device_list_of(self.printer.as_ref())]
     }
+}
+
+/// A Client Device List Announce Request (2.2.2.9) of `printer`, or of no
+/// device.
+fn device_list_of(printer: Option<&Printer>) -> Vec<u8> {
+    let mut list = header(PAKID_CORE_DEVICELIST_ANNOUNCE);
+    list.extend_from_slice(&u32::from(printer.is_some()).to_le_bytes()); // DeviceCount
+    if let Some(printer) = printer {
+        list.extend_from_slice(&printer.announce());
+    }
+    list
 }
 
 /// The Shared Header (2.2.1.1) of a core message.
@@ -419,6 +581,139 @@ mod tests {
         assert!(!rdpdr.server_says_logged_on);
     }
 
+    /// A session logged on with a printer shared under id 2.
+    fn printing() -> RdpdrHandler {
+        let mut rdpdr = RdpdrHandler::new();
+        rdpdr.process(&SERVER_ANNOUNCE);
+        rdpdr.process(&SERVER_CAPABILITY);
+        rdpdr.process(&USER_LOGGED_ON);
+        let sent = rdpdr.share_printer(2, "remo").unwrap();
+        assert_eq!(sent.len(), 1, "announced at once after the list");
+        assert_eq!(
+            &sent[0][..12],
+            &[0x72, 0x44, 0x41, 0x44, 1, 0, 0, 0, 4, 0, 0, 0]
+        );
+        rdpdr
+    }
+
+    /// MS-RDPEPC 4.1.7's Create, 4.1.8's Close and a write of `data` laid
+    /// out as 4.1.9's, each for device 2.
+    fn io(major: u32, file: u32, body: &[u8]) -> Vec<u8> {
+        let mut out = vec![0x72, 0x44, 0x52, 0x49, 2, 0, 0, 0];
+        out.extend_from_slice(&file.to_le_bytes());
+        out.extend_from_slice(&5u32.to_le_bytes()); // CompletionId
+        out.extend_from_slice(&major.to_le_bytes());
+        out.extend_from_slice(&[0; 4]);
+        out.extend_from_slice(body);
+        out
+    }
+
+    #[test]
+    fn a_printer_shared_before_the_logon_goes_with_the_device_list() {
+        let mut rdpdr = RdpdrHandler::new();
+        assert_eq!(rdpdr.share_printer(2, "remo"), Some(Vec::new()));
+        assert_eq!(rdpdr.share_printer(3, "another"), None, "one at a time");
+        rdpdr.process(&SERVER_ANNOUNCE);
+        rdpdr.process(&SERVER_CAPABILITY);
+        let list = rdpdr.process(&USER_LOGGED_ON);
+        assert_eq!(list, [device_list_of(rdpdr.printer.as_ref())]);
+        assert_eq!(list[0][4], 1);
+    }
+
+    #[test]
+    fn a_job_is_answered_and_handed_on() {
+        let mut rdpdr = printing();
+        rdpdr.process(&[0x72, 0x44, 0x72, 0x64, 2, 0, 0, 0, 0, 0, 0, 0]);
+        let created = rdpdr.process(&io(0, 0, &[0; 32]));
+        // 4.1.10's layout: the device, the completion id, the status, the
+        // file id the client gave.
+        assert_eq!(
+            created,
+            [[0x72, 0x44, 0x43, 0x49, 2, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]]
+        );
+        let mut body = 3u32.to_le_bytes().to_vec();
+        body.extend_from_slice(&[0; 28]);
+        body.extend_from_slice(b"abc");
+        let written = rdpdr.process(&io(4, 1, &body));
+        assert_eq!(&written[0][12..], &[0, 0, 0, 0, 3, 0, 0, 0, 0]);
+        rdpdr.process(&io(2, 1, &[0; 32]));
+        assert_eq!(
+            rdpdr.take_events(),
+            [
+                PrinterEvent::Accepted,
+                PrinterEvent::Started { job: 1 },
+                PrinterEvent::Data {
+                    job: 1,
+                    bytes: b"abc".to_vec().into()
+                },
+                PrinterEvent::Ended { job: 1 },
+            ]
+        );
+        assert!(rdpdr.take_events().is_empty());
+    }
+
+    #[test]
+    fn a_refused_printer_says_the_servers_status() {
+        let mut rdpdr = printing();
+        // xrdp 0.10.1's answer.
+        rdpdr.process(&[0x72, 0x44, 0x72, 0x64, 2, 0, 0, 0, 0xBB, 0, 0, 0xC0]);
+        // An answer about another device says nothing of this one.
+        rdpdr.process(&[0x72, 0x44, 0x72, 0x64, 9, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(
+            rdpdr.take_events(),
+            [PrinterEvent::Refused {
+                status: 0xC000_00BB
+            }]
+        );
+    }
+
+    #[test]
+    fn a_printer_taken_back_is_removed_and_its_job_fails() {
+        let mut rdpdr = printing();
+        assert_eq!(rdpdr.message_cap(), MAX_RDPDR_PRINTING_MESSAGE_LEN);
+        rdpdr.process(&io(0, 0, &[]));
+        rdpdr.take_events();
+        assert_eq!(
+            rdpdr.unshare_printer(),
+            [[0x72, 0x44, 0x4d, 0x44, 1, 0, 0, 0, 2, 0, 0, 0]]
+        );
+        assert_eq!(
+            rdpdr.take_events(),
+            [PrinterEvent::Failed {
+                job: 1,
+                why: JobFailure::Removed
+            }]
+        );
+        assert_eq!(rdpdr.message_cap(), MAX_RDPDR_MESSAGE_LEN);
+        assert!(rdpdr.unshare_printer().is_empty());
+        // A write already on its way is refused, never left unanswered.
+        let late = rdpdr.process(&io(4, 1, &[]));
+        assert_eq!(&late[0][12..16], &STATUS_NO_SUCH_DEVICE.to_le_bytes());
+        // Shared again, its jobs go on from where the ids were.
+        rdpdr.share_printer(2, "remo").unwrap();
+        rdpdr.process(&io(0, 0, &[]));
+        assert_eq!(rdpdr.take_events(), [PrinterEvent::Started { job: 2 }]);
+    }
+
+    #[test]
+    fn a_lost_message_or_a_new_start_fails_the_open_job() {
+        for lose in [(|r| r.message_lost()) as fn(&mut RdpdrHandler), |r| {
+            drop(r.process(&SERVER_ANNOUNCE))
+        }] {
+            let mut rdpdr = printing();
+            rdpdr.process(&io(0, 0, &[]));
+            rdpdr.take_events();
+            lose(&mut rdpdr);
+            assert_eq!(
+                rdpdr.take_events(),
+                [PrinterEvent::Failed {
+                    job: 1,
+                    why: JobFailure::Lost
+                }]
+            );
+        }
+    }
+
     proptest! {
         /// Arbitrary bytes are answered with at most two short messages and
         /// never a panic, whatever came before.
@@ -427,15 +722,16 @@ mod tests {
             messages in proptest::collection::vec(
                 proptest::collection::vec(any::<u8>(), 0..96), 0..8),
             core in any::<bool>(),
+            printer in any::<bool>(),
         ) {
-            let mut rdpdr = RdpdrHandler::new();
+            let mut rdpdr = if printer { printing() } else { RdpdrHandler::new() };
             for mut message in messages {
                 if core && message.len() >= 2 {
                     message[..2].copy_from_slice(&RDPDR_CTYP_CORE.to_le_bytes());
                 }
                 let replies = rdpdr.process(&message);
                 prop_assert!(replies.len() <= 2);
-                prop_assert!(replies.iter().all(|r| r.len() <= 64));
+                prop_assert!(replies.iter().all(|r| r.len() <= 128));
             }
         }
     }

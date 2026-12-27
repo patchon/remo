@@ -11,6 +11,7 @@ use crate::core::lines::{log_per_message, PerMessage};
 use crate::protocol::cliprdr::ClipboardEvent;
 use crate::protocol::rdpeai::MicEvent;
 use crate::protocol::rdpecam::CameraEvent;
+use crate::protocol::rdpepc::PrinterEvent;
 use crate::protocol::rdpeusb::UsbEvent;
 use crate::protocol::rdpsnd::AudioFormat;
 use crate::protocol::redirection::ServerRedirection;
@@ -415,6 +416,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Pointer(_) => "pointer",
 ///         RdpEvent::Clipboard(_) => "clipboard",
 ///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
+///         RdpEvent::Printer(_) => "printer",
 ///         _ => "unknown",
 ///     }
 /// }
@@ -443,6 +445,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Pointer(_) => "pointer",
 ///         RdpEvent::Clipboard(_) => "clipboard",
 ///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
+///         RdpEvent::Printer(_) => "printer",
 ///     }
 /// }
 /// ```
@@ -602,6 +605,11 @@ pub enum RdpEvent {
     /// a device or one cancelled. Only a session whose login set
     /// [`LoginOptions::usb`](crate::client::LoginOptions::usb) sends it.
     Usb(UsbEvent),
+    /// What the shared printer brought (MS-RDPEPC): the server took or
+    /// refused it, and its jobs as they come. Only a session given a printer
+    /// ([`RdpSession::share_printer`](crate::RdpSession::share_printer))
+    /// sends it.
+    Printer(PrinterEvent),
 }
 
 impl RdpEvent {
@@ -640,6 +648,7 @@ impl RdpEvent {
             | RdpEvent::Camera(_)
             | RdpEvent::Microphone(_)
             | RdpEvent::Usb(_)
+            | RdpEvent::Printer(_)
             // A count of what `Bitmap` events already carried.
             | RdpEvent::Painted(_)
             // A question of core's, about a picture already handed on.

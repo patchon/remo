@@ -24,6 +24,7 @@ mod gfx_support;
 mod logging;
 pub mod login;
 pub mod policy_frame;
+pub mod rdpdr;
 pub mod rdpedisp;
 pub mod rdpgfx_dispatch;
 pub mod rdpsnd;
@@ -55,6 +56,7 @@ pub fn driver(name: &str) -> Option<fn(&[u8])> {
         "gfx_progressive" => gfx_ops::progressive,
         "login" => login::run,
         "policy_frame" => policy_frame::run,
+        "rdpdr" => rdpdr::run,
         "rdpedisp" => rdpedisp::run,
         "rdpgfx_dispatch" => rdpgfx_dispatch::run,
         "rdpsnd" => rdpsnd::run,

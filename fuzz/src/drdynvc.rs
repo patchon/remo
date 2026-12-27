@@ -105,7 +105,11 @@ impl Page {
                 }
             }
             for event in &out.microphone {
-                if let MicEvent::Open { format, frames_per_packet } = event {
+                if let MicEvent::Open {
+                    format,
+                    frames_per_packet,
+                } = event
+                {
                     let frame = usize::from(format.block_align.max(1));
                     let frames = usize::try_from(*frames_per_packet).unwrap_or(0).min(256);
                     let next = handler.microphone_data(&vec![0; frame * frames]);
@@ -114,7 +118,12 @@ impl Page {
                 }
             }
             for event in &out.usb {
-                if let UsbEvent::Request { device, request, op } = event {
+                if let UsbEvent::Request {
+                    device,
+                    request,
+                    op,
+                } = event
+                {
                     let next = handler.usb_complete(*device, *request, &completion(op));
                     bounded(&next);
                     pending.push(next);
@@ -132,22 +141,31 @@ fn completion(op: &UsbOp) -> UsbCompletion {
         UsbOp::ControlIn { length, .. } | UsbOp::TransferIn { length, .. } => {
             (read(*length), 0, Vec::new())
         }
-        UsbOp::ControlOut { data, .. } | UsbOp::TransferOut { data, .. } => {
-            (Vec::new(), u32::try_from(data.len()).unwrap_or(u32::MAX), Vec::new())
-        }
+        UsbOp::ControlOut { data, .. } | UsbOp::TransferOut { data, .. } => (
+            Vec::new(),
+            u32::try_from(data.len()).unwrap_or(u32::MAX),
+            Vec::new(),
+        ),
         UsbOp::IsochIn { packets, .. } => {
             let lengths: Vec<u32> = packets.iter().take(64).copied().collect();
             let total = lengths.iter().map(|l| u64::from(*l)).sum::<u64>();
             (
                 read(u32::try_from(total).unwrap_or(u32::MAX)),
                 0,
-                lengths.into_iter().map(|l| (UsbStatus::Ok, l.min(64))).collect(),
+                lengths
+                    .into_iter()
+                    .map(|l| (UsbStatus::Ok, l.min(64)))
+                    .collect(),
             )
         }
         UsbOp::IsochOut { data, packets, .. } => (
             Vec::new(),
             u32::try_from(data.len()).unwrap_or(u32::MAX),
-            packets.iter().take(64).map(|l| (UsbStatus::Ok, *l)).collect(),
+            packets
+                .iter()
+                .take(64)
+                .map(|l| (UsbStatus::Ok, *l))
+                .collect(),
         ),
         _ => (Vec::new(), 0, Vec::new()),
     };
