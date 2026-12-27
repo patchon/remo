@@ -315,7 +315,14 @@ impl ClearCodec {
         // Short V-Bar hit, 00 a Short V-Bar miss (the examples of 4.1.1.3
         // and 4.1.1.4 settle which bits the diagrams' columns are).
         if header & 0x8000 != 0 {
-            return Ok(usize::from(header & 0x7FFF));
+            let slot = usize::from(header & 0x7FFF);
+            // Windows servers hit slots they never stored anything in, for
+            // example after a cache reset. The specification has no word for
+            // it; FreeRDP stores a black column of the band's height there.
+            if self.vbars[slot].is_empty() {
+                self.vbars[slot] = vec![0; band_height * 3];
+            }
+            return Ok(slot);
         }
         let (short_slot, y_on) = if header & 0x4000 != 0 {
             let y_on = usize::from(r.u8().ok_or("a Short V-Bar hit cut short")?);
@@ -679,6 +686,30 @@ mod tests {
             .unwrap();
         assert_eq!((codec.vbar_cursor, codec.short_cursor), (0, 0));
         assert!(!codec.vbars[1].is_empty());
+    }
+
+    /// A V-Bar hit on a slot nothing was stored in, which Windows servers
+    /// send, for example after a cache reset, is a black column of the
+    /// band's height, as FreeRDP has it, and the slot holds it from then on.
+    /// A Short V-Bar hit on an empty slot is a column of the background.
+    #[test]
+    fn a_hit_on_an_empty_v_bar_is_a_black_column() {
+        let bkg = [10, 20, 30];
+        let mut empty = band((0, 1), (0, 1), bkg);
+        empty.extend_from_slice(&0x8005u16.to_le_bytes());
+        empty.extend_from_slice(&[0x03, 0x40, 0x01]);
+        let mut codec = ClearCodec::new();
+        let mut out = canvas(2 * 3, [7; 4]);
+        codec
+            .decode(&stream(0, 0, None, [&[], &empty, &[]]), 2, 3, &mut out)
+            .unwrap();
+        let (black, bk) = ([0, 0, 0, 0xFF], [10, 20, 30, 0xFF]);
+        assert_eq!([pixel(&out, 2, 0, 0), pixel(&out, 2, 0, 1)], [black; 2]);
+        assert_eq!([pixel(&out, 2, 1, 0), pixel(&out, 2, 1, 1)], [bk; 2]);
+        assert_eq!(pixel(&out, 2, 0, 2), [7; 4], "under the band");
+
+        assert_eq!(codec.vbars[5], [0; 6]);
+        assert_eq!(codec.vbar_cursor, 1, "a hit moves no cursor");
     }
 
     #[test]
