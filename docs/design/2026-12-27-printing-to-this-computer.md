@@ -31,15 +31,16 @@ behind a question for a file name. Every page was US Letter.
 
 - **GNOME Remote Desktop has no printers**: 51.0 takes smart cards alone on this channel (read in
   its source).
-- **xrdp and Windows Server 2012 R2 were not tried.** 2012 R2 is expected to show no printer,
-  having no such driver.
+- **xrdp refuses it**: 0.10.1 answers the printer's announcement with 0xC00000BB,
+  STATUS_NOT_SUPPORTED.
+- **Windows Server 2012 R2** is refused by remo before any of this (`docs/compatibility.md`).
 
 ## 2. The groundwork: `rdpdr` with devices
 
 Today core names `rdpdr` only with sound, answers its initialization and announces no device
 (`protocol/rdpdr.rs`, SC-19). What changes:
 
-- The channel is named when the login asks for sound **or** a printer. With sound alone, every byte
+- The channel is named when the login asks for sound **or** for printing. With sound alone, every byte
   sent stays what it is today, held by a test.
 - The handler keeps a list of devices, each with its id and kind, and announces them once the user
   is logged on (MS-RDPEFS 3.2.5.1.5, 3.2.5.1.9). It reads the server's answer for each (2.2.2.1).
@@ -84,26 +85,33 @@ It is written so that a drive is one more kind of device. Nothing of drives is b
   job cut by a lost connection is dropped, and the page says so.
 - Not in Use all screens at first, as with the other devices.
 
-## 5. What is not known yet
+## 5. What the lab answered (2026-12-28)
 
-Each is answered in the lab before the code that depends on it is written.
+Asked with throwaway code in core, a printer announced and removed on a schedule:
 
-1. **Can the printer come and go during a session?** The specification lets a client announce a
-   device at any time (MS-RDPEFS 3.2.5.1.9) and says a server can accept a removal (2.2.3.2).
-   If Windows does both, the switch acts at once. If not, it is read when you connect and the
-   session window shows it as a fact.
-2. **What does a job cancelled in Windows look like here?** Section 4's end check assumes a file
-   without its end.
-3. **Can the page size follow the person?** Every test page was US Letter. Whether that is the
-   server's region or the driver's default was not measured. Until it is, A4 is chosen in the
-   program's print dialog.
-4. **What do xrdp and Windows Server 2012 R2 do** with a printer announced to them?
+1. **The printer can come and go during a session.** On Windows 11 and Server 2025 it appeared
+   within seconds of its announcement, went after a Client Drive Device List Remove (MS-RDPEFS
+   2.2.3.2), came back when announced again under a new id, and printed each time. So the switch
+   acts at once. A login that may want a printer names the channel, whether or not the switch is on.
+2. **A print cancelled in Windows can still arrive whole.** Cancelled 5 s into a job slowed to 25 s,
+   on Windows 10 and Server 2019, all 8 pages came: Windows had finished writing the PDF before it
+   began to send it. The person dismisses the card. The end check in section 4 is for a job cut on
+   the way.
+3. **The page is US Letter unless the program asks for another.** On an English (United States)
+   Windows it stayed Letter for a user whose region was Sweden, and an ordinary user was refused
+   when setting the printer's default to A4. A Windows installed in another language was not tried.
+   Handing Windows back its own printer settings, edited to say A4, gave no printer at all, and was
+   not looked into further. So A4 is chosen in the print dialog, and the Printer group says so.
+4. **xrdp refuses a printer**, and Server 2012 R2 never gets this far (section 1).
+
+Windows sends an Update Printer Cachedata (MS-RDPEPC 2.2.2.4) of 22 to 24 KB some seconds after a
+print; the message limit of section 2 has room for it, and it is ignored.
 
 ## 6. How it is built and checked
 
 Each step starts with its failing tests and is a commit of its own.
 
-1. The lab questions above, with throwaway code.
+1. The lab questions above, with throwaway code. Done.
 2. The groundwork. Tests from the annotated examples (MS-RDPEPC 4.1, MS-RDPEFS 4), properties over
    arbitrary bytes, a fuzz target, and the sound-only login unchanged byte for byte. The sound check
    is run again on Windows, since its sound depends on this channel.
