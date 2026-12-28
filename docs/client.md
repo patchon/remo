@@ -122,9 +122,18 @@ own information added.
 - **Share camera** and **Share microphone** give the remote desktop this
   computer's camera and microphone. Each is remembered for its connection and
   is off for a new one.
+- **Print to this computer** puts a printer named remo on a Windows desktop.
+  It is remembered for its connection, and is off for a new one.
+  [Printing to this computer](#printing-to-this-computer) describes it.
+- **Folder** lets the remote desktop read the files in a folder you choose,
+  for this session only. It takes Chrome or Edge, and a Windows or xrdp
+  desktop. [Sharing a folder](#sharing-a-folder) describes it.
 - **USB devices** shares a device you pick in the browser's own chooser, for
   this session only. It works with Windows, where its settings allow USB
   redirection, and with devices a browser can open.
+
+The folder and the USB devices show only during a session, since they are
+picked for each one. Where something cannot be shared, its line says why.
 
 ### Keyboard
 
@@ -166,7 +175,7 @@ the order it starts with, it holds:
 | Speaker | The volume and mute. Only in a session that started with sound. |
 | Keys | Characters and key combinations your keyboard cannot send to the remote desktop. Not on a phone. |
 | Clipboard | What is on the remote clipboard, with files to save or drag out. It shows while there are files, unless Appearance says to show it more often. |
-| Devices | Shows while a camera, microphone or USB device is shared, and lights while the remote desktop uses it. |
+| Devices | Shows while a camera, a microphone, a USB device or a folder is shared, and lights while the remote desktop uses the camera or the microphone. |
 | Settings | The settings window, and the session's information. |
 | Full screen | Fills the screen, and hands the remote desktop every key. |
 | Keyboard | The on-screen keyboard. Only on a phone or tablet. |
@@ -259,6 +268,8 @@ settings, and it starts at the next sign-in.
   Large copies are saved straight to your Downloads folder.
 - A browser cannot put files on this computer's clipboard, so files copied on
   the remote desktop are saved or dragged out rather than pasted.
+- To open files over there without copying them first,
+  [share their folder](#sharing-a-folder) instead.
 
 Nothing you copy is ever stored or logged.
 
@@ -273,6 +284,58 @@ Nothing you copy is ever stored or logged.
   it.
 - A camera's picture and a microphone's sound go only to the remote desktop.
   Neither is ever stored or logged.
+
+## Printing to this computer
+
+A Windows desktop can print to the computer in front of you:
+
+1. Open **Settings** on the session bar, then **Devices**, and turn on
+   **Print to this computer**. You can also turn it on before you connect.
+2. On the remote desktop, print as usual and choose the printer named
+   **remo**. Windows adds a little to the name, as in
+   `remo (redirected 2)`.
+3. A card in the corner says the print is ready. **Open** shows it in a new
+   tab, where your browser prints it on your own printer. **Save** saves it
+   as a PDF. The cross drops it.
+
+- Nothing opens or is saved until you press one of them, since any program
+  on the remote desktop can print.
+- Windows sets the paper size, often US Letter. If you use A4, choose A4 in
+  the print dialog.
+- Prints wait in the browser until you save or dismiss them, or the session
+  ends. One print can be up to 128 MiB, and up to 20 of them, 256 MiB in
+  all, can wait.
+- It works with Windows 10 and 11, and Windows Server 2016 and later, but
+  not in **Use all screens**. xrdp and GNOME Remote Desktop take no printer.
+
+## Sharing a folder
+
+You can open the files in a folder of yours on a Windows or xrdp desktop,
+without copying them there first. It takes Chrome or Edge on your side.
+
+1. During a session, open **Settings** on the session bar, then **Devices**,
+   and press **Choose** under **Folder**.
+2. Pick the folder in the browser's own window, and let the page read it if
+   the browser asks.
+3. Open it on the remote desktop. The line under **Folder** says its name
+   there, at most seven characters of the folder's own.
+   - On Windows it is under **This PC**, as `<name> on remo`, and at
+     `\\tsclient\<name>`.
+   - With xrdp it is in `thinclient_drives` in your home folder.
+
+- It is read-only. Nothing in it can be changed, added or deleted from the
+  remote desktop. To get a file back, copy it there with the clipboard
+  shared, and save it from the clipboard button.
+- While it is shared, every program on the remote desktop can read all of
+  it, the folders inside it too, so share a folder that holds only what you
+  need there.
+- It is shared until you press **Stop** or the session ends. It comes back
+  by itself after a lost connection, and is never remembered.
+- Many small files over a slow connection take a while, since the remote
+  desktop asks for one thing at a time. The clipboard sends such files
+  faster.
+- It is not available in **Use all screens**, and GNOME Remote Desktop takes
+  no folder.
 
 ## On a phone or tablet
 
@@ -347,8 +410,11 @@ describes them.
 
 - Your saved connections and settings, in the browser's local storage for
   remo's address.
-- Never a password, anything from the clipboard, a camera's picture or a
-  microphone's sound, and no cookies.
+- Whether a connection shares the camera and the microphone, which ones, and
+  whether it prints to this computer.
+- Never a password, anything from the clipboard, a camera's picture, a
+  microphone's sound, a print, or a shared folder or its files' names, and
+  no cookies.
 
 **About** in the settings window says the same, and shows which build of
 remo you are running.

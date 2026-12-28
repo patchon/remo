@@ -230,7 +230,8 @@ sends its own `Content-Security-Policy`, `X-Content-Type-Options` and
 
 > [!WARNING]
 > Do not add a `Permissions-Policy` that denies `fullscreen`,
-> `window-management` or the clipboard. The page uses all three.
+> `window-management` or the clipboard. The page uses all three. It also uses
+> `camera`, `microphone` and `usb`, to share those with the remote desktop.
 
 ```nginx
 # /etc/nginx/conf.d/remo.conf

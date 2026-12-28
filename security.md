@@ -44,9 +44,11 @@ check uses a pin, a certificate authority or the handshake signature.
 
 ### Leaking what is private
 
-Anything that lets a password, the clipboard or what is on the remote screen
-end up in a log, in stored data, or with anyone other than your browser and
-the RDP server is in scope.
+Anything that lets a password, the clipboard, what is on the remote screen, a
+print, or what you share from your computer end up in a log, in stored data,
+or with anyone other than your browser and the RDP server is in scope. So is
+any way for the RDP server to change a folder you share, to read outside it,
+or to reach a device you have not shared.
 
 ## What is not a vulnerability
 

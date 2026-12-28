@@ -5,8 +5,11 @@
 //! [`x224`] negotiates the security protocol, [`t125`] carries the MCS/GCC
 //! channel setup, [`sec`] and [`lic`] cover the security header and the
 //! licensing phase, [`pdu`] holds the share-level PDUs and capability sets,
-//! and the virtual channels ([`rdpsnd`], [`cliprdr`], [`drdynvc`] and under
-//! it [`rdpgfx`] with [`zgfx`]) carry audio, the clipboard and graphics.
+//! and the virtual channels ([`rdpsnd`], [`cliprdr`], [`rdpdr`] with
+//! [`rdpepc`] and [`drive`], [`drdynvc`] and under it [`rdpgfx`] with
+//! [`zgfx`], [`rdpedisp`], [`rdpecam`], [`rdpeai`] and [`rdpeusb`]) carry
+//! audio, the clipboard, a printer and a folder of this computer's, graphics,
+//! the desktop's size, a camera, a microphone and USB devices.
 //! [`nla`] is the CredSSP/NTLM authentication that runs inside the TLS the
 //! [`Transport`] sets up, and [`rdstls`] the authentication a redirected
 //! login runs instead when the server selects it.

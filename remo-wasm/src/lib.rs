@@ -24,10 +24,18 @@
 //!   options), [`desk`] ("Use all screens": the windows on the desk as
 //!   core's display geometry), [`canvas`] (one monitor and A: the one
 //!   canvas's desktop as core's display geometry), [`cursors`] (the server's
-//!   pointer images as CSS cursors, which the `Desk` makes through it);
+//!   pointer images as CSS cursors, which the `Desk` makes through it),
+//!   [`probe`] (the page's own round trip to the proxy), [`pace`] (how fast a
+//!   shared folder's files leave), [`paste`] (a large pasted text, a piece a
+//!   task), [`late`] (when a pasted text's last chunk goes), [`ahead`] (the
+//!   server's records opened by the browser as they arrive);
 //! - glue: [`options`] (the one object `connect()` takes, read off a JS
 //!   value, with its pure rules such as the scale tested natively),
 //!   [`transport`] (`WsTransport`), [`deliver`] (callbacks into JS),
+//!   [`devices`] (a camera, a microphone, USB devices, a printer and a
+//!   folder, between core and the page), [`webcrypto`] (the browser's own
+//!   AES-GCM), [`cancel`] (the page's cancel of an attempt), [`panic_hook`]
+//!   (what a panic does in the browser),
 //!   [`timer`] (the browser's clock as a future), [`session`] (the spawned
 //!   task), and [`connect`], [`desktop_pixels`], [`desktop_density`],
 //!   [`layout_desktop`],

@@ -28,7 +28,7 @@ seven crates:
 %%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'textColor': '#1f2328', 'edgeLabelBackground': '#f6f8fa', 'titleColor': '#8c959f'}}}%%
 flowchart LR
     subgraph browser ["The browser"]
-        page("<b>The page</b><br/>index.html, input.mjs,<br/>store.mjs<br/>canvas, WebCodecs")
+        page("<b>The page</b><br/>index.html, input.mjs,<br/>store.mjs, devices.mjs<br/>canvas, WebCodecs")
         wasm("<b>remo-wasm</b><br/>WsTransport,<br/>RdpController,<br/>the session loop")
         page <--> wasm
     end
@@ -135,7 +135,7 @@ flowchart LR
     io("<b>I/O channel</b><br/>Deactivate All,<br/>Server Redirection,<br/>Set Error Info,<br/>Status Info")
     msg("<b>Message channel</b><br/>auto-detect, heartbeats")
     snd("<b>rdpsnd</b><br/>RdpsndHandler")
-    dr("<b>rdpdr</b><br/>the start of device<br/>redirection,<br/>no device announced")
+    dr("<b>rdpdr</b><br/>RdpdrHandler:<br/>a printer, a folder")
     clip("<b>cliprdr</b><br/>CliprdrHandler:<br/>copy intent, clean-up,<br/>echo rule, size limit")
     dvc("<b>drdynvc</b><br/>DrdynvcHandler")
     gfx("<b>Graphics</b><br/>ZGFX, surfaces, cache,<br/>ClearCodec, Planar,<br/>Progressive, H.264")
@@ -147,6 +147,7 @@ flowchart LR
     evC["Clipboard"]
     evG["Bitmap · Painted ·<br/>H264Nal · Pictures ·<br/>PictureRead · Resize"]
     evD["Camera · Microphone<br/>· Usb"]
+    evP["Printer · Drive"]
 
     rx --> fp
     fp -- yes --> fpu --> evB
@@ -154,7 +155,7 @@ flowchart LR
     mcs --> io --> evR
     mcs --> msg
     mcs --> snd --> evA
-    mcs --> dr
+    mcs --> dr --> evP
     mcs --> clip --> evC
     mcs --> dvc
     dvc -- "graphics" --> gfx --> evG
@@ -168,7 +169,7 @@ flowchart LR
     class rx io
     class fp check
     class fpu,mcs,io,msg,snd,dr,clip,dvc,gfx,devs handler
-    class evB,evR,evA,evC,evG,evD event
+    class evB,evR,evA,evC,evG,evD,evP event
     linkStyle default stroke-width:2px
 ```
 
@@ -202,6 +203,133 @@ Input goes the other way, through `send_key_down` and `send_key_up`,
 - The clipboard's text goes out through `share_clipboard_text`, and
   `set_clipboard_direction`, `set_clipboard_controls` and
   `set_clipboard_text_limit` change its rules during a session.
+- What the person shares goes through `add_camera`, `microphone_data`,
+  `usb_add`, `share_printer` and `share_drive`, and the methods beside them:
+  [sharing this computer's devices](#sharing-this-computers-devices).
+
+## Sharing this computer's devices
+
+A camera, a microphone, USB devices, a printer and a folder of the computer
+in front of the person can be in the session. They are built alike, in three
+layers:
+
+- **Core speaks the protocol and touches no device.** It answers by itself
+  what needs none, and hands the rest on as an `RdpEvent`.
+- **remo-wasm carries each question and answer** between core and the page
+  (`devices.rs`, and the methods of `RdpController`).
+- **The page has the device.** `static/devices.mjs` has an engine for each
+  but the printer, over the browser's own API, which is injected so that
+  node can test it. A print needs no engine: `printTray` in
+  `static/input.mjs` keeps what comes until the person answers the card.
+
+| What | Channel | In core | Event | In the page |
+|---|---|---|---|---|
+| Camera | `RDCamera_Device_…`, dynamic (MS-RDPECAM) | `rdpecam`, `CameraHub` | `Camera` | `cameraSharer`: `getUserMedia`, `VideoEncoder` |
+| Microphone | `AUDIO_INPUT`, dynamic (MS-RDPEAI) | `rdpeai`, `AudioInput` | `Microphone` | `micSharer`: `getUserMedia`, an AudioWorklet |
+| USB devices | `URBDRC`, dynamic (MS-RDPEUSB) | `rdpeusb`, `UsbHub` | `Usb` | `usbRunner`: WebUSB |
+| Printer | `rdpdr`, static (MS-RDPEPC over MS-RDPEFS) | `rdpdr`, `rdpepc` | `Printer` | `printTray` and the card |
+| Folder | `rdpdr`, static (MS-RDPEFS) | `rdpdr`, `drive` | `Drive` | `folderServer`: File System Access |
+
+What holds for all of them:
+
+- **Asking for the channel shares nothing.** A login says what this browser
+  could serve (`LoginOptions::camera`, `microphone`, `usb`, `printer` and
+  `drive`), since which channels a session has is settled there. Nothing is
+  in the session until the page shares it, which it can do, and undo, at any
+  time. Use all screens asks for none.
+- **A redirect or a reconnect is a new login**, so the page shares each thing
+  again there.
+- **What a device carries is the person's**, under the clipboard's privacy
+  rules. The types that hold it print their length and nothing more, a
+  folder's names and paths included.
+
+### Device redirection: `rdpdr`
+
+`protocol/rdpdr.rs` runs the channel's start and shares it out between its two
+devices. The start runs in a session with sound alone too, announcing no
+device, since a Windows server sets sound up only for a client that takes
+part in it. It goes the other way too: Windows starts no device redirection
+for a client without `rdpsnd`, so a login that may print or share a folder
+names that channel even with the sound off.
+
+A server waits for the answer to each request it makes of a device, so each
+one is answered, a refusal included. A message may be 1 MiB while something
+is shared, and 4,096 bytes otherwise.
+
+**Printing** is the simple one. The printer's driver is named
+`Microsoft Print To PDF`, which Windows already has, so Windows writes the
+PDF. A job is a Create, its Writes and a Close, which core answers at once
+and hands on as `Started`, `Data` and `Ended`. It keeps no document. The page
+collects the parts, and offers the whole on its card.
+
+**A folder** is a file system of which core knows nothing but what it has been
+told. When it needs the folder it asks (`DriveAsk`), and it has three
+questions: what a path names (`Find`), what is in a folder (`List`), and a
+part of a file (`Read`). Each has a number, and its answer comes back through
+`drive_found`, `drive_listed`, `drive_read` or `drive_failed`, naming that
+number and the folder's, so a late answer for a folder taken back is
+nobody's:
+
+```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {'fontSize': '15px', 'lineColor': '#8c959f', 'signalColor': '#8c959f', 'signalTextColor': '#8c959f', 'actorBkg': '#f6f8fa', 'actorBorder': '#59636e', 'actorTextColor': '#1f2328', 'labelBoxBkgColor': '#fff0e6', 'labelBoxBorderColor': '#ff7d06', 'labelTextColor': '#1f2328', 'loopTextColor': '#8c959f', 'noteBkgColor': '#fff0e6', 'noteBorderColor': '#ff7d06', 'noteTextColor': '#1f2328'}}}%%
+sequenceDiagram
+    participant S as RDP server
+    participant C as remo-core<br/>drive.rs
+    participant P as The page<br/>folderServer
+    S->>C: Create "report.pdf"
+    C->>P: Ask 1: Find
+    P->>C: drive_found(1): a file, its size
+    C->>S: opened, as file 7
+    S->>C: Read file 7, 1 MiB from 0
+    C->>P: Ask 2: Read
+    P->>C: drive_read(2): 1 MiB
+    loop a slice of 16,000 bytes, as the line takes them
+        C->>S: the answer's next slice
+    end
+    S->>C: Close file 7
+    C->>S: closed
+    C->>P: Closed: let go of the file
+```
+
+The rules that are easy to break:
+
+- **A read is answered whole or refused, never short** but at the file's end.
+  Windows' `copy` takes a short answer for the rest of the file, and reports
+  success over other contents.
+- **No question changes the folder.** A request that would is refused with
+  STATUS_ACCESS_DENIED, and one for a file that is not there says so.
+- **Every `Find` is followed by one `Closed`**, whether or not it found
+  anything, so the page lets go of every file it holds.
+- **The channel's chunks never carry `CHANNEL_FLAG_SHOW_PROTOCOL`**, a stated
+  departure from MS-RDPBCGR 3.1.5.2.1: Windows drops the folder at the first
+  answer that has it. `ShowProtocol::Never` in `client/channel.rs` has the
+  reason beside it, and every other channel keeps the flag.
+
+The designs are [a camera, a microphone and USB devices](design/2026-12-03-camera-microphone-and-usb.md),
+[printing to this computer](design/2026-12-27-printing-to-this-computer.md) and
+[a folder of this computer's](design/2026-12-28-a-folder-of-this-computers.md).
+
+### Large messages leave in slices
+
+A browser's session has one connection and one thread, which the keys, the
+sound and the picture share with whatever large thing is on its way. So a
+large message waits in its channel's `Outbox` (`client/channel.rs`) and
+leaves a slice at a time, when the frontend says so:
+
+- **A clipboard message** goes 64,000 bytes a slice
+  (`send_clipboard_slice`), a slice a task of the event loop, so the page's
+  thread is never held for long.
+- **A folder's answers** go 16,000 bytes a slice (`send_device_slice`), and
+  only as fast as the line takes them. A file is larger than a paste and read
+  again and again, so on a home connection it would otherwise fill the line's
+  queue, with every key and click waiting behind it. The session loop sends a
+  ping to the proxy behind each slice, and `pace.rs` keeps as much on its way
+  as holds the wait that adds near 40 ms (after LEDBAT, RFC 6817). A line with
+  room is used whole.
+
+While a message waits, those after it on the same channel wait behind it,
+since a static channel's message is its chunks with nothing of another's
+among them. Input and the other channels go between the slices.
 
 ## Design decisions
 
@@ -460,9 +588,9 @@ redirections in a row by default. The subtle part is what "in a row" means.
   desktop.
 - `RdpEvent::is_session_output` says what counts: a bitmap, frame, H.264
   picture or sound that is not empty, a resize or a pointer shape. Not
-  `Ready`, `Deactivated` or `Redirect`, not the clipboard's news, not an
-  agreed sound format, and not an empty update, which a server can send
-  without running a session at all.
+  `Ready`, `Deactivated` or `Redirect`, not the clipboard's news or a
+  device's, not an agreed sound format, and not an empty update, which a
+  server can send without running a session at all.
 - `RedirectBudget::observe` is the only thing that clears the count, and
   there is no `reset`, so no caller can drift from that rule.
 
@@ -538,5 +666,7 @@ a Mac the Makefile uses Homebrew's llvm when it is installed, and
   benchmarking and the prerequisites.
 - The [proxy reference](proxy.md) describes every flag of the proxy and the
   rules behind it.
+- [Protocols and formats](protocols-and-formats.md) lists every specification,
+  codec and format, and how far each is supported.
 - `docs/design/` and `docs/audit/` hold the dated record of each design and
   each audit, which this page's reasons come from.
