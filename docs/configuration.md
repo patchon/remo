@@ -62,9 +62,13 @@ Two parameters in remo's address change remo-client for one visit, for example
 | `?log=<level>` | Also write remo-client's log to the browser console, at `error`, `warn`, `info`, `debug` or `trace`; `off`, or anything else, writes nothing there. Without it the log is read in remo-client's Logs. |
 | `?decoder=<hint>` | Ask the video decoder for `prefer-hardware`, `no-preference` or `prefer-software` for this visit, over the Decoder setting. Another value is named in Logs and ignored. |
 
-In `localStorage`, remo-client keeps two entries: `remo.prefs`, this browser's
-own settings, and `remo.connections`, the saved connections with their
-settings.
+In `localStorage`, remo-client keeps up to three entries:
+
+| Entry | What it holds |
+|---|---|
+| `remo.prefs` | This browser's own settings |
+| `remo.connections` | The saved connections with their settings |
+| `remo.licenses` | This browser's ID for Remote Desktop licence servers and the licences they gave it, from the first time a server asks for one ([Remote Desktop licences](compatibility.md#remote-desktop-licences)) |
 
 > [!IMPORTANT]
 > It never stores a password or anything from the clipboard, and it sets no

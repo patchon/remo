@@ -30,6 +30,12 @@ password is sent only after the server has proven it already knows it.
 Kerberos sign-in, which the remote computer can also offer, is not supported
 yet.
 
+### A company's terminal server
+
+- A Remote Desktop Session Host that asks for a licence gets an answer by
+  itself, and each browser uses one licence however often it signs in
+  ([Remote Desktop licences](compatibility.md#remote-desktop-licences)).
+
 ### No passwords stored
 
 Your password is never saved by remo-client. Your browser's password manager

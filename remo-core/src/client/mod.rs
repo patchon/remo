@@ -61,7 +61,7 @@ pub use event::{PointerEvent, RdpEvent};
 use fastpath::parse_fastpath_updates;
 pub use login::CONNECT_TIMEOUT;
 pub use options::{
-    Clock, Credentials, FollowRedirect, LoginOptions, NetworkSink, RdstlsCredentials,
+    Clock, Credentials, FollowRedirect, LicenseSink, LoginOptions, NetworkSink, RdstlsCredentials,
     RedirectBudget, Stage, StageSink,
 };
 use pdu::{

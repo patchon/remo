@@ -412,9 +412,30 @@ describes them.
   remo's address.
 - Whether a connection shares the camera and the microphone, which ones, and
   whether it prints to this computer.
+- An ID for Remote Desktop licences and the licences themselves, once a
+  company's server has asked for one
+  ([below](#remote-desktop-licences)).
 - Never a password, anything from the clipboard, a camera's picture, a
   microphone's sound, a print, or a shared folder or its files' names, and
   no cookies.
 
 **About** in the settings window says the same, and shows which build of
 remo you are running.
+
+### Remote Desktop licences
+
+A company's terminal server may ask for a Remote Desktop licence as you sign
+in. remo-client answers by itself, and there is nothing to set. The first
+time, it stores a random ID for this browser and the licence it is given, and
+shows them again at every sign-in after that.
+
+Clearing the site's data removes both. The next sign-in then uses one more of
+the company's licences, and so does each new private window.
+
+If the server has no licence to give, the message under **Connect** says so,
+and whoever runs the server can help. They may ask which licence is this
+browser's: the first part of `remo.licenses`, in the browser's developer
+tools under Application, Local storage, is `id`. Windows lists the same ID as
+four numbers after a leading `0800`, so each group of eight digits is written
+with its pairs in the opposite order: `6d 68 5b a4` is listed as
+`a4 5b 68 6d`, without the spaces.

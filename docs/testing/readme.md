@@ -14,6 +14,7 @@ tests and fuzzing are described in the [development guide](../development.md).
 | [checking use all screens](use-all-screens.md) | The headless check, and the checks at a desk with two displays. |
 | [checking the clipboard](clipboard.md) | The page's headless check, core's `live_clipboard`, and the server's own log. |
 | [checking printing and shared folders](printing-and-folders.md) | The two live checks, what the guest needs for them, and what is left to try by hand. |
+| [checking Remote Desktop licences](licences.md) | The live check against a session host, and a licence server for it. |
 | [checking USB devices](usb.md) | A test device made on this computer, and what a Windows guest needs. |
 
 > [!NOTE]

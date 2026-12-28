@@ -35,6 +35,8 @@ fn config_for(addr: SocketAddr) -> LiveConfig {
         clipboard: None,
         clipboard_controls: ClipboardControls::Strip,
         clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
+        license_device: None,
+        license_file: None,
     }
 }
 

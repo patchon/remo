@@ -2032,6 +2032,128 @@ export function saveConnections(storage, connections) {
   }
 }
 
+// ── Remote Desktop licences ─────────────────────────────────────────────────
+// A Remote Desktop Session Host asks every client for a licence, and its
+// company's licence server finds the ones it issued by an ID of the client's
+// (docs/design/2026-12-28-remote-desktop-licensing.md). So this browser has
+// one ID, random and the same at every connection, and keeps the licences it
+// was issued, which it gives back when a server asks again. The bytes of a
+// licence are core's to read and this page's to keep.
+
+/// The one key they live under, apart from the settings: they are this
+/// browser's identity to licence servers, not a choice of the person's.
+export const LICENSES_KEY = 'remo.licenses';
+const LICENSES_VERSION = 1;
+
+/// The ends by which a server says the licence a client keeps is no good, as
+/// core names them (MS-RDPBCGR 2.2.5.1.1): it "has been modified", "is in an
+/// invalid format" or "could not be upgraded or renewed".
+const LICENCE_NO_GOOD = ['ERRINFO_LICENSE_HWID_DOESNT_MATCH_LICENSE', 'ERRINFO_LICENSE_BAD_CLIENT_LICENSE', 'ERRINFO_LICENSE_CANT_UPGRADE_LICENSE'];
+
+const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+const fromHex = (hex) => new Uint8Array(hex.match(/../g).map((pair) => parseInt(pair, 16)));
+const toBase64 = (bytes) => btoa(Array.from(bytes, (b) => String.fromCharCode(b)).join(''));
+const fromBase64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+
+/// The stored text as `{ id, held }`: the ID as 32 hexadecimal digits and
+/// the licences as byte arrays, or an `id` of null for anything this build
+/// did not write, a licence without its ID being no use to anybody.
+export function parseLicenses(text) {
+  const none = { id: null, held: [] };
+  let stored = null;
+  try {
+    stored = JSON.parse(text);
+  } catch (_) {
+    return none;
+  }
+  if (!stored || stored.v !== LICENSES_VERSION || typeof stored.id !== 'string' || !/^[0-9a-f]{32}$/.test(stored.id)) return none;
+  const held = [];
+  for (const licence of Array.isArray(stored.held) ? stored.held : []) {
+    if (typeof licence !== 'string') continue;
+    try {
+      held.push(fromBase64(licence));
+    } catch (_) { /* not base64: left out */ }
+  }
+  return { id: stored.id, held };
+}
+
+/// Write `licences`, `{ id, held }`, into `storage`, reporting whether they
+/// landed: the ID and the licences' bytes, and nothing else.
+export function saveLicenses(storage, licences) {
+  try {
+    storage.setItem(LICENSES_KEY, JSON.stringify({ v: LICENSES_VERSION, id: licences.id, held: licences.held.map(toBase64) }));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/// What keeps this browser's ID and licences, over `storage` (the page's,
+/// null where it has none), with `random(n)` giving n random bytes and
+/// `kept(held, issued)` the wasm's `licenses_kept`, which says what a new
+/// licence takes the place of.
+///
+/// - `identity()` is `connect()`'s `license`: the stored ID and licences, or
+///   an ID made now, which is stored only once a server asks for it.
+/// - `heard(event)` takes `onLicense`'s events: `asked` stores the ID, before
+///   the server is told it, unless another tab stored one meanwhile, and
+///   `issued` stores the licence, if the ID it was issued to is the one kept.
+/// - `ended(text)` takes a login's failure or a session's end: one that says
+///   the licence this browser keeps is no good (`LICENCE_NO_GOOD`) drops the
+///   licences, answering true, so that the next login asks for one and is not
+///   refused again for the same. The ID stays, by which the licence server
+///   finds the licence it issued.
+///
+/// Where nothing can be stored they are the page's for its life, so that a
+/// reconnect does not use up another licence.
+export function licenseKeeper({ storage, random, kept }) {
+  // What this page goes by where the storage holds none, and whether that
+  // was ever stored: if so and it is gone, the person cleared the site's
+  // data, and this page's copy goes too.
+  let own = null;
+  let stored = false;
+  const inStorage = () => {
+    try {
+      return parseLicenses(storage.getItem(LICENSES_KEY));
+    } catch (_) {
+      return parseLicenses(null);
+    }
+  };
+  function current() {
+    const found = inStorage();
+    if (found.id) return found;
+    if (!own || stored) own = { id: toHex(random(16)), held: [] };
+    stored = false;
+    return own;
+  }
+  function keep(licences) {
+    own = licences;
+    stored = saveLicenses(storage, own);
+  }
+  // The ID the login under way asks with.
+  let asking = null;
+  return {
+    identity() {
+      const { id, held } = current();
+      asking = id;
+      return { hardware: fromHex(id), name: `remo-${id.slice(0, 6)}`, held };
+    },
+    heard(event) {
+      const now = current();
+      if (now.id !== asking) return;
+      if (event.kind === 'asked') keep(now);
+      else if (event.kind === 'issued') keep({ id: now.id, held: kept(now.held, event.license) });
+    },
+    ended(text) {
+      if (!LICENCE_NO_GOOD.some((name) => String(text).includes(name))) return false;
+      const now = current();
+      if (now.id !== asking || !now.held.length) return false;
+      keep({ id: now.id, held: [] });
+      return true;
+    },
+  };
+}
+
 /// The id for the next entry: one past the highest in use, and never below
 /// `issued`, the list's first id never given (withItems), so never one a
 /// delete left free. A reused id would point `lastUsed`, or another tab's

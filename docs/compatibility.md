@@ -192,13 +192,30 @@ remo, and an English (United States) Windows sets US Letter whatever your
 region is. Choose A4 in the print dialog, and the PDF that comes to your
 browser is A4.
 
-#### Remote Desktop licensing is refused
+#### Remote Desktop licences
 
-A Windows server that asks the client for a Remote Desktop licence, as a
-Remote Desktop Session Host with licensing set up does, is refused: remo-client
-does not implement the client side of RDP licensing. Windows' own Remote
-Desktop on a desktop computer does not ask, and neither does
-GNOME Remote Desktop.
+A company's terminal server, a Windows Server set up as a Remote Desktop
+Session Host, asks every client for a licence as it signs in. remo-client
+answers, and there is nothing to set. A Windows computer or server without
+that role does not ask, and neither does GNOME Remote Desktop or xrdp.
+
+- **Each browser counts as one device.** Where the server licenses per
+  device, its licence server gives each new ID one of the company's licences.
+  remo-client makes an ID for the browser, keeps it with the licence, and
+  gives both back at the next sign-in, so that browser uses no more.
+- **Clearing the site's data, or a private window, makes a new ID**, which
+  uses one more licence. An issued one runs out by itself: a temporary one
+  after 90 days, a permanent one after 52 to 89 days, by
+  [Microsoft's description](https://learn.microsoft.com/en-us/windows-server/remote/remote-desktop-services/rds-client-access-license).
+- **Every browser is listed as `remo`** in a Windows Server 2025 licence
+  server's list, so it is the ID that tells two apart. The
+  [client guide](client.md#remote-desktop-licences) shows where to read it.
+- **Per-user licensing** issues nothing to the browser, and lists nothing.
+
+Checked against Windows Server 2025 with a licence server of its own that was
+never activated, so it issued temporary licences alone. Permanent ones, and
+older servers, have not been tried
+([what the lab said](design/2026-12-28-remote-desktop-licensing.md#2-what-the-lab-said)).
 
 ## Browsers
 
@@ -245,5 +262,3 @@ Edge:
   mice and disks. Webcams and microphones go as a camera and a microphone
   instead.
 - RemoteApp, RD Gateway and Kerberos sign-in.
-- Remote Desktop licensing,
-  [described above](#remote-desktop-licensing-is-refused).

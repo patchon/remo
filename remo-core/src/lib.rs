@@ -92,8 +92,8 @@ pub mod gfx_capture;
 pub mod session_capture;
 
 pub use client::{
-    ClipboardEndHeld, Clock, Credentials, FollowRedirect, LoginOptions, NetworkSink, PointerEvent,
-    RdpEvent, RdpSession, RdstlsCredentials, RedirectBudget, Stage, StageSink,
+    ClipboardEndHeld, Clock, Credentials, FollowRedirect, LicenseSink, LoginOptions, NetworkSink,
+    PointerEvent, RdpEvent, RdpSession, RdstlsCredentials, RedirectBudget, Stage, StageSink,
     CLIPBOARD_SLICE_BYTES, CONNECT_TIMEOUT,
 };
 pub use error::RdpError;
@@ -105,6 +105,7 @@ pub use protocol::cliprdr::{
     DEFAULT_CLIPBOARD_TEXT_BYTES, MAX_CLIPBOARD_FILES, MAX_CLIPBOARD_IMAGE_BYTES,
     MAX_CLIPBOARD_TEXT_BYTES, MAX_FILE_RANGE_BYTES,
 };
+pub use protocol::lic::{License, LicenseDevice, LicenseNews, MAX_LICENSES};
 pub use protocol::pdu::error_info::ErrorInfo;
 pub use protocol::pdu::input::{KBDFLAGS_EXTENDED, KBDFLAGS_EXTENDED1};
 pub use protocol::rdpedisp::{DisplayControl, DisplayScale, Monitor};

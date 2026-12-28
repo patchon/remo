@@ -8,6 +8,14 @@ const PAGE: &str = include_str!("../../static/input.mjs");
 const CSSP: &str = include_str!("../src/protocol/nla/cssp.rs");
 const LOGIN: &str = include_str!("../src/client/login.rs");
 const ERROR: &str = include_str!("../src/error.rs");
+const ERROR_INFO: &str = include_str!("../src/protocol/pdu/error_info.rs");
+const STORE: &str = include_str!("../../static/store.mjs");
+const LICENSING: [&str; 4] = [
+    include_str!("../src/protocol/lic/mod.rs"),
+    include_str!("../src/protocol/lic/wire.rs"),
+    include_str!("../src/protocol/lic/keys.rs"),
+    include_str!("../src/protocol/lic/certificate.rs"),
+];
 
 #[test]
 fn the_page_reads_a_refused_login_by_cores_words() {
@@ -64,6 +72,42 @@ fn the_page_reads_a_server_ended_session_by_cores_words() {
         PAGE.contains(&format!("const SERVER_ENDED = '{words}: ';")),
         "explainFailure reads {words:?}"
     );
+}
+
+/// A refused licence and a licensing exchange that broke off
+/// (docs/design/2026-12-28-remote-desktop-licensing.md): every error of
+/// `protocol/lic` begins as the page reads it, the two refusals by the codes
+/// MS-RDPBCGR 2.2.1.12.1.3 gives them; and the three ends that say the
+/// licence the client keeps is no good are the ones its keeper drops it by.
+#[test]
+fn the_page_reads_a_licensing_refusal_by_cores_words() {
+    for file in LICENSING {
+        let code = file.split("\n#[cfg(test)]").next().expect("some");
+        for (_, said) in code
+            .match_indices("RdpError::Protocol(")
+            .map(|(at, _)| (at, &code[at..]))
+        {
+            let text = said.split('"').nth(1).expect("a text");
+            assert!(
+                text.starts_with("licensing: ") || text.starts_with("licensing failed: "),
+                "{text}"
+            );
+        }
+    }
+    assert!(LICENSING[0].contains("\"licensing failed: dwErrorCode=0x{code:08x} "));
+    for code in ["0x00000006", "0x00000008"] {
+        assert!(PAGE.contains(&format!("'licensing failed: dwErrorCode={code}'")));
+    }
+    for name in [
+        "ERRINFO_LICENSE_HWID_DOESNT_MATCH_LICENSE",
+        "ERRINFO_LICENSE_BAD_CLIENT_LICENSE",
+        "ERRINFO_LICENSE_CANT_UPGRADE_LICENSE",
+    ] {
+        assert!(
+            ERROR_INFO.contains(name) && STORE.contains(&format!("'{name}'")),
+            "{name}"
+        );
+    }
 }
 
 /// DEC-REQ-003: `check_requested_protocols` refuses a Server Core Data whose

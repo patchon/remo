@@ -1088,6 +1088,8 @@ mod tests {
             usb: false,
             printer: false,
             drive: false,
+            license_device: None,
+            licenses: Vec::new(),
             domain: String::new(),
             user: "alice".into(),
             password: "hunter2".into(),

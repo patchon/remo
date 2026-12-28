@@ -41,8 +41,8 @@ use remo_core::testing::{
 use remo_core::{
     unicode_text_len, ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardImage,
     ClipboardOffer, ClipboardText, ClipboardTextOffered, Clock, Credentials, DisplayScale,
-    H264NalEvent, LoginOptions, MonitorArea, NotCopied, PointerEvent, RedirectBudget,
-    CLIPBOARD_SLICE_BYTES,
+    H264NalEvent, LicenseDevice, LicenseNews, LoginOptions, MonitorArea, NotCopied, PointerEvent,
+    RedirectBudget, CLIPBOARD_SLICE_BYTES,
 };
 use remo_core::{PictureStep, Readback};
 use remo_tls::PolicyKind;
@@ -120,6 +120,8 @@ struct Page {
     now: Rc<Cell<Duration>>,
     /// Every login's routing token, in the order the loop said them.
     tokens: Rc<RefCell<Vec<Option<Vec<u8>>>>>,
+    /// What the logins said of a licence.
+    licenses: Rc<RefCell<Vec<LicenseNews>>>,
     /// Every network result `run` said, in order.
     networks: Rc<RefCell<Vec<NetworkSaid>>>,
     /// Each count of pictures of bitmaps the loop handed on: how many, and
@@ -367,6 +369,10 @@ impl SessionHost for Page {
 
     fn device(&self, report: DeviceReport) {
         self.calls.borrow_mut().push(Call::Device(report));
+    }
+
+    fn license(&self, news: LicenseNews) {
+        self.licenses.borrow_mut().push(news);
     }
 
     fn login_token(&self, token: Option<&[u8]>) {
@@ -1048,6 +1054,48 @@ fn a_redirected_login_says_its_own_agreement() {
         ]
     );
     drop(controller);
+}
+
+/// A session host asks, so the page hears it and can keep the identity it
+/// made up; a login with none refuses the server and says nothing.
+#[test]
+fn a_server_that_asks_for_a_licence_is_said_to_the_page() {
+    for known in [true, false] {
+        let mut bytes = Script::default().until_joined();
+        let ask =
+            include_bytes!("../../remo-core/src/protocol/lic/spec/server_license_request.bin");
+        bytes.extend(mcs_indication(
+            IO_CHANNEL,
+            &[&[0x80, 0, 0, 0], &ask[..]].concat(),
+        ));
+        let (server, transport) = Harness::new(&bytes);
+        server.hang_up();
+        let page = Page::default();
+        let mut asked = request(1280, 800, 100);
+        asked.license_device = known.then(|| LicenseDevice {
+            hardware: [7; 16],
+            name: "remo-070707".into(),
+        });
+        let (controller, input_rx) = input_channel();
+        let (login_tx, _login_rx) = futures_channel::oneshot::channel();
+        block_on(run(
+            transport,
+            PROXY_URL.into(),
+            asked.session_login().expect("one desktop"),
+            input_rx,
+            login_tx,
+            page.clone(),
+        ));
+        drop(controller);
+        let heard: &[LicenseNews] = if known { &[LicenseNews::Asked] } else { &[] };
+        assert_eq!(*page.licenses.borrow(), heard);
+        let ended = page.statuses().pop().expect("an end").1;
+        assert_eq!(
+            ended.contains("has no device to ask for one with"),
+            !known,
+            "{ended}"
+        );
+    }
 }
 
 #[test]
@@ -2241,6 +2289,8 @@ fn request(width: u16, height: u16, scale: u32) -> LoginRequest {
         usb: false,
         printer: false,
         drive: false,
+        license_device: None,
+        licenses: Vec::new(),
         domain: DOMAIN.into(),
         user: USER.into(),
         password: PASSWORD.into(),

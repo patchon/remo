@@ -25,6 +25,7 @@ const WALKER: &[&str] = &[
     "rsa_modulus_bits",
     "rsa_public_exponent",
     "rsa_public_key",
+    "rsa_key",
 ];
 
 /// The workspace's other crates, whose `src/` is scanned.

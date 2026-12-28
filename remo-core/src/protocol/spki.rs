@@ -13,4 +13,6 @@
 //! remo-wasm and `remo-core/tests/spki_walker.rs`, which drives the
 //! real certificate fixtures through it.
 
-pub use remo_spki::{not_after, subject_public_key, subject_public_key_info, Pin, PinParseError};
+pub use remo_spki::{
+    not_after, rsa_key, subject_public_key, subject_public_key_info, Pin, PinParseError,
+};

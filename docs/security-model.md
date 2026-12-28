@@ -130,6 +130,14 @@ share it, and any program there can use what you do share.
   counts and sizes, never a picture, a sound, a document, or the name of a
   shared folder or a file in it.
 
+- **A server that asks for a Remote Desktop licence gets an ID of this
+  browser's.** It is random, says nothing of you or the computer, and is the
+  same for every server that asks, so two that compare lists can see that one
+  browser visits both. A server that does not ask gets neither the ID nor the
+  licences. The certificate check is what keeps an impostor from asking:
+  under `--insecure-server-tls` one can, and gets the ID, your user name, and
+  a stored licence if it asks for the product that licence is for.
+
 ## The proxy signs nobody in
 
 Whoever reaches `/ws` gets a session to any allowed target, with the

@@ -29,7 +29,10 @@ use js_sys::{Array, Reflect, Uint8Array, Uint8ClampedArray, WebAssembly};
 use remo_core::display::monitors::DesktopPart;
 use remo_core::protocol::rdpecam::MediaType;
 use remo_core::protocol::rdpeusb::{UsbCompletion, UsbDeviceInfo};
-use remo_core::{ClipboardControls, ClipboardDirection, ClipboardFile, ClipboardFileOffer};
+use remo_core::{
+    ClipboardControls, ClipboardDirection, ClipboardFile, ClipboardFileOffer, License,
+    LicenseDevice,
+};
 use wasm_bindgen::{JsCast, JsValue};
 
 /// Whether `n` is a whole number in `min..=max`.
@@ -350,6 +353,40 @@ impl<'a> Fields<'a> {
         monitor_requests(&list, self.who, &self.name(key)).map(Some)
     }
 
+    /// `license`: absent, or `{ hardware, name, held }`, what this browser
+    /// is to a licence server and the licences it keeps
+    /// (docs/design/2026-12-28-remote-desktop-licensing.md): 16 bytes that
+    /// are the same at every connection, a name, and an array of the
+    /// `Uint8Array`s `onLicense` gave. One of those that is no licence is
+    /// left out rather than refused: it came out of a store something else
+    /// may have written to, and costs only a licence asked for again.
+    fn license(&self) -> Result<(Option<LicenseDevice>, Vec<License>), String> {
+        let key = "license";
+        if self.optional(key)?.is_none() {
+            return Ok((None, Vec::new()));
+        }
+        let value = self.object(key)?;
+        let of = Fields::of(&value, self.who, format!("{}.", self.name(key)));
+        let hardware = of
+            .field("hardware")?
+            .dyn_ref::<Uint8Array>()
+            .map(Uint8Array::to_vec)
+            .and_then(|bytes| <[u8; 16]>::try_from(bytes).ok())
+            .ok_or_else(|| {
+                format!(
+                    "{}: `{}` must be a Uint8Array of 16 bytes",
+                    self.who,
+                    of.name("hardware")
+                )
+            })?;
+        let device = LicenseDevice {
+            hardware,
+            name: of.string("name")?,
+        };
+        let held = crate::license::licenses_of(&of.array("held")?);
+        Ok((Some(device), held))
+    }
+
     /// `signal`: absent, or an `AbortSignal` (`crate::cancel`).
     fn signal(&self) -> Result<Option<web_sys::AbortSignal>, String> {
         let key = "signal";
@@ -631,6 +668,8 @@ const CONNECT_KEYS: &[&str] = &[
     "onUsb",
     "onPrinter",
     "onDrive",
+    "license",
+    "onLicense",
     "signal",
 ];
 
@@ -675,6 +714,7 @@ impl ConnectOptions {
             ));
         }
         let f = Fields::of(value, "connect", String::new());
+        let (license_device, licenses) = f.license()?;
         Ok(Self {
             proxy_url: f.string("url")?,
             login: LoginRequest {
@@ -724,6 +764,10 @@ impl ConnectOptions {
                 // Or a folder of this computer's
                 // (docs/design/2026-12-28-a-folder-of-this-computers.md).
                 drive: f.bool_opt("drive")?,
+                // Optional: without it a server that asks for a licence is
+                // refused (docs/design/2026-12-28-remote-desktop-licensing.md).
+                license_device,
+                licenses,
                 // Read last, so a key refused after it cannot drop the
                 // password before the request that wipes it holds it.
                 password: f.string("password")?,
@@ -744,6 +788,7 @@ impl ConnectOptions {
                 on_usb: f.function_opt("onUsb")?,
                 on_printer: f.function_opt("onPrinter")?,
                 on_drive: f.function_opt("onDrive")?,
+                on_license: f.function_opt("onLicense")?,
             },
             cancel: f.signal()?,
         })
@@ -785,11 +830,20 @@ impl ConnectOptions {
                 "drive",
                 "onDrive",
             ),
+            // A licence nobody keeps is one the company's licence server
+            // counts and this browser cannot give back.
+            (
+                self.login.license_device.is_some(),
+                self.callbacks.on_license.is_some(),
+                "license",
+                "onLicense",
+            ),
         ];
         for (asked, has, key, callback) in pairs {
             if asked && !has {
                 return Err(format!(
-                    "connect: `{callback}` must be a function when `{key}` is true"
+                    "connect: `{callback}` must be a function when `{key}` is {}",
+                    if key == "license" { "given" } else { "true" }
                 ));
             }
         }

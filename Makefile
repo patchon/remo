@@ -854,6 +854,7 @@ test_tools:
 	$(STEP) python3 -m doctest tools/suite/devices.py
 	$(STEP) python3 -m doctest tools/suite/live_print.py
 	$(STEP) python3 -m doctest tools/suite/live_folder.py
+	$(STEP) python3 -m doctest tools/suite/live_license.py
 	$(STEP) python3 -m doctest tools/suite/live_usb.py
 	$(STEP) python3 -m doctest tools/usb_gadget.py
 	$(STEP) python3 -m doctest .githooks/private_terms.py

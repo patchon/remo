@@ -6443,6 +6443,15 @@ test('explainFailure says what is wrong and what to do, for each end a layer wri
     // without the May 2018 updates, in core's words.
     ['Protocol error: CredSSP: the server speaks version 4; versions below 5 lack the CVE-2018-0886 binding hash, so the login is refused',
       'The remote desktop is missing a security update from 2018', true],
+    // docs/design/2026-12-28-remote-desktop-licensing.md: refused a licence,
+    // for want of a licence server and of a licence, and an exchange that
+    // broke off, each in core's words.
+    ['Protocol error: licensing failed: dwErrorCode=0x00000006 dwStateTransition=0x00000001',
+      "The remote desktop couldn't get a licence for this browser", true],
+    ['Protocol error: licensing failed: dwErrorCode=0x00000008 dwStateTransition=0x00000001',
+      'The remote desktop has no licence for this browser', true],
+    ["Protocol error: licensing: the MAC of the server's licence does not match",
+      "The remote desktop's licence check went wrong", true],
     ['timed out after 30s waiting for the proxy to open the connection', "The proxy didn't answer", true],
     // The browser's socket to the proxy failed or closed before it opened,
     // and says nothing of why (the maintainer, 2026-10-27: its raw text was
@@ -16987,10 +16996,13 @@ function moduleCode(source) {
     .split('\n').map((line) => line.replace(/(^|[^:\\])\/\/.*$/, '$1')).join('\n');
 }
 
-/// The storage writes store.mjs may make: those two functions write what
+/// The storage writes store.mjs may make: the first two functions write what
 /// serialisePrefs and serialiseConnections build from their known keys,
-/// which store.test.mjs holds to carry no clipboard text.
-const STORAGE_WRITERS = new Set(['savePrefs', 'saveConnections']);
+/// which store.test.mjs holds to carry no clipboard text, and the third this
+/// browser's ID for licence servers and the licences they issued
+/// (docs/design/2026-12-28-remote-desktop-licensing.md), which only
+/// onLicense's events reach.
+const STORAGE_WRITERS = new Set(['savePrefs', 'saveConnections', 'saveLicenses']);
 
 /// What a helper module the page imports, `name` with its source `raw`,
 /// does with the clipboard's text that it must not: the console named
@@ -17059,7 +17071,7 @@ function clipboardGuard(html, helpers = {}) {
   // words alone, every argument a literal, carries nothing of the text.
   for (const { name, body } of clipboardFunctions(code, raw)) {
     if (/(?<![\w$])console\s*\./.test(body) || logsMoreThanLiterals(body)) found.push(`a log line in ${name}`);
-    if (/\b(?:localStorage|sessionStorage|indexedDB)\b|(?<![\w$.])(?:storePrefs|changePrefs|savePrefs|saveConnections|changeConnections)\s*\(/.test(body)) {
+    if (/\b(?:localStorage|sessionStorage|indexedDB)\b|(?<![\w$.])(?:storePrefs|changePrefs|savePrefs|saveConnections|changeConnections|saveLicenses|licences\.heard)\s*\(/.test(body)) {
       found.push(`storage in ${name}`);
     }
   }
@@ -17162,6 +17174,7 @@ test('clipboardGuard passes the calls the design allows, where it allows them', 
     ['a console line in a paste listener', "document.addEventListener('paste', (e) => { console.info(e); });"],
     ['a console line in a clipboardchange listener', "nav.clipboard.addEventListener('clipboardchange', () => { console.warn('x'); });"],
     ['storage in a clipboard function', 'function clipboardTallied(ev) { localStorage.setItem(k, v); }'],
+    ['the licences\' store in a clipboard function', 'function clipboardTallied(ev) { licences.heard({ kind: \'issued\', license: ev.text }); }'],
     ['a storage writer in a clipboard function', 'function onClipboard(ev) { changeConnections((items) => ({ items })); }'],
     ['the prefs saved from a paste function', 'function pasteDone() { storePrefs({}); }'],
     ['the prefs changed from a paste function', 'function pasteDone() { changePrefs({ theme }); }'],
@@ -17270,7 +17283,7 @@ function deviceGuard(html) {
   for (const { name, body } of fns) {
     if (/(?<![\w$])console\s*\./.test(body)) found.push(`a console line in ${name}`);
     if (deviceLogsMore(body)) found.push(`a log line of more than literals or deviceLogLine in ${name}`);
-    if (/\b(?:localStorage|sessionStorage|indexedDB)\b|(?<![\w$.])(?:storePrefs|changePrefs|savePrefs|saveConnections|changeConnections)\s*\(/.test(body)) {
+    if (/\b(?:localStorage|sessionStorage|indexedDB)\b|(?<![\w$.])(?:storePrefs|changePrefs|savePrefs|saveConnections|changeConnections|saveLicenses|licences\.heard)\s*\(/.test(body)) {
       found.push(`storage in ${name}`);
     }
   }
@@ -18205,6 +18218,7 @@ function fakeWasm(run) {
     clipboard_text_bytes: (text) => { run.measured = (run.measured || 0) + 1; return coreSize(text); },
     max_clipboard_text_bytes: () => 1024 * 1024,
     max_clipboard_files: () => 1024,
+    licenses_kept: (held, issued) => [...held, issued],
     max_file_range_bytes: () => 1024 * 1024,
     max_clipboard_image_bytes: () => 32 * 1024 * 1024,
     connect(options) {
@@ -23049,10 +23063,10 @@ pageRun('About says of everything a session can carry of this computer that it i
   // added to Devices is added here.
   const about = text.slice(text.indexOf('<h4 class="ghead">What this browser keeps</h4>'), text.indexOf('<h4 class="ghead">Licence</h4>'));
   const titles = [...about.matchAll(/<span class="title">([^<]*)<\/span>/g)].map((m) => m[1]);
-  eq(titles, ['Saved connections and preferences', 'Never a password or what is on a clipboard',
+  eq(titles, ['Saved connections and preferences', 'Remote Desktop licences', 'Never a password or what is on a clipboard',
     "Never a camera's picture or a microphone's sound", 'Never what you print or a folder you share']);
   const subtitles = [...about.matchAll(/<span class="subtitle">([^<]*)<\/span>/g)].map((m) => m[1]);
-  eq(subtitles[3], 'Only whether a connection prints to this computer');
+  eq(subtitles[4], 'Only whether a connection prints to this computer');
 });
 
 pageRun("About shows the third-party notices as the proxy serves them, fetched when About first opens", async (text) => {
@@ -36230,6 +36244,25 @@ const usbRows = (el) => el('devUsbList').children.map((row) =>
   [row.children[0].children[0].textContent, row.children[0].children[1].textContent, row.children[1].textContent]);
 /// Every line of Logs, whole.
 const logsText = (el) => el('detailsLines').children.map((li) => li.textContent).join('\n');
+
+pageRun('licences, run: every Connect has this browser\'s one ID, kept once a server asks, and the licences it was issued', async (text) => {
+  // docs/design/2026-12-28-remote-desktop-licensing.md: a company's licence
+  // server counts by the ID, so a second one uses up a second licence.
+  const run = await barLive(text);
+  const { hardware, name, held } = run.o.license;
+  const hex = Array.from(hardware, (b) => b.toString(16).padStart(2, '0')).join('');
+  eq([hardware.length, name, held, typeof run.o.onLicense], [16, `remo-${hex.slice(0, 6)}`, [], 'function']);
+  eq(run.storage.has('remo.licenses'), false, 'a server that never asks leaves nothing behind');
+  run.o.onLicense({ kind: 'asked' });
+  run.o.onLicense({ kind: 'issued', license: new Uint8Array([1, 2, 3]) });
+  eq(JSON.parse(run.storage.get('remo.licenses')), { v: 1, id: hex, held: ['AQID'] });
+
+  // A session that ends saying the licence is no good: dropped, the ID kept.
+  run.o.onStatus('closed', 'the server ended the session: the Client Access License stored by the client is in an invalid format '
+    + '(ERRINFO_LICENSE_BAD_CLIENT_LICENSE, 0x00000105)', { kind: 'server' });
+  await flush();
+  eq(JSON.parse(run.storage.get('remo.licenses')), { v: 1, id: hex, held: [] });
+});
 
 pageRun('devices, run: Connect asks for each device this browser can serve, with its handler, and none it cannot', async (text) => {
   const run = await barLive(text, { devices: true });

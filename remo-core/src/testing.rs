@@ -526,6 +526,24 @@ pub fn channel_join_confirm(channel: u16) -> Vec<u8> {
     x224_data(&[(15 << 2) | 0x02, 0x00, 0x00, 0x00, hi, lo, hi, lo])
 }
 
+/// A New License Information (MS-RDPELE 2.2.2.6.1): a licence for `version`
+/// of the product MS-RDPELE 4.1's request is about, by `issuer`.
+pub fn license_information(version: u32, issuer: &[u8], license: &[u8]) -> Vec<u8> {
+    let utf16 = |text: &str| -> Vec<u8> {
+        text.encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_le_bytes)
+            .collect()
+    };
+    let mut out = version.to_le_bytes().to_vec();
+    let (company, product) = (utf16("Microsoft Corporation"), utf16("A02"));
+    for field in [issuer, &company, &product, license] {
+        out.extend_from_slice(&u32::try_from(field.len()).expect("short").to_le_bytes());
+        out.extend_from_slice(field);
+    }
+    out
+}
+
 /// A server->client MCS Send Data Indication on `channel`, TPKT framed.
 ///
 /// # Panics

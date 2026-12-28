@@ -172,6 +172,20 @@ $ > RDP_HOST=127.0.0.1 RDP_PORT=3389 RDP_SERVER_PIN='sha256//AbC...=' make live_
   that touches the connection sequence.
 - With `RUST_LOG=debug` it traces the whole sign-in and the first screen,
   with no display needed.
+- `LIVE_LOGIN_STAY_SECS` keeps the session that many seconds after its first
+  picture, and fails if the server ends it meanwhile.
+
+A Windows Remote Desktop Session Host asks the client for a licence
+([the design](../design/2026-12-28-remote-desktop-licensing.md)), and two more
+variables are for one:
+
+| Variable | What it is |
+|---|---|
+| `RDP_LICENSE_DEVICE` | The hardware ID to ask with, 32 hexadecimal digits. Use the same one each time: the licence server gives each new ID a licence of its own. Without it the sign-in ends when the server asks. |
+| `RDP_LICENSE_FILE` | Where to keep the licence the server issues, and to read it from the next time. Without it none is kept. |
+
+The page's own check is in
+[checking Remote Desktop licences](licences.md).
 
 ### When a sign-in fails, read the server's side
 

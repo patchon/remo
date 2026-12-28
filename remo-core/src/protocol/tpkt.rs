@@ -7,6 +7,7 @@
 //! byte, which is why one reader handles both and reports which it found.
 
 use crate::error::RdpError;
+use crate::protocol::lic;
 use crate::protocol::pdu::{
     ShareControlHeader, ShareDataHeader, PDUTYPE2_INPUT, PDUTYPE_DATAPDU, PDUTYPE_SERVER_REDIR_PKT,
 };
@@ -362,6 +363,8 @@ const TPKT_HEADER_LEN: usize = 4;
 ///   Share Data Header and its events' length: the events are the keys and
 ///   characters the person types, a password into the remote greeter among
 ///   them, which a server without fast-path input gets this way (R1-59).
+/// - A licensing message there shows its type and its length, but for an
+///   error message, which shows whole.
 /// - Otherwise a frame the Client Info check flagged shows nothing but that
 ///   (SEC-05); the password rides in it.
 /// - An X.224 Connection Request shows its fixed header and its RDP_NEG_REQ,
@@ -426,8 +429,13 @@ pub(crate) fn traced_bytes(
 /// a dump shows and what it calls the rest it leaves out: the Share
 /// Control Header (MS-RDPBCGR 2.2.8.1.1.1.1) of a Server Redirection, and
 /// both share headers (2.2.8.1.1.1.2) of a slow-path Input PDU, each read
-/// by its one parser. `None` for every other PDU, which dumps whole.
+/// by its one parser; and the security header and the preamble of a licensing
+/// message, which names the user and is this device's identity to a licence
+/// server. `None` for every other PDU, which dumps whole.
 fn io_channel_redaction(user: &[u8]) -> Option<(usize, &'static str)> {
+    if let Some(shown) = lic::shown_of(user) {
+        return Some((shown, "licensing message"));
+    }
     let mut pos = 0;
     let header = ShareControlHeader::parse(user, &mut pos).ok()?;
     match header.pdu_type {

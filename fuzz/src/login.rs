@@ -11,7 +11,7 @@
 
 use remo_core::protocol::x224::PROTOCOL_SSL;
 use remo_core::testing::{block_on, connection_confirm, options, Scripted};
-use remo_core::RdpSession;
+use remo_core::{LicenseDevice, RdpSession};
 
 /// One input, one run of the target.
 pub fn run(data: &[u8]) {
@@ -20,7 +20,12 @@ pub fn run(data: &[u8]) {
     inbox.extend_from_slice(data);
     // A read past the input is the peer hanging up, not a wait.
     let transport = Scripted::new(&inbox).hung_up();
-    let o = options();
+    let mut o = options();
+    // A server that asks for a licence is answered, not refused at once.
+    o.license_device = Some(LicenseDevice {
+        hardware: [7; 16],
+        name: "remo".into(),
+    });
     // Every outcome is expected: the target asserts only that the login
     // returns, and returns without panicking, whatever the server sent.
     let _ = block_on(RdpSession::login(transport, &o));

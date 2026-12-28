@@ -363,6 +363,7 @@ import devices  # beside this file: the camera's and the microphone's files, rea
 import harness_log
 import record  # beside this file: the stage's server
 import live_folder  # beside this file: the folder check
+import live_license  # beside this file: the licence check
 import live_print  # beside this file: the print check
 import live_usb  # beside this file: the usb check
 
@@ -1776,6 +1777,7 @@ class Live:
             audio=audio,
             clipboard_limit=clipboard_limit,
         )
+        self.asked = ns, f"http://localhost:{page_port}/?log=debug"
         if not br.connect(page, ns, os.environ["RDP_PASSWORD"]):
             raise RuntimeError(f"the page did not sign in: {page.status()}")
         self.type_sign_in(args.sign_in)
@@ -1808,6 +1810,23 @@ class Live:
         # The scene's page has drawn; let its first picture reach the canvas.
         time.sleep(1.5)
         return ready
+
+    def sign_in_again(self):
+        """Disconnected as Disconnect does, the page loaded anew in the same browser and signed in
+        once more, as `open` signed it in."""
+        page = self.page
+        asked, url = self.asked
+        page.evaluate("window.toggleConnect()")
+        if not wait_until(lambda: "Disconnected" in page.status(), 10):
+            raise RuntimeError(
+                f"the page is not disconnected: {page.status()}"
+            )
+        page.navigate(url)
+        if not br.connect(page, asked, os.environ["RDP_PASSWORD"]):
+            raise RuntimeError(
+                f"the page did not sign in again: {page.status()}"
+            )
+        self.type_sign_in(self.args.sign_in)
 
     def type_sign_in(self, script):
         """A server's own sign-in window, where it shows one: `script` typed through the page,
@@ -6096,6 +6115,7 @@ def main():
     snd.set_defaults(scale=1)
     live_print.add_parser(sub)
     live_folder.add_parser(sub)
+    live_license.add_parser(sub)
     live_usb.add_parser(sub)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
@@ -6224,6 +6244,9 @@ def main():
     elif args.what == "folder":
         report = live_folder.folder_check(args, where)
         summary = live_folder.summary(report)
+    elif args.what == "license":
+        report = live_license.license_check(args, where)
+        summary = live_license.summary(report)
     elif args.what == "usb":
         report = live_usb.usb_check(args, where)
         summary = live_usb.summary(report)

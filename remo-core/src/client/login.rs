@@ -21,7 +21,7 @@ use crate::core::lines::{log_per_message, PerMessage};
 use crate::error::RdpError;
 use crate::protocol::autodetect::AutoDetect;
 use crate::protocol::drdynvc::DrdynvcHandler;
-use crate::protocol::lic::parse_license_pdu;
+use crate::protocol::lic::{is_licensing_pdu, secured, LicenseNews, Licensing, Step};
 use crate::protocol::nla::cssp::Cssp;
 use crate::protocol::pdu::caps::{build_all_capabilities, parse_demand_active, DemandActive};
 use crate::protocol::pdu::error_info::ErrorInfo;
@@ -37,7 +37,6 @@ use crate::protocol::rdpsnd::RdpsndHandler;
 use crate::protocol::rdstls::{
     build_authentication_request, AuthResponse, Capabilities, CAPABILITIES_LEN, RESPONSE_LEN,
 };
-use crate::protocol::sec::SEC_LICENSE_PKT;
 use crate::protocol::t125::gcc::{create_gcc_data, Channel, ClientData, MonitorLayout, ServerData};
 use crate::protocol::t125::mcs::McsClient;
 use crate::protocol::tpkt::Tpkt;
@@ -431,6 +430,9 @@ impl<T: Transport> RdpSession<T> {
         // Steps 8-9: License exchange loop + Demand Active PDU
         // License PDUs carry a TS_SECURITY_HEADER; Demand Active has none and
         // starts with a ShareControlHeader.
+        let mut licensing =
+            Licensing::new(options.license_device.as_ref(), &options.licenses, user);
+        let mut asked = false;
         let active = loop {
             let (channel, data) = mcs.recv_data().await?;
             // Lengths and ids only: this may be any channel's data, the
@@ -470,14 +472,29 @@ impl<T: Transport> RdpSession<T> {
             }
             if is_licensing_pdu(&data) {
                 if data.len() >= 4 {
-                    // An `Err` means the licensing phase has nowhere to go —
-                    // the client was rejected, or the server is waiting for a
-                    // licensing message this crate never sends — so no Demand
-                    // Active is coming and propagating beats waiting for it.
-                    // A PDU the phase survives, or one too short to read, is
-                    // warned about inside the parser and the loop reads on.
-                    if parse_license_pdu(&data[4..])? {
-                        log::debug!("[client] licensing done");
+                    // An `Err` means the licensing phase has nowhere to go,
+                    // so no Demand Active is coming and propagating beats
+                    // waiting for it.
+                    match licensing.receive(&data[4..])? {
+                        Step::Wait => {}
+                        Step::Answer(message) => {
+                            // Before the first of them goes: it is what tells
+                            // the server who this device is.
+                            if !std::mem::replace(&mut asked, true) {
+                                say_license(options, LicenseNews::Asked);
+                            }
+                            mcs.send_data(io_channel, &secured(&message)).await?;
+                        }
+                        Step::Done(issued) => {
+                            log::debug!("[client] licensing done");
+                            if let Some(license) = issued {
+                                say_license(options, LicenseNews::Issued(license));
+                            }
+                        }
+                        Step::Refuse(message, error) => {
+                            mcs.send_data(io_channel, &secured(&message)).await?;
+                            return Err(error);
+                        }
                     }
                 } else {
                     log::warn!(
@@ -892,6 +909,13 @@ impl<T: Transport> RdpSession<T> {
     }
 }
 
+/// Tells the frontend what the login heard of a licence, if it listens.
+fn say_license(options: &LoginOptions, news: LicenseNews) {
+    if let Some(sink) = &options.license_sink {
+        sink(news);
+    }
+}
+
 /// The `statusCode` of a Status Info PDU (2.2.5.2) among the share PDUs
 /// before Demand Active, `None` for any other PDU or one cut short.
 fn status_info_in(pdu: &[u8]) -> Option<u32> {
@@ -1285,23 +1309,6 @@ fn primary_size(layout: &MonitorLayout) -> (u16, u16) {
 /// `login` over a scripted transport: the server's side of the connection
 /// sequence is queued up front, so one poll runs the client through it
 /// and a partial script parks it at the step under test.
-/// Whether `data`, a PDU on the I/O channel before the Demand Active, is a
-/// licensing PDU: one whose TS_SECURITY_HEADER (MS-RDPBCGR 2.2.8.1.1.2.1)
-/// sets SEC_LICENSE_PKT, as 2.2.1.12 requires, whatever other flags it
-/// sets. A share control PDU has no security header here, and its first
-/// two bytes are a totalLength that can have the same bit set; its next two
-/// are a pduType carrying TS_PROTOCOL_VERSION (2.2.8.1.1.1.1), where a
-/// security header has flagsHi, which licensing leaves zero (CL-13).
-fn is_licensing_pdu(data: &[u8]) -> bool {
-    let Some(&[f0, f1]) = data.get(..2) else {
-        return false;
-    };
-    let share_type = data
-        .get(2..4)
-        .is_some_and(|t| u16::from_le_bytes([t[0], t[1]]) & 0xFFF0 == 0x0010);
-    u16::from_le_bytes([f0, f1]) & SEC_LICENSE_PKT != 0 && !share_type
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2775,49 +2782,172 @@ mod tests {
         assert_eq!(session.share_id, 0x0003_0003);
     }
 
+    /// A licensing message of the server's on the I/O channel.
+    fn licensing_message(message: &[u8]) -> Vec<u8> {
+        mcs_indication(IO_CHANNEL, &secured(message))
+    }
+
+    /// The Server License Request of MS-RDPELE 4.1.
+    const LICENSE_REQUEST: &[u8] =
+        include_bytes!("../protocol/lic/spec/server_license_request.bin");
+
+    fn licensed_options() -> LoginOptions {
+        let mut options = options();
+        options.license_device = Some(crate::LicenseDevice {
+            hardware: *b"0123456789abcdef",
+            name: "remo".into(),
+        });
+        options
+    }
+
+    /// The licensing messages among what the client sent, headers off.
+    fn licensing_sent(h: &Harness) -> Vec<Vec<u8>> {
+        h.sent()
+            .iter()
+            .filter_map(|frame| {
+                let found = crate::protocol::sec::tpdu_send_data(frame.get(4..)?)?;
+                let user_data = &frame[4 + found.user_data_at..];
+                (found.channel == IO_CHANNEL && is_licensing_pdu(user_data))
+                    .then(|| user_data[4..].to_vec())
+            })
+            .collect()
+    }
+
+    /// A Remote Desktop Session Host in its grace period: it asks, and the
+    /// client's answer is all it wants before it lets the client in.
     #[test]
-    fn login_fails_when_the_server_asks_for_a_client_licensing_message() {
-        // ST_RESET_PHASE_TO_START and ST_RESEND_LAST_MESSAGE both put the
-        // ball in the client's court (MS-RDPELE 3.1.5.3) and this crate
-        // sends no licensing message at all, so the server goes quiet and
-        // the login used to sit in the Demand Active wait forever. The
-        // script stops after the alert to model exactly that (SEC-14).
-        for (transition, text) in [(3_u32, "0x00000003"), (4, "0x00000004")] {
+    fn a_login_answers_a_server_that_asks_for_a_licence() {
+        let script = Script::default();
+        let mut bytes = script.until_joined();
+        bytes.extend(licensing_message(LICENSE_REQUEST));
+        bytes.extend(license_valid_client());
+        bytes.extend(mcs_indication(IO_CHANNEL, &demand_active(0x0003_0003)));
+        bytes.extend(fontmap(0x0003_0003));
+        let (h, transport) = Harness::new(&bytes);
+        let options = licensed_options();
+        let session = login_ready(transport, &options);
+        assert_eq!(session.share_id, 0x0003_0003);
+        let sent = licensing_sent(&h);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][0], 0x13, "a Client New License Request");
+        let name = [options.credentials.user.as_bytes(), b"\0\x10\0\x05\0remo\0"].concat();
+        assert!(sent[0].ends_with(&name));
+    }
+
+    /// A frontend that made the device's identity up keeps it the moment a
+    /// server asks, before the server has been told it, and hears nothing of
+    /// a server that never asks.
+    #[test]
+    fn a_login_says_that_the_server_asks_before_it_answers() {
+        use std::cell::RefCell;
+        for asks in [true, false] {
             let script = Script::default();
             let mut bytes = script.until_joined();
-            bytes.extend(mcs_indication(
-                IO_CHANNEL,
-                &license_error_alert(6, transition),
-            ));
-            let (_, transport) = Harness::new(&bytes);
-            let err = login_error(transport, &options());
-            assert_eq!(
-                err.to_string(),
-                format!(
-                    "Protocol error: licensing failed: dwErrorCode=0x00000006 dwStateTransition={text}, the server asks for a client licensing message this client never sends"
-                )
-            );
+            if asks {
+                bytes.extend(licensing_message(LICENSE_REQUEST));
+                // Asked again (ST_RESEND_LAST_MESSAGE), answered again.
+                bytes.extend(licensing_message(&[
+                    0xFF, 3, 16, 0, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,
+                ]));
+            }
+            bytes.extend(license_valid_client());
+            bytes.extend(mcs_indication(IO_CHANNEL, &demand_active(0x0003_0003)));
+            bytes.extend(fontmap(0x0003_0003));
+            let (h, transport) = Harness::new(&bytes);
+            let h = std::rc::Rc::new(h);
+            let heard = std::rc::Rc::new(RefCell::new(Vec::new()));
+            let mut options = licensed_options();
+            options.license_sink = Some(std::rc::Rc::new({
+                let (h, heard) = (h.clone(), heard.clone());
+                move |news| heard.borrow_mut().push((news, licensing_sent(&h).len()))
+            }));
+            login_ready(transport, &options);
+            assert_eq!(licensing_sent(&h).len(), if asks { 2 } else { 0 });
+            let expected = if asks {
+                vec![(LicenseNews::Asked, 0)]
+            } else {
+                vec![]
+            };
+            assert_eq!(*heard.borrow(), expected);
         }
     }
 
+    /// MS-RDPELE 3.3.5.1: the server is told before the login ends.
     #[test]
-    fn login_survives_a_licensing_pdu_too_short_to_parse() {
-        // A malformed licensing frame is not a rejection: CLAUDE.md puts a
-        // PDU we can ignore at warn, so the login goes on (SEC-14).
+    fn a_login_refuses_a_licensing_certificate_with_no_key_and_says_so() {
         let script = Script::default();
         let mut bytes = script.until_joined();
-        // SEC_LICENSE_PKT with an empty body, then one truncated before
-        // dwErrorCode.
-        bytes.extend(mcs_indication(IO_CHANNEL, &[0x80, 0x00, 0x00, 0x00]));
-        bytes.extend(mcs_indication(
-            IO_CHANNEL,
-            &[0x80, 0x00, 0x00, 0x00, 0xFF, 0x03, 0x10, 0x00, 0x06],
-        ));
-        bytes.extend(mcs_indication(IO_CHANNEL, &demand_active(0x0003_0003)));
-        bytes.extend(fontmap(0x0003_0003));
-        let (_, transport) = Harness::new(&bytes);
-        let session = login_ready(transport, &options());
-        assert_eq!(session.share_id, 0x0003_0003);
+        let mut request = LICENSE_REQUEST.to_vec();
+        request[0x70] = 9;
+        bytes.extend(licensing_message(&request));
+        let (h, transport) = Harness::new(&bytes);
+        let err = login_error(transport, &licensed_options());
+        assert!(err.to_string().contains("no usable licensing certificate"));
+        let sent = licensing_sent(&h);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0][..12], [0xFF, 0x83, 16, 0, 1, 0, 0, 0, 1, 0, 0, 0]);
+    }
+
+    /// MS-RDPELE 3.3.5.8: after a malformed or unrecognized message, or one
+    /// that is not the next, the client MUST disconnect. The login read on
+    /// past them until this client had an end of the exchange of its own
+    /// (SEC-14).
+    #[test]
+    fn a_login_ends_at_a_licensing_message_that_is_not_the_protocols() {
+        for message in [
+            &[][..],
+            &[0xFF, 0x03, 0x10, 0x00, 0x06],
+            &[0x02, 0x03, 0x04, 0x00],
+            &[0x55, 0x03, 0x04, 0x00],
+        ] {
+            let script = Script::default();
+            let mut bytes = script.until_joined();
+            bytes.extend(licensing_message(message));
+            bytes.extend(mcs_indication(IO_CHANNEL, &demand_active(0x0003_0003)));
+            let (_, transport) = Harness::new(&bytes);
+            let err = login_error(transport, &licensed_options()).to_string();
+            assert!(err.starts_with("Protocol error: licensing: "), "{err}");
+        }
+    }
+
+    /// The trace dumps show a licensing message's headers alone, sent or
+    /// received: the request names the user, and what the client sends is
+    /// this device's identity to a licence server.
+    #[test]
+    fn a_licensing_message_is_left_out_of_the_trace_dumps() {
+        crate::test_log::install();
+        let script = Script::default();
+        let mut bytes = script.until_joined();
+        bytes.extend(licensing_message(LICENSE_REQUEST));
+        let (h, transport) = Harness::new(&bytes);
+        login_pends(transport, &licensed_options());
+        let message = &licensing_sent(&h)[0];
+        let shown = format!(
+            "80 00 00 00 13 83 {:02x} {:02x} channel=1003 licensing message {} bytes, redacted",
+            message[2],
+            message[3],
+            message.len() - 4
+        );
+        let lines: Vec<String> = crate::test_log::records()
+            .into_iter()
+            .map(|(_, line)| line)
+            .filter(|line| line.contains("licensing message"))
+            .collect();
+        for layer in ["[TPKT] send", "[X224] send MCS"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|l| l.starts_with(layer) && l.contains(&shown)),
+                "{layer}: {lines:?}"
+            );
+        }
+        assert!(
+            lines
+                .iter()
+                .any(|l| l
+                    .contains("80 00 00 00 01 03 98 08 channel=1003 licensing message 2196 bytes")),
+            "{lines:?}"
+        );
     }
 
     #[test]

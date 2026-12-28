@@ -1911,6 +1911,128 @@ test('no stored object ever carries clipboard content, whatever a caller passes'
   }
 });
 
+// ── Remote Desktop licences ─────────────────────────────────────────────────
+// docs/design/2026-12-28-remote-desktop-licensing.md: one ID for this browser,
+// kept from the moment a server first asks, and the licences it was issued.
+
+/// A keeper over a storage, as the page makes one: `random` counts up from
+/// `first`, and `kept` is the wasm's rule in small, one licence a first byte.
+function keeperOver(storage, first = 1) {
+  const random = (n) => new Uint8Array(n).fill(first++);
+  const kept = (held, issued) => [...held.filter((h) => h[0] !== issued[0]), issued];
+  return store.licenseKeeper({ storage, random, kept });
+}
+const storageOf = (map = new Map()) => ({ map, getItem: (k) => (map.has(k) ? map.get(k) : null), setItem: (k, v) => map.set(k, v) });
+const bytesOf = (list) => list.map((l) => [...l]);
+
+test('this browser has one ID for licence servers, kept once a server asks and not before', () => {
+  const storage = storageOf();
+  const keeper = keeperOver(storage);
+  const asked = keeper.identity();
+  eq([...asked.hardware], Array(16).fill(1));
+  eq(asked.name, 'remo-010101', 'six characters of the ID');
+  eq(asked.held, []);
+  eq([...keeper.identity().hardware], [...asked.hardware], 'the same at the next Connect of this page');
+  eq(storage.map.size, 0, 'nothing is kept while no server has asked');
+
+  keeper.heard({ kind: 'asked' });
+  eq([...storage.map.keys()], ['remo.licenses']);
+  eq(JSON.parse(storage.map.get('remo.licenses')), { v: 1, id: '01'.repeat(16), held: [] });
+  eq([...keeperOver(storage, 9).identity().hardware], [...asked.hardware], 'the same after a reload');
+});
+
+test('a licence issued is kept, given back at the next login, and replaced by the next one', () => {
+  const storage = storageOf();
+  const keeper = keeperOver(storage);
+  keeper.identity();
+  keeper.heard({ kind: 'asked' });
+  keeper.heard({ kind: 'issued', license: new Uint8Array([7, 0, 255]) });
+  keeper.heard({ kind: 'issued', license: new Uint8Array([8, 1]) });
+  eq(bytesOf(keeperOver(storage, 9).identity().held), [[7, 0, 255], [8, 1]]);
+  keeper.identity();
+  keeper.heard({ kind: 'issued', license: new Uint8Array([7, 2]) });
+  eq(bytesOf(keeperOver(storage, 9).identity().held), [[8, 1], [7, 2]]);
+  // One as long as a licence can be.
+  const long = new Uint8Array(65535).map((_, i) => (i * 7) % 256);
+  long[0] = 9;
+  keeper.heard({ kind: 'issued', license: long });
+  eq([...keeperOver(storage, 9).identity().held[2]], [...long]);
+});
+
+test('two tabs asked at once end with one ID, and no licence of the other one', () => {
+  const storage = storageOf();
+  const [first, second] = [keeperOver(storage, 1), keeperOver(storage, 2)];
+  first.identity();
+  second.identity();
+  first.heard({ kind: 'asked' });
+  second.heard({ kind: 'asked' });
+  second.heard({ kind: 'issued', license: new Uint8Array([7]) });
+  eq(JSON.parse(storage.map.get('remo.licenses')), { v: 1, id: '01'.repeat(16), held: [] },
+     'a licence is good for the ID it was issued to alone');
+  eq([...second.identity().hardware], Array(16).fill(1), 'the second tab goes by the kept one from then on');
+});
+
+test('where nothing can be kept, the ID and the licences are this page\'s for its life', () => {
+  for (const storage of [null, { getItem() { throw new Error('SecurityError'); }, setItem() { throw new Error('SecurityError'); } },
+                         { getItem: () => null, setItem() { throw new Error('QuotaExceededError'); } }]) {
+    const keeper = keeperOver(storage);
+    keeper.identity();
+    keeper.heard({ kind: 'asked' });
+    keeper.heard({ kind: 'issued', license: new Uint8Array([7]) });
+    const again = keeper.identity();
+    eq([...again.hardware], Array(16).fill(1));
+    eq(bytesOf(again.held), [[7]]);
+  }
+});
+
+test('a licence the server says is no good is dropped, and the ID it was issued to kept', () => {
+  const end = (name) => `the server ended the session: the Client Access License stored by the client is in an invalid format (${name}, 0x00000105)`;
+  for (const [text, dropped] of [
+    [end('ERRINFO_LICENSE_BAD_CLIENT_LICENSE'), true],
+    [end('ERRINFO_LICENSE_HWID_DOESNT_MATCH_LICENSE'), true],
+    [end('ERRINFO_LICENSE_CANT_UPGRADE_LICENSE'), true],
+    // Nothing wrong with the licence: the server has none, or no server.
+    [end('ERRINFO_LICENSE_NO_LICENSE'), false],
+    [end('ERRINFO_LICENSE_NO_LICENSE_SERVER'), false],
+    ['Protocol error: licensing failed: dwErrorCode=0x00000008 dwStateTransition=0x00000001', false],
+    ['', false], [undefined, false],
+  ]) {
+    const storage = storageOf();
+    const keeper = keeperOver(storage);
+    keeper.identity();
+    keeper.heard({ kind: 'asked' });
+    eq(keeper.ended(text), false, 'nothing kept, nothing to drop');
+    keeper.heard({ kind: 'issued', license: new Uint8Array([7]) });
+    eq(keeper.ended(text), dropped, String(text));
+    const next = keeperOver(storage, 9).identity();
+    eq([...next.hardware], Array(16).fill(1));
+    eq(bytesOf(next.held), dropped ? [] : [[7]]);
+  }
+});
+
+test('an ID cleared from the browser with the site\'s data stays cleared, an open page included', () => {
+  const storage = storageOf();
+  const keeper = keeperOver(storage);
+  keeper.identity();
+  keeper.heard({ kind: 'asked' });
+  storage.map.clear();
+  eq([...keeper.identity().hardware], Array(16).fill(2));
+});
+
+test('stored licences that are not what this page writes are read as none', () => {
+  const id = '0a'.repeat(16);
+  const none = { id: null, held: [] };
+  for (const text of [null, '', 'x', 'null', '[]', '{}', '7', JSON.stringify({ v: 2, id, held: [] }), JSON.stringify({ v: 1, id: 'A', held: [] }),
+                      JSON.stringify({ v: 1, id: 7, held: ['Bw=='] }), JSON.stringify({ v: 1, id: id + '0a', held: [] })]) {
+    eq(store.parseLicenses(text), none, String(text));
+  }
+  // A list with something else in it keeps what can be read.
+  const read = store.parseLicenses(JSON.stringify({ v: 1, id, held: ['Bw==', 7, null, '%', { a: 1 }] }));
+  eq(read.id, id);
+  eq(bytesOf(read.held), [[7]]);
+  eq(bytesOf(store.parseLicenses(JSON.stringify({ v: 1, id, held: 'Bw==' })).held), []);
+});
+
 test('connectionAddress reads user@host, with a port only when it is not the default', () => {
   // The card's Saved rows and the session's name for itself: short, so the
   // port goes only where the address needs it.

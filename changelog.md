@@ -11,6 +11,10 @@ This file lists what each release of remo brings, newest first.
 - **Printing to this computer.** Turn on Print to this computer in Settings,
   under Devices, and a Windows server has a printer named remo. What you
   print on it comes to your browser as a PDF, to open, save or print here.
+- **Signing in to a company's terminal server.** A Windows Server set up as a
+  Remote Desktop Session Host asks for a Remote Desktop licence, and remo now
+  answers. The browser keeps a random ID and the licence it is given, so it
+  uses one of the company's licences however often you sign in.
 - A Windows server that points at an empty place in its picture cache
   (ClearCodec) no longer leaves a column of the old picture on the screen.
 

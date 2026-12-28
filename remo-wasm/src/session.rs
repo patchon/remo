@@ -43,7 +43,8 @@ use remo_core::protocol::rdpsnd::AudioFormat;
 use remo_core::protocol::Transport;
 use remo_core::{
     ClipboardOffer, ClipboardTextOffered, Clock, DisplayControl, FollowRedirect, H264NalEvent,
-    PictureStep, PointerEvent, RdpSession, Readback, RedirectBudget, ServerRedirection, Stage,
+    LicenseNews, PictureStep, PointerEvent, RdpSession, Readback, RedirectBudget,
+    ServerRedirection, Stage,
 };
 use remo_tls::PolicyKind;
 use std::future::Future;
@@ -139,6 +140,12 @@ pub struct Callbacks {
     /// `onDrive(event)`: whether the server took the shared folder, and what
     /// it asks of it; required when `connect`'s `drive` is true.
     pub on_drive: Option<js_sys::Function>,
+    /// `onLicense(event)`: `{ kind: 'asked' }` when a server asks for a
+    /// Remote Desktop licence, before it is told who this browser is, and
+    /// `{ kind: 'issued', license }` with the licence it gave as a
+    /// `Uint8Array`, for the page to keep; required with `connect`'s
+    /// `license` (docs/design/2026-12-28-remote-desktop-licensing.md).
+    pub on_license: Option<js_sys::Function>,
 }
 
 /// Everything [`run`] needs that is not the RDP protocol: where a session's
@@ -293,6 +300,12 @@ pub trait SessionHost {
     /// last login's, which the page reads as `rejoin_token()` when the
     /// session ends (docs/design/2026-10-21-rejoin-after-a-drop.md, D4).
     fn login_token(&self, token: Option<&[u8]>);
+
+    /// That a server asks for a licence, or the licence it issued, for the
+    /// page's `onLicense`. A host that keeps none hears nothing.
+    fn license(&self, news: LicenseNews) {
+        let _ = news;
+    }
 
     /// The TLS policy the session's current connection checked the server
     /// under, `None` before its handshake: [`run`] reads it at a redirect,
@@ -513,6 +526,12 @@ impl SessionHost for BrowserHost {
         self.link.set_rejoin_token(token);
     }
 
+    fn license(&self, news: LicenseNews) {
+        if let Some(callback) = &self.cb.on_license {
+            crate::license::deliver_license(callback, &news);
+        }
+    }
+
     fn tls_policy(&self) -> Option<PolicyKind> {
         self.link.policy()
     }
@@ -576,6 +595,12 @@ pub async fn run<H: SessionHost + 'static>(
     login.set_network_sink(Rc::new({
         let host = host.clone();
         move |seen: NetworkSeen| host.network(seen)
+    }));
+    // A server that asks for a licence, and the one it issues, for the page
+    // to keep (docs/design/2026-12-28-remote-desktop-licensing.md).
+    login.set_license_sink(Rc::new({
+        let host = host.clone();
+        move |news: LicenseNews| host.license(news)
     }));
     login.lend_clock(host.clock());
     // Read by the loop below for its watch of a pasted text's last chunk.

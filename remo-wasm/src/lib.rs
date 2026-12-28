@@ -91,6 +91,7 @@ pub mod devices;
 pub mod events;
 pub mod input;
 pub mod late;
+pub mod license;
 pub mod link;
 pub mod logger;
 pub mod login;

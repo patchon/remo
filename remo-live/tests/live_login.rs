@@ -15,6 +15,11 @@
 //! `RDP_PASSWORD`, and `RDP_SERVER_PIN`, `RDP_SERVER_CA` or
 //! `RDP_INSECURE_SERVER_TLS` for the certificate). `docs/testing/test-server.md` has
 //! the setup for grd.
+//!
+//! `LIVE_LOGIN_STAY_SECS` keeps the session that many seconds past its first
+//! picture and fails if the server ends it meanwhile: a Remote Desktop Session
+//! Host refuses a client it has no licence for only once the login is over
+//! (docs/design/2026-12-28-remote-desktop-licensing.md).
 
 use remo_core::client::RdpEvent;
 use remo_core::CONNECT_TIMEOUT;
@@ -36,6 +41,10 @@ async fn a_real_server_logs_us_in_and_serves_the_desktop() {
     // variable did nothing.
     remo_log::init();
     let config = LiveConfig::from_env().unwrap_or_else(|e| panic!("the RDP_* variables: {e}"));
+    let stay = Duration::from_secs(std::env::var("LIVE_LOGIN_STAY_SECS").map_or(0, |s| {
+        s.parse()
+            .unwrap_or_else(|_| panic!("LIVE_LOGIN_STAY_SECS is not a number of seconds"))
+    }));
     let run = async {
         let mut redirect = None;
         for attempt in 0..=MAX_REDIRECTS {
@@ -52,13 +61,23 @@ async fn a_real_server_logs_us_in_and_serves_the_desktop() {
                     break;
                 }
                 if event.is_session_output() {
+                    let stayed = tokio::time::timeout(stay, async {
+                        loop {
+                            if let Err(e) = session.recv_event().await {
+                                return e;
+                            }
+                        }
+                    });
+                    if let Ok(e) = stayed.await {
+                        panic!("the server ended session {attempt} after its first picture: {e}");
+                    }
                     return attempt;
                 }
             }
         }
         panic!("more than {MAX_REDIRECTS} redirects in a row");
     };
-    let redirects = tokio::time::timeout(DEADLINE, run)
+    let redirects = tokio::time::timeout(DEADLINE + stay, run)
         .await
         .unwrap_or_else(|_| panic!("no desktop within {DEADLINE:?}"));
     eprintln!("logged in and served, after {redirects} redirect(s)");
