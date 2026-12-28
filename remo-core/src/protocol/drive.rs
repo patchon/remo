@@ -5,9 +5,10 @@
 //! The server asks as a file system driver does: open a path, say what is
 //! in it, read from it. What needs the folder itself, what a path names, a
 //! folder's list and a file's bytes, core asks the frontend ([`DriveAsk`]);
-//! everything else it answers from what it was told, and anything that
-//! would change the folder it refuses with STATUS_ACCESS_DENIED before the
-//! frontend hears of it. The structures inside the answers are MS-FSCC's.
+//! everything else it answers from what it was told. Anything that would
+//! change the folder it refuses with STATUS_ACCESS_DENIED: a frontend is
+//! asked what the path names at most, and has no question that changes
+//! something. The structures inside the answers are MS-FSCC's.
 //!
 //! **A read is answered whole or refused, never short** but at the file's
 //! end: Windows' `copy` takes a short answer for the rest of the file, and

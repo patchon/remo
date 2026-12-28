@@ -14,8 +14,10 @@
 //!
 //! Specifications implemented here: MS-RDPBCGR (the base protocol),
 //! MS-RDPEGFX (the graphics pipeline), MS-RDPEDYC (dynamic virtual channels),
-//! MS-RDPEA (audio), MS-RDPECLIP (the clipboard: text, and images as PNG and
-//! DIB), MS-RDPEDISP (display control), MS-NLMP (NTLM) and MS-CSSP
+//! MS-RDPEA (audio), MS-RDPECLIP (the clipboard: text, images and files),
+//! MS-RDPEDISP (display control), MS-RDPEFS (device redirection: a folder,
+//! read-only) with MS-RDPEPC (a printer), MS-RDPECAM (a camera), MS-RDPEAI (a
+//! microphone), MS-RDPEUSB (USB devices), MS-NLMP (NTLM) and MS-CSSP
 //! (CredSSP).
 //!
 //! # Using it

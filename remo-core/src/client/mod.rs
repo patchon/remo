@@ -154,10 +154,10 @@ pub struct RdpSession<T: Transport> {
     kbd_layout: u32,
     /// The fast-path fragment chain being reassembled across PDUs
     frag_buf: fastpath::FragmentChain,
-    /// The `rdpdr` channel's id, in a session that asked for sound and whose
-    /// server assigned one: device redirection's initialization, with no
-    /// device, which a Windows server waits for before it sets sound up
-    /// (`protocol::rdpdr`).
+    /// The `rdpdr` channel's id, in a session that asked for sound, a
+    /// printer or a folder and whose server assigned one: device
+    /// redirection, whose initialization a Windows server waits for before
+    /// it sets sound up (`protocol::rdpdr`).
     rdpdr_channel: Option<u16>,
     rdpdr_handler: crate::protocol::rdpdr::RdpdrHandler,
     rdpdr_reassembly: Reassembly,
@@ -733,7 +733,8 @@ impl<T: Transport> RdpSession<T> {
                 continue;
             }
 
-            // Device redirection's initialization, answered as it comes.
+            // Device redirection: its initialization, and what the server
+            // asks of the printer and the folder.
             if Some(ch) == self.rdpdr_channel {
                 self.handle_rdpdr_data(&data).await?;
                 continue;
