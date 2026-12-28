@@ -35,6 +35,7 @@ It passes when:
 
 - one of the program runs there and no desktop, and next to nothing of the
   picture is black round it;
+- ten different texts, each copied here and pasted there, all arrive in order;
 - a second sign-in brings the same process back, and no other;
 - minimised by its own button, it comes back filling the picture, and has the
   keyboard: the Alt+F4 that follows has to reach it;
@@ -43,7 +44,7 @@ It passes when:
   the program is closed;
 - a program the computer does not allow ends in the page's own words for it.
 
-It takes about 40 s, half of it Windows' own wait before it ends the session.
+It takes about a minute, a third of it Windows' own wait before it ends the session.
 
 ## See the check fail
 
@@ -55,6 +56,10 @@ $ > python3 tools/suite/live.py program --guest-program 'COMMAND' --desktop
 ```
 
 It has to fail, with the desktop there as well.
+
+For the pastes, `--proxy` with a build from before 2026-12-28 has to fail too,
+naming the texts that never arrived
+([why](../design/2026-12-28-a-paste-that-waits-for-the-clipboard.md)).
 
 ## What to try by hand
 

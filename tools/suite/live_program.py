@@ -13,6 +13,10 @@ browser:
 - **the program is there and no desktop is**: by the guest, one process of it in one session of
   the account's, and no Explorer; by the page, its words over the stage until the program's window
   is there, and then a picture with next to nothing black round it;
+- **every text pasted arrives**: ten different ones, each copied here and pasted there with the
+  keyboard at once, then cut there and held to what comes back. Windows pasted nothing, or the copy
+  before, while the page let Ctrl+V go before the server had the text
+  (docs/design/2026-12-28-a-paste-that-waits-for-the-clipboard.md);
 - **a second sign-in brings the same one back**: the guest names the same process, and no other;
 - **minimised by its own button, it comes back**, and with the keyboard: the Alt+F4 that follows
   has to reach it;
@@ -41,6 +45,14 @@ The share of a picture that is black, as the desktop behind a window that does n
 
     >>> black_share(bytes(3) * 3 + bytes([0, 0, 1]))
     0.75
+
+What came back of the texts pasted, and what is wrong with it:
+
+    >>> paste_fault(["a1 ", "b2 ", "c3 "], "a1 b2 c3 ")
+    >>> paste_fault(["a1 ", "b2 ", "c3 "], "a1 a1 c3 ")
+    '3 texts pasted, and what came back lacks 1 of them: number 2'
+    >>> paste_fault(["a1 ", "b2 "], "a1 b2 b2 ")
+    '2 texts pasted, and what came back has them in another order or more than once'
 """
 
 import json
@@ -61,6 +73,9 @@ BLACK_MOST = 0.1
 # the second of three buttons 46 wide (Windows 10, 11, Server 2019 and 2025).
 MINIMISE_AT = (115, 16)
 NOT_ALLOWED = "remo-no-such-program"
+# The texts pasted one after another, and how long each has to arrive.
+PASTES = 10
+PASTE_S = 0.8
 
 STAGE_JS = """(() => {
   const view = document.getElementById('loading');
@@ -142,6 +157,17 @@ def black_share(rgb):
     return black / size if size else 1.0
 
 
+def paste_fault(texts, back):
+    """What is wrong with `back`, the document after `texts` were pasted into it one by one."""
+    if back == "".join(texts):
+        return None
+    lost = [str(n) for n, text in enumerate(texts, 1) if text not in back]
+    what = f"{len(texts)} texts pasted, and what came back "
+    if lost:
+        return what + f"lacks {len(lost)} of them: number {', '.join(lost)}"
+    return what + "has them in another order or more than once"
+
+
 def alt_f4(page):
     """Alt+F4, as a keyboard makes it."""
     import browser_repro as br  # on the path once live.py has run
@@ -212,7 +238,7 @@ def program_check(args, out):
             "openProgram": not args.desktop,
             "programName": args.program,
         }
-        session.open(None, saved=entry)
+        session.open(None, clipboard="both", saved=entry)
         page = session.page
         report["start_s"] = shown("start")
         said = settled()
@@ -228,7 +254,22 @@ def program_check(args, out):
         if faults:
             raise RuntimeError("the program is not there as it should be")
         first = said["program"][0][1]
-        live.note(f"there in {report['start_s']} s; signing in again")
+        live.note(f"there in {report['start_s']} s; pasting into it")
+
+        # Windows 11's Notepad does not take keys yet as its window comes.
+        time.sleep(1)
+        texts = [f"paste {n} of {PASTES} " for n in range(1, PASTES + 1)]
+        for text in texts:
+            br.local_clipboard(page, text)
+            br.press_chord(page, ["Control"], "KeyV", ["paste"])
+            time.sleep(PASTE_S)
+        br.press_chord(page, ["Control"], "KeyA")
+        br.press_chord(page, ["Control"], "KeyX")
+        time.sleep(1.5)
+        fault = paste_fault(texts, br.local_clipboard(page))
+        if fault:
+            faults.append(fault)
+        live.note(fault or f"{PASTES} texts pasted; signing in again")
 
         session.sign_in_again()
         report["back_s"] = shown("back")

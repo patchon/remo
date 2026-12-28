@@ -20,6 +20,8 @@ This file lists what each release of remo brings, newest first.
   Remote Desktop Session Host asks for a Remote Desktop licence, and remo now
   answers. The browser keeps a random ID and the licence it is given, so it
   uses one of the company's licences however often you sign in.
+- A text copied on this computer and pasted on a Windows desktop now arrives
+  every time. Often nothing was pasted, and sometimes the copy before it.
 - A Windows server that points at an empty place in its picture cache
   (ClearCodec) no longer leaves a column of the old picture on the screen.
 
