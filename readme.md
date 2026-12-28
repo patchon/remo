@@ -155,8 +155,8 @@ pictures a second unless told otherwise.
 
 The browser client is built and tested in **Chrome**, on desktops and on
 Android, and needs a secure origin (`https://` or `http://localhost`). Firefox and Safari
-are best effort. Drive and smart card redirection, RemoteApp, RD
-Gateway and Kerberos sign-in are not supported.
+are best effort. Smart card redirection, RemoteApp, RD Gateway and Kerberos
+sign-in are not supported, and a folder you share is read-only.
 
 The [compatibility documentation](docs/compatibility.md) has the details for
 each server and browser, with workarounds for known issues.

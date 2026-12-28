@@ -267,10 +267,11 @@ is not needed behind one.
 
 - `Content-Security-Policy: frame-ancestors 'none'`, HSTS and `nosniff` do
   not get in the way.
-- A `Permissions-Policy` that denies `fullscreen`, `window-management` or the
-  clipboard switches parts of the page off. See
-  [use all screens behind a gateway](#use-all-screens-behind-a-gateway) and
-  [the clipboard](#the-clipboard).
+- A `Permissions-Policy` that denies `fullscreen`, `window-management`, the
+  clipboard, `camera`, `microphone` or `usb` switches parts of the page off.
+  See [use all screens behind a gateway](#use-all-screens-behind-a-gateway),
+  [the clipboard](#the-clipboard) and
+  [devices, printing and a folder](#devices-printing-and-a-folder).
 - A `Content-Security-Policy` the gateway adds is enforced together with the
   page's own. One that does not allow the page's inline script and style
   hashes, `'self'` and `'wasm-unsafe-eval'`, such as a common
@@ -1223,6 +1224,26 @@ Automatic mode is only offered in a top-level window; in a frame, the option
 is off and says so. A frame of another origin than its parent also loses the
 writes the keys make, unless the `<iframe>` passes them on with
 `allow="clipboard-write"`.
+
+### Devices, printing and a folder
+
+The page can share a camera, a microphone, USB devices and a folder of this
+computer's with the remote desktop, and take what is printed there. All of it
+is off until the person turns it on, and travels inside the RDP session as
+the clipboard does. So nothing in the proxy changes for it: it has no flag
+for any of them, and its log says nothing of them.
+
+- **They count as traffic.** A folder being copied, a camera or a print can
+  send far more than a desktop does, in both directions, and keeps a session
+  from being idle.
+- **A gateway's `Permissions-Policy` can turn three of them off** for everyone
+  behind it. With `camera=()`, `microphone=()` or `usb=()` Chrome refuses the
+  page that device, and the page says it could not be shared (measured in
+  Chrome 161). Printing and the folder have no such feature, so no header
+  turns them off.
+- **Windows can turn them off on its side**, with its policies for Remote
+  Desktop Session Host, under Device and Resource Redirection and Printer
+  Redirection.
 
 ## Logging
 

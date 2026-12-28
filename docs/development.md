@@ -291,8 +291,11 @@ $ > make suite_view CAPTURE=<file>
 ```
 
 `tools/suite/live.py` is the live half: the page signs in to a real server,
-and each click, key, sound, desktop size, clipboard copy and reconnect is
-checked against what the remote computer's own side says.
+and each click, key, sound, desktop size, clipboard copy, reconnect, shared
+device, print and shared folder is checked against what the remote computer's
+own side says. `live.py --help` names its checks, and the
+[testing guides](testing/readme.md) cover the ones that need something set
+up.
 
 ### Browser tests
 
@@ -371,12 +374,12 @@ server or a client controls:
 - the whole sign-in: the X.224 confirm, the GCC response, CredSSP, RDSTLS
   and the full login;
 - a session's whole stream: fast-path updates, auto-detect, display control,
-  sound, dynamic channels, the clipboard, and a session with every channel
-  the browser names;
+  sound, dynamic channels, the clipboard, device redirection with a printer
+  and with a folder, and a session with every channel the browser names;
 - the certificate key reader, the proxy's certificate policy message, a
   server redirection, and the proxy's rule for a target's name.
 
-There are 25 targets, which `make fuzz_list` names.
+There are 27 targets, which `make fuzz_list` names.
 
 They live in `fuzz/`, which is not a workspace member, because libFuzzer
 needs nightly Rust's `-Z sanitizer=address` and the rest of the project

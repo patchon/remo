@@ -59,7 +59,8 @@ instead of the real one, and the real computer would refuse it.
 ## What is protected
 
 Everything after the RDP server's TLS handshake is protected: the password,
-every key, the picture, the sound and the clipboard.
+every key, the picture, the sound, the clipboard, and what you share from
+this computer or print to it.
 
 - In the browser, remo-client does the RDP server's X.224 negotiation and
   TLS handshake itself, over the WebSocket, so the TLS runs from the browser
@@ -98,6 +99,36 @@ that the server holds the key of the certificate it shows (see
   so every hop sees it.
 - Traffic analysis is not covered either: the target in `/ws?target=`, and
   the timing and sizes of messages, stay visible.
+
+## What the remote computer can reach on yours
+
+The remote computer gets nothing of the computer in front of you unless you
+share it, and any program there can use what you do share.
+
+| What | Until you turn it on | What it then gives the remote computer |
+|---|---|---|
+| The clipboard | Nothing crosses | What you copy or paste, in the direction you chose |
+| Camera and microphone | It gets no picture, and at most silence | Picture and sound while an application there uses them |
+| Print to this computer | It has no printer | It can send you a PDF, which waits on a card |
+| A folder | It sees no file of yours | It can read everything in that folder and the folders inside it |
+| A USB device | It sees no device | That device, until you remove it |
+
+- **A folder is read-only.** remo-client refuses every request to create,
+  change, rename or delete, and has no code that writes to the folder: it
+  asks the browser for reading alone. A path that points outside the folder,
+  with `..` for example, is refused too.
+- **A print opens or is saved only when you press a button**, since any
+  program on the remote computer can print. remo-client drops one that does
+  not begin and end as a PDF, and hands the rest to the browser as a PDF and
+  nothing else. It does not check what is inside, so treat it as you would
+  any file from that computer.
+- **A folder and USB devices are for one session.** You pick them again each
+  time. The camera, microphone and printer switches are remembered for each
+  connection, and are off for a new one. A new connection takes the
+  clipboard's settings from the one you used last.
+- **Nothing that crosses is logged or stored.** Logs and Statistics have
+  counts and sizes, never a picture, a sound, a document, or the name of a
+  shared folder or a file in it.
 
 ## The proxy signs nobody in
 
