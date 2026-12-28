@@ -135,9 +135,13 @@ Four faults were found by it and mended before anything shipped:
   minimised: asked back twice, it came back and then stopped being maximised. It is asked once.
 - **"The remote desktop signs you out"**, in the page's words. It disconnects.
 
-Tried by hand as well: several windows, where closing one is not closing the program; a dialog over
-it; a file opened by Start it with, `%windir%\win.ini`; copying and pasting; and the printer and a
-shared folder, which the server took in a program's session as in a desktop's.
+Tried by hand as well: several windows, where closing one is not closing
+the program; a dialog over it; a file opened by Start it with,
+`%windir%\win.ini`; copying there and pasting here; the printer, in the
+program's own print dialog; and a file opened from a shared folder, by its
+path in the program's Open dialog. Pasting there often gave nothing, a fault
+as old as the paste, found here and mended the same day
+(`docs/design/2026-12-28-a-paste-that-waits-for-the-clipboard.md`).
 
 xrdp 0.10.1 answers the login as a server that opens programs does, and then sends neither a
 handshake nor a window list at its sign-in window, so nothing is asked of it. The page shows that

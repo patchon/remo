@@ -2691,6 +2691,79 @@ test('pasteHold: a text that fits by its bounds is offered without being measure
   eq(h.take(), [['offer', 'a line\nand another\n'], ['down', 'ControlLeft'], ['down', 'KeyV']]);
 });
 
+// An offer handed over whole: `offer` answers its place in the record, and
+// the keys wait for the server's answer to its list, since the server has
+// the text on its clipboard only then (MS-RDPECLIP 1.3.2.2.1, 3.1.5.2.2;
+// docs/design/2026-12-28-a-paste-that-waits-for-the-clipboard.md).
+test("pasteHold: a text's keys wait until the server has it on its clipboard", () => {
+  // Windows ran Ctrl+V before its clipboard had the offer that came just
+  // ahead of it, and Notepad pasted nothing.
+  const whole = (over = {}) => {
+    const h = holding({ offer: (text) => { h.log.push(['offer', text]); return { seq: 4, whole: true }; }, ...over });
+    h.hold.chord(CMD_V);
+    h.hold.paste('t');
+    eq(h.take(), [['offer', 't']], 'offered, and the keys still held');
+    return h;
+  };
+  const h = whole();
+  h.hold.key([press(0, 'KeyA')]);
+  h.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4 }, { seq: 4, ok: true });
+  eq(h.take(), [], 'sent, and not there yet');
+  h.hold.clipboard({ kind: 'offer-answered', ok: true });
+  eq(h.take(), [['down', 'ControlLeft'], ['down', 'KeyV'], ['down', 'KeyA']], 'answered, they go at once, in order');
+  const early = whole();
+  early.hold.clipboard({ kind: 'offer-answered', ok: true });
+  eq(early.take(), [], 'an answer before the offer went is an older list\'s');
+  // Whatever keeps the text from being there lets them go.
+  for (const event of [{ kind: 'offer', outcome: 'already-there' }, { kind: 'offer', outcome: 'no-channel' }]) {
+    const none = whole();
+    none.hold.clipboard(event, { seq: 4, ok: false });
+    eq(none.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], event.outcome);
+  }
+  for (const event of [{ kind: 'offer-answered', ok: false }, { kind: 'offer-dropped' }]) {
+    const lost = whole();
+    lost.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4 }, { seq: 4, ok: true });
+    lost.hold.clipboard(event);
+    eq(lost.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], JSON.stringify(event));
+  }
+  // The remote clipboard holds it already, from automatic mode's offer:
+  // there since that offer's answer, asked for or not, and with that answer
+  // still to come it is waited for.
+  const there = whole();
+  there.hold.clipboard({ kind: 'offer', outcome: 'still-offered', leaving: false, answered: true, asked: false }, { seq: 4, ok: true });
+  eq(there.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], 'there already');
+  const coming = whole();
+  coming.hold.clipboard({ kind: 'offer', outcome: 'still-offered', leaving: false, answered: false, asked: false }, { seq: 4, ok: true });
+  eq(coming.take(), []);
+  coming.hold.clipboard({ kind: 'offer-answered', ok: true });
+  eq(coming.take(), [['down', 'ControlLeft'], ['down', 'KeyV']], 'its answer come');
+  // A server that never answers holds the typing no longer than this.
+  const never = whole();
+  never.hold.clipboard({ kind: 'offer', outcome: 'sent', bytes: 4 }, { seq: 4, ok: true });
+  never.clock.tick(input.PASTE_ANSWER_MS - 1);
+  eq(never.take(), []);
+  never.clock.tick(1);
+  eq(never.take(), [['down', 'ControlLeft'], ['down', 'KeyV']]);
+});
+
+test('pasteHold: files and a small picture wait for the server\'s answer too', async () => {
+  const files = holding();
+  files.hold.chord(CMD_V);
+  files.hold.pasteFiles(() => { files.log.push(['offer files']); return { seq: 2, whole: true }; });
+  eq(files.take(), [['offer files']]);
+  files.hold.clipboard({ kind: 'offer', outcome: 'sent' }, { seq: 2, ok: true });
+  files.hold.clipboard({ kind: 'offer-answered', ok: true });
+  eq(files.take(), [['down', 'ControlLeft'], ['down', 'KeyV']]);
+  const image = holding({ offerImage: () => { image.log.push(['offer image']); return { seq: 3, whole: true }; } });
+  image.hold.chord(CMD_V);
+  image.hold.pasteImage(Promise.resolve({ ok: true, png: new Uint8Array(10) }));
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  eq(image.take(), [['offer image']]);
+  image.hold.clipboard({ kind: 'offer', outcome: 'sent' }, { seq: 3, ok: true });
+  image.hold.clipboard({ kind: 'offer-answered', ok: true });
+  eq(image.take(), [['down', 'ControlLeft'], ['down', 'KeyV']]);
+});
+
 // A text the wasm takes in pieces (docs/design/2026-11-23-a-paste-in-slices.md,
 // 12 and 13): `offer` answers true, the offer is not on the queue yet, and
 // the keys wait for what the wasm says of it.
@@ -34853,9 +34926,10 @@ pageRun("clipboard, run: one window, a login that got no channel still takes Cmd
   const v = keyOn(run, 'keydown', 'KeyV', { metaKey: true });
   eq([v.defaultPrevented, wireOf(run)], [false, []], 'left to the browser, its keys held for the paste event');
   pasteOn(run, 'from a Mac');
-  eq(wireOf(run), [['share_clipboard_text', 'from a Mac'], CTRL_DOWN, V_TAP]);
+  eq(wireOf(run), [['share_clipboard_text', 'from a Mac']], 'the keys wait for what became of it');
   // What the wasm tells the page of the offer.
   run.o.onClipboard({ kind: 'offer', outcome: 'no-channel', bytes: coreSize('from a Mac') });
+  eq(wireOf(run), [CTRL_DOWN, V_TAP], 'nothing crossed, and they go');
   const said = 'The remote desktop offers no clipboard for this session';
   eq(run.el('sessionStatus').textContent, said);
   keyOn(run, 'keyup', 'KeyV', { metaKey: true });
@@ -34920,6 +34994,7 @@ pageRun("clipboard, run: Largest text is the connection's, goes to connect() in 
   keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(run, 'keydown', 'KeyV', { metaKey: true });
   pasteOn(run, text24);
+  takenThere(run);
   eq(wireOf(run).map(([call]) => call), ['share_clipboard_text', 'key_down', 'key_tap'], 'offered, and the chord after it');
   keyOn(run, 'keyup', 'KeyV', { metaKey: true });
   keyOn(run, 'keyup', 'MetaLeft');
@@ -34966,6 +35041,14 @@ const pasteOn = (run, text) => run.el('rdp-canvas').dispatch('paste', {
   bubbles: true, clipboardData: { getData: (type) => (type === 'text/plain' ? text : '') },
 });
 
+/// What the wasm says of an offer the server took: sent, and its Format
+/// List answered OK, at which the paste chord's keys go (pasteHold;
+/// docs/design/2026-12-28-a-paste-that-waits-for-the-clipboard.md).
+const takenThere = (run, bytes = 4) => {
+  run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes });
+  run.o.onClipboard({ kind: 'offer-answered', ok: true });
+};
+
 const [CTRL_DOWN, CTRL_UP_] = [['key_down', 0, 0x1D], ['key_up', 0, 0x1D]];
 const [V_DOWN, V_UP] = [['key_down', 0, 0x2F], ['key_up', 0, 0x2F]];
 /// V and C pressed under Command on a Mac: whole, since macOS sends their
@@ -34979,7 +35062,9 @@ pageRun('clipboard, run: one window on a Mac, Cmd+V offers the local text, then 
   eq([v.defaultPrevented, wireOf(run)], [false, []], "the keydown is left to the browser, whose paste event it fires");
   const paste = pasteOn(run, 'from a Mac');
   eq(paste.defaultPrevented, true, 'the paste is the page\'s');
-  eq(wireOf(run), [['share_clipboard_text', 'from a Mac'], CTRL_DOWN, V_TAP], 'V whole, as its keyup comes only with Command\'s');
+  eq(wireOf(run), [['share_clipboard_text', 'from a Mac']], 'the keys wait until the server has it');
+  takenThere(run, coreSize('from a Mac'));
+  eq(wireOf(run), [CTRL_DOWN, V_TAP], 'V whole, as its keyup comes only with Command\'s');
   keyOn(run, 'keyup', 'MetaLeft');
   eq(wireOf(run), [CTRL_UP_], 'Command stood for Control, and sends nothing of its own');
   // Cmd+C and Cmd+X go as Ctrl and the letter, Shift kept.
@@ -34998,6 +35083,7 @@ pageRun("clipboard, run: one window on a Mac, a key's own metaKey overrules what
   const run = await sharingLive(text);
   const v = keyOn(run, 'keydown', 'KeyV', { metaKey: true });
   pasteOn(run, 'after Cmd+Tab');
+  takenThere(run);
   eq([v.defaultPrevented, wireOf(run)], [false, [['share_clipboard_text', 'after Cmd+Tab'], CTRL_DOWN, V_TAP]]);
   keyOn(run, 'keyup', 'KeyV', { metaKey: true });
   keyOn(run, 'keyup', 'MetaLeft');
@@ -35017,6 +35103,7 @@ pageRun('a one-window session on a Mac, run: a key pressed under Command goes wh
   keyOn(shared, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(shared, 'keydown', 'KeyV', { metaKey: true });
   pasteOn(shared, 'from a Mac');
+  takenThere(shared);
   eq(wireOf(shared), [['share_clipboard_text', 'from a Mac'], CTRL_DOWN, ['key_tap', 0, 0x2F]], 'the offer, then Control and a whole V');
   shared.clock.now += 900;
   shared.tab.runTimers();
@@ -35059,6 +35146,7 @@ pageRun('a one-window session on a Mac, run: a key pressed just before Command i
   eq(wireOf(shared), [['key_down', 0, 0x2E], C_UP], 'C let go as Command comes down');
   keyOn(shared, 'keydown', 'KeyV', { metaKey: true });
   pasteOn(shared, 'x');
+  takenThere(shared);
   shared.clock.now += 900;
   shared.tab.runTimers();
   keyOn(shared, 'keyup', 'MetaLeft');
@@ -37919,6 +38007,7 @@ function filesPasted(run, files) {
   keyOn(run, 'keyup', 'KeyV', { ctrlKey: true });
   keyOn(run, 'keyup', 'ControlLeft');
   run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: files.reduce((sum, f) => sum + f.size, 0), image: false, files: true });
+  run.o.onClipboard({ kind: 'offer-answered', ok: true });
   return wireOf(run);
 }
 
@@ -37974,9 +38063,10 @@ pageRun('files, run: files pasted or dropped are offered ahead of the chord, and
   });
   eq(wireOf(run), [
     ['share_clipboard_files', [{ path: ['test.txt'], size: 12, directory: false, modified: 116_444_736_000_000_000 }]],
-    V_TAP,
-  ], 'the offer, then V');
+  ], 'the offer');
   run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: 12, image: false, files: true });
+  run.o.onClipboard({ kind: 'offer-answered', ok: true });
+  eq(wireOf(run), [V_TAP], 'then V, once the server has it');
   // docs/design/2026-10-24-one-clipboard-box.md, 4: a progress bar and a
   // line from the first range the remote asks for, then Sent.
   eq(filesPart(el), [true, null, '', null], 'nothing before the first range');
@@ -38057,10 +38147,13 @@ pageRun('files, run: files a paste cannot send are said and keep V back, so the 
   eq([wireOf(run), el('sessionStatus').textContent], [[CTRL_DOWN, ['share_clipboard_files', [5e9]], CTRL_UP_], input.barWords(input.PASTE_FILES_UNSENDABLE)],
      'a list the wasm builds no offer of');
   eq(input.PASTE_FILES_UNSENDABLE, 'clipboard: the pasted files cannot be sent to the remote desktop; not pasted');
-  // A list it takes goes as before: the offer, then V. The wasm answers
-  // true for an offer it built.
+  // Its report of the empty offer, which settles it.
+  run.o.onClipboard({ kind: 'offer', outcome: 'empty', bytes: 0, image: false, files: true });
+  // A list it takes goes: the offer, then V. The wasm answers true for an
+  // offer it built.
   run.controller.share_clipboard_files = (list) => { run.controller.wire.push(['share_clipboard_files', list.map((f) => f.size)]); return true; };
   ctrlVPasting([fakeFile('small.txt', 3)]);
+  takenThere(run);
   eq(wireOf(run), [CTRL_DOWN, ['share_clipboard_files', [3]], V_TAP, CTRL_UP_], 'taken');
 });
 
@@ -38409,8 +38502,9 @@ pageRun('drop, run: a refusal or no answer in 5 s says so, and a newer copy, a r
   wireOf(run);
   answered(true);
   run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: 12, image: false, files: false });
+  eq(wireOf(run), [], "the dropped files' answer lets nothing go");
   answered(true);
-  eq(wireOf(run), [], 'a newer offer');
+  eq(wireOf(run), [V_TAP, CTRL_UP_], "a newer offer: the text's own paste alone");
   await droppedAndSent(run);
   run.o.onStatus('redirecting', '');
   run.o.onClipboard({ kind: 'channel', open: true });
@@ -38431,6 +38525,7 @@ pageRun('clipboard, run: one window off a Mac, Ctrl+V goes with Control at once 
   const v = keyOn(run, 'keydown', 'KeyV', { ctrlKey: true });
   eq([v.defaultPrevented, wireOf(run)], [false, [CTRL_DOWN]]);
   pasteOn(run, 'from here');
+  takenThere(run);
   eq(wireOf(run), [['share_clipboard_text', 'from here'], V_TAP]);
   // Command is Super here, sent as it comes: off a Mac there is no gate.
   keyOn(run, 'keyup', 'KeyV', { ctrlKey: true });
@@ -38509,6 +38604,7 @@ pageRun('clipboard, run: one window on a Mac, a press or a wheel while Cmd+V wai
     else canvas.dispatch('wheel', { clientX: 100, clientY: 144, deltaX: 0, deltaY: 50, deltaMode: 0, getModifierState: () => false });
     eq(keysOf(wireOf(run)), [], act + ': the pointer goes at once, and every key waits for the paste');
     pasteOn(run, 'from a Mac');
+    takenThere(run);
     if (act === 'pointerdown') canvas.dispatch('pointerup', mouse({ button: 0, clientX: 100, clientY: 144 }));
     keyOn(run, 'keyup', 'MetaLeft');
     eq(keysOf(wireOf(run)), [['share_clipboard_text', 'from a Mac'], CTRL_DOWN, V_TAP, CTRL_UP_, META, META_UP], act);
@@ -38717,7 +38813,9 @@ pageRun('clipboard, run: one window on a Mac, Cmd+V of an image offers it decode
   const paste = pasteImageOn(run, new Uint8Array([0x89, 0x50, 0x4e]));
   eq([paste.defaultPrevented, wireOf(run)], [true, []], 'the keys wait for the decode');
   await flush();
-  eq(plainWire(wireOf(run)), [['share_clipboard_image', [0x89, 0x50, 0x4e], 2, 1, [7, 7, 7, 7, 7, 7, 7, 7]], CTRL_DOWN, V_TAP]);
+  eq(plainWire(wireOf(run)), [['share_clipboard_image', [0x89, 0x50, 0x4e], 2, 1, [7, 7, 7, 7, 7, 7, 7, 7]]], 'offered');
+  takenThere(run);
+  eq(wireOf(run), [CTRL_DOWN, V_TAP], 'and once the server has it, the keys');
   keyOn(run, 'keyup', 'MetaLeft');
   eq(wireOf(run), [CTRL_UP_]);
   // Another type is re-encoded as PNG.
@@ -38918,9 +39016,9 @@ pageRun("clipboard, run: one window, Cmd+V's offer sent drops a remote text held
   keyOn(run, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(run, 'keydown', 'KeyV', { metaKey: true });
   pasteOn(run, 'from a Mac');
-  eq(wireOf(run), [['share_clipboard_text', 'from a Mac'], CTRL_DOWN, V_TAP]);
   // What the wasm tells the page of the offer.
-  run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('from a Mac') });
+  takenThere(run, coreSize('from a Mac'));
+  eq(wireOf(run), [['share_clipboard_text', 'from a Mac'], CTRL_DOWN, V_TAP]);
   keyOn(run, 'keyup', 'MetaLeft');
   run.tab.navigator.userActivation.isActive = true;
   keyOn(run, 'keydown', 'KeyA');
@@ -38958,7 +39056,7 @@ pageRun("clipboard, run: one window, a paste chord after the person's copy on th
   const ctrlV = (paste) => {
     keyOn(run, 'keydown', 'ControlLeft', { ctrlKey: true });
     const v = keyOn(run, 'keydown', 'KeyV', { ctrlKey: true });
-    if (paste !== undefined) pasteOn(run, paste);
+    if (paste !== undefined) { pasteOn(run, paste); takenThere(run, coreSize(paste)); }
     keyOn(run, 'keyup', 'KeyV', { ctrlKey: true });
     keyOn(run, 'keyup', 'ControlLeft');
     return v.defaultPrevented;
@@ -38966,7 +39064,6 @@ pageRun("clipboard, run: one window, a paste chord after the person's copy on th
   // grd's list at connect, which nothing follows: this computer's text goes.
   run.o.onClipboard({ kind: 'remote-copy', text: true, image: false, files: false, other: false });
   eq([ctrlV('from here'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'from here'], V_TAP, CTRL_UP_]], 'the list at connect');
-  run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('from here') });
   // Files copied there: the keydown is cancelled, so no paste event reads
   // this computer's clipboard, and the keys go at once.
   remoteFilesCopied(run, [{ path: ['a.txt'], size: 3 }]);
@@ -38978,7 +39075,6 @@ pageRun("clipboard, run: one window, a paste chord after the person's copy on th
   run.tab.dispatch('blur');
   run.doc.focused = true;
   eq([ctrlV('copied here since'), wireOf(run)], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied here since'], V_TAP, CTRL_UP_]], 'after the page was left');
-  run.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('copied here since') });
   // A copy core could not bring here.
   run.o.onClipboard({ kind: 'remote-copy', text: false, image: false, files: true, other: false });
   run.o.onClipboard({ kind: 'not-copied', reason: 'too-many-files', count: 2000 });
@@ -39023,13 +39119,12 @@ pageRun("clipboard, run: one window, a paste chord after the person's copy on th
   const keys = (code) => {
     keyOn(toRemote, 'keydown', 'ControlLeft', { ctrlKey: true });
     const k = keyOn(toRemote, 'keydown', code, { ctrlKey: true });
-    if (code === 'KeyV' && !k.defaultPrevented) pasteOn(toRemote, 'from here');
+    if (code === 'KeyV' && !k.defaultPrevented) { pasteOn(toRemote, 'from here'); takenThere(toRemote); }
     keyOn(toRemote, 'keyup', code, { ctrlKey: true });
     keyOn(toRemote, 'keyup', 'ControlLeft');
     return wireOf(toRemote);
   };
   eq(keys('KeyV'), [CTRL_DOWN, ['share_clipboard_text', 'from here'], V_TAP, CTRL_UP_], 'to the remote: a paste');
-  toRemote.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('from here') });
   keys('KeyC');
   toRemote.o.onClipboard({ kind: 'remote-copy', text: true, image: false, files: false, other: false });
   eq(keys('KeyV'), [CTRL_DOWN, V_TAP, CTRL_UP_], 'to the remote: a copy there, then its paste');
@@ -39040,7 +39135,7 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   const ctrlV = (run, paste) => {
     keyOn(run, 'keydown', 'ControlLeft', { ctrlKey: true });
     const v = keyOn(run, 'keydown', 'KeyV', { ctrlKey: true });
-    if (!v.defaultPrevented) pasteOn(run, paste);
+    if (!v.defaultPrevented) { pasteOn(run, paste); takenThere(run, coreSize(paste)); }
     keyOn(run, 'keyup', 'KeyV', { ctrlKey: true });
     keyOn(run, 'keyup', 'ControlLeft');
     return [v.defaultPrevented, wireOf(run)];
@@ -39079,7 +39174,6 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   eq([both.written, ctrlV(both, 'copied there')], [[['tab', 'copied there']], [false, [CTRL_DOWN, ['share_clipboard_text', 'copied there'], V_TAP, CTRL_UP_]]],
      'written here by the next key');
   // The same for an image.
-  both.o.onClipboard({ kind: 'offer', outcome: 'sent', bytes: coreSize('copied there') });
   remoteFilesCopied(both, [{ path: ['a.txt'], size: 3 }]);
   both.tab.navigator.userActivation.isActive = false;
   both.o.onClipboard({ kind: 'image', format: 'png', bytes: 3, width: 4, height: 4, png: new Uint8Array([1, 2, 3]) });
@@ -39114,6 +39208,7 @@ pageRun("clipboard, run: one window, the remote's copy stays newer after a copy 
   keyOn(auto, 'keydown', 'KeyV', { ctrlKey: true });
   pasteImageOn(auto, new Uint8Array([0x89, 0x50, 0x4e]));
   await flush();
+  takenThere(auto);
   keyOn(auto, 'keyup', 'KeyV', { ctrlKey: true });
   keyOn(auto, 'keyup', 'ControlLeft');
   eq(plainWire(wireOf(auto)),
@@ -39133,6 +39228,7 @@ pageRun('clipboard, run: one window, an auto-repeat of the paste chord is cancel
   const first = keyOn(run, 'keydown', 'KeyV', { metaKey: true });
   const waiting = keyOn(run, 'keydown', 'KeyV', { metaKey: true, repeat: true });
   pasteOn(run, 'once');
+  takenThere(run);
   const after = keyOn(run, 'keydown', 'KeyV', { metaKey: true, repeat: true });
   eq([first.defaultPrevented, waiting.defaultPrevented, after.defaultPrevented], [false, true, true],
      'the repeats fire no paste of their own');
@@ -39211,6 +39307,7 @@ pageRun("Use all screens, run: sharing the clipboard, Cmd+V in either view offer
       const v = cKey(run, where, 'keydown', 'KeyV', { metaKey: true });
       eq([v.defaultPrevented, wireOf(run)], [false, []], `${tab}, ${where}: the keydown is left to the browser`);
       const paste = cPaste(run, where, 'pasted in the ' + where);
+      takenThere(run);
       eq([paste.defaultPrevented, wireOf(run)], [true, [['share_clipboard_text', 'pasted in the ' + where], CTRL_DOWN, V_TAP]],
          `${tab}, ${where}`);
       cKey(run, where, 'keyup', 'MetaLeft');
@@ -39265,6 +39362,7 @@ pageRun("Use all screens, run: a press or a wheel in the companion while its Cmd
     else run.lgView.dispatch('wheel', { clientX: 100, clientY: 100, deltaX: 0, deltaY: 50, deltaMode: 0, getModifierState: () => false });
     eq(keysOf(wireOf(run)), [], act + ': the pointer goes at once, and every key waits for the paste');
     cPaste(run, 'companion', 'pasted in the companion');
+    takenThere(run);
     if (act === 'pointerdown') run.lgView.dispatch('pointerup', mouse({ button: 0, clientX: 100, clientY: 100 }));
     cKey(run, 'companion', 'keyup', 'MetaLeft');
     eq(keysOf(wireOf(run)), [['share_clipboard_text', 'pasted in the companion'], CTRL_DOWN, V_TAP, CTRL_UP_, META, META_UP], act);
@@ -39375,6 +39473,7 @@ pageRun('Use all screens, run: a click in a view is a gesture for a held text, a
   const first = cKey(run, 'companion', 'keydown', 'KeyV', { metaKey: true });
   const waiting = cKey(run, 'companion', 'keydown', 'KeyV', { metaKey: true, repeat: true });
   cPaste(run, 'companion', 'once');
+  takenThere(run);
   const after = cKey(run, 'companion', 'keydown', 'KeyV', { metaKey: true, repeat: true });
   eq([first.defaultPrevented, waiting.defaultPrevented, after.defaultPrevented], [false, true, true]);
   cKey(run, 'companion', 'keyup', 'MetaLeft');
@@ -39569,6 +39668,7 @@ pageRun("Use all screens, run: sharing the clipboard, a key's own metaKey overru
       const at = `${tab}, ${where}`;
       const v = cKey(run, where, 'keydown', 'KeyV', { metaKey: true });
       cPaste(run, where, 'after Cmd+Tab');
+      takenThere(run);
       eq([v.defaultPrevented, wireOf(run)], [false, [['share_clipboard_text', 'after Cmd+Tab'], CTRL_DOWN, V_TAP]],
          at + ': no Command heard');
       cKey(run, where, 'keyup', 'MetaLeft');
@@ -39613,6 +39713,7 @@ pageRun("clipboard, run: one window, after a blur drops a chord whose keyups nev
   keyOn(mac, 'keydown', 'MetaLeft', { metaKey: true });
   keyOn(mac, 'keydown', 'KeyV', { metaKey: true });
   pasteOn(mac, 'second');
+  takenThere(mac);
   keyOn(mac, 'keyup', 'MetaLeft');
   eq(wireOf(mac), [['share_clipboard_text', 'second'], CTRL_DOWN, V_TAP, CTRL_UP_], 'Cmd+V');
   const linux = await sharingLive(text, 'both', { platform: 'Linux x86_64', ...KEYS_AS_TYPED });
@@ -39623,6 +39724,7 @@ pageRun("clipboard, run: one window, after a blur drops a chord whose keyups nev
   keyOn(linux, 'keydown', 'ControlLeft', { ctrlKey: true });
   keyOn(linux, 'keydown', 'KeyV', { ctrlKey: true });
   pasteOn(linux, 'second');
+  takenThere(linux);
   keyOn(linux, 'keyup', 'KeyV', { ctrlKey: true });
   keyOn(linux, 'keyup', 'ControlLeft');
   eq(wireOf(linux), [CTRL_DOWN, ['share_clipboard_text', 'second'], V_DOWN, V_UP, CTRL_UP_], 'Ctrl+V');
@@ -40643,9 +40745,13 @@ function offerWiring(html) {
   for (const name of ['shareClipboardText', 'shareClipboardImage']) {
     const body = functionBody(code, name);
     const offering = body.match(/\bconst\s+([\w$]+)\s*=\s*remoteClipSeen\(/);
-    if (!offering || !new RegExp('\\{\\s*seq:\\s*' + offering[1] + '\\.seq\\s*\\}').test(body)) {
-      missing.push(`${name} answers its offer's place in the record ({ seq: offering.seq })`);
+    if (!offering || !new RegExp('\\{\\s*seq:\\s*' + offering[1] + '\\.seq\\s*,\\s*whole:').test(body)) {
+      missing.push(`${name} answers its offer's place in the record, and whether it was handed over whole ({ seq: offering.seq, whole: ... })`);
     }
+  }
+  // Files too: their paste's keys wait for the server's answer.
+  if (!/\{\s*seq:\s*[\w$]+\.seq\s*,\s*whole:\s*true\s*\}/.test(functionBody(code, 'offerFiles'))) {
+    missing.push('offerFiles answers the same of files ({ seq: offering.seq, whole: true })');
   }
   const keys = functionBody(code, 'newPasteKeys');
   if (!/\boffer:\s*\(\s*([\w$]+)\s*\)\s*=>\s*shareClipboardText\(\s*\1\s*,\s*autoReading\(\)\s*\)/.test(keys)) {
@@ -40874,8 +40980,9 @@ else {
     // Each line it holds, undone, is caught.
     for (const [from, to] of [
       ['pasteKeys.clipboard(event, settled);', 'pasteKeys.clipboard(event);'],
-      ['return pieces && offering ? { seq: offering.seq } : false;', 'return pieces;'],
-      ['return offering ? { seq: offering.seq } : undefined;', 'return undefined;'],
+      ['return offering ? { seq: offering.seq, whole: !pieces } : false;', 'return offering ? { seq: offering.seq } : false;'],
+      ['return offering ? { seq: offering.seq, whole: true } : undefined;', 'return undefined;'],
+      ['return offering ? { seq: offering.seq, whole: true } : true;', 'return true;'],
       ['offer: (text) => shareClipboardText(text, autoReading()),', 'offer: shareClipboardText,'],
       ['offerImage: (image) => shareClipboardImage(image, autoReading()),', 'offerImage: shareClipboardImage,'],
       ['      shareClipboardText(text);\n    }', '      shareClipboardText(text, true);\n    }'],

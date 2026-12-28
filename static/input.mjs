@@ -5778,6 +5778,15 @@ export const PASTE_IMAGE_WAIT_MS = 2000;
 /// at these keys, so there they go after this wait.
 export const PASTE_ASKED_MS = 150;
 
+/// The longest the paste chord's keys wait for the server to answer the
+/// Format List of an offer handed over whole. The server updates its
+/// clipboard and then answers (MS-RDPECLIP 1.3.2.2.1, 3.1.5.2.2), so keys
+/// let go before the answer can be run before the offer is on its
+/// clipboard: Notepad on Windows then pasted nothing
+/// (docs/design/2026-12-28-a-paste-that-waits-for-the-clipboard.md). A
+/// server that never answers holds the typing behind the paste this long.
+export const PASTE_ANSWER_MS = 2000;
+
 /// The most of one clipboard message that crosses in one go, core's
 /// `CLIPBOARD_SLICE_BYTES` (held to it by remo-wasm's `page_spellings`): a
 /// pasted image whose PNG is longer leaves in slices, and its paste's keys
@@ -7673,6 +7682,10 @@ export function remoteImageText(event, held = false) {
 ///   refused, or an offer the server's restart dropped, lets them go.
 ///   `leftMs` bounds each wait, the one for the offer and the one for the
 ///   text to leave.
+///   An offer handed over whole (`offer`, `offerFiles` or `offerImage`
+///   answering `{ seq, whole: true }`) is followed the same way, but its
+///   keys go at the server's answer to its list, when the server has it on
+///   its clipboard, or after `answerMs`.
 /// - After `waitMs` with no paste event the keys go with no offer, and the
 ///   remote pastes its own clipboard.
 /// - `drop(view)`, at that view's window's blur, before the blur's own
@@ -7687,7 +7700,7 @@ export function remoteImageText(event, held = false) {
 export function pasteHold({
   send, offer, measure, max, refused, timers, waitMs = PASTE_WAIT_MS,
   offerImage, refusedImage, imageWaitMs = PASTE_IMAGE_WAIT_MS,
-  askedMs = PASTE_ASKED_MS, leftMs = PASTE_LEFT_MS,
+  askedMs = PASTE_ASKED_MS, leftMs = PASTE_LEFT_MS, answerMs = PASTE_ANSWER_MS,
 }) {
   let hold = null;
   // Codes whose press was dropped, so that their release sends nothing.
@@ -7737,10 +7750,13 @@ export function pasteHold({
   // its place in the page's record (`{ seq }`), by which its own outcome is
   // told from another offer's, or nothing known, every outcome then its own.
   function cross(h, taken) {
-    const seq = taken !== null && typeof taken === 'object' && Number.isInteger(taken.seq) ? taken.seq : null;
-    h.crossing = { sent: false, asked: false, seq };
-    wait(h, leftMs);
+    const known = taken !== null && typeof taken === 'object';
+    const seq = known && Number.isInteger(taken.seq) ? taken.seq : null;
+    const whole = known && taken.whole === true;
+    h.crossing = { sent: false, asked: false, seq, whole };
+    wait(h, whole ? answerMs : leftMs);
   }
+  const handedWhole = (taken) => taken !== null && typeof taken === 'object' && taken.whole === true;
   return {
     chord(keys) {
       const fresh = keys.filter((k) => !(k.down && k.repeat));
@@ -7779,9 +7795,10 @@ export function pasteHold({
             taken = offerImage(d);
             large = !!d.png && d.png.length > PASTE_SLICE_BYTES;
           } finally {
-            if (!large) letGo();
+            if (!large && !handedWhole(taken)) letGo();
           }
-          if (large) cross(h, taken);
+          if (large) cross(h, { seq: taken && taken.seq });
+          else if (handedWhole(taken)) cross(h, taken);
           return;
         }
         if (refusedImage) refusedImage(d && d.ok === false ? d : { ok: false, reason: 'unreadable' });
@@ -7790,13 +7807,14 @@ export function pasteHold({
     },
     pasteFiles(offerFiles) {
       if (!hold) return;
-      let offered = true;
+      let taken;
       try {
-        offered = offerFiles() !== false;
+        taken = offerFiles();
       } finally {
-        if (offered) letGo();
-        else refuseHeld();
+        if (taken === false) refuseHeld();
+        else if (!handedWhole(taken)) letGo();
       }
+      if (handedWhole(taken)) cross(hold, taken);
     },
     paste(text) {
       if (!hold) return;
@@ -7850,7 +7868,8 @@ export function pasteHold({
           if (event.leaving === true) {
             text.asked = true;
             wait(h, leftMs);
-          } else if (event.answered === true && event.asked === true) {
+          } else if (event.answered === true && (event.asked === true || text.whole)) {
+            // Handed over whole, it is there since that answer.
             letGo();
           } else if (event.answered === true) {
             wait(h, askedMs);
@@ -7877,7 +7896,8 @@ export function pasteHold({
       } else if (event.kind === 'left') {
         if (text.asked) letGo();
       } else if (event.kind === 'offer-answered') {
-        if (event.ok !== true) letGo();
+        // What was handed over whole is on the server's clipboard now.
+        if (event.ok !== true || text.whole) letGo();
         else if (!text.asked) wait(h, askedMs);
       } else if (event.kind === 'offer-dropped') {
         letGo();

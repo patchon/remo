@@ -17629,11 +17629,12 @@
         files: entries.map((e) => e.file || null), sizes: list.map((e) => (e.directory ? null : e.size)),
         served: list.map(() => 0), started: false, said: false,
       };
-      remoteClipSeen({ kind: 'offering', files: list, drop });
+      const offering = remoteClipSeen({ kind: 'offering', files: list, drop });
       uploadsOffered.set(remoteClipRecord.settled.seq, offered);
       let taken;
       try { taken = controller.share_clipboard_files(list); } catch (_) { /* freed: the session is over */ }
-      if (taken !== false || drop) return true;
+      // Handed over whole, as a text is (shareClipboardText).
+      if (taken !== false || drop) return offering ? { seq: offering.seq, whole: true } : true;
       sayClipboard(PASTE_FILES_UNSENDABLE);
       return false;
     }
@@ -17843,7 +17844,9 @@
     /// then its place in the record, `{ seq }`, and the hold keeps the keys
     /// until onClipboard says what became of that offer and, sent or the
     /// remote clipboard's already, that its text has left (pasteHold's
-    /// clipboard); false otherwise. `again` for a paste that may find the
+    /// clipboard). Any other text is handed over whole (`whole`), and the
+    /// hold keeps the keys until the server has answered its list. False
+    /// with nothing offered. `again` for a paste that may find the
     /// remote clipboard holding the text from us already, automatic mode
     /// having offered the copy (newPasteKeys), which the wasm compares with
     /// the text core holds offered; it goes only when set, so every other
@@ -17858,7 +17861,7 @@
       try {
         pieces = (again === true ? controller.share_clipboard_text(text, true) : controller.share_clipboard_text(text)) === true;
       } catch (_) { /* freed: the session is over */ }
-      return pieces && offering ? { seq: offering.seq } : false;
+      return offering ? { seq: offering.seq, whole: !pieces } : false;
     }
 
     /// The image offer, as the text's: on the one input queue, ahead of the
@@ -17880,7 +17883,7 @@
       try {
         controller.share_clipboard_image(...args);
       } catch (_) { /* freed: the session is over */ }
-      return offering ? { seq: offering.seq } : undefined;
+      return offering ? { seq: offering.seq, whole: true } : undefined;
     }
 
     /// A pasted image not offered: over the cap, which Statistics counts as
