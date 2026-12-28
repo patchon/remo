@@ -130,6 +130,46 @@ def print_name(name):
     )
 
 
+def add_common(parser):
+    """The options a check whose guest's side is a program has like every other."""
+    parser.add_argument(
+        "--proxy",
+        metavar="BINARY",
+        help="the proxy to check, page and all (this checkout's release build)",
+    )
+    parser.add_argument(
+        "--stop",
+        help="a command that puts the guest back, run when the check is over",
+    )
+    parser.add_argument(
+        "--server",
+        default="",
+        help="what is checked, for the report and the run's name",
+    )
+    parser.add_argument(
+        "--width",
+        type=int,
+        default=1280,
+        help="the size asked for, as it looks (%(default)s)",
+    )
+    parser.add_argument("--height", type=int, default=800)
+    parser.add_argument(
+        "--scale",
+        type=float,
+        default=1,
+        help="how many of the screen's pixels show each of the page's (%(default)s)",
+    )
+    parser.add_argument(
+        "--sign-in",
+        metavar="STEPS",
+        help="a sign-in typed through the page once it has connected",
+    )
+    parser.add_argument(
+        "--out",
+        help="where the run is written (recordings/runs/<time> by default)",
+    )
+
+
 def add_parser(sub):
     """The `print` check's command line, on live.py's subcommands."""
     prn = sub.add_parser(
@@ -157,42 +197,7 @@ def add_parser(sub):
         help="hold the documents to one line other than was printed: the check's own check, which "
         "has to fail",
     )
-    prn.add_argument(
-        "--proxy",
-        metavar="BINARY",
-        help="the proxy to check, page and all (this checkout's release build)",
-    )
-    prn.add_argument(
-        "--stop",
-        help="a command that puts the guest back, run when the check is over",
-    )
-    prn.add_argument(
-        "--server",
-        default="",
-        help="what is checked, for the report and the run's name",
-    )
-    prn.add_argument(
-        "--width",
-        type=int,
-        default=1280,
-        help="the size asked for, as it looks (%(default)s)",
-    )
-    prn.add_argument("--height", type=int, default=800)
-    prn.add_argument(
-        "--scale",
-        type=float,
-        default=1,
-        help="how many of the screen's pixels show each of the page's (%(default)s)",
-    )
-    prn.add_argument(
-        "--sign-in",
-        metavar="STEPS",
-        help="a sign-in typed through the page once it has connected",
-    )
-    prn.add_argument(
-        "--out",
-        help="where the run is written (recordings/runs/<time> by default)",
-    )
+    add_common(prn)
 
 
 def summary(report):
@@ -226,6 +231,27 @@ def ask_guest(command, more=""):
     return said
 
 
+def click(page, x, y):
+    """The left button pressed and let go at a point of the page."""
+    for kind, buttons, clicks in (
+        ("mouseMoved", 0, 0),
+        ("mousePressed", 1, 1),
+        ("mouseReleased", 0, 1),
+    ):
+        page.call(
+            "Input.dispatchMouseEvent",
+            {
+                "type": kind,
+                "x": x,
+                "y": y,
+                "button": "left" if clicks else "none",
+                "buttons": buttons,
+                "clickCount": clicks,
+            },
+        )
+        time.sleep(0.06)
+
+
 def press_button(page, row, word):
     """The button named `word` of the card's row `row` pressed with the mouse where it is drawn:
     what stopped it, or None."""
@@ -239,23 +265,7 @@ def press_button(page, row, word):
         return f"row {row + 1} has no {word}"
     if not spot["reached"]:
         return f"a press on row {row + 1}'s {word} lands on something else"
-    for kind, buttons, clicks in (
-        ("mouseMoved", 0, 0),
-        ("mousePressed", 1, 1),
-        ("mouseReleased", 0, 1),
-    ):
-        page.call(
-            "Input.dispatchMouseEvent",
-            {
-                "type": kind,
-                "x": spot["x"],
-                "y": spot["y"],
-                "button": "left" if clicks else "none",
-                "buttons": buttons,
-                "clickCount": clicks,
-            },
-        )
-        time.sleep(0.06)
+    click(page, spot["x"], spot["y"])
     return None
 
 

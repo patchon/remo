@@ -1201,7 +1201,7 @@ core skips.
   specification allows, the name in PreferredDosName, at most seven ASCII
   characters, was whole on Windows 10 and Server 2025; with
   DRIVE_CAPS_SET and no DeviceData there was no folder on Server 2025.
-  Nothing of remo's uses it yet
+  So remo names a folder in PreferredDosName alone, cut to seven characters
   (`docs/design/2026-12-28-a-folder-of-this-computers.md`).
 
 - **SC-46. Windows drops a redirected drive at the first message of more
@@ -1214,9 +1214,12 @@ core skips.
   xrdp takes it on this one. Answers short enough for one chunk are no way
   round: Windows' `copy` then wrote files of the right length with other
   contents and reported success. Printing is not affected, since a
-  client's answers to it are all under one chunk. Whether remo shares a
-  folder with Windows at all is the maintainer's decision
-  (`docs/design/2026-12-28-a-folder-of-this-computers.md`, 3).
+  client's answers to it are all under one chunk. **Decided 2026-12-28, the
+  maintainer: the flag is left out on `rdpdr`, toward every server, as
+  FreeRDP and IronRDP leave it out**, a stated departure on this channel
+  alone (`docs/design/2026-12-28-a-folder-of-this-computers.md`, 3). With it
+  out, 32 MiB files came whole on Windows 10 and 11, and 8 MiB on Server
+  2025, by their SHA-256.
 
 - **SC-44. On a GNOME desktop reached remotely, an X11 application whose
   window X holds outside its screen is drawn on the desktop and takes no

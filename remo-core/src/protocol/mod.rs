@@ -18,6 +18,7 @@
 pub mod autodetect;
 pub mod cliprdr;
 pub mod drdynvc;
+pub mod drive;
 pub mod lic;
 pub mod nla;
 pub mod pdu;

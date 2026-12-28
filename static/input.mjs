@@ -9876,13 +9876,16 @@ export function deviceSupport(win, h264) {
     // What is printed becomes a file the browser opens or saves (File API
     // 8.3.1, createObjectURL).
     printer: Boolean(win && win.URL && typeof win.URL.createObjectURL === 'function'),
+    // The browser's own folder picker (WICG File System Access 3.4,
+    // showDirectoryPicker: Chrome's and Edge's).
+    folder: Boolean(win && typeof win.showDirectoryPicker === 'function'),
   };
 }
 
 /// No device: what Use all screens asks for for now, since its companion
 /// window would need permission prompts of its own, and a prompt there
 /// ends the fullscreen of every window of the opener chain.
-export const NO_DEVICES = Object.freeze({ camera: false, microphone: false, usb: false, printer: false });
+export const NO_DEVICES = Object.freeze({ camera: false, microphone: false, usb: false, printer: false, folder: false });
 
 /// Why a device cannot be shared in this session, by what stops it (the
 /// design, 10): each group of Settings' Devices shows for the whole session
@@ -9892,10 +9895,11 @@ export const DEVICES_ALL_SCREENS = 'Devices cannot be shared in Use all screens'
 const DEVICE_NO_BROWSER = Object.freeze({
   camera: 'This browser cannot share a camera', microphone: 'This browser cannot share a microphone', usb: 'This browser cannot share USB devices',
   printer: 'This browser cannot take what is printed',
+  folder: 'This browser cannot share a folder. Chrome and Edge can',
 });
 const DEVICE_NOT_TAKEN = Object.freeze({ camera: 'The remote desktop takes no camera', usb: 'The remote desktop takes no USB devices' });
 
-/// Whether `kind` ('camera', 'microphone', 'usb' or 'printer') can be shared in this
+/// Whether `kind` ('camera', 'microphone', 'usb', 'printer' or 'folder') can be shared in this
 /// session, and where it cannot, by what (`reason`) and in which words
 /// (`why`), the first of: Use all screens, which asks for no device
 /// ('all-screens'); no session to share with, as while a reconnect waits
@@ -9904,8 +9908,9 @@ const DEVICE_NOT_TAKEN = Object.freeze({ camera: 'The remote desktop takes no ca
 /// remote desktop has not opened (`ready`, 'server'). The microphone waits
 /// for no channel: gnome-remote-desktop opens its only while an application
 /// records, so it is shared ahead of that, for a person to turn on before
-/// a call; nor does the printer, which core holds until the server asks for
-/// devices (docs/design/2026-12-27-printing-to-this-computer.md, 4). The
+/// a call; nor do the printer and a folder, which core holds until the server
+/// asks for devices (docs/design/2026-12-27-printing-to-this-computer.md, 4;
+/// docs/design/2026-12-28-a-folder-of-this-computers.md). The
 /// camera and a USB device are announced on their channel, and wait for it. Before connecting (`card` true; the design, 11) the switch
 /// is what the connection stores, with no session and no channel to wait
 /// for: it can be set wherever this browser can share the device (`asked`,
@@ -9918,7 +9923,7 @@ export function deviceGroup(kind, session) {
   if (s.allScreens === true) return no('all-screens', DEVICES_ALL_SCREENS);
   if (!card && s.live !== true) return no('offline', DEVICES_OFFLINE);
   if (!(s.asked && s.asked[kind] === true)) return no('browser', DEVICE_NO_BROWSER[kind] || '');
-  if (!card && kind !== 'microphone' && kind !== 'printer' && !(s.ready && s.ready[kind] === true)) return no('server', DEVICE_NOT_TAKEN[kind] || '');
+  if (!card && !['microphone', 'printer', 'folder'].includes(kind) && !(s.ready && s.ready[kind] === true)) return no('server', DEVICE_NOT_TAKEN[kind] || '');
   return { usable: true, reason: '', why: '' };
 }
 
@@ -9934,14 +9939,15 @@ export function shareStartLine(kind) {
   return Object.prototype.hasOwnProperty.call(SHARE_START, kind) ? SHARE_START[kind] : '';
 }
 
-/// What is shared, in words: the camera, the microphone and the USB
-/// devices by their count, or '' for nothing.
+/// What is shared, in words: the camera, the microphone, the USB devices
+/// by their count and a folder, never its name, or '' for nothing.
 function sharedList(shared) {
   const s = shared && typeof shared === 'object' ? shared : {};
   const parts = [];
   if (s.camera === true) parts.push('the camera');
   if (s.microphone === true) parts.push('the microphone');
   if (Number.isInteger(s.usb) && s.usb > 0) parts.push(s.usb === 1 ? 'a USB device' : `${s.usb} USB devices`);
+  if (s.folder === true) parts.push('a folder');
   if (parts.length < 2) return parts.join('');
   return parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1];
 }
@@ -9961,12 +9967,12 @@ export function sharedStartLine(shared) {
 }
 
 /// The bar's notice where the page could not share by itself what the
-/// connection is set to share (the design, 11): the camera, the microphone
-/// or the printer (`kind`), and `why` in deviceFailure's or printerLine's
-/// words.
+/// connection is set to share (the design, 11), or the folder a reconnect
+/// brings back: the camera, the microphone, the printer or the folder
+/// (`kind`), and `why` in deviceFailure's, printerLine's or folderLine's words.
 export function notSharedLine(kind, why) {
   const w = typeof why === 'string' ? why.trim() : '';
-  const not = kind === 'printer' ? 'Not printing to this computer' : `Not sharing the ${kind === 'microphone' ? 'microphone' : 'camera'}`;
+  const not = kind === 'printer' ? 'Not printing to this computer' : `Not sharing the ${kind === 'microphone' || kind === 'folder' ? kind : 'camera'}`;
   return not + (w ? ': ' + w.charAt(0).toLowerCase() + w.slice(1) : '');
 }
 
@@ -10009,16 +10015,16 @@ export function sameCameraTypes(a, b) {
 
 /// The bar's mark for the devices (the design, 11; the maintainer's yes of
 /// 2026-12-04): on the bar only while something is shared (`shared`:
-/// `camera`, `microphone`, and `usb` the count of USB devices), or while
+/// `camera`, `microphone`, `usb` the count of USB devices, and `folder`), or while
 /// the window it opened is open (`open`), so it never leaves from under the
 /// pointer. `icon` is the picture, of what the remote desktop uses now
 /// (`used`: `camera` while it takes pictures, `microphone` while it
 /// listens to one that is shared) before what is only shared, and the
-/// camera before the microphone before a USB device, as a browser's own
-/// indicator orders them; '' with nothing shared, the picture left as it
+/// camera before the microphone before a USB device before a folder, as a
+/// browser's own indicator orders the first two; '' with nothing shared, the picture left as it
 /// was. `lit` is its light, on while the remote desktop uses a camera or a
-/// microphone; a USB device is the remote desktop's for as long as it is
-/// shared, and lights nothing. `live` is the bar's accent, on while
+/// microphone; a USB device and a folder are the remote desktop's for as
+/// long as they are shared, and light nothing. `live` is the bar's accent, on while
 /// anything is shared. `name` is its accessible name and `why` its
 /// explanation: the state, then what a click does.
 export function devicesMarker(shared, used, open = false) {
@@ -10026,13 +10032,14 @@ export function devicesMarker(shared, used, open = false) {
   const u = used && typeof used === 'object' ? used : {};
   const usb = Number.isInteger(s.usb) && s.usb > 0 ? s.usb : 0;
   const inUse = { camera: s.camera === true && u.camera === true, microphone: s.microphone === true && u.microphone === true };
-  const idle = { camera: s.camera === true && !inUse.camera, microphone: s.microphone === true && !inUse.microphone, usb };
+  const folder = s.folder === true;
+  const idle = { camera: s.camera === true && !inUse.camera, microphone: s.microphone === true && !inUse.microphone, usb, folder };
   const click = ' Click to change what is shared.';
-  if (!(s.camera === true || s.microphone === true || usb > 0)) {
+  if (!(s.camera === true || s.microphone === true || usb > 0 || folder)) {
     return { hidden: open !== true, icon: '', lit: false, live: false, name: 'Devices', why: 'Nothing is shared with the remote desktop.' + click };
   }
   const lit = inUse.camera || inUse.microphone;
-  let icon = 'usb';
+  let icon = usb > 0 ? 'usb' : 'folder';
   if (inUse.camera) icon = 'camera';
   else if (inUse.microphone) icon = 'microphone';
   else if (idle.camera) icon = 'camera';
@@ -10040,14 +10047,14 @@ export function devicesMarker(shared, used, open = false) {
   // The name: what is in use, then what is only shared, without articles.
   const and = (parts) => (parts.length < 2 ? parts.join('') : parts.slice(0, -1).join(', ') + ' and ' + parts[parts.length - 1]);
   const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
-  const words = (which, usbWord) => [which.camera ? 'camera' : '', which.microphone ? 'microphone' : '', usbWord].filter(Boolean);
+  const words = (which, usbWord) => [which.camera ? 'camera' : '', which.microphone ? 'microphone' : '', usbWord, which.folder ? 'folder' : ''].filter(Boolean);
   const usedWords = and(words(inUse, ''));
   const idleWords = and(words(idle, usb === 0 ? '' : (usb === 1 ? 'USB device' : `${usb} USB devices`)));
   const name = usedWords ? capital(usedWords) + ' in use' + (idleWords ? `, ${idleWords} shared` : '') : capital(idleWords) + ' shared';
   // The explanation: a sentence for what is in use and one for the rest.
   const usedList = sharedList(inUse);
   const idleList = sharedList(idle);
-  const several = Number(idle.camera) + Number(idle.microphone) + usb > 1;
+  const several = Number(idle.camera) + Number(idle.microphone) + usb + Number(folder) > 1;
   const state = usedList
     ? `The remote desktop is using ${usedList}.` + (idleList ? ` ${capital(idleList)} ${several ? 'are' : 'is'} shared too.` : '')
     : `${capital(idleList)} ${several ? 'are' : 'is'} shared with the remote desktop.`;
@@ -10154,6 +10161,46 @@ export function printerLine(printer) {
   if (state === 'shared') return `Print to the printer named ${PRINTER_NAME} on the remote desktop`;
   if (state === 'refused') return 'The remote desktop takes no printer';
   return 'What you print on the remote desktop comes here as a PDF';
+}
+
+/// The name a shared folder has on the remote desktop
+/// (docs/design/2026-12-28-a-folder-of-this-computers.md, 2): at most seven
+/// ASCII letters, digits, `-` and `_` (MS-RDPEFS 2.2.1.3's PreferredDosName,
+/// the one name Windows reads whole), so the folder's own `name` with its
+/// accents taken off and cut, or `folder` where nothing of it is left. Core
+/// takes the same characters and no others.
+export const FOLDER_NAME_MOST = 7;
+export function folderShareName(name) {
+  const text = typeof name === 'string' ? name.normalize('NFD').replace(/[^A-Za-z0-9_-]/g, '') : '';
+  return text.slice(0, FOLDER_NAME_MOST) || 'folder';
+}
+
+/// The line of Settings' Folder, by `folder`: its `state` ('off', 'waiting'
+/// until the remote desktop has taken it, 'shared', 'refused', 'lost' once
+/// the browser no longer lets it be read, or 'failed' with `why`) and
+/// `label`, its name there (folderShareName).
+export function folderLine(folder) {
+  const f = folder && typeof folder === 'object' ? folder : {};
+  switch (f.state) {
+    case 'waiting': return 'The remote desktop has not taken the folder yet';
+    case 'shared': return `Read-only, named ${f.label} on the remote desktop`;
+    case 'refused': return 'The remote desktop takes no folder';
+    case 'lost': return 'The browser no longer lets this page read the folder';
+    case 'failed': return f.why || 'The folder could not be opened';
+    default: return 'The remote desktop can read the files in a folder you choose';
+  }
+}
+/// The same for Statistics, which names nothing of what is shared.
+export function folderState(folder) {
+  return folder && folder.state === 'shared' ? 'Shared, read-only' : folderLine(folder);
+}
+/// Why the browser's picker gave no folder (WICG File System Access 3.4), in
+/// the page's words, or '' where the person closed it.
+export function folderFailure(e) {
+  const name = e && e.name;
+  if (name === 'AbortError') return '';
+  if (name === 'SecurityError' || name === 'NotAllowedError') return 'The browser does not let this page open a folder';
+  return 'The folder could not be opened';
 }
 
 /// Whether `parts`, a document's bytes in order as Uint8Arrays, begin as a
@@ -10452,13 +10499,14 @@ export function micFormatWords(format) {
 
 /// A device's line for Logs (the design, 2): states, formats, counts and
 /// sizes, never what a device carries. Made from `event`, the wasm's
-/// (onCamera, onMicrophone, onUsb, onPrinter) or the page's own (`shared`, `unshared`,
+/// (onCamera, onMicrophone, onUsb, onPrinter, onDrive) or the page's own (`shared`, `unshared`,
 /// `failed`), by its kind and the fields that name a state, a format, an
 /// id or a number alone, so a sample's, a packet's or a transfer's bytes,
 /// a control transfer's setup and a device's descriptors never reach it,
 /// whatever the event holds, nor a printed document's (docs/design/
 /// 2026-12-27-printing-to-this-computer.md). `channel` is 'camera',
-/// 'microphone', 'usb' or 'printer';
+/// 'microphone', 'usb', 'printer' or 'folder', whose name and files' names
+/// are the person's too and never in it;
 /// an error is named by its name alone, never its message, which a browser
 /// may fill with a device's label.
 export function deviceLogLine(channel, event) {
@@ -10513,6 +10561,17 @@ export function deviceLogLine(channel, event) {
       case 'failed': return `${print} failed${for_}`;
       case 'too-many': return 'print refused: too many at once';
       default: return `printer event ${kind || '?'}`;
+    }
+  }
+  if (channel === 'folder') {
+    switch (kind) {
+      case 'shared': return 'folder put on the remote desktop';
+      case 'unshared': return 'folder taken off the remote desktop';
+      case 'accepted': return 'folder: the remote desktop took it';
+      case 'refused': return 'folder: not taken' + (typeof e.reason === 'string' && e.reason ? ': ' + e.reason.slice(0, 120) : '');
+      case 'failed': return `folder not shared${why}`;
+      case 'lost': return 'folder: the browser no longer lets the page read it';
+      default: return `folder event ${kind || '?'}`;
     }
   }
   const dev = 'USB device ' + id(e.device);

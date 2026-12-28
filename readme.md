@@ -134,6 +134,8 @@ computer. With remo you will only need a modern browser.
 
 - Printing from Windows to this computer, as a PDF.
 
+- A folder of this computer's in a Windows or xrdp session, read-only.
+
 > [!TIP]
 > The [full list of features](docs/features.md) describes each of them.
 

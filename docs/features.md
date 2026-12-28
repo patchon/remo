@@ -167,3 +167,11 @@ otherwise.
   whether to open or save it. Your browser prints it on your own printer
   from there
   ([printing to this computer](protocols-and-formats.md#printing-to-this-computer)).
+
+### A folder of yours in the session
+
+- Choose a folder on this computer, in Settings, under Devices, and open its
+  files on a Windows or xrdp desktop without copying them there first.
+- It is read-only, and shared until you stop it or the session ends. It
+  takes Chrome or Edge
+  ([a folder of this computer's](protocols-and-formats.md#a-folder-of-this-computers)).

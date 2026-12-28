@@ -4,6 +4,10 @@ This file lists what each release of remo brings, newest first.
 
 ## Unreleased
 
+- **A folder of this computer's in the session.** Choose a folder in
+  Settings, under Devices, and open its files on a Windows or xrdp desktop
+  without copying them there first. It is read-only, and shared until you
+  stop it or the session ends. In Chrome and Edge.
 - **Printing to this computer.** Turn on Print to this computer in Settings,
   under Devices, and a Windows server has a printer named remo. What you
   print on it comes to your browser as a PDF, to open, save or print here.

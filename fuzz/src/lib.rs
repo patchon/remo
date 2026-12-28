@@ -16,6 +16,7 @@ pub mod avc_sps;
 pub mod cliprdr;
 pub mod drdynvc;
 pub mod fastpath;
+pub mod folder;
 pub mod frame_name;
 mod frontend;
 pub mod gcc_response;
@@ -48,6 +49,7 @@ pub fn driver(name: &str) -> Option<fn(&[u8])> {
         "cliprdr" => cliprdr::run,
         "drdynvc" => drdynvc::run,
         "fastpath" => fastpath::run,
+        "folder" => folder::run,
         "frame_name" => frame_name::run,
         "gcc_response" => gcc_response::run,
         "gfx_clear" => gfx_ops::clear,

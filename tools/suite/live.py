@@ -362,6 +362,7 @@ import browser_repro as br  # tools/browser_repro.py, found through the path abo
 import devices  # beside this file: the camera's and the microphone's files, readers and rules
 import harness_log
 import record  # beside this file: the stage's server
+import live_folder  # beside this file: the folder check
 import live_print  # beside this file: the print check
 import live_usb  # beside this file: the usb check
 
@@ -1612,6 +1613,7 @@ class Live:
         down_kbit=0,
         query=None,
         front_stalls=False,
+        front_delay_ms=0,
     ):
         """Sign in and start `scene`, for `seconds` where it runs for a time of its own; the
         scene's `ready` event. `clipboard_limit` is the connection's Largest text in MiB, as the
@@ -1627,7 +1629,7 @@ class Live:
         `up_kbit`, what the page sends is held to that rate by a relay between the browser and the
         proxy, as a slow uplink holds it, and with `down_kbit` what the page is sent, by the same
         relay, as a slow downlink holds it; with `front_stalls` that relay is there whatever the caps
-        and takes `stall_down`. `query` is the scene's own options, put on its address.
+        and takes `stall_down`, and with `front_delay_ms` it holds each way back so long. `query` is the scene's own options, put on its address.
         `chrome_args` are the check's own flags for the harness's Chrome: its fake camera or
         microphone. With `scene` None no stage is served and the guest's browser is not started, for
         a check whose guest's side is a program: the page signed in, and None."""
@@ -1677,10 +1679,12 @@ class Live:
         # holds the sound, as the maintainer's did
         # (docs/design/2026-12-11-a-paste-that-cuts-the-sound.md).
         page_port = proxy_port
-        if up_kbit or down_kbit or front_stalls:
+        if up_kbit or down_kbit or front_stalls or front_delay_ms:
             caps = (["--up-kbit", str(up_kbit)] if up_kbit else []) + (
                 ["--down-kbit", str(down_kbit)] if down_kbit else []
             )
+            if front_delay_ms:
+                caps += ["--delay-ms", str(front_delay_ms)]
             self.uplink, page_port = self.start_relay(
                 f"127.0.0.1:{proxy_port}", caps, front_stalls
             )
@@ -6091,6 +6095,7 @@ def main():
     )
     snd.set_defaults(scale=1)
     live_print.add_parser(sub)
+    live_folder.add_parser(sub)
     live_usb.add_parser(sub)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
@@ -6216,6 +6221,9 @@ def main():
     elif args.what == "print":
         report = live_print.print_check(args, where)
         summary = live_print.summary(report)
+    elif args.what == "folder":
+        report = live_folder.folder_check(args, where)
+        summary = live_folder.summary(report)
     elif args.what == "usb":
         report = live_usb.usb_check(args, where)
         summary = live_usb.summary(report)

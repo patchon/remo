@@ -555,7 +555,7 @@ uninstall:
 #   make fuzz_clean                    drop the image and the two named volumes
 #   make fuzz FUZZ_MEMORY_TOTAL=32G FUZZ_CPUS=8   the total every fuzz container shares
 FUZZ_IMAGE   ?= remo-fuzz
-FUZZ_TARGETS := zgfx rle rdpgfx_dispatch ts_request spki cliprdr rdpsnd drdynvc policy_frame redirection login x224_confirm gcc_response fastpath session autodetect rdpedisp rdstls gfx_ops gfx_clear gfx_planar gfx_progressive avc_sps session_all frame_name rdpdr
+FUZZ_TARGETS := zgfx rle rdpgfx_dispatch ts_request spki cliprdr rdpsnd drdynvc policy_frame redirection login x224_confirm gcc_response fastpath session autodetect rdpedisp rdstls gfx_ops gfx_clear gfx_planar gfx_progressive avc_sps session_all frame_name rdpdr folder
 # ZGFX is docs/audit/inventory.md section 4's first entry and the first thing
 # a byte off the graphics channel touches, so a bare `make fuzz` runs that one.
 TARGET       ?= zgfx
@@ -778,7 +778,8 @@ fmt:
 # JavaScript runtime fails test_js.
 SHELL_SCRIPTS := .githooks/commit-msg .githooks/pre-commit .githooks/pre-push \
 	container/entrypoint.sh \
-	remo-proxy/tests/fixtures/make-certs.sh tools/fuzz_run.sh
+	remo-proxy/tests/fixtures/make-certs.sh tools/fuzz_run.sh \
+	tools/suite/folder_guest.sh
 
 lint_scripts:
 	@for tool in shellcheck ruff; do \
@@ -852,6 +853,7 @@ test_tools:
 	$(STEP) python3 -m doctest tools/suite/live.py
 	$(STEP) python3 -m doctest tools/suite/devices.py
 	$(STEP) python3 -m doctest tools/suite/live_print.py
+	$(STEP) python3 -m doctest tools/suite/live_folder.py
 	$(STEP) python3 -m doctest tools/suite/live_usb.py
 	$(STEP) python3 -m doctest tools/usb_gadget.py
 	$(STEP) python3 -m doctest .githooks/private_terms.py

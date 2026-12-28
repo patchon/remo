@@ -24,6 +24,7 @@ use async_trait::async_trait;
 use remo_core::bitmap::{Bitmap, Painted};
 use remo_core::display::monitors::{DesktopPart, PictureClip};
 use remo_core::protocol::autodetect::{NetworkSeen, SEC_AUTODETECT_REQ};
+use remo_core::protocol::drive::{DriveAsk, DriveEntry, DriveEvent};
 use remo_core::protocol::rdpepc::{JobFailure, PrinterEvent};
 use remo_core::protocol::rdpsnd::AudioFormat;
 use remo_core::protocol::rdstls::build_authentication_request;
@@ -46,7 +47,7 @@ use remo_core::{
 use remo_core::{PictureStep, Readback};
 use remo_tls::PolicyKind;
 use remo_wasm::desk::{Desk, DeskRequest, DisplayRequest, Rect};
-use remo_wasm::devices::DeviceReport;
+use remo_wasm::devices::{DeviceBytes, DeviceReport, DriveAnswer};
 use remo_wasm::events::{audio_args, bitmap_args, ClipboardReport, HeldOffer};
 use remo_wasm::events::{EndKind, EndStatus};
 use remo_wasm::input::{input_channel, InputEvent};
@@ -241,6 +242,10 @@ impl SessionHost for Page {
     }
 
     fn ask_path(&self) {
+        self.pings.borrow_mut().push(self.now.get());
+    }
+
+    fn ask_path_behind(&self) {
         self.pings.borrow_mut().push(self.now.get());
     }
 
@@ -1435,6 +1440,153 @@ fn the_pages_printer_is_announced_and_its_jobs_reach_the_page() {
     assert_eq!(printer_sent().last(), Some(&printer_removed(2)));
 }
 
+/// The folder the page shares: what the server asks of it reaches the page
+/// as a question, and a file's bytes leave as the proxy's answers say the
+/// line takes them, a key pressed meanwhile between them. One shared after
+/// it takes its place, and an answer for the one before is nobody's.
+#[test]
+fn the_pages_folder_is_asked_and_its_files_leave_at_the_lines_pace() {
+    const RDPDR_CHANNEL: u16 = 1011;
+    const SIZE: u32 = 200_000;
+    let mut script = Script::with_nla();
+    script.channels.push(RDPDR_CHANNEL);
+    let mut bytes = script.complete();
+    for message in [
+        &[0x72u8, 0x44, 0x6e, 0x49, 1, 0, 12, 0, 7, 0, 0, 0][..],
+        &[0x72, 0x44, 0x43, 0x43, 1, 0, 12, 0, 7, 0, 0, 0],
+        &[0x72, 0x44, 0x4c, 0x55],
+    ] {
+        bytes.extend(static_channel(RDPDR_CHANNEL, message));
+    }
+    let (server, transport) = Harness::new(&bytes);
+    let mut options = remo_core::testing::options();
+    options.drive = true;
+    let login = SessionLogin::without_layout(options).expect("no layout");
+    let page = Page::default();
+    let (controller, input_rx) = input_channel();
+    let (login_tx, _login_rx) = futures_channel::oneshot::channel();
+    let mut task = Box::pin(run(
+        transport,
+        PROXY_URL.into(),
+        login,
+        input_rx,
+        login_tx,
+        page.clone(),
+    ));
+    let mut turn = || {
+        for _ in 0..60 {
+            assert!(poll_once(&mut task).is_pending(), "the session goes on");
+        }
+    };
+    let sent = || sent_on_channel(&server.sent(), RDPDR_CHANNEL);
+    let ask = |page: &Page| match page.calls().last() {
+        Some(Call::Device(DeviceReport::Drive {
+            drive: 4,
+            event: DriveEvent::Ask { ask, what },
+        })) => (*ask, what.clone()),
+        other => panic!("not the folder's question: {other:?}"),
+    };
+    let entry = |size: u32| {
+        DriveAnswer::Found(DriveEntry {
+            name: "a".into(),
+            folder: false,
+            size: size.into(),
+            modified: 0,
+        })
+    };
+    let answer = |drive, ask, answer| {
+        assert!(controller.queue_device(InputEvent::DriveAnswer { drive, ask, answer }));
+    };
+    turn();
+    assert!(controller.share_drive(3, "work"));
+    assert!(controller.share_drive(4, "work"));
+    // A Create of `\\a` with FILE_OPEN (MS-RDPEFS 2.2.1.4.1).
+    let mut create = vec![0; 20];
+    for field in [1u32, 0, 6] {
+        create.extend_from_slice(&field.to_le_bytes());
+    }
+    create.extend_from_slice(&[b'\\', 0, b'a', 0, 0, 0]);
+    turn();
+    let request = |file, major, body: &[u8]| {
+        server.push(&static_channel(
+            RDPDR_CHANNEL,
+            &printer_request(4, file, major, body),
+        ));
+    };
+    request(0, 0, &create);
+    turn();
+    let (number, what) = ask(&page);
+    let DriveAsk::Find { file, path } = what else {
+        panic!("{what:?}");
+    };
+    assert_eq!(path.names(), ["a"]);
+    let before = sent().len();
+    answer(3, number, entry(1));
+    turn();
+    assert_eq!(sent().len(), before, "another folder's answer");
+    // The server reads once it has the file, and the loop takes an answer
+    // and a message waiting together in either order.
+    answer(4, number, entry(SIZE));
+    turn();
+    let mut read = SIZE.to_le_bytes().to_vec();
+    read.extend_from_slice(&[0; 28]);
+    request(file, 3, &read);
+    turn();
+    let (number, _) = ask(&page);
+
+    // 200,020 bytes are 13 parts of 16,000. Four leave, a ping behind
+    // each, and no more until the proxy has answered.
+    let (before, pings) = (sent().len(), page.pings.borrow().len());
+    page.now.set(Duration::from_millis(1_000));
+    let bytes = DeviceBytes(vec![7; SIZE as usize]);
+    answer(4, number, DriveAnswer::Read(bytes));
+    turn();
+    assert_eq!(sent().len() - before, 40);
+    assert_eq!(page.pings.borrow().len() - pings, 4);
+    // A key goes at once, between the parts of the file.
+    let frames = server.sent().len();
+    controller.key_down(0, 0x1E);
+    turn();
+    assert_eq!(server.sent().len(), frames + 1);
+    // Each answer lets the next go, and a line shown to be quick more.
+    let mut answers = 0;
+    while sent().len() - before < 126 {
+        answers += 1;
+        assert!(answers < 40, "the file does not come through");
+        let asked = page.now.get();
+        page.now.set(asked + Duration::from_millis(10));
+        page.path.set(PathSeen {
+            answers,
+            asked: Some(asked),
+            round_trip: Some(Duration::from_millis(10)),
+        });
+        turn();
+    }
+    let chunks = sent().split_off(before);
+    assert_eq!(chunks.len(), 126, "125 whole chunks and one of 20 bytes");
+    assert_eq!(
+        chunks.iter().map(|chunk| chunk.data.len()).sum::<usize>(),
+        20 + SIZE as usize
+    );
+    // The parts gone, nothing is asked or waited for any more.
+    assert!(controller.unshare_drive(3), "one no longer there");
+    turn();
+    assert_eq!(sent().len(), before + 126);
+    assert!(controller.unshare_drive(4));
+    turn();
+    assert_eq!(
+        sent().last().map(|c| c.data.clone()),
+        Some(printer_removed(4))
+    );
+    assert_eq!(
+        page.calls().last(),
+        Some(&Call::Device(DeviceReport::Drive {
+            drive: 4,
+            event: DriveEvent::Closed { file }
+        }))
+    );
+}
+
 /// A session whose login asked for no printer refuses one to the page, and
 /// goes on.
 #[test]
@@ -2088,6 +2240,7 @@ fn request(width: u16, height: u16, scale: u32) -> LoginRequest {
         microphone: false,
         usb: false,
         printer: false,
+        drive: false,
         domain: DOMAIN.into(),
         user: USER.into(),
         password: PASSWORD.into(),

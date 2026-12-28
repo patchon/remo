@@ -17,6 +17,7 @@ import {
 // The namespace import lets a test for a helper that does not exist yet
 // (see `todo`) reference it without failing the whole module at import.
 import * as input from './input.mjs';
+import { folderServer } from './devices.mjs';
 
 // What runPage reads off the page's text, kept once per text, since every
 // page run reads the same page (P-05 in docs/audit/2026-11-06-release-review/).
@@ -13189,18 +13190,19 @@ testAsync('cameraEncodes asks the encoder about H.264 once, and is false for any
 test('deviceSupport asks for each device only where this browser can serve it', () => {
   const win = (over = {}) => ({
     navigator: { mediaDevices: { getUserMedia() {} }, usb: { requestDevice() {} } },
-    VideoEncoder: function VideoEncoder() {}, AudioWorkletNode: function AudioWorkletNode() {}, URL: { createObjectURL() {} }, ...over,
+    VideoEncoder: function VideoEncoder() {}, AudioWorkletNode: function AudioWorkletNode() {}, URL: { createObjectURL() {} }, showDirectoryPicker() {}, ...over,
   });
-  eq(input.deviceSupport(win(), true), { camera: true, microphone: true, usb: true, printer: true }, 'Chrome on a desktop');
-  eq(input.deviceSupport(win(), false), { camera: false, microphone: true, usb: true, printer: true }, 'an encoder without H.264: no camera');
-  eq(input.deviceSupport(win({ VideoEncoder: undefined }), true), { camera: false, microphone: true, usb: true, printer: true }, 'no VideoEncoder');
-  eq(input.deviceSupport(win({ AudioWorkletNode: undefined }), true), { camera: true, microphone: false, usb: true, printer: true }, 'no AudioWorklet');
-  eq(input.deviceSupport(win({ navigator: { usb: { requestDevice() {} } } }), true), { camera: false, microphone: false, usb: true, printer: true },
+  eq(input.deviceSupport(win(), true), { camera: true, microphone: true, usb: true, printer: true, folder: true }, 'Chrome on a desktop');
+  eq(input.deviceSupport(win(), false), { camera: false, microphone: true, usb: true, printer: true, folder: true }, 'an encoder without H.264: no camera');
+  eq(input.deviceSupport(win({ VideoEncoder: undefined }), true), { camera: false, microphone: true, usb: true, printer: true, folder: true }, 'no VideoEncoder');
+  eq(input.deviceSupport(win({ AudioWorkletNode: undefined }), true), { camera: true, microphone: false, usb: true, printer: true, folder: true }, 'no AudioWorklet');
+  eq(input.deviceSupport(win({ navigator: { usb: { requestDevice() {} } } }), true), { camera: false, microphone: false, usb: true, printer: true, folder: true },
      'no getUserMedia (off a secure context): neither camera nor microphone');
-  eq(input.deviceSupport(win({ navigator: { mediaDevices: { getUserMedia() {} } } }), true), { camera: true, microphone: true, usb: false, printer: true },
+  eq(input.deviceSupport(win({ navigator: { mediaDevices: { getUserMedia() {} } } }), true), { camera: true, microphone: true, usb: false, printer: true, folder: true },
      'no WebUSB (Firefox, Safari)');
-  eq(input.deviceSupport(undefined, true), { camera: false, microphone: false, usb: false, printer: false }, 'no window');
-  eq(input.NO_DEVICES, { camera: false, microphone: false, usb: false, printer: false }, 'Use all screens asks for none');
+  eq(input.deviceSupport(win({ showDirectoryPicker: undefined }), true).folder, false, 'no folder picker (Firefox, Safari)');
+  eq(input.deviceSupport(undefined, true), { camera: false, microphone: false, usb: false, printer: false, folder: false }, 'no window');
+  eq(input.NO_DEVICES, { camera: false, microphone: false, usb: false, printer: false, folder: false }, 'Use all screens asks for none');
 });
 
 test('deviceGroup says whether a device can be shared in this session, and why where it cannot', () => {
@@ -13237,6 +13239,10 @@ test('deviceGroup says whether a device can be shared in this session, and why w
   eq(input.deviceGroup('printer', session()), { usable: false, reason: 'browser', why: 'This browser cannot take what is printed' });
   eq(input.deviceGroup('printer', session({ asked: printer, live: false })).why, 'Not connected to the remote desktop');
   eq(input.deviceGroup('printer', { card: true, asked: printer, allScreens: true }).reason, 'all-screens');
+  // And so does a folder (docs/design/2026-12-28-a-folder-of-this-computers.md).
+  eq(input.deviceGroup('folder', session({ asked: { ...all, folder: true }, ready: none })), { usable: true, reason: '', why: '' });
+  eq(input.deviceGroup('folder', session()).why, 'This browser cannot share a folder. Chrome and Edge can');
+  eq(input.deviceGroup('folder', session({ asked: { ...all, folder: true }, allScreens: true })).reason, 'all-screens');
 });
 
 test('printerLine says what the switch does, and once on, whether the remote desktop has the printer', () => {
@@ -13247,6 +13253,28 @@ test('printerLine says what the switch does, and once on, whether the remote des
   eq(input.printerLine(undefined), input.printerLine({ state: 'off' }));
   eq(input.shareStartLine('printer'), 'Each session starts with the printer there');
   eq(input.notSharedLine('printer', input.printerLine({ state: 'refused' })), 'Not printing to this computer: the remote desktop takes no printer');
+});
+
+test("folderShareName is the folder's own name in the characters a drive's may have, at most seven", () => {
+  const names = ['work', 'My Documents', 'Räkningar 2026', 'a-b_c.d', '日本', '..', '', undefined];
+  eq(names.map(input.folderShareName), ['work', 'MyDocum', 'Raknin'.concat('g'), 'a-b_cd', 'folder', 'folder', 'folder', 'folder']);
+  for (const name of names) eq(/^[A-Za-z0-9_-]{1,7}$/.test(input.folderShareName(name)), true, String(name));
+});
+
+test("folderLine says what became of the folder, folderState the same for Statistics with no name, and folderFailure why there is none", () => {
+  const line = (state, more) => input.folderLine({ state, label: 'work', ...more });
+  eq(line('off'), 'The remote desktop can read the files in a folder you choose');
+  eq(line('waiting'), 'The remote desktop has not taken the folder yet');
+  eq(line('shared'), 'Read-only, named work on the remote desktop');
+  eq(line('refused'), 'The remote desktop takes no folder');
+  eq(line('lost'), 'The browser no longer lets this page read the folder');
+  eq(line('failed', { why: 'why' }), 'why');
+  eq([input.folderLine(undefined), line('failed')], [line('off'), 'The folder could not be opened']);
+  eq([input.folderState({ state: 'shared', label: 'work' }), input.folderState({ state: 'waiting', label: 'work' })], ['Shared, read-only', line('waiting')]);
+  eq(['AbortError', 'SecurityError', 'NotAllowedError', 'Other'].map((name) => input.folderFailure({ name })),
+     ['', 'The browser does not let this page open a folder', 'The browser does not let this page open a folder', 'The folder could not be opened']);
+  eq(input.notSharedLine('folder', line('refused')), 'Not sharing the folder: the remote desktop takes no folder');
+  eq(input.sharedAgainLine({ folder: true }), 'Sharing a folder again');
 });
 
 const bytesOf = (text) => new TextEncoder().encode(text);
@@ -13425,6 +13453,15 @@ test('deviceLogLine for the printer says states, jobs, counts and sizes, never w
   eq(line({ kind: 'hunter2 <b>' }), 'printer event hunterb');
 });
 
+test('deviceLogLine for the folder says what became of it, never its name or what is in it', () => {
+  const line = (event) => input.deviceLogLine('folder', { drive: 3, path: ['hunter2'], name: 'hunter2', ...event });
+  eq(['shared', 'unshared', 'accepted', 'refused', 'failed', 'lost', 'find'].map((kind) => line({ kind })),
+     ['folder put on the remote desktop', 'folder taken off the remote desktop', 'folder: the remote desktop took it', 'folder: not taken',
+      'folder not shared', 'folder: the browser no longer lets the page read it', 'folder event find']);
+  eq(line({ kind: 'refused', reason: 'the server refused it with status 0xc00000bb' }), 'folder: not taken: the server refused it with status 0xc00000bb');
+  eq(line({ kind: 'failed', error: Object.assign(new Error('hunter2'), { name: 'SecurityError' }) }), 'folder not shared: SecurityError');
+});
+
 test("usbNote says what a browser cannot share as USB, or who takes USB devices where this remote desktop does not", () => {
   eq(input.usbNote({ usable: true, reason: '', why: '' }), input.USB_NOTE);
   eq(input.usbNote({ usable: false, reason: 'server', why: 'The remote desktop takes no USB devices' }), 'Windows takes them where its settings allow USB redirection');
@@ -13524,6 +13561,14 @@ test("devicesMarker: the bar's mark is there only while something is shared, sho
   eq(input.devicesMarker({ camera: true, microphone: true, usb: 1 }, { camera: true }),
      { hidden: false, icon: 'camera', lit: true, live: true, name: 'Camera in use, microphone and USB device shared',
        why: 'The remote desktop is using the camera. The microphone and a USB device are shared too.' + click });
+  // A folder (docs/design/2026-12-28-a-folder-of-this-computers.md): the
+  // last of them, lighting nothing, and never named.
+  eq(input.devicesMarker({ folder: true }, {}),
+     { hidden: false, icon: 'folder', lit: false, live: true, name: 'Folder shared', why: 'A folder is shared with the remote desktop.' + click });
+  eq(input.devicesMarker({ microphone: true, usb: 1, folder: true }, { microphone: true }),
+     { hidden: false, icon: 'microphone', lit: true, live: true, name: 'Microphone in use, USB device and folder shared',
+       why: 'The remote desktop is using the microphone. A USB device and a folder are shared too.' + click });
+  eq(input.devicesMarker({ usb: 1, folder: true }, {}).icon, 'usb');
   // In use only what is shared: a remote desktop that listens while the
   // microphone is not shared hears silence, and lights nothing.
   eq(input.devicesMarker({ camera: true }, { microphone: true }).lit, false);
@@ -16259,12 +16304,15 @@ function strayLeavePrompts(raw) {
 /// The device prompts the page makes (docs/design/2026-12-03-camera-microphone-and-usb.md):
 /// getUserMedia in the camera's and the microphone's engines alone, through
 /// the deps the page builds them with, and WebUSB's chooser in usbChoose
-/// alone, each only for a channel the remote desktop opened, which Connect
+/// alone, each only for a channel the remote desktop opened, and the folder
+/// picker in folderChoose alone
+/// (docs/design/2026-12-28-a-folder-of-this-computers.md), only where the
+/// session may have one, which Connect
 /// asks for in no Use all screens session (devicesAsked answers NO_DEVICES
 /// there, and is what Connect hands connect()). So neither can prompt over
 /// C's fullscreen windows. `m` is a match of the never-called list's
 /// permission prompt in `code`.
-const DEVICE_PROMPTS = { getUserMedia: ['cameraDeps', 'micDeps'], requestDevice: ['usbChoose'] };
+const DEVICE_PROMPTS = { getUserMedia: ['cameraDeps', 'micDeps'], requestDevice: ['usbChoose'], showDirectoryPicker: ['folderChoose'] };
 function devicePromptHeld(code, m) {
   const name = (m[0].match(/^([\w$]+)/) || [])[1];
   const fn = innermostFunction(code, m.index);
@@ -16273,7 +16321,8 @@ function devicePromptHeld(code, m) {
     && /\bconst\s+devices\s*=\s*devicesAsked\(\s*Boolean\(\s*windows\s*\)\s*\)/.test(code);
   // The chooser opens only for a channel the remote desktop opened.
   const ready = name !== 'requestDevice' || /\bdevReady\.usb\b/.test(code.slice(fn.start, m.index));
-  return asked && ready;
+  const may = name !== 'showDirectoryPicker' || /!\s*deviceGroups\(\)\.folder\.usable\)\s*return;/.test(code.slice(fn.start, m.index));
+  return asked && ready && may;
 }
 
 /// What on item 5's never-called list `html` calls, as a list: each drops
@@ -17192,7 +17241,7 @@ const CLIPBOARD_GUARD = "index.html reads and writes the clipboard only where th
 /// as `{ name, body }`, strings blanked. The engines' own lines
 /// (engineLine) are devices.mjs's words, which its own guards hold.
 function deviceFunctions(code) {
-  return functions(code).filter((f) => /camera|mic|usb|device|print/i.test(f.name)).map((f) => ({ name: f.name, body: code.slice(f.start, f.end) }));
+  return functions(code).filter((f) => /camera|mic|usb|device|print|^folder|drive/i.test(f.name)).map((f) => ({ name: f.name, body: code.slice(f.start, f.end) }));
 }
 
 /// Whether `code`, strings blanked, calls pageLog or step with an argument
@@ -17217,7 +17266,7 @@ function deviceLogsMore(code) {
 function deviceGuard(html) {
   const code = blankStrings(pageCode(html));
   const fns = deviceFunctions(code);
-  const found = ['onCamera', 'onMicrophone', 'onUsb', 'onPrinter'].filter((n) => !fns.some((f) => f.name === n)).map((n) => 'no ' + n);
+  const found = ['onCamera', 'onMicrophone', 'onUsb', 'onPrinter', 'onDrive'].filter((n) => !fns.some((f) => f.name === n)).map((n) => 'no ' + n);
   for (const { name, body } of fns) {
     if (/(?<![\w$])console\s*\./.test(body)) found.push(`a console line in ${name}`);
     if (deviceLogsMore(body)) found.push(`a log line of more than literals or deviceLogLine in ${name}`);
@@ -17234,6 +17283,7 @@ test('deviceGuard passes device functions that log literals and deviceLogLine al
     "function onMicrophone(event) {\n  pageLog('info', deviceLogLine('microphone', event));\n  step('info', 'page', 'microphone opened');\n}",
     'function onUsb(event) {\n  usbRequest(event);\n}',
     "function onPrinter(event) {\n  pageLog('info', deviceLogLine('printer', event));\n}",
+    "function onDrive(event) {\n  pageLog('info', deviceLogLine('folder', event));\n}",
     ...lines].join('\n') + '\n</script>';
   eq(deviceGuard(dPage([])), []);
   for (const [what, line] of [
@@ -17242,13 +17292,14 @@ test('deviceGuard passes device functions that log literals and deviceLogLine al
     ['a log line of more than literals or deviceLogLine in micStart', "function micStart(bytes) { step('debug', 'page', `sent ${bytes}`); }"],
     ['a log line of more than literals or deviceLogLine in usbComplete', "function usbComplete(c) { pageLog('debug', deviceLogLine('usb', c) + c.data); }"],
     ['a log line of more than literals or deviceLogLine in printRow', "function printRow(print) { pageLog('debug', print.url); }"],
+    ['a log line of more than literals or deviceLogLine in folderPut', "function folderPut() { pageLog('debug', folder.name); }"],
     ['storage in devicesEnded', "function devicesEnded() { localStorage.setItem('x', '1'); }"],
     ['storage in cameraShare', 'function cameraShare() { changePrefs({ camera: true }); }'],
   ]) {
     const found = deviceGuard(dPage([line]));
     if (!found.includes(what)) throw new Error(`passed a page with ${line}: ${JSON.stringify(found)}`);
   }
-  eq(deviceGuard('<script type="module">\nfunction onCamera() {}\n</script>'), ['no onMicrophone', 'no onUsb', 'no onPrinter']);
+  eq(deviceGuard('<script type="module">\nfunction onCamera() {}\n</script>'), ['no onMicrophone', 'no onUsb', 'no onPrinter', 'no onDrive']);
 });
 
 const DEVICE_GUARD = "index.html's device functions log only literals and deviceLogLine's words, and store nothing a device carries";
@@ -18183,7 +18234,8 @@ function fakeWasm(run) {
 /// controller methods): kept apart from the input, on `devices`, each
 /// answering true as a call queued is answered.
 const DEVICE_CALLS = ['add_camera', 'remove_camera', 'camera_sample', 'camera_sample_failed', 'microphone_data', 'usb_add', 'usb_remove',
-  'usb_complete', 'share_printer', 'unshare_printer'];
+  'usb_complete', 'share_printer', 'unshare_printer',
+  'share_drive', 'unshare_drive', 'drive_found', 'drive_listed', 'drive_read', 'drive_failed'];
 
 /// RdpController's methods that put input on the wire, the clipboard's
 /// among them, since an offer goes on the same queue as the keys.
@@ -18298,6 +18350,8 @@ function fakeDevices(run) {
       dev.runners.push(runner);
       return runner;
     },
+    // The page's own, over the folder the run's picker gives.
+    folderServer,
   };
 }
 
@@ -18789,6 +18843,18 @@ async function runPage(text, how = {}) {
     // `how.h264: false` for an encoder that makes no H.264.
     tab.VideoEncoder = class { static isConfigSupported(config) { return Promise.resolve({ supported: how.h264 !== false, config }); } };
     tab.AudioWorkletNode = class {};
+    // The folder picker (`how.folders: false` for a browser without one):
+    // `run.folderPick`, or closed by the person without one.
+    if (how.folders !== false) {
+      tab.showDirectoryPicker = (options) => {
+        run.folderAsked = options;
+        const pick = run.folderPick;
+        if (pick instanceof Error || !pick) return Promise.reject(pick || Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        return Promise.resolve(pick);
+      };
+    } else {
+      delete tab.showDirectoryPicker;
+    }
     run.usbAllowed = [];
     globals.navigator.usb = {
       requestDevice: (options) => {
@@ -23799,7 +23865,7 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
     // connection's, as the person left them; USB devices are the session's
     // alone, the window's third scope
     // (docs/design/2026-12-03-camera-microphone-and-usb.md, 10 and 11).
-    ['Camera', 'card'], ['Microphone', 'card'], ['Printer', 'card'], ['USB devices', 'This session'],
+    ['Camera', 'card'], ['Microphone', 'card'], ['Printer', 'card'], ['Folder', 'This session'], ['USB devices', 'This session'],
     ['Modifier keys', 'Every connection'], ['Mac keyboard', 'Every connection'], ['Typing', 'card'], ['Sign-in', 'card'],
     // Ask before disconnecting, every connection's, beside Reconnect (the
     // maintainer's ask of 2026-10-29), in both windows.
@@ -36178,8 +36244,8 @@ pageRun("devices: Settings has a Devices topic after Clipboard, the camera's and
   const pane = text.slice(text.indexOf('<section id="paneDevices"'), text.indexOf('</section>', text.indexOf('<section id="paneDevices"')));
   const heads = [...pane.matchAll(/<div class="pgroup devGroup" id="(\w+)"( data-when="session")?>\s*<h4 class="ghead">([^<]*?)(?: <button type="button" class="help"[^>]*><span aria-hidden="true">\?<\/span><\/button>)? <span class="scope"(?: data-conn="(card)")?>([^<]*)<\/span><\/h4>/g)]
     .map((m) => [m[1], m[3], m[4] || m[5], m[2] !== undefined]);
-  eq(heads, [['devCamera', 'Camera', 'card', false], ['devMic', 'Microphone', 'card', false], ['devPrinter', 'Printer', 'card', false], ['devUsb', 'USB devices', 'This session', true]],
-     "a group a device, in order: the connection's three, and USB a session's alone");
+  eq(heads, [['devCamera', 'Camera', 'card', false], ['devMic', 'Microphone', 'card', false], ['devPrinter', 'Printer', 'card', false], ['devFolder', 'Folder', 'This session', true], ['devUsb', 'USB devices', 'This session', true]],
+     "a group a device, in order: the connection's three, and a folder and USB a session's alone");
   eq(['devCameraShare', 'devMicShare'].map((id) => (pane.match(new RegExp(`id="${id}"`, 'g')) || []).length), [1, 1], 'a switch each, neither following the other');
   // What a session alone has is out of the window before connecting.
   eq(['devCameraChoices', 'devCameraPreview', 'devMicChoices', 'devMicLevel'].filter((id) => !new RegExp(`id="${id}"[^>]*data-when="session"`).test(pane)), [],
@@ -36948,14 +37014,14 @@ pageRun("devices, run: the bar's mark is there only while something is shared, s
   await flush();
   eq(mark()[0], true);
   // Its pictures and its light are the style's, by its state alone.
-  for (const [icon, part] of [['camera', 'cam'], ['microphone', 'mic'], ['usb', 'usb']]) {
+  for (const [icon, part] of [['camera', 'cam'], ['microphone', 'mic'], ['usb', 'usb'], ['folder', 'folder']]) {
     eq(/display:\s*block/.test(cssRule(text, `#devicesMarker[data-icon="${icon}"] .${part}`)), true, icon);
   }
-  eq(/display:\s*none/.test(cssRule(text, '#devicesMarker .cam, #devicesMarker .mic, #devicesMarker .usb')), true, 'none until its state names one');
+  eq(/display:\s*none/.test(cssRule(text, '#devicesMarker .cam, #devicesMarker .mic, #devicesMarker .usb, #devicesMarker .folder')), true, 'none until its state names one');
   eq([/fill:\s*currentColor/.test(cssRule(text, '#devicesMarker[data-lit="true"] .core')), /background:\s*var\(--danger\)/.test(cssRule(text, '#devicesMarker[data-lit="true"]::after'))],
      [true, true], 'in use: the lens or the capsule filled, and the light');
   const svg = text.slice(text.indexOf('id="devicesMarker"'), text.indexOf('</button>', text.indexOf('id="devicesMarker"')));
-  eq(['cam', 'mic', 'usb'].map((part) => new RegExp(`<g class="${part}">`).test(svg)), [true, true, true], 'a picture each');
+  eq(['cam', 'mic', 'usb', 'folder'].map((part) => new RegExp(`<g class="${part}">`).test(svg)), [true, true, true, true], 'a picture each');
 });
 
 pageRun('devices, run: a redirect stops what is shared, and the redirected sign-in is given what the connection shares, a USB device only by the person', async (text) => {
@@ -37104,10 +37170,144 @@ pageRun('printing, run: before connecting the switch is the connection\'s, its ?
   eq(kept, 1);
 });
 
+/// A folder as the browser's picker gives one, `files` its files' texts by
+/// name; `denied` set, the browser no longer lets it be read.
+function fakePicked(name, files) {
+  const named = (error) => Object.assign(new Error('the-secret'), { name: error });
+  const folder = {
+    kind: 'directory', name, denied: false,
+    queryPermission: async () => (folder.denied ? 'prompt' : 'granted'),
+    async getDirectoryHandle() { throw named('NotFoundError'); },
+    async getFileHandle(key) {
+      if (folder.denied) throw named('NotAllowedError');
+      if (!Object.hasOwn(files, key)) throw named('NotFoundError');
+      const bytes = new TextEncoder().encode(files[key]);
+      return { kind: 'file', name: key, getFile: async () => ({ size: bytes.length, lastModified: 5,
+        slice: (from, to) => ({ arrayBuffer: async () => bytes.slice(from, to).buffer }) }) };
+    },
+    async* entries() { for (const key of Object.keys(files)) yield [key, await folder.getFileHandle(key)]; },
+  };
+  return folder;
+}
+const folderGroup = (el) => [el('devFolderName').textContent, el('devFolderLine').textContent, el('devFolderBtn').textContent, el('devFolderBtn').disabled];
+
+pageRun('a folder, run: chosen in the browser, read-only, answered from there, and taken back', async (text) => {
+  // docs/design/2026-12-28-a-folder-of-this-computers.md
+  const run = await barLive(text, { devices: true });
+  const { el } = run;
+  showInfo(el, 'Devices');
+  eq([run.o.drive, typeof run.o.onDrive], [true, 'function'], 'Connect names the channel a folder would come on');
+  eq(folderGroup(el), ['Share a folder', input.folderLine(undefined), 'Choose', false]);
+  eq(run.folderAsked, undefined, 'nothing asked for by itself');
+  // The picker closed, and one the browser refuses.
+  el('devFolderBtn').dispatch('click');
+  await flush();
+  eq([run.folderAsked, folderGroup(el)[1]], [{ id: 'remo-folder', mode: 'read' }, input.folderLine(undefined)]);
+  run.folderPick = Object.assign(new Error('the-secret'), { name: 'SecurityError' });
+  el('devFolderBtn').dispatch('click');
+  await flush();
+  eq(folderGroup(el), ['Share a folder', 'The browser does not let this page open a folder', 'Choose', false]);
+  // Picked: there under a name of its own, and its real one shown here.
+  run.folderPick = fakePicked('the-secret folder', { 'the-secret.txt': 'hello' });
+  el('devFolderBtn').dispatch('click');
+  await flush();
+  eq(run.controller.devices, [['share_drive', 1, 'the-sec']]);
+  eq([folderGroup(el), el('devicesMarker').hidden], [['the-secret folder', input.folderLine({ state: 'waiting' }), 'Stop', false], true]);
+  run.o.onDrive({ kind: 'accepted', drive: 1 });
+  eq([folderGroup(el)[1], el('devicesMarker').hidden, el('devicesMarker').dataset.icon], ['Read-only, named the-sec on the remote desktop', false, 'folder']);
+  // What the remote desktop asks is answered from the folder alone.
+  run.o.onDrive({ kind: 'find', drive: 1, ask: 1, file: 1, path: ['the-secret.txt'] });
+  await flush();
+  run.o.onDrive({ kind: 'read', drive: 1, ask: 2, file: 1, offset: 1, length: 4 });
+  await flush();
+  run.o.onDrive({ kind: 'find', drive: 9, ask: 3, file: 1, path: [] });
+  await flush();
+  eq(run.controller.devices.slice(1).map((c) => c.map((v) => (v instanceof Uint8Array ? new TextDecoder().decode(v) : v))),
+     [['drive_found', 1, 1, 'the-secret.txt', false, 5, 5], ['drive_read', 1, 2, 'ello']], "another folder's question is nobody's");
+  // Statistics and Logs name nothing of it.
+  const numbers = JSON.stringify(run.tab.remoStatistics());
+  eq([/Shared, read-only/.test(numbers), /1 \/ 0/.test(numbers), /the-sec/.test(numbers)], [true, true, false], numbers.slice(-400));
+  eq(/the-sec/.test(el('detailsLines') ? el('detailsLines').textContent : ''), false);
+  // Taken back: nothing is answered any more.
+  el('devFolderBtn').dispatch('click');
+  eq([run.controller.devices.at(-1), folderGroup(el), el('devicesMarker').dataset.live], [['unshare_drive', 1], ['Share a folder', input.folderLine(undefined), 'Choose', false], 'false']);
+  const before = run.controller.devices.length;
+  run.o.onDrive({ kind: 'find', drive: 1, ask: 4, file: 2, path: [] });
+  await flush();
+  eq(run.controller.devices.length, before);
+});
+
+pageRun('a folder, run: it follows its session through a redirect and a reconnect, under a new id each, and ends with it', async (text) => {
+  const run = await barLive(text, { devices: true });
+  const { el } = run;
+  run.folderPick = fakePicked('work', { a: 'x' });
+  el('devFolderBtn').dispatch('click');
+  await flush();
+  // A sign-in screen that takes nothing: the desktop after it is the first
+  // to have the folder, which is no news.
+  run.o.onStatus('redirecting', '');
+  await flush();
+  run.o.onStatus('connected');
+  await flush();
+  eq(run.controller.devices, [['share_drive', 1, 'work'], ['share_drive', 2, 'work']]);
+  const said = el('sessionStatus').textContent;
+  run.o.onDrive({ kind: 'accepted', drive: 2 });
+  eq(el('sessionStatus').textContent, said);
+  run.pending = null;
+  run.o.onStatus('closed', LOST_1006);
+  await flush();
+  eq([folderGroup(el)[1], el('devicesMarker').hidden], [input.folderLine({ state: 'waiting' }), true]);
+  await waitOut(run, 1000);
+  run.controller = fakeController();
+  run.pending.resolve(run.controller);
+  await flush();
+  run.o = run.pending.options;
+  eq(run.controller.devices, [['share_drive', 3, 'work']]);
+  run.o.onDrive({ kind: 'accepted', drive: 3 });
+  eq(el('sessionStatus').textContent, 'Sharing a folder again');
+  // Refused after it was there: said on the bar.
+  run.o.onDrive({ kind: 'refused', drive: 3, reason: 'the server refused it with status 0xc00000bb' });
+  eq([el('sessionStatus').textContent, folderGroup(el)], ['Not sharing the folder: the remote desktop takes no folder', ['Share a folder', 'The remote desktop takes no folder', 'Choose', false]]);
+  // A session that ends takes it along; one picked as it ended too.
+  el('devFolderBtn').dispatch('click');
+  await flush();
+  let pick;
+  run.folderPick = { then: (done) => { pick = done; } };
+  el('devFolderBtn').dispatch('click');
+  el('devFolderBtn').dispatch('click');
+  await flush();
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  pick(fakePicked('late', {}));
+  await flush();
+  eq(folderGroup(el)[0], 'Share a folder');
+  eq(run.controller.devices.map(([k]) => k), ['share_drive', 'share_drive', 'unshare_drive']);
+});
+
+pageRun('a folder, run: one the browser no longer lets the page read is taken away and said', async (text) => {
+  const run = await barLive(text, { devices: true });
+  const { el } = run;
+  run.folderPick = fakePicked('work', { a: 'x' });
+  el('devFolderBtn').dispatch('click');
+  await flush();
+  run.o.onDrive({ kind: 'accepted', drive: 1 });
+  run.folderPick.denied = true;
+  run.o.onDrive({ kind: 'find', drive: 1, ask: 1, file: 1, path: ['a'] });
+  await flush();
+  await flush();
+  eq(run.controller.devices.slice(1), [['unshare_drive', 1]], 'which fails what was asked of it');
+  eq([el('sessionStatus').textContent, folderGroup(el)[1]], ['Not sharing the folder: the browser no longer lets this page read the folder', input.folderLine({ state: 'lost' })]);
+  // A browser with no picker says so.
+  const none = await barLive(text, { devices: true, folders: false });
+  eq([none.o.drive, folderGroup(none.el)], [false, ['Share a folder', 'This browser cannot share a folder. Chrome and Edge can', 'Choose', true]]);
+  eq(none.el('folderHelp').children.map((c) => c.textContent), none.store.folderHelp());
+});
+
 pageRun('devices, run: Use all screens asks for no device, whose companion window would need prompts of its own', async (text) => {
   const run = await cLive(text, await runPage(text, { tab: input.TAB_FULLSCREEN, devices: true }));
-  eq([run.o.camera, run.o.microphone, run.o.usb], [false, false, false]);
+  eq([run.o.camera, run.o.microphone, run.o.usb, run.o.printer, run.o.drive], [false, false, false, false, false]);
   const { el } = run;
+  eq([el('devFolderLine').textContent, el('devFolderBtn').disabled], ['Devices cannot be shared in Use all screens', true]);
   eq([el('devCameraLine').textContent, el('devMicLine').textContent, el('devUsbWhy').textContent],
      [1, 2, 3].map(() => 'Devices cannot be shared in Use all screens'), 'and each group says so');
   eq([el('devCameraShare').disabled, el('devMicShare').disabled, el('devUsbAdd').hidden], [true, true, true]);

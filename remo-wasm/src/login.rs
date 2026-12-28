@@ -470,6 +470,9 @@ pub struct LoginRequest {
     /// Whether the session may have a printer (`connect()`'s `printer`; see
     /// `LoginOptions::printer`).
     pub printer: bool,
+    /// Whether the session may have a folder of this computer's
+    /// (`connect()`'s `drive`; see `LoginOptions::drive`).
+    pub drive: bool,
 }
 
 impl LoginRequest {
@@ -571,8 +574,11 @@ impl LoginRequest {
         options.microphone = self.microphone;
         options.usb = self.usb;
         // Naming the channel shares nothing either: the printer comes with
-        // the person's switch (docs/design/2026-12-27-printing-to-this-computer.md).
+        // the person's switch (docs/design/2026-12-27-printing-to-this-computer.md)
+        // and the folder once they pick one
+        // (docs/design/2026-12-28-a-folder-of-this-computers.md).
         options.printer = self.printer;
+        options.drive = self.drive;
         // The page reads and writes `image/png` (the Clipboard API's
         // mandatory type), so images follow the clipboard switch and no
         // control of their own (D1 of docs/design/2026-10-17-clipboard-images.md).
@@ -623,6 +629,7 @@ mod tests {
             microphone: false,
             usb: false,
             printer: false,
+            drive: false,
             domain: "CORP".into(),
             user: "alice".into(),
             password: "hunter2".into(),

@@ -964,6 +964,7 @@ class ScriptStyle(unittest.TestCase):
                 "container/entrypoint.sh",
                 "remo-proxy/tests/fixtures/make-certs.sh",
                 "tools/fuzz_run.sh",
+                "tools/suite/folder_guest.sh",
             ],
         )
 

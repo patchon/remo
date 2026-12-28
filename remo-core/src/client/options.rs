@@ -466,6 +466,15 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
     /// [`rejoin`](Self::rejoin).
     pub printer: bool,
+    /// Whether the frontend may put a folder of this computer's in the
+    /// session, read-only (MS-RDPEFS;
+    /// docs/design/2026-12-28-a-folder-of-this-computers.md): the same
+    /// channels are named as for [`printer`](Self::printer), and nothing is
+    /// in the session until
+    /// [`RdpSession::share_drive`](crate::RdpSession::share_drive). Off in
+    /// [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
+    /// [`rejoin`](Self::rejoin).
+    pub drive: bool,
     /// The frontend's [`Clock`], or `None`: then no clipboard request
     /// expires by age, every key or button event since the server answered
     /// the first Format List counts as the user's copy intent, and an offer
@@ -535,6 +544,7 @@ impl LoginOptions {
             microphone: false,
             usb: false,
             printer: false,
+            drive: false,
             clock: None,
             stage_sink: None,
             network_sink: None,
@@ -546,6 +556,11 @@ impl LoginOptions {
         if let Some(sink) = &self.stage_sink {
             sink(stage);
         }
+    }
+
+    /// Whether the frontend may put a device of `rdpdr`'s in the session.
+    pub(crate) fn redirects(&self) -> bool {
+        self.printer || self.drive
     }
 
     /// The options for the reconnect that follows `redirect`, using the
@@ -565,7 +580,7 @@ impl LoginOptions {
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
     /// control-character mode, text limit, images, files and slices, the
-    /// devices (camera, microphone, USB, printer) and the clock are kept.
+    /// devices (camera, microphone, USB, printer, folder) and the clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of
