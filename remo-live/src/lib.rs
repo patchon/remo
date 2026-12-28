@@ -29,7 +29,7 @@ pub use transport::{
     INSECURE_SERVER_TLS_WARNING,
 };
 
-use remo_core::{ClipboardControls, ClipboardDirection};
+use remo_core::{ClipboardControls, ClipboardDirection, LicenseDevice};
 use std::env;
 use std::path::PathBuf;
 use zeroize::Zeroizing;
@@ -78,6 +78,15 @@ pub struct LiveConfig {
     /// check sets another, as the clipboard check does to keep the sizes it
     /// was written with.
     pub clipboard_text_limit: usize,
+    /// `RDP_LICENSE_DEVICE`, 32 hexadecimal digits: what this machine is to
+    /// the licence server of a Remote Desktop Session Host
+    /// (`LoginOptions::license_device`). Unset, such a server is refused: one
+    /// made up for a run would use a licence up at every run.
+    pub license_device: Option<LicenseDevice>,
+    /// `RDP_LICENSE_FILE`: where the licence a session host issues is kept
+    /// and read from at the next login, as a client's own store would. Unset,
+    /// none is kept.
+    pub license_file: Option<PathBuf>,
 }
 
 // Written by hand so a `{:?}` can never print `RDP_PASSWORD`.
@@ -97,6 +106,8 @@ impl std::fmt::Debug for LiveConfig {
             .field("clipboard", &self.clipboard)
             .field("clipboard_controls", &self.clipboard_controls)
             .field("clipboard_text_limit", &self.clipboard_text_limit)
+            .field("license_device", &self.license_device)
+            .field("license_file", &self.license_file)
             .finish()
     }
 }
@@ -168,6 +179,15 @@ impl LiveConfig {
         let (width, height) = parse_window_size(&window_size)
             .ok_or_else(|| format!("RDP_WINDOW_SIZE must be WxH, not {window_size:?}"))?;
 
+        let license_device = match var("RDP_LICENSE_DEVICE") {
+            Ok(digits) => Some(LicenseDevice {
+                hardware: parse_device(&digits)
+                    .ok_or("RDP_LICENSE_DEVICE must be 32 hexadecimal digits")?,
+                name: "remo-live".into(),
+            }),
+            Err(_) => None,
+        };
+
         let insecure_server_tls = var("RDP_INSECURE_SERVER_TLS")
             .is_ok_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
         let list = |key: &str| -> Vec<String> {
@@ -218,6 +238,8 @@ impl LiveConfig {
             clipboard: None,
             clipboard_controls: ClipboardControls::Strip,
             clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
+            license_device,
+            license_file: var("RDP_LICENSE_FILE").ok().map(PathBuf::from),
         })
     }
 }
@@ -226,6 +248,14 @@ impl LiveConfig {
 fn parse_window_size(size: &str) -> Option<(u16, u16)> {
     let (w, h) = size.split_once('x')?;
     Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+/// 16 bytes as 32 hexadecimal digits.
+fn parse_device(digits: &str) -> Option<[u8; 16]> {
+    if digits.len() != 32 || !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u128::from_str_radix(digits, 16).ok().map(u128::to_be_bytes)
 }
 
 #[cfg(test)]
@@ -292,6 +322,25 @@ mod tests {
         assert!(err.starts_with("RDP_WINDOW_SIZE"), "{err}");
         assert_eq!(parse_window_size("1920x1080"), Some((1920, 1080)));
         assert_eq!(parse_window_size("1920x"), None);
+    }
+
+    #[test]
+    fn a_licence_device_is_16_bytes_or_none() {
+        assert_eq!(with(&[]).unwrap().license_device, None);
+        let cfg = with(&[("RDP_LICENSE_DEVICE", "000102030405060708090A0b0c0d0e0f")]).unwrap();
+        assert_eq!(
+            cfg.license_device.as_ref().unwrap().hardware,
+            std::array::from_fn(|i| u8::try_from(i).unwrap())
+        );
+        for bad in [
+            "",
+            "00",
+            "+00102030405060708090a0b0c0d0e0f",
+            "0001\u{e5}2030405060708090a0b0c0d0e",
+        ] {
+            let err = with(&[("RDP_LICENSE_DEVICE", bad)]).unwrap_err();
+            assert_eq!(err, "RDP_LICENSE_DEVICE must be 32 hexadecimal digits");
+        }
     }
 
     #[test]

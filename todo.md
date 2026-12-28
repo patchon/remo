@@ -60,13 +60,12 @@ directly and weakens SEC-01's rule, so it needs its own design.
 
 ### Remote Desktop licensing (MS-RDPELE)
 
-Approved by the maintainer on 2026-12-27, next in order after printing and
-the shared folder. A Windows server set up as a Remote Desktop Session Host
-with licensing asks the client for a licence, and core refuses it
-(`protocol/lic.rs`, [compatibility](docs/compatibility.md#remote-desktop-licensing-is-refused)):
-only a server that says no licence is needed, or grants one unasked, is
-taken. It starts with what such a server does in the lab, then a design with
-its choices put to the maintainer, then the build.
+Approved by the maintainer on 2026-12-27. A Windows server set up as a Remote
+Desktop Session Host asks the client for a licence, and the page's logins are
+[refused there](docs/compatibility.md#remote-desktop-licensing-is-refused).
+Core can answer since 2026-12-28; the browser's half waits for the two
+choices of [the design](docs/design/2026-12-28-remote-desktop-licensing.md),
+section 4.
 
 ### Single applications, RemoteApp (MS-RDPERP)
 

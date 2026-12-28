@@ -31,7 +31,7 @@ use remo_core::client::RdpSession;
 use remo_core::error::RdpError;
 use remo_core::protocol::spki::subject_public_key;
 use remo_core::protocol::Transport;
-use remo_core::{Credentials, LoginOptions, ServerRedirection};
+use remo_core::{Credentials, License, LoginOptions, ServerRedirection};
 use remo_tls::{ConnectError, ServerStream};
 use std::error::Error;
 use std::future::poll_fn;
@@ -456,6 +456,23 @@ impl Transport for NativeTransport {
     }
 }
 
+/// Writes the licence a server issued where the next login reads it, for
+/// this account alone: it is this machine's identity to that server.
+fn keep_license(path: &std::path::Path, license: &License) {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .and_then(|mut file| file.write_all(license.as_bytes()));
+    if let Err(e) = written {
+        log::warn!("[live] the licence could not be kept: {e}");
+    }
+}
+
 /// What [`connect`] asks `RdpSession::login` for: the configured credentials
 /// and desktop size, the clipboard as the configuration says, with images
 /// whenever it is on (as the browser asks for them), and after a Server
@@ -480,6 +497,16 @@ pub fn login_options(config: &LiveConfig, redirect: Option<&ServerRedirection>) 
     options.clipboard = config.clipboard;
     options.clipboard_controls = config.clipboard_controls;
     options.clipboard_text_limit = config.clipboard_text_limit;
+    options.license_device = config.license_device.clone();
+    if let Some(path) = &config.license_file {
+        options
+            .licenses
+            .extend(std::fs::read(path).ok().and_then(License::from_bytes));
+        let path = path.clone();
+        options.license_sink = Some(std::rc::Rc::new(move |license| {
+            keep_license(&path, &license);
+        }));
+    }
     options.clipboard_images = config.clipboard.is_some();
     if options.clipboard.is_some() {
         // Core times the clipboard's request timeout, copy intent and echo
@@ -1336,6 +1363,8 @@ mod tests {
             clipboard: None,
             clipboard_controls: remo_core::ClipboardControls::Strip,
             clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
+            license_device: None,
+            license_file: None,
         }
     }
 
