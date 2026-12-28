@@ -1,7 +1,6 @@
 # Remote Desktop licensing
 
-Written 2026-12-28, after the lab's tests. Decided and built the same day (sections 4 and 5), but
-for the name in a licence server's list, which is not the one the design took it for (section 4).
+Written 2026-12-28, after the lab's tests. Decided and built the same day (sections 4 and 5).
 
 What a person would get: signing in to a company's Windows terminal server, a Remote Desktop Session
 Host. Such a server asks every client for a licence as it signs in (MS-RDPELE), and until now remo
@@ -98,7 +97,8 @@ check first ran: the list has the name the connection starts with. The request c
 name, as the specification has it, and the list still says `remo` for every browser. Putting the
 name at the connection's start would mend it, at a cost the maintainer had not been told of: that
 name goes to every server, before any has asked for a licence, and once the ID is stored it is the
-same six digits everywhere. So it is left as it was, for the maintainer to decide.
+same six digits everywhere. **Decided the same evening: it stays `remo`.** The ID in the list tells two
+browsers apart, and the client guide shows a person where to read theirs.
 
 No setting. About says what the browser keeps, and clearing the site's data removes it, after which
 the next sign-in uses one more of the company's licences. A permanent licence goes back to the
