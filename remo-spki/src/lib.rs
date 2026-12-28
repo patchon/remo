@@ -210,10 +210,22 @@ pub fn rsa_public_exponent(key: &[u8]) -> Option<u64> {
     )
 }
 
+/// An RSA key's modulus, as big-endian octets with no zero in front, and its
+/// public exponent, read from the same PKCS#1 `RSAPublicKey` as
+/// [`rsa_modulus_bits`] reads, and refused as [`rsa_public_exponent`]
+/// refuses.
+///
+/// For the RDP licensing exchange, which encrypts its secret with the RSA
+/// key of a certificate the server sends (MS-RDPELE 5.1.1.1).
+pub fn rsa_key(key: &[u8]) -> Option<(&[u8], u64)> {
+    let (modulus, _) = rsa_public_key(key)?;
+    Some((modulus, rsa_public_exponent(key)?))
+}
+
 /// The modulus and the public exponent of the `RSAPublicKey` that is `key`,
 /// each as the big-endian octets [`der_unsigned_integer`] gives: the one
-/// reading of that SEQUENCE, under [`rsa_modulus_bits`] and
-/// [`rsa_public_exponent`] alike.
+/// reading of that SEQUENCE, under [`rsa_modulus_bits`],
+/// [`rsa_public_exponent`] and [`rsa_key`] alike.
 fn rsa_public_key(key: &[u8]) -> Option<(&[u8], &[u8])> {
     let mut pos = 0;
     der_expect_tag(key, &mut pos, TAG_SEQUENCE)?;

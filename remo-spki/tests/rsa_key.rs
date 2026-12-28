@@ -1,4 +1,4 @@
-//! [`rsa_modulus_bits`] and [`rsa_public_exponent`] over PKCS#1
+//! [`rsa_modulus_bits`], [`rsa_public_exponent`] and [`rsa_key`] over PKCS#1
 //! `RSAPublicKey`s built in the test, the
 //! subjectPublicKey an RSA certificate carries (RFC 3279 section 2.3.1, RFC
 //! 8017 appendix A.1.1). The certificates `remo-tls`'s CA check reads them
@@ -17,7 +17,7 @@
 )]
 
 use proptest::prelude::*;
-use remo_spki::{rsa_modulus_bits, rsa_public_exponent};
+use remo_spki::{rsa_key, rsa_modulus_bits, rsa_public_exponent};
 
 /// Tag, then the length in DER's fewest octets (X.690 10.1), then `body`:
 /// a modulus of 2048 bits needs the long form.
@@ -131,6 +131,7 @@ fn anything_but_exactly_the_sequence_is_none() {
     ] {
         assert_eq!(rsa_modulus_bits(&key), None, "{case}");
         assert_eq!(rsa_public_exponent(&key), None, "{case}");
+        assert_eq!(rsa_key(&key), None, "{case}");
     }
 }
 
@@ -176,6 +177,7 @@ fn an_exponent_past_64_bits_or_not_in_its_fewest_octets_is_none() {
         ("an empty exponent", sequence(&[&n, &[0x02, 0x00]])),
     ] {
         assert_eq!(rsa_public_exponent(&key), None, "{case}");
+        assert_eq!(rsa_key(&key), None, "{case}");
     }
 }
 
@@ -185,6 +187,7 @@ proptest! {
     fn arbitrary_bytes_never_panic(bytes in prop::collection::vec(any::<u8>(), 0..1200)) {
         let _ = rsa_modulus_bits(&bytes);
         let _ = rsa_public_exponent(&bytes);
+        let _ = rsa_key(&bytes);
     }
 
     /// Whatever modulus and exponent DER spells, the modulus's bits, counted
@@ -211,10 +214,9 @@ proptest! {
     ) {
         let modulus: Vec<u8> = modulus.into_iter().skip_while(|&b| b == 0).collect();
         let exponent: Vec<u8> = value.to_be_bytes().into_iter().skip_while(|&b| b == 0).collect();
-        prop_assert_eq!(
-            rsa_public_exponent(&rsa_public_key(&modulus, &exponent)),
-            Some(value)
-        );
+        let key = rsa_public_key(&modulus, &exponent);
+        prop_assert_eq!(rsa_public_exponent(&key), Some(value));
+        prop_assert_eq!(rsa_key(&key), Some((&modulus[..], value)));
     }
 
     /// A key cut short anywhere is no key: the SEQUENCE's length names
