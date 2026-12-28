@@ -23043,6 +23043,18 @@ pageRun("About is a topic of the one window in a session too, the one About, the
   eq([panesShown(el), el('aboutBody').parent.id], [['About'], 'paneAbout'], "back in the card's window when it shows it");
 });
 
+pageRun('About says of everything a session can carry of this computer that it is not kept', async (text) => {
+  // What this browser keeps names each kind once: what a switch or a button
+  // of Settings' Devices shares, the clipboard and the password. A kind
+  // added to Devices is added here.
+  const about = text.slice(text.indexOf('<h4 class="ghead">What this browser keeps</h4>'), text.indexOf('<h4 class="ghead">Licence</h4>'));
+  const titles = [...about.matchAll(/<span class="title">([^<]*)<\/span>/g)].map((m) => m[1]);
+  eq(titles, ['Saved connections and preferences', 'Never a password or what is on a clipboard',
+    "Never a camera's picture or a microphone's sound", 'Never what you print or a folder you share']);
+  const subtitles = [...about.matchAll(/<span class="subtitle">([^<]*)<\/span>/g)].map((m) => m[1]);
+  eq(subtitles[3], 'Only whether a connection prints to this computer');
+});
+
 pageRun("About shows the third-party notices as the proxy serves them, fetched when About first opens", async (text) => {
   // CLAUDE.md, The window (2026-11-07): the notices shown in About, fetched
   // from third-party-notices.txt when it first opens, beside the link.
