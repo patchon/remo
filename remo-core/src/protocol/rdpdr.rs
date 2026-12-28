@@ -1,6 +1,8 @@
-//! Device redirection (MS-RDPEFS): its initialization (1.3.1), and the one
-//! device this client has, a printer (`protocol::rdpepc`;
-//! docs/design/2026-12-27-printing-to-this-computer.md).
+//! Device redirection (MS-RDPEFS): its initialization (1.3.1), and the two
+//! devices this client can have, a printer (`protocol::rdpepc`;
+//! docs/design/2026-12-27-printing-to-this-computer.md) and a folder of this
+//! computer's (`protocol::drive`;
+//! docs/design/2026-12-28-a-folder-of-this-computers.md).
 //!
 //! A session that asked for sound alone redirects nothing: no drive,
 //! printer, port or smart card. It runs the `rdpdr` channel's
@@ -22,11 +24,10 @@
 //! 3. Server Client ID Confirm (2.2.2.6).
 //! 4. Server User Logged On (2.2.2.5), from a server that has it, after
 //!    which the client sends its Client Device List Announce Request
-//!    (2.2.2.9, 3.2.5.1.9), of the printer if there is one by then and of no
-//!    device otherwise; to a server without it the list goes after the
+//!    (2.2.2.9, 3.2.5.1.9), of the devices there are by then; to a server without it the list goes after the
 //!    Client ID Confirm.
 //!
-//! After it a printer may be announced and removed at any time (3.2.5.1.9,
+//! After it a device may be announced and removed at any time (3.2.5.1.9,
 //! 2.2.3.2), and each Device I/O Request (2.2.1.4) is answered, since the
 //! server waits for its completion.
 //!
@@ -34,7 +35,8 @@
 //! computer's, and none of the person's is sent.
 
 use crate::core::lines::{log_per_message, PerMessage};
-use crate::protocol::rdpepc::{Completion, IoRequest, JobFailure, Printer, PrinterEvent};
+use crate::protocol::drive::{Drive, DriveEntry, DriveEvent, DriveFailure, Said};
+use crate::protocol::rdpepc::{JobFailure, Printer, PrinterEvent};
 
 /// The static virtual channel's name (MS-RDPEFS 2.1).
 pub const RDPDR: &str = "rdpdr";
@@ -42,14 +44,15 @@ pub const RDPDR: &str = "rdpdr";
 /// and encrypted as RDP data is, as `rdpsnd`'s are, and not compressed.
 pub const RDPDR_OPTIONS: u32 = 0xC000_0000;
 
-/// The most a reassembled message of this channel may be with no printer
+/// The most a reassembled message of this channel may be with no device
 /// shared. Its initialization messages are under a hundred bytes, and
 /// nothing longer is owed a reading.
 pub const MAX_RDPDR_MESSAGE_LEN: usize = 4096;
-/// The same with a printer shared. Windows 10, 11 and Server 2016 to 2025
+/// The same with one shared. Windows 10, 11 and Server 2016 to 2025
 /// send a job 256 KiB a write, under 56 bytes of headers (measured
-/// 2026-12-27); the specification sets no limit.
-pub const MAX_RDPDR_PRINTING_MESSAGE_LEN: usize = 1024 * 1024;
+/// 2026-12-27), and a request for a file is its path at most; the
+/// specification sets no limit.
+pub const MAX_RDPDR_DEVICE_MESSAGE_LEN: usize = 1024 * 1024;
 
 const RDPDR_CTYP_CORE: u16 = 0x4472;
 const PAKID_CORE_SERVER_ANNOUNCE: u16 = 0x496E;
@@ -64,7 +67,52 @@ const PAKID_CORE_DEVICE_IOREQUEST: u16 = 0x4952;
 const PAKID_CORE_DEVICE_IOCOMPLETION: u16 = 0x4943;
 const PAKID_CORE_DEVICELIST_REMOVE: u16 = 0x444D;
 
-const STATUS_NO_SUCH_DEVICE: u32 = 0xC000_000E;
+// NTSTATUS values, as MS-ERREF 2.3.1 has them.
+pub(crate) const STATUS_SUCCESS: u32 = 0x0000_0000;
+pub(crate) const STATUS_UNSUCCESSFUL: u32 = 0xC000_0001;
+pub(crate) const STATUS_INVALID_HANDLE: u32 = 0xC000_0008;
+pub(crate) const STATUS_NO_SUCH_DEVICE: u32 = 0xC000_000E;
+pub(crate) const STATUS_NOT_SUPPORTED: u32 = 0xC000_00BB;
+
+// The MajorFunctions every device takes (2.2.1.4).
+pub(crate) const IRP_MJ_CREATE: u32 = 0x0000_0000;
+pub(crate) const IRP_MJ_CLOSE: u32 = 0x0000_0002;
+pub(crate) const IRP_MJ_WRITE: u32 = 0x0000_0004;
+
+/// A Device I/O Request (2.2.1.4), its component, packet id, device and
+/// completion id read already, and what follows its header.
+#[derive(Clone, Copy)]
+pub(crate) struct IoRequest<'a> {
+    pub(crate) file: u32,
+    pub(crate) major: u32,
+    pub(crate) minor: u32,
+    pub(crate) body: &'a [u8],
+}
+
+/// A completion's IoStatus and what follows it (2.2.1.5).
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Completion {
+    pub(crate) status: u32,
+    pub(crate) tail: Vec<u8>,
+}
+
+impl Completion {
+    /// A refusal: its status, and four bytes for the field each kind of
+    /// response begins with (a FileId, a Length), which then says nothing.
+    pub(crate) fn refused(status: u32) -> Self {
+        Completion {
+            status,
+            tail: vec![0; 4],
+        }
+    }
+}
+
+/// A length for the wire. What is counted here is built from bounded names
+/// and bounded reads, or came in a message of bounded size, so it always
+/// fits.
+pub(crate) fn length(bytes: &[u8]) -> u32 {
+    u32::try_from(bytes.len()).unwrap_or(u32::MAX)
+}
 
 /// The protocol's major version, the only one (2.2.2.2).
 const VERSION_MAJOR: u16 = 0x0001;
@@ -89,8 +137,8 @@ const RDPDR_USER_LOGGEDON_PDU: u32 = 0x0000_0004;
 /// every session: the product's, never the person's machine's.
 const CLIENT_NAME: &str = "remo";
 
-/// The `rdpdr` channel's initialization, client side, for a client with no
-/// device. One a session.
+/// The `rdpdr` channel, client side: its initialization and its devices.
+/// One a session.
 #[derive(Debug, Default)]
 pub struct RdpdrHandler {
     /// Whether the server's General Capability Set allowed the Server User
@@ -110,6 +158,13 @@ pub struct RdpdrHandler {
     next_job: u32,
     /// What the printer brought, for the session to take.
     events: Vec<PrinterEvent>,
+    /// The folder the person shares, announced as the printer is.
+    drive: Option<Drive>,
+    /// What the folder brought and which, for the session to take.
+    drive_events: Vec<(u32, DriveEvent)>,
+    /// Whether any device was ever shared: a request for one taken away
+    /// since is refused, never left unanswered.
+    had_device: bool,
     lines: PerMessage,
 }
 
@@ -122,14 +177,16 @@ impl RdpdrHandler {
 
     /// Share a printer under `id`, called `name` in the session. Answers with
     /// the messages to send: none before the device list has gone, which it
-    /// then goes with. `None` when a printer is shared already.
+    /// then goes with. `None` when a printer is shared already, or `id` is
+    /// the folder's.
     pub fn share_printer(&mut self, id: u32, name: &str) -> Option<Vec<Vec<u8>>> {
-        if self.printer.is_some() {
+        if self.printer.is_some() || self.has_device(id) {
             return None;
         }
         let printer = Printer::new(id, name, self.next_job);
-        let list = device_list_of(Some(&printer));
+        let list = device_list_of(&[printer.announce()]);
         self.printer = Some(printer);
+        self.had_device = true;
         Some(if self.listed { vec![list] } else { Vec::new() })
     }
 
@@ -145,10 +202,105 @@ impl RdpdrHandler {
         if !self.listed {
             return Vec::new();
         }
-        let mut remove = header(PAKID_CORE_DEVICELIST_REMOVE);
-        remove.extend_from_slice(&1u32.to_le_bytes()); // DeviceCount
-        remove.extend_from_slice(&printer.id().to_le_bytes());
-        vec![remove]
+        vec![remove(printer.id())]
+    }
+
+    /// The id of the folder shared now.
+    #[must_use]
+    pub fn drive(&self) -> Option<u32> {
+        self.drive.as_ref().map(Drive::id)
+    }
+
+    fn has_device(&self, id: u32) -> bool {
+        self.printer.as_ref().map(Printer::id) == Some(id) || self.drive() == Some(id)
+    }
+
+    /// Share a folder under `id`, called `name` in the session
+    /// ([`MAX_DRIVE_NAME`](crate::protocol::drive::MAX_DRIVE_NAME)), as
+    /// [`share_printer`](Self::share_printer) a printer. `None` when a
+    /// folder is shared already, or `id` is the printer's.
+    pub fn share_drive(&mut self, id: u32, name: &str) -> Option<Vec<Vec<u8>>> {
+        if self.drive.is_some() || self.has_device(id) {
+            return None;
+        }
+        let drive = Drive::new(id, name);
+        let list = device_list_of(&[drive.announce()]);
+        self.drive = Some(drive);
+        self.had_device = true;
+        Some(if self.listed { vec![list] } else { Vec::new() })
+    }
+
+    /// Take the folder back: every request still waiting is refused, and
+    /// the server is told.
+    pub fn unshare_drive(&mut self) -> Vec<Vec<u8>> {
+        let Some(mut drive) = self.drive.take() else {
+            return Vec::new();
+        };
+        let id = drive.id();
+        let ended = drive.end();
+        let mut messages = self.said(id, ended);
+        if self.listed {
+            messages.push(remove(id));
+        }
+        messages
+    }
+
+    /// What the folder brought since this was last asked, in order, each
+    /// with the id of the folder it is about.
+    pub fn take_drive_events(&mut self) -> Vec<(u32, DriveEvent)> {
+        std::mem::take(&mut self.drive_events)
+    }
+
+    /// Say how many bytes of answers wait to leave, which count toward what
+    /// the server may have asked for and not been sent
+    /// ([`MAX_DRIVE_BYTES_WAITING`](crate::protocol::drive::MAX_DRIVE_BYTES_WAITING)).
+    pub fn set_unsent(&mut self, bytes: usize) {
+        if let Some(drive) = &mut self.drive {
+            drive.set_unsent(bytes);
+        }
+    }
+
+    /// The answer to [`DriveAsk::Find`](crate::protocol::drive::DriveAsk):
+    /// the messages to send. An answer to a question no longer open, of a
+    /// folder taken back or a start before this one, is nobody's.
+    pub fn drive_found(&mut self, drive: u32, ask: u32, found: DriveEntry) -> Vec<Vec<u8>> {
+        self.drive_answer(drive, |d| d.found(ask, Ok(found)))
+    }
+
+    /// The answer to [`DriveAsk::List`](crate::protocol::drive::DriveAsk),
+    /// as [`drive_found`](Self::drive_found).
+    pub fn drive_listed(&mut self, drive: u32, ask: u32, listed: Vec<DriveEntry>) -> Vec<Vec<u8>> {
+        self.drive_answer(drive, |d| d.listed(ask, listed))
+    }
+
+    /// The answer to [`DriveAsk::Read`](crate::protocol::drive::DriveAsk),
+    /// as [`drive_found`](Self::drive_found).
+    pub fn drive_read(&mut self, drive: u32, ask: u32, read: &[u8]) -> Vec<Vec<u8>> {
+        self.drive_answer(drive, |d| d.read_done(ask, read))
+    }
+
+    /// Why a question of any kind has no answer, as
+    /// [`drive_found`](Self::drive_found).
+    pub fn drive_failed(&mut self, drive: u32, ask: u32, why: DriveFailure) -> Vec<Vec<u8>> {
+        self.drive_answer(drive, |d| d.failed(ask, why))
+    }
+
+    fn drive_answer(&mut self, id: u32, answer: impl FnOnce(&mut Drive) -> Said) -> Vec<Vec<u8>> {
+        let Some(drive) = self.drive.as_mut().filter(|drive| drive.id() == id) else {
+            return Vec::new();
+        };
+        let said = answer(drive);
+        self.said(id, said)
+    }
+
+    /// Keep what `said` brought, and make its completions.
+    fn said(&mut self, device: u32, said: Said) -> Vec<Vec<u8>> {
+        self.drive_events
+            .extend(said.events.into_iter().map(|event| (device, event)));
+        said.completed
+            .into_iter()
+            .map(|(id, completion)| completion_message(device, id, &completion))
+            .collect()
     }
 
     /// What the printer brought since this was last asked, in order.
@@ -159,8 +311,8 @@ impl RdpdrHandler {
     /// The most the next message may be.
     #[must_use]
     pub fn message_cap(&self) -> usize {
-        if self.printer.is_some() {
-            MAX_RDPDR_PRINTING_MESSAGE_LEN
+        if self.printer.is_some() || self.drive.is_some() {
+            MAX_RDPDR_DEVICE_MESSAGE_LEN
         } else {
             MAX_RDPDR_MESSAGE_LEN
         }
@@ -224,13 +376,11 @@ impl RdpdrHandler {
                 log::debug!("[rdpdr] the server says the user is logged on");
                 self.device_list()
             }
-            PAKID_CORE_DEVICE_REPLY if self.printer.is_some() => {
+            PAKID_CORE_DEVICE_REPLY if self.printer.is_some() || self.drive.is_some() => {
                 self.on_device_reply(message);
                 Vec::new()
             }
-            PAKID_CORE_DEVICE_IOREQUEST if self.printer.is_some() || self.next_job > 0 => {
-                self.on_io_request(message)
-            }
+            PAKID_CORE_DEVICE_IOREQUEST if self.had_device => self.on_io_request(message),
             other => {
                 log_per_message!(
                     self.lines,
@@ -272,6 +422,12 @@ impl RdpdrHandler {
         self.listed = false;
         self.server_says_logged_on = false;
         self.fail_jobs(JobFailure::Lost);
+        if let Some(drive) = &mut self.drive {
+            // The server no longer waits for what it asked before.
+            let (id, ended) = (drive.id(), drive.end());
+            self.drive_events
+                .extend(ended.events.into_iter().map(|event| (id, event)));
+        }
 
         let mut reply = header(PAKID_CORE_CLIENTID_CONFIRM);
         reply.extend_from_slice(&VERSION_MAJOR.to_le_bytes());
@@ -333,6 +489,17 @@ impl RdpdrHandler {
             );
             return;
         };
+        if self.drive() == Some(id) {
+            let event = if status == 0 {
+                log::info!("[rdpdr] the server took the folder");
+                DriveEvent::Accepted
+            } else {
+                log::warn!("[rdpdr] the server refused the folder, status 0x{status:08x}");
+                DriveEvent::Refused { status }
+            };
+            self.drive_events.push((id, event));
+            return;
+        }
         if self.printer.as_ref().map(Printer::id) != Some(id) {
             return;
         }
@@ -346,14 +513,16 @@ impl RdpdrHandler {
     }
 
     /// A Device I/O Request (2.2.1.4), answered with its completion
-    /// (2.2.1.5): the printer's by the printer, any other device's by a
+    /// (2.2.1.5): the printer's by the printer, the folder's by the folder,
+    /// at once or once the frontend has said, any other device's by a
     /// refusal. One without a whole header names no request to answer.
     fn on_io_request(&mut self, message: &[u8]) -> Vec<Vec<u8>> {
-        let (Some(device), Some(file), Some(completion_id), Some(major), Some(body)) = (
+        let (Some(device), Some(file), Some(completion_id), Some(major), Some(minor), Some(body)) = (
             u32_at(message, 4),
             u32_at(message, 8),
             u32_at(message, 12),
             u32_at(message, 16),
+            u32_at(message, 20),
             message.get(24..),
         ) else {
             log::warn!(
@@ -363,7 +532,23 @@ impl RdpdrHandler {
             self.fail_jobs(JobFailure::Lost);
             return Vec::new();
         };
-        let request = IoRequest { file, major, body };
+        let request = IoRequest {
+            file,
+            major,
+            minor,
+            body,
+        };
+        if let Some(drive) = self.drive.as_mut().filter(|drive| drive.id() == device) {
+            log_per_message!(
+                self.lines,
+                Trace,
+                "folder request",
+                "[rdpdr] request 0x{major:x} for the folder, {} bytes",
+                body.len()
+            );
+            let said = drive.request(completion_id, request);
+            return self.said(device, said);
+        }
         let (completion, event) = match &mut self.printer {
             Some(printer) if printer.id() == device => printer.answer(request),
             _ => (Completion::refused(STATUS_NO_SUCH_DEVICE), None),
@@ -380,33 +565,59 @@ impl RdpdrHandler {
             _ => log::trace!("[rdpdr] request 0x{major:x}, {} bytes", body.len()),
         }
         self.events.extend(event);
-        let mut reply = header(PAKID_CORE_DEVICE_IOCOMPLETION);
-        reply.extend_from_slice(&device.to_le_bytes());
-        reply.extend_from_slice(&completion_id.to_le_bytes());
-        reply.extend_from_slice(&completion.status.to_le_bytes());
-        reply.extend_from_slice(&completion.tail);
-        vec![reply]
+        vec![completion_message(device, completion_id, &completion)]
     }
 
-    /// The Client Device List Announce Request (2.2.2.9) of no device, once
-    /// an initialization.
+    /// The Client Device List Announce Request (2.2.2.9) of the devices
+    /// there are, once an initialization.
     fn device_list(&mut self) -> Vec<Vec<u8>> {
         if std::mem::replace(&mut self.listed, true) {
             return Vec::new();
         }
-        vec![device_list_of(self.printer.as_ref())]
+        let printer = self.printer.as_ref().map(Printer::announce);
+        let drive = self.drive.as_ref().map(Drive::announce);
+        let devices: Vec<_> = printer.into_iter().chain(drive).collect();
+        vec![device_list_of(&devices)]
     }
 }
 
-/// A Client Device List Announce Request (2.2.2.9) of `printer`, or of no
-/// device.
-fn device_list_of(printer: Option<&Printer>) -> Vec<u8> {
+/// A Client Device List Announce Request (2.2.2.9) of `devices`, each a
+/// DEVICE_ANNOUNCE (2.2.1.3).
+fn device_list_of(devices: &[Vec<u8>]) -> Vec<u8> {
     let mut list = header(PAKID_CORE_DEVICELIST_ANNOUNCE);
-    list.extend_from_slice(&u32::from(printer.is_some()).to_le_bytes()); // DeviceCount
-    if let Some(printer) = printer {
-        list.extend_from_slice(&printer.announce());
-    }
+    list.extend_from_slice(&u32::try_from(devices.len()).unwrap_or(0).to_le_bytes()); // DeviceCount
+    list.extend(devices.iter().flatten());
     list
+}
+
+/// A Client Drive Device List Remove (2.2.3.2) of the one device `id`.
+fn remove(id: u32) -> Vec<u8> {
+    let mut remove = header(PAKID_CORE_DEVICELIST_REMOVE);
+    remove.extend_from_slice(&1u32.to_le_bytes()); // DeviceCount
+    remove.extend_from_slice(&id.to_le_bytes());
+    remove
+}
+
+/// A Device I/O Response (2.2.1.5).
+fn completion_message(device: u32, id: u32, completion: &Completion) -> Vec<u8> {
+    let mut reply = header(PAKID_CORE_DEVICE_IOCOMPLETION);
+    reply.reserve(12 + completion.tail.len());
+    reply.extend_from_slice(&device.to_le_bytes());
+    reply.extend_from_slice(&id.to_le_bytes());
+    reply.extend_from_slice(&completion.status.to_le_bytes());
+    reply.extend_from_slice(&completion.tail);
+    reply
+}
+
+/// The refusal to send in place of `message`, one this handler made, when
+/// it answers a request for the device `id`, which is gone.
+pub(crate) fn refusal_of(message: &[u8], id: u32) -> Option<Vec<u8>> {
+    let answers = u16_at(message, 2)? == PAKID_CORE_DEVICE_IOCOMPLETION;
+    if !answers || u32_at(message, 4)? != id {
+        return None;
+    }
+    let refused = Completion::refused(STATUS_NO_SUCH_DEVICE);
+    Some(completion_message(id, u32_at(message, 8)?, &refused))
 }
 
 /// The Shared Header (2.2.1.1) of a core message.
@@ -616,7 +827,14 @@ mod tests {
         rdpdr.process(&SERVER_ANNOUNCE);
         rdpdr.process(&SERVER_CAPABILITY);
         let list = rdpdr.process(&USER_LOGGED_ON);
-        assert_eq!(list, [device_list_of(rdpdr.printer.as_ref())]);
+        assert_eq!(
+            list,
+            [device_list_of(&[rdpdr
+                .printer
+                .as_ref()
+                .unwrap()
+                .announce()])]
+        );
         assert_eq!(list[0][4], 1);
     }
 
@@ -670,7 +888,7 @@ mod tests {
     #[test]
     fn a_printer_taken_back_is_removed_and_its_job_fails() {
         let mut rdpdr = printing();
-        assert_eq!(rdpdr.message_cap(), MAX_RDPDR_PRINTING_MESSAGE_LEN);
+        assert_eq!(rdpdr.message_cap(), MAX_RDPDR_DEVICE_MESSAGE_LEN);
         rdpdr.process(&io(0, 0, &[]));
         rdpdr.take_events();
         assert_eq!(

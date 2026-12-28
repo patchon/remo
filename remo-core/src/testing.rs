@@ -27,7 +27,7 @@
 //! server.push(&fastpath_bitmap());
 //! ```
 
-use crate::client::channel::virtual_channel_chunks;
+use crate::client::channel::{virtual_channel_chunks, ShowProtocol};
 use crate::client::{Credentials, LoginOptions};
 use crate::core::io::{write_u16_le, write_u32_le};
 use crate::error::RdpError;
@@ -809,7 +809,7 @@ pub fn static_channel(channel: u16, payload: &[u8]) -> Vec<u8> {
 /// On a `chunk_len` of 0, or a message past a UINT32.
 pub fn server_chunks(channel: u16, payload: &[u8], chunk_len: usize) -> Vec<u8> {
     let chunk_len = NonZeroUsize::new(chunk_len).expect("a chunk holds at least one byte");
-    virtual_channel_chunks(payload, chunk_len, false)
+    virtual_channel_chunks(payload, chunk_len, ShowProtocol::Chunked)
         .expect("a message within a UINT32")
         .into_iter()
         .flat_map(|mut chunk| {

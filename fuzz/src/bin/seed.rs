@@ -1047,6 +1047,134 @@ fn seed_rdpdr() {
     );
 }
 
+// ── folder ───────────────────────────────────────────────────────────────
+
+/// Device redirection's initialization and a file system device's requests
+/// (MS-RDPEFS 2.2.3.3), with the frontend's answers between them, as the
+/// target reads them: a file found, asked about, read and closed; a folder
+/// listed an entry a request; a change refused; and the folder taken back
+/// with a question open, and shared again.
+fn seed_folder() {
+    let d = dir("folder");
+    let request = |device: u32, file: u32, major: u32, minor: u32, body: &[u8]| {
+        let mut v = vec![0x72, 0x44, 0x52, 0x49];
+        for field in [device, file, 0, major, minor] {
+            v.extend_from_slice(&u32::to_le_bytes(field));
+        }
+        v.extend_from_slice(body);
+        v
+    };
+    let wide = |text: &str| -> Vec<u8> {
+        let units = text.encode_utf16().chain([0]);
+        units.flat_map(u16::to_le_bytes).collect()
+    };
+    // 2.2.1.4.1: DesiredAccess, CreateDisposition and CreateOptions.
+    let create = |device: u32, path: &str, access: u32, disposition: u32, options: u32| {
+        let path = wide(path);
+        let len = u32::try_from(path.len()).unwrap();
+        let mut body = access.to_le_bytes().to_vec();
+        body.extend_from_slice(&[0; 8]);
+        for field in [0, 7, disposition, options, len] {
+            body.extend_from_slice(&u32::to_le_bytes(field));
+        }
+        body.extend_from_slice(&path);
+        request(device, 0, 0, 0, &body)
+    };
+    // 2.2.3.3.8 and 2.2.3.3.6: an information class, and an empty buffer.
+    let query = |file: u32, major: u32, class: u32| {
+        let mut body = class.to_le_bytes().to_vec();
+        body.extend_from_slice(&[0; 28]);
+        request(1, file, major, 0, &body)
+    };
+    // 2.2.3.3.10: the class, whether it is the first, and the pattern.
+    let listing = |file: u32, first: bool| {
+        let path = wide(if first { "\\sub\\*" } else { "" });
+        let mut body = 3u32.to_le_bytes().to_vec();
+        body.push(u8::from(first));
+        body.extend_from_slice(&u32::try_from(path.len()).unwrap().to_le_bytes());
+        body.extend_from_slice(&[0; 23]);
+        body.extend_from_slice(&path);
+        request(1, file, 12, 1, &body)
+    };
+    // 2.2.1.4.3: Length and Offset.
+    let read = |file: u32, length: u32, offset: u64| {
+        let mut body = length.to_le_bytes().to_vec();
+        body.extend_from_slice(&offset.to_le_bytes());
+        body.extend_from_slice(&[0; 20]);
+        request(1, file, 3, 0, &body)
+    };
+    let close = |file: u32| request(1, file, 2, 0, &[0; 32]);
+    // The frontend's: which question, how, then a size and a name.
+    let found = |folder: bool, size: u64, name: &str| {
+        let mut v = vec![0xFF, 0, u8::from(folder)];
+        v.extend_from_slice(&size.to_le_bytes());
+        v.push(0);
+        v.extend_from_slice(name.as_bytes());
+        v
+    };
+    let announce = [0x72, 0x44, 0x6e, 0x49, 1, 0, 12, 0, 7, 0, 0, 0];
+    let confirm = [0x72, 0x44, 0x43, 0x43, 1, 0, 12, 0, 7, 0, 0, 0];
+    let logged_on = [0x72, 0x44, 0x4c, 0x55];
+    let accepted = [0x72, 0x44, 0x72, 0x64, 1, 0, 0, 0, 0, 0, 0, 0];
+    write(
+        &d,
+        "a_file.bin",
+        &framed(&[
+            &announce,
+            &confirm,
+            &logged_on,
+            &accepted,
+            &create(1, "\\A.txt", 0x0012_0089, 1, 0x60),
+            &found(false, 3000, "a.txt"),
+            &query(1, 5, 4),
+            &query(1, 5, 5),
+            &query(1, 10, 5),
+            &read(1, 2048, 0),
+            &read(1, 2048, 2048),
+            &[0xFF, 0, 0],
+            &[0xFF, 0, 0],
+            &read(1, 2048, 3000),
+            &close(1),
+            &create(1, "\\new.txt", 0x0012_0196, 5, 0x60),
+            &[0xFF, 0, 2],
+        ]),
+    );
+    let mut entries = vec![0xFF, 0, 0];
+    for name in [b"one", b"two"] {
+        entries.extend_from_slice(&[5, 0, 0, 0, 0, 0, 0, 0, 0]);
+        entries.extend_from_slice(name);
+    }
+    write(
+        &d,
+        "a_folder.bin",
+        &framed(&[
+            &logged_on,
+            &create(1, "\\sub", 0x0010_0001, 1, 0x21),
+            &found(true, 0, "sub"),
+            &listing(1, true),
+            &entries,
+            &listing(1, false),
+            &listing(1, false),
+            &listing(1, false),
+            &listing(1, false),
+            &request(1, 1, 12, 2, &[1; 32]),
+            &close(1),
+        ]),
+    );
+    write(
+        &d,
+        "taken_back.bin",
+        &framed(&[
+            &logged_on,
+            &create(1, "\\a", 0x0012_0089, 1, 0x60),
+            &[],
+            &found(false, 5, "a"),
+            &[],
+            &create(2, "\\a", 0x0012_0089, 1, 0x60),
+        ]),
+    );
+}
+
 // ── drdynvc ──────────────────────────────────────────────────────────────
 
 /// DVC PDUs (MS-RDPEDYC 2.2): the session's own fixtures' graphics and
@@ -1881,6 +2009,7 @@ fn main() {
     seed_rdstls();
     seed_drdynvc();
     seed_rdpdr();
+    seed_folder();
     seed_zgfx();
     seed_rle();
     seed_rdpgfx();

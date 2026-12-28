@@ -9,6 +9,7 @@
 use crate::bitmap::{Bitmap, Painted};
 use crate::core::lines::{log_per_message, PerMessage};
 use crate::protocol::cliprdr::ClipboardEvent;
+use crate::protocol::drive::DriveEvent;
 use crate::protocol::rdpeai::MicEvent;
 use crate::protocol::rdpecam::CameraEvent;
 use crate::protocol::rdpepc::PrinterEvent;
@@ -417,6 +418,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Clipboard(_) => "clipboard",
 ///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
 ///         RdpEvent::Printer(_) => "printer",
+///         RdpEvent::Drive { .. } => "drive",
 ///         _ => "unknown",
 ///     }
 /// }
@@ -446,6 +448,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Clipboard(_) => "clipboard",
 ///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
 ///         RdpEvent::Printer(_) => "printer",
+///         RdpEvent::Drive { .. } => "drive",
 ///     }
 /// }
 /// ```
@@ -610,6 +613,16 @@ pub enum RdpEvent {
     /// ([`RdpSession::share_printer`](crate::RdpSession::share_printer))
     /// sends it.
     Printer(PrinterEvent),
+    /// What the shared folder brought (MS-RDPEFS): the server took or
+    /// refused it, or asks for something of it. Only a session given a
+    /// folder ([`RdpSession::share_drive`](crate::RdpSession::share_drive))
+    /// sends it.
+    Drive {
+        /// Which: the id it was shared under.
+        drive: u32,
+        /// What.
+        event: DriveEvent,
+    },
 }
 
 impl RdpEvent {
@@ -649,6 +662,7 @@ impl RdpEvent {
             | RdpEvent::Microphone(_)
             | RdpEvent::Usb(_)
             | RdpEvent::Printer(_)
+            | RdpEvent::Drive { .. }
             // A count of what `Bitmap` events already carried.
             | RdpEvent::Painted(_)
             // A question of core's, about a picture already handed on.

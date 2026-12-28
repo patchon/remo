@@ -171,6 +171,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "folder"
+path = "fuzz_targets/folder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "rdpdr"
 path = "fuzz_targets/rdpdr.rs"
 test = false

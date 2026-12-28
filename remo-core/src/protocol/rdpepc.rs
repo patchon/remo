@@ -11,6 +11,11 @@
 //! What is printed is the person's, as the clipboard is: a line, an error
 //! and a `Debug` name counts, sizes and outcomes, never bytes.
 
+use crate::protocol::rdpdr::{
+    length, Completion, IoRequest, IRP_MJ_CLOSE, IRP_MJ_CREATE, IRP_MJ_WRITE,
+    STATUS_INVALID_HANDLE, STATUS_NOT_SUPPORTED, STATUS_SUCCESS, STATUS_UNSUCCESSFUL,
+};
+
 /// The driver announced, spelled as Windows lists it: some releases find it
 /// by "an exact string comparison" (MS-RDPEPC product note <1>).
 pub const DRIVER: &str = "Microsoft Print To PDF";
@@ -26,15 +31,6 @@ pub const MAX_OPEN_JOBS: usize = 4;
 pub const MAX_NAME_UNITS: usize = 128;
 
 const RDPDR_DTYP_PRINT: u32 = 0x0000_0004;
-
-pub(crate) const STATUS_SUCCESS: u32 = 0x0000_0000;
-pub(crate) const STATUS_UNSUCCESSFUL: u32 = 0xC000_0001;
-pub(crate) const STATUS_INVALID_HANDLE: u32 = 0xC000_0008;
-pub(crate) const STATUS_NOT_SUPPORTED: u32 = 0xC000_00BB;
-
-const IRP_MJ_CREATE: u32 = 0x0000_0000;
-const IRP_MJ_CLOSE: u32 = 0x0000_0002;
-const IRP_MJ_WRITE: u32 = 0x0000_0004;
 
 /// Part of a printed document. Its `Debug` prints its length alone.
 ///
@@ -116,39 +112,6 @@ pub enum PrinterEvent {
     },
     /// A job was refused at its start, [`MAX_OPEN_JOBS`] being open.
     TooManyJobs,
-}
-
-/// A Device I/O Request's header (MS-RDPEFS 2.2.1.4), its component and
-/// packet id read already, and what follows it.
-#[derive(Clone, Copy)]
-pub(crate) struct IoRequest<'a> {
-    pub(crate) file: u32,
-    pub(crate) major: u32,
-    pub(crate) body: &'a [u8],
-}
-
-/// A completion's IoStatus and what follows it (MS-RDPEFS 2.2.1.5).
-#[derive(Debug, PartialEq, Eq)]
-pub(crate) struct Completion {
-    pub(crate) status: u32,
-    pub(crate) tail: Vec<u8>,
-}
-
-impl Completion {
-    /// A refusal: its status, and four bytes for the field each kind of
-    /// response begins with (a FileId, a Length), which then says nothing.
-    pub(crate) fn refused(status: u32) -> Self {
-        Completion {
-            status,
-            tail: vec![0; 4],
-        }
-    }
-}
-
-/// A length for the wire. What is counted here is built from bounded names
-/// or came in a message of bounded size, so it always fits.
-fn length(bytes: &[u8]) -> u32 {
-    u32::try_from(bytes.len()).unwrap_or(u32::MAX)
 }
 
 /// The printer this client shares.
@@ -338,7 +301,12 @@ mod tests {
     use proptest::prelude::*;
 
     fn request(file: u32, major: u32, body: &[u8]) -> IoRequest<'_> {
-        IoRequest { file, major, body }
+        IoRequest {
+            file,
+            major,
+            minor: 0,
+            body,
+        }
     }
 
     /// A write's body (MS-RDPEFS 2.2.1.4.4): Length, Offset, 20 bytes of

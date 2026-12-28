@@ -8,7 +8,7 @@
 //! reactivation through the same `answer_demand_active` and waits for its
 //! FontMap with `awaiting_fontmap`, since it must not block.
 
-use super::channel::{Reassembly, MAX_CHANNEL_MESSAGE_LEN};
+use super::channel::{Outbox, Reassembly, MAX_CHANNEL_MESSAGE_LEN};
 use super::options::Stage;
 use super::{
     fastpath_input_allowed, hwheel_input_allowed, unicode_input_allowed, ClipboardChannel,
@@ -313,8 +313,8 @@ impl<T: Transport> RdpSession<T> {
             );
         }
 
-        if !options.audio && !options.printer {
-            // A login that may print names it even with the sound off: a
+        if !options.audio && !options.redirects() {
+            // A login that may share a printer or a folder names it even with the sound off: a
             // Windows server starts no device redirection without it
             // (measured 2026-12-28 on Windows 11 and Server 2025: `rdpdr`
             // joined and never a Server Announce Request). Client Info then
@@ -331,9 +331,9 @@ impl<T: Transport> RdpSession<T> {
                 options: CLIPRDR_OPTIONS,
             });
         }
-        if options.audio || options.printer {
-            // Device redirection, for a printer the frontend may share
-            // (`protocol::rdpepc`), and with sound alone of no device: a
+        if options.audio || options.redirects() {
+            // Device redirection, for a printer or a folder the frontend may
+            // share (`protocol::rdpepc`, `protocol::drive`), and with sound alone of no device: a
             // Windows server sets sound up only for a client whose `rdpdr`
             // initialization has run (`protocol::rdpdr`, SC-19). Last, so
             // the channels before it keep the ids they had.
@@ -572,7 +572,7 @@ impl<T: Transport> RdpSession<T> {
             RDPDR,
             server_data.static_channel_id(&client_data.channels, RDPDR),
             &in_use,
-            "a Windows server sets no sound up, and there is no printing",
+            "a Windows server sets no sound up, and there are no devices",
         );
         in_use.push((rdpdr_channel, RDPDR));
         let clipboard = options.clipboard.and_then(|direction| {
@@ -612,7 +612,9 @@ impl<T: Transport> RdpSession<T> {
             rdpdr_channel,
             rdpdr_handler: RdpdrHandler::new(),
             rdpdr_reassembly: Reassembly::new(RDPDR, MAX_RDPDR_MESSAGE_LEN),
+            rdpdr_outbox: Outbox::for_devices(),
             printing: options.printer,
+            folders: options.drive,
             drdynvc_channel,
             msg_channel,
             autodetect,

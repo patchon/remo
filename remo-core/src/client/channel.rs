@@ -27,13 +27,37 @@ pub(crate) const CHANNEL_CHUNK_LENGTH: NonZeroUsize = match NonZeroUsize::new(1_
     None => unreachable!(),
 };
 
+/// When a channel's chunks carry CHANNEL_FLAG_SHOW_PROTOCOL
+/// (MS-RDPBCGR 2.2.6.1.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ShowProtocol {
+    /// Every chunk of a message of more than one, as 3.1.5.2.1 requires:
+    /// "all Virtual Channel PDUs that contain chunked data MUST specify the
+    /// CHANNEL_FLAG_SHOW_PROTOCOL (0x00000010) flag".
+    Chunked,
+    /// The single chunk of a short message too, as FreeRDP's client has it
+    /// for a channel whose options carry CHANNEL_OPTION_SHOW_PROTOCOL.
+    Always,
+    /// No chunk, however long the message: `rdpdr` alone, and **a stated
+    /// departure from 3.1.5.2.1**, the maintainer's decision of 2026-12-28.
+    ///
+    /// The flag says the chunk's header "MUST be visible to the application
+    /// endpoint" (2.2.6.1.1), so the server hands it on to what reads the
+    /// channel, and Windows' device redirector does not take it: Windows 11
+    /// and Server 2025 dropped a shared folder at the first answer of more
+    /// than one chunk that carried the flag, and read on without it
+    /// (SC-46 of docs/audit/2026-11-16-server-compatibility.md). There is no
+    /// way round it within the section: answers cut to one chunk made
+    /// Windows' `copy` write files of other contents. FreeRDP and IronRDP
+    /// leave the flag out on this channel too, IronRDP for the same reason.
+    Never,
+}
+
 /// Cut `payload`, one static virtual channel message, into the chunks that
 /// carry it (MS-RDPBCGR 3.1.5.2.1): each a CHANNEL_PDU_HEADER (2.2.6.1.1)
 /// with the whole message's length, then at most `chunk_len` bytes of it.
 /// FIRST goes on the first chunk and LAST on the last, both on a message
-/// that fits one; SHOW_PROTOCOL on every chunk of a chunked message, as
-/// 3.1.5.2.1 requires, and on a single one when `show_protocol` asks for
-/// it.
+/// that fits one; SHOW_PROTOCOL as `show_protocol` says, the channel's own.
 ///
 /// The client always passes [`CHANNEL_CHUNK_LENGTH`]; the length is a
 /// parameter so that the scripted server can replay grd's 16,256-byte chunks
@@ -48,7 +72,7 @@ pub(crate) const CHANNEL_CHUNK_LENGTH: NonZeroUsize = match NonZeroUsize::new(1_
 pub(crate) fn virtual_channel_chunks(
     payload: &[u8],
     chunk_len: NonZeroUsize,
-    show_protocol: bool,
+    show_protocol: ShowProtocol,
 ) -> Option<Vec<Vec<u8>>> {
     chunks_of(payload, chunk_len, show_protocol, 0, usize::MAX)
 }
@@ -62,7 +86,7 @@ pub(crate) fn virtual_channel_chunks(
 fn chunks_of(
     payload: &[u8],
     chunk_len: NonZeroUsize,
-    show_protocol: bool,
+    show_protocol: ShowProtocol,
     from: usize,
     most: usize,
 ) -> Option<Vec<Vec<u8>>> {
@@ -75,10 +99,10 @@ fn chunks_of(
     };
     let length = length.to_le_bytes();
     let count = chunk_count(payload.len(), chunk_len);
-    let show = if count > 1 || show_protocol {
-        CHANNEL_FLAG_SHOW_PROTOCOL
-    } else {
-        0
+    let show = match show_protocol {
+        ShowProtocol::Chunked if count == 1 => 0,
+        ShowProtocol::Never => 0,
+        ShowProtocol::Chunked | ShowProtocol::Always => CHANNEL_FLAG_SHOW_PROTOCOL,
     };
     // `chunks` yields nothing for an empty message, which still goes out,
     // as one empty chunk.
@@ -122,6 +146,16 @@ pub(crate) const SLICE_CHUNKS: usize = 40;
 /// The most of a message one slice carries, in bytes: 64,000.
 pub(crate) const SLICE_BYTES: usize = SLICE_CHUNKS * CHANNEL_CHUNK_LENGTH.get();
 
+/// The chunks a slice of the device channel carries, a shared folder's
+/// reads: a key pressed while a file is copied waits behind the slice that
+/// is leaving, 128 ms of it at 1 Mbit/s where a clipboard slice is half a
+/// second, and framed one is one TLS record (16,230 of 16,384 bytes).
+const DEVICE_SLICE_CHUNKS: usize = 10;
+
+/// The most of a message one slice of the device channel carries, in bytes:
+/// 16,000.
+pub(crate) const DEVICE_SLICE_BYTES: usize = DEVICE_SLICE_CHUNKS * CHANNEL_CHUNK_LENGTH.get();
+
 /// One static channel's messages waiting to leave a slice at a time, in
 /// the order they were made.
 ///
@@ -130,11 +164,23 @@ pub(crate) const SLICE_BYTES: usize = SLICE_CHUNKS * CHANNEL_CHUNK_LENGTH.get();
 /// leaving every other message of the channel waits here behind it,
 /// whatever its size. Other channels and input go between slices.
 ///
-/// The messages are the clipboard's, so this prints lengths alone, as
+/// The messages are the clipboard's, and on the device channel a shared
+/// folder's, as much the person's, so this prints lengths alone, as
 /// [`ClipboardBytes`] does.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Outbox {
     waiting: VecDeque<Leaving>,
+    /// The chunks a slice carries.
+    slice_chunks: usize,
+}
+
+impl Default for Outbox {
+    fn default() -> Self {
+        Outbox {
+            waiting: VecDeque::new(),
+            slice_chunks: SLICE_CHUNKS,
+        }
+    }
 }
 
 /// A message and how many of its chunks have left.
@@ -195,14 +241,22 @@ impl Leaving {
 
     /// The slices still to leave: at least one until the last chunk that
     /// may leave has.
-    fn slices(&self, hold: bool) -> usize {
+    fn slices(&self, hold: bool, slice_chunks: usize) -> usize {
         self.may_leave(hold)
             .saturating_sub(self.sent)
-            .div_ceil(SLICE_CHUNKS)
+            .div_ceil(slice_chunks)
     }
 }
 
 impl Outbox {
+    /// The device channel's, of [`DEVICE_SLICE_BYTES`] a slice.
+    pub(super) fn for_devices() -> Self {
+        Outbox {
+            slice_chunks: DEVICE_SLICE_CHUNKS,
+            ..Outbox::default()
+        }
+    }
+
     /// Whether nothing waits: a message may then go at once.
     pub(super) fn is_empty(&self) -> bool {
         self.waiting.is_empty()
@@ -294,20 +348,41 @@ impl Outbox {
         let hold = self.holds();
         self.waiting
             .iter()
-            .map(|leaving| leaving.slices(hold))
+            .map(|leaving| leaving.slices(hold, self.slice_chunks))
             .sum()
     }
 
-    /// The next slice's chunks, at most [`SLICE_CHUNKS`] of the message at
+    /// The bytes waiting to leave, over every message.
+    pub(super) fn unsent(&self) -> usize {
+        let left = |l: &Leaving| {
+            l.message
+                .len()
+                .saturating_sub(l.sent * CHANNEL_CHUNK_LENGTH.get())
+        };
+        self.waiting.iter().map(left).sum()
+    }
+
+    /// Put what `instead` makes of a message in its place, but for one a
+    /// chunk of which has left: the channel's next message can only follow
+    /// its last.
+    pub(super) fn replace_unbegun(&mut self, instead: impl Fn(&[u8]) -> Option<Vec<u8>>) {
+        for leaving in self.waiting.iter_mut().filter(|l| l.sent == 0) {
+            if let Some(message) = instead(leaving.message.as_slice()) {
+                leaving.message = message.into();
+            }
+        }
+    }
+
+    /// The next slice's chunks, at most a slice's of the message at
     /// the front, which is let go of once its last chunk is among them.
     /// `None` when nothing waits. `show_protocol` is the channel's, as
     /// [`virtual_channel_chunks`] takes it.
-    pub(super) fn next_slice(&mut self, show_protocol: bool) -> Option<Vec<Vec<u8>>> {
+    pub(super) fn next_slice(&mut self, show_protocol: ShowProtocol) -> Option<Vec<Vec<u8>>> {
         loop {
-            let hold = self.holds();
+            let (hold, slice) = (self.holds(), self.slice_chunks);
             let front = self.waiting.front_mut()?;
             // All that is left is an end held back: not a slice's to send.
-            let most = SLICE_CHUNKS.min(front.may_leave(hold).saturating_sub(front.sent));
+            let most = slice.min(front.may_leave(hold).saturating_sub(front.sent));
             if most == 0 {
                 return None;
             }
@@ -1277,7 +1352,7 @@ mod tests {
     /// What rdpsnd, drdynvc and the frame acks hand the transport for one
     /// message.
     fn framed(payload: &[u8]) -> Vec<Vec<u8>> {
-        virtual_channel_chunks(payload, CHANNEL_CHUNK_LENGTH, false).unwrap()
+        virtual_channel_chunks(payload, CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked).unwrap()
     }
 
     /// Each chunk's CHANNEL_PDU_HEADER (length, flags) and data.
@@ -1301,7 +1376,7 @@ mod tests {
     #[test]
     fn a_message_past_1600_bytes_goes_in_chunks_flagged_as_the_spec_says() {
         let message = vec![0x5A; 9_888];
-        for show_protocol in [true, false] {
+        for show_protocol in [ShowProtocol::Always, ShowProtocol::Chunked] {
             let chunks =
                 virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, show_protocol).unwrap();
             assert_eq!(
@@ -1315,14 +1390,17 @@ mod tests {
                     (9_888, 0x10, 1_600),
                     (9_888, 0x12, 288),
                 ],
-                "show_protocol {show_protocol}"
+                "{show_protocol:?}"
             );
             let data: Vec<u8> = chunks.iter().flat_map(|c| c[8..].to_vec()).collect();
             assert_eq!(data, message);
         }
         // One byte past a chunk is two chunks.
         assert_eq!(
-            headers(&virtual_channel_chunks(&[1; 1601], CHANNEL_CHUNK_LENGTH, false).unwrap()),
+            headers(
+                &virtual_channel_chunks(&[1; 1601], CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked)
+                    .unwrap()
+            ),
             [(1_601, 0x11, 1_600), (1_601, 0x12, 1)]
         );
     }
@@ -1334,17 +1412,40 @@ mod tests {
     fn a_single_chunk_carries_show_protocol_only_when_asked() {
         let message = [0x02, 0, 0, 0, 0, 0, 0, 0];
         assert_eq!(
-            virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, true).unwrap(),
+            virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, ShowProtocol::Always).unwrap(),
             [[8, 0, 0, 0, 0x13, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0]]
         );
         assert_eq!(
-            virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, false).unwrap(),
+            virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked).unwrap(),
             [[8, 0, 0, 0, 0x03, 0, 0, 0, 0x02, 0, 0, 0, 0, 0, 0, 0]]
         );
         assert_eq!(
-            virtual_channel_chunks(&[], CHANNEL_CHUNK_LENGTH, true).unwrap(),
+            virtual_channel_chunks(&[], CHANNEL_CHUNK_LENGTH, ShowProtocol::Always).unwrap(),
             [[0, 0, 0, 0, 0x13, 0, 0, 0]]
         );
+    }
+
+    /// The device channel's chunks never carry SHOW_PROTOCOL, single or
+    /// one of many: Windows drops the device when one does (SC-46). FIRST
+    /// and LAST are as on every channel.
+    #[test]
+    fn the_device_channels_chunks_never_carry_show_protocol() {
+        let cut = |len| {
+            headers(
+                &virtual_channel_chunks(&vec![7; len], CHANNEL_CHUNK_LENGTH, ShowProtocol::Never)
+                    .unwrap(),
+            )
+        };
+        assert_eq!(cut(8), [(8, 0x03, 8)]);
+        assert_eq!(
+            cut(3_201),
+            [(3_201, 0x01, 1_600), (3_201, 0x00, 1_600), (3_201, 0x02, 1)]
+        );
+        let mut outbox = Outbox::default();
+        outbox.push(ClipboardBytes::from(vec![7; SLICE_BYTES + 1]));
+        for slice in slices_of(&mut outbox, ShowProtocol::Never) {
+            assert!(headers(&slice).iter().all(|h| h.1 & 0x10 == 0));
+        }
     }
 
     /// The chunk length is the server's to choose on its side, and the
@@ -1352,9 +1453,12 @@ mod tests {
     /// writer.
     #[test]
     fn the_chunk_length_is_a_parameter() {
-        let chunks =
-            virtual_channel_chunks(&vec![7; 202_668], NonZeroUsize::new(16_256).unwrap(), false)
-                .unwrap();
+        let chunks = virtual_channel_chunks(
+            &vec![7; 202_668],
+            NonZeroUsize::new(16_256).unwrap(),
+            ShowProtocol::Chunked,
+        )
+        .unwrap();
         let sizes: Vec<usize> = headers(&chunks).iter().map(|h| h.2).collect();
         assert_eq!(sizes, [[16_256; 12].as_slice(), &[7_596]].concat());
     }
@@ -1362,7 +1466,7 @@ mod tests {
     // ── the outbox (docs/design/2026-11-23-a-paste-in-slices.md, 6) ────────
 
     /// Every slice an outbox has, in order.
-    fn slices_of(outbox: &mut Outbox, show_protocol: bool) -> Vec<Vec<Vec<u8>>> {
+    fn slices_of(outbox: &mut Outbox, show_protocol: ShowProtocol) -> Vec<Vec<Vec<u8>>> {
         std::iter::from_fn(|| outbox.next_slice(show_protocol)).collect()
     }
 
@@ -1382,7 +1486,7 @@ mod tests {
         let mut outbox = Outbox::default();
         assert!(outbox.is_empty());
         assert_eq!(outbox.slices(), 0);
-        assert!(outbox.next_slice(true).is_none());
+        assert!(outbox.next_slice(ShowProtocol::Always).is_none());
 
         // Two slices and a chunk, then a message of 8 bytes, then an empty
         // one: 3 slices, 1 and 1.
@@ -1393,7 +1497,7 @@ mod tests {
         assert!(!outbox.is_empty());
         assert_eq!(outbox.slices(), 5);
 
-        let slices = slices_of(&mut outbox, true);
+        let slices = slices_of(&mut outbox, ShowProtocol::Always);
         assert!(outbox.is_empty());
         assert_eq!(
             slices.iter().map(Vec::len).collect::<Vec<_>>(),
@@ -1401,12 +1505,30 @@ mod tests {
         );
         let all: Vec<Vec<u8>> = slices.into_iter().flatten().collect();
         let whole = [
-            virtual_channel_chunks(&long, CHANNEL_CHUNK_LENGTH, true).unwrap(),
-            virtual_channel_chunks(&[7; 8], CHANNEL_CHUNK_LENGTH, true).unwrap(),
-            virtual_channel_chunks(&[], CHANNEL_CHUNK_LENGTH, true).unwrap(),
+            virtual_channel_chunks(&long, CHANNEL_CHUNK_LENGTH, ShowProtocol::Always).unwrap(),
+            virtual_channel_chunks(&[7; 8], CHANNEL_CHUNK_LENGTH, ShowProtocol::Always).unwrap(),
+            virtual_channel_chunks(&[], CHANNEL_CHUNK_LENGTH, ShowProtocol::Always).unwrap(),
         ]
         .concat();
         assert_eq!(all, whole);
+    }
+
+    #[test]
+    fn a_message_that_has_begun_is_never_replaced() {
+        let mut outbox = Outbox::default();
+        outbox.push(ClipboardBytes::from(vec![1; SLICE_BYTES + 10]));
+        outbox.push(ClipboardBytes::from(vec![2; 20]));
+        outbox.push(ClipboardBytes::from(vec![1; 30]));
+        assert_eq!(outbox.unsent(), SLICE_BYTES + 60);
+        outbox.next_slice(ShowProtocol::Never).unwrap();
+        assert_eq!(outbox.unsent(), 60);
+        outbox.replace_unbegun(|message| (message[0] == 1).then(|| vec![3; 5]));
+        assert_eq!(outbox.unsent(), 35);
+        let left: Vec<usize> = slices_of(&mut outbox, ShowProtocol::Never)
+            .iter()
+            .map(|slice| slice[0].len() - 8)
+            .collect();
+        assert_eq!(left, [10, 20, 5]);
     }
 
     #[test]
@@ -1434,7 +1556,7 @@ mod tests {
                 ],
                 1..5,
             ),
-            show_protocol in any::<bool>(),
+            show_protocol in any_show_protocol(),
         ) {
             let messages: Vec<Vec<u8>> = lengths
                 .iter()
@@ -1465,16 +1587,24 @@ mod tests {
         }
     }
 
-    /// A message, a chunk length and whether a single chunk asks for
-    /// SHOW_PROTOCOL: lengths drawn around the 1,600 boundary as well.
-    fn any_message() -> impl Strategy<Value = (Vec<u8>, usize, bool)> {
+    fn any_show_protocol() -> impl Strategy<Value = ShowProtocol> {
+        prop_oneof![
+            Just(ShowProtocol::Chunked),
+            Just(ShowProtocol::Always),
+            Just(ShowProtocol::Never),
+        ]
+    }
+
+    /// A message, a chunk length and when its chunks carry SHOW_PROTOCOL:
+    /// lengths drawn around the 1,600 boundary as well.
+    fn any_message() -> impl Strategy<Value = (Vec<u8>, usize, ShowProtocol)> {
         (
             prop_oneof![
                 prop::collection::vec(any::<u8>(), 0..5_000),
                 prop::collection::vec(any::<u8>(), 1_590..1_610),
             ],
             prop_oneof![1usize..64, 1_590usize..1_610, Just(1_600)],
-            any::<bool>(),
+            any_show_protocol(),
         )
     }
 
@@ -1483,8 +1613,7 @@ mod tests {
         /// every chunk follows MS-RDPBCGR 3.1.5.2.1: at most the chunk
         /// length of data, the message's length in every header, FIRST on
         /// the first and LAST on the last, both on a single one,
-        /// SHOW_PROTOCOL on every chunk of a chunked message and on a single
-        /// one when asked, and no other flag.
+        /// SHOW_PROTOCOL as the channel has it, and no other flag.
         #[test]
         fn chunks_round_trip_through_the_reassembly_and_follow_the_spec(
             (message, chunk_len, show_protocol) in any_message(),
@@ -1505,7 +1634,11 @@ mod tests {
                 if i == count - 1 {
                     expected |= CHANNEL_FLAG_LAST;
                 }
-                if count > 1 || show_protocol {
+                if match show_protocol {
+                    ShowProtocol::Chunked => count > 1,
+                    ShowProtocol::Always => true,
+                    ShowProtocol::Never => false,
+                } {
                     expected |= CHANNEL_FLAG_SHOW_PROTOCOL;
                 }
                 prop_assert_eq!(flags, expected, "chunk {} of {}", i, count);

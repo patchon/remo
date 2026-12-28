@@ -17,6 +17,7 @@ use crate::protocol::cliprdr::{
     MAX_CLIPRDR_MESSAGE_LEN,
 };
 use crate::protocol::drdynvc::DrdynvcHandler;
+use crate::protocol::drive::{DriveEntry, DriveFailure};
 use crate::protocol::pdu::error_info::ErrorInfo;
 use crate::protocol::pdu::input::{
     build_keyboard_event, build_mouse_event, build_mouse_x_event, build_sync_event,
@@ -70,7 +71,8 @@ use pdu::{
 
 pub use channel::ClipboardEndHeld;
 use channel::{
-    virtual_channel_chunks, Outbox, Outcome, Reassembly, CHANNEL_CHUNK_LENGTH, SLICE_BYTES,
+    virtual_channel_chunks, Outbox, Outcome, Reassembly, ShowProtocol, CHANNEL_CHUNK_LENGTH,
+    DEVICE_SLICE_BYTES, SLICE_BYTES,
 };
 
 /// The most of one clipboard message a slice carries
@@ -159,8 +161,13 @@ pub struct RdpSession<T: Transport> {
     rdpdr_channel: Option<u16>,
     rdpdr_handler: crate::protocol::rdpdr::RdpdrHandler,
     rdpdr_reassembly: Reassembly,
+    /// The device channel's messages past one slice, a shared folder's
+    /// reads, and whatever waits behind one.
+    rdpdr_outbox: Outbox,
     /// Whether the login asked for printing.
     printing: bool,
+    /// Whether the login asked for a folder.
+    folders: bool,
     /// Channel ID assigned to the "rdpsnd" static virtual channel
     rdpsnd_channel: Option<u16>,
     /// RDPSND protocol state machine
@@ -563,7 +570,7 @@ impl<T: Transport> RdpSession<T> {
         let channel = self.drdynvc_channel.ok_or_else(|| {
             RdpError::Protocol("no drdynvc channel: this session has no dynamic channels".into())
         })?;
-        let chunks = virtual_channel_chunks(dvc, CHANNEL_CHUNK_LENGTH, false)
+        let chunks = virtual_channel_chunks(dvc, CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked)
             .ok_or_else(|| RdpError::Protocol("display control PDU is too long".into()))?;
         Ok((channel, chunks))
     }
@@ -1020,7 +1027,9 @@ impl<T: Transport> RdpSession<T> {
             return Ok(());
         };
         while let Some(dvc) = self.pending_frame_acks.front() {
-            if let Some(chunks) = virtual_channel_chunks(dvc, CHANNEL_CHUNK_LENGTH, false) {
+            if let Some(chunks) =
+                virtual_channel_chunks(dvc, CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked)
+            {
                 self.send_chunks(channel, &chunks).await?;
             }
             self.pending_frame_acks.pop_front();
@@ -1089,7 +1098,8 @@ impl<T: Transport> RdpSession<T> {
         let (response, event) = self.rdpsnd_handler.process_data(&assembled);
 
         if !response.is_empty() {
-            let chunks = virtual_channel_chunks(&response, CHANNEL_CHUNK_LENGTH, false);
+            let chunks =
+                virtual_channel_chunks(&response, CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked);
             if let (Some(chunks), Some(ch)) = (chunks, self.rdpsnd_channel) {
                 self.send_chunks(ch, &chunks).await?;
             }
@@ -1114,12 +1124,15 @@ impl<T: Transport> RdpSession<T> {
         if lost || (ended && message.is_none()) {
             self.rdpdr_handler.message_lost();
         }
+        self.rdpdr_handler.set_unsent(self.rdpdr_outbox.unsent());
         let replies = message.map_or_else(Vec::new, |m| self.rdpdr_handler.process(&m));
         self.send_rdpdr(replies).await
     }
 
-    /// Queue what the printer brought and send `messages` on `rdpdr`, each a
-    /// static channel message of its own.
+    /// Queue what the devices brought and send `messages` on `rdpdr`, each a
+    /// static channel message of its own: at once, but one past a slice, and
+    /// whatever comes while one waits, which leave by
+    /// [`send_device_slice`](Self::send_device_slice) in the order they came.
     async fn send_rdpdr(&mut self, messages: Vec<Vec<u8>>) -> Result<(), RdpError> {
         self.pending_events.extend(
             self.rdpdr_handler
@@ -1127,8 +1140,20 @@ impl<T: Transport> RdpSession<T> {
                 .into_iter()
                 .map(RdpEvent::Printer),
         );
+        self.pending_events.extend(
+            self.rdpdr_handler
+                .take_drive_events()
+                .into_iter()
+                .map(|(drive, event)| RdpEvent::Drive { drive, event }),
+        );
         for message in messages {
-            let chunks = virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, false);
+            if message.len() > DEVICE_SLICE_BYTES || !self.rdpdr_outbox.is_empty() {
+                self.rdpdr_outbox.push(message.into());
+                continue;
+            }
+            // Never SHOW_PROTOCOL here: the reason is at `ShowProtocol::Never`.
+            let chunks =
+                virtual_channel_chunks(&message, CHANNEL_CHUNK_LENGTH, ShowProtocol::Never);
             if let (Some(chunks), Some(ch)) = (chunks, self.rdpdr_channel) {
                 self.send_chunks(ch, &chunks).await?;
             }
@@ -1167,6 +1192,139 @@ impl<T: Transport> RdpSession<T> {
     pub async fn unshare_printer(&mut self) -> Result<(), RdpError> {
         let messages = self.rdpdr_handler.unshare_printer();
         self.send_rdpdr(messages).await
+    }
+
+    /// Put a folder called `name` in the session, read-only, what the
+    /// server wants of it coming as [`RdpEvent::Drive`]
+    /// (docs/design/2026-12-28-a-folder-of-this-computers.md). At any time,
+    /// as [`share_printer`](Self::share_printer). `id` is the frontend's, a
+    /// new one each time a folder is shared again: an answer names it, so
+    /// that a late one for a folder taken back is nobody's.
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Protocol`] when this session's login did not ask for a
+    /// folder, the server assigned no device channel, a folder is shared
+    /// already or `id` is the printer's; otherwise the transport's.
+    pub async fn share_drive(&mut self, id: u32, name: &str) -> Result<(), RdpError> {
+        if !self.folders || self.rdpdr_channel.is_none() {
+            return Err(RdpError::Protocol(
+                "this session has no channel for a folder".into(),
+            ));
+        }
+        let Some(messages) = self.rdpdr_handler.share_drive(id, name) else {
+            return Err(RdpError::Protocol("a folder is shared already".into()));
+        };
+        self.send_rdpdr(messages).await
+    }
+
+    /// The id of the folder in the session, or `None` for none.
+    pub fn shared_drive(&self) -> Option<u32> {
+        self.rdpdr_handler.drive()
+    }
+
+    /// Take the folder out of the session. A read whose answer has not begun
+    /// to leave is refused in its place; the rest of one that has goes, since
+    /// the channel's next message can only follow it.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn unshare_drive(&mut self, id: u32) -> Result<(), RdpError> {
+        if self.rdpdr_handler.drive() != Some(id) {
+            return Ok(());
+        }
+        self.rdpdr_outbox
+            .replace_unbegun(|message| crate::protocol::rdpdr::refusal_of(message, id));
+        let messages = self.rdpdr_handler.unshare_drive();
+        self.send_rdpdr(messages).await
+    }
+
+    /// Answer [`DriveAsk::Find`](crate::protocol::drive::DriveAsk::Find)
+    /// `ask` of the folder `drive`. An answer nobody waits for any more is
+    /// dropped, here and in the other three.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn drive_found(
+        &mut self,
+        drive: u32,
+        ask: u32,
+        found: DriveEntry,
+    ) -> Result<(), RdpError> {
+        let messages = self.rdpdr_handler.drive_found(drive, ask, found);
+        self.send_rdpdr(messages).await
+    }
+
+    /// Answer [`DriveAsk::List`](crate::protocol::drive::DriveAsk::List)
+    /// `ask` of the folder `drive`, in the order to list it.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn drive_listed(
+        &mut self,
+        drive: u32,
+        ask: u32,
+        listed: Vec<DriveEntry>,
+    ) -> Result<(), RdpError> {
+        let messages = self.rdpdr_handler.drive_listed(drive, ask, listed);
+        self.send_rdpdr(messages).await
+    }
+
+    /// Answer [`DriveAsk::Read`](crate::protocol::drive::DriveAsk::Read)
+    /// `ask` of the folder `drive` with every byte it asked for: any other
+    /// number of them is refused as a file that changed. One past a slice
+    /// waits, and leaves by [`send_device_slice`](Self::send_device_slice).
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn drive_read(&mut self, drive: u32, ask: u32, read: &[u8]) -> Result<(), RdpError> {
+        let messages = self.rdpdr_handler.drive_read(drive, ask, read);
+        self.send_rdpdr(messages).await
+    }
+
+    /// Say why `ask` of the folder `drive`, whatever it asked, has no
+    /// answer.
+    ///
+    /// # Errors
+    ///
+    /// The transport's.
+    pub async fn drive_failed(
+        &mut self,
+        drive: u32,
+        ask: u32,
+        why: DriveFailure,
+    ) -> Result<(), RdpError> {
+        let messages = self.rdpdr_handler.drive_failed(drive, ask, why);
+        self.send_rdpdr(messages).await
+    }
+
+    /// How many slices of the device channel's messages wait to leave: 0
+    /// until [`drive_read`](Self::drive_read) is given more than one holds.
+    /// While it is not 0 the frontend owes
+    /// [`send_device_slice`](Self::send_device_slice) calls, as far apart as
+    /// what else the connection carries needs.
+    pub fn device_slices_waiting(&self) -> usize {
+        self.rdpdr_outbox.slices()
+    }
+
+    /// Send the next slice of the device channel's waiting messages, as
+    /// [`send_clipboard_slice`](Self::send_clipboard_slice) the clipboard's.
+    ///
+    /// # Errors
+    ///
+    /// [`RdpError::Io`] or [`RdpError::Closed`] if the transport cannot take
+    /// the slice.
+    pub async fn send_device_slice(&mut self) -> Result<(), RdpError> {
+        // Never SHOW_PROTOCOL here: the reason is at `ShowProtocol::Never`.
+        let chunks = self.rdpdr_outbox.next_slice(ShowProtocol::Never);
+        match (chunks, self.rdpdr_channel) {
+            (Some(chunks), Some(channel)) => self.send_chunks(channel, &chunks).await,
+            _ => Ok(()),
+        }
     }
 
     /// Handle data arriving on the drdynvc virtual channel.
@@ -1209,7 +1367,7 @@ impl<T: Transport> RdpSession<T> {
 
         // Send any outgoing DRDYNVC PDUs (CAPS response, FRAME_ACK, audio replies, etc.)
         for resp in out.outgoing {
-            let chunks = virtual_channel_chunks(&resp, CHANNEL_CHUNK_LENGTH, false);
+            let chunks = virtual_channel_chunks(&resp, CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked);
             if let (Some(chunks), Some(ch)) = (chunks, self.drdynvc_channel) {
                 self.send_chunks(ch, &chunks).await?;
             }
@@ -1260,7 +1418,9 @@ impl<T: Transport> RdpSession<T> {
         };
         let mut chunks = Vec::new();
         for pdu in &out.outgoing {
-            if let Some(cut) = virtual_channel_chunks(pdu, CHANNEL_CHUNK_LENGTH, false) {
+            if let Some(cut) =
+                virtual_channel_chunks(pdu, CHANNEL_CHUNK_LENGTH, ShowProtocol::Chunked)
+            {
                 chunks.extend(cut);
             }
         }
@@ -1944,9 +2104,11 @@ impl<T: Transport> RdpSession<T> {
                     continue;
                 }
             }
-            if let Some(chunks) =
-                virtual_channel_chunks(message.as_slice(), CHANNEL_CHUNK_LENGTH, true)
-            {
+            if let Some(chunks) = virtual_channel_chunks(
+                message.as_slice(),
+                CHANNEL_CHUNK_LENGTH,
+                ShowProtocol::Always,
+            ) {
                 log::trace!(
                     "[cliprdr] {} bytes sent in {} chunks",
                     message.len(),
@@ -2062,7 +2224,7 @@ impl<T: Transport> RdpSession<T> {
         let Some(chunks) = clipboard
             .outbox
             .as_mut()
-            .and_then(|outbox| outbox.next_slice(true))
+            .and_then(|outbox| outbox.next_slice(ShowProtocol::Always))
         else {
             return Ok(());
         };
@@ -2617,7 +2779,9 @@ mod tests {
             rdpsnd_reassembly: Reassembly::new("rdpsnd", channel::MAX_CHANNEL_MESSAGE_LEN),
             rdpdr_channel: None,
             rdpdr_handler: crate::protocol::rdpdr::RdpdrHandler::new(),
+            rdpdr_outbox: Outbox::for_devices(),
             printing: false,
+            folders: false,
             rdpdr_reassembly: Reassembly::new(
                 crate::protocol::rdpdr::RDPDR,
                 crate::protocol::rdpdr::MAX_RDPDR_MESSAGE_LEN,
@@ -4432,6 +4596,125 @@ mod tests {
                 ]
             );
             assert_eq!(sent.borrow().len(), 3, "each request is answered");
+        }
+
+        /// A folder shared during a session: a read past one slice leaves a
+        /// slice at a time, no chunk of it with SHOW_PROTOCOL, whatever comes
+        /// meanwhile waits behind it, and a folder taken back sends the rest
+        /// of what has begun and refuses the read behind it.
+        #[test]
+        fn a_folders_read_leaves_in_slices_and_never_shows_the_protocol() {
+            use crate::client::channel::DEVICE_SLICE_BYTES;
+            use crate::protocol::drive::{DriveAsk, DriveEvent};
+            const RDPDR_CHANNEL: u16 = 1011;
+            let (mut session, inbox, sent) = session();
+            session.rdpdr_channel = Some(RDPDR_CHANNEL);
+            assert!(block_on(session.share_drive(3, "work")).is_err());
+            session.folders = true;
+            block_on(session.share_drive(3, "work")).unwrap();
+            assert!(block_on(session.share_drive(4, "work")).is_err());
+            let request = |completion: u32, file: u32, major: u32, body: &[u8]| {
+                let mut m = vec![0x72, 0x44, 0x52, 0x49];
+                for field in [3, file, completion, major, 0] {
+                    m.extend_from_slice(&u32::to_le_bytes(field));
+                }
+                m.extend_from_slice(body);
+                inbox.borrow_mut().extend(mcs_indication(
+                    RDPDR_CHANNEL,
+                    &vchan(m.len() as u32, CHANNEL_FLAG_FIRST | CHANNEL_FLAG_LAST, &m),
+                ));
+            };
+            let next = |session: &mut RdpSession<_>| match recv_event_ready(session).unwrap() {
+                RdpEvent::Drive {
+                    drive: 3,
+                    event: DriveEvent::Ask { ask, what },
+                } => (ask, what),
+                _ => panic!("not the folder's question"),
+            };
+            // A Create of `\\a` with FILE_OPEN (MS-RDPEFS 2.2.1.4.1).
+            let mut create = vec![0; 20];
+            for field in [1u32, 0, 6] {
+                create.extend_from_slice(&field.to_le_bytes());
+            }
+            create.extend_from_slice(&[b'\\', 0, b'a', 0, 0, 0]);
+            request(1, 0, 0, &create);
+            let (ask, what) = next(&mut session);
+            let DriveAsk::Find { file, .. } = what else {
+                panic!("{what:?}");
+            };
+            let size = 3 * DEVICE_SLICE_BYTES as u32;
+            let entry = DriveEntry {
+                name: "a".into(),
+                folder: false,
+                size: size.into(),
+                modified: 0,
+            };
+            // An answer for another folder's question is nobody's.
+            block_on(session.drive_found(2, ask, entry.clone())).unwrap();
+            assert!(sent.borrow().is_empty());
+            block_on(session.drive_found(3, ask, entry)).unwrap();
+            assert_eq!(sent.borrow_mut().drain(..).len(), 1);
+
+            let mut read = size.to_le_bytes().to_vec();
+            read.extend_from_slice(&[0; 28]);
+            request(2, file, 3, &read);
+            request(3, file, 3, &read);
+            let bytes = vec![7u8; size as usize];
+            for _ in 0..2 {
+                let (ask, _) = next(&mut session);
+                block_on(session.drive_read(3, ask, &bytes)).unwrap();
+            }
+            assert!(sent.borrow().is_empty(), "nothing leaves by itself");
+            // 48,000 bytes and 20 of headers are four slices.
+            assert_eq!(session.device_slices_waiting(), 8);
+            block_on(session.send_device_slice()).unwrap();
+            // Its frames, which go in one send (`Tpkt::send_all`).
+            assert_eq!(sent.borrow().len(), 10);
+            // A question about the file, answered meanwhile, waits its turn.
+            request(4, file, 5, &5u32.to_le_bytes());
+            recv_event_pends(&mut session);
+            assert_eq!(sent.borrow().len(), 10);
+            assert_eq!(session.device_slices_waiting(), 8);
+
+            block_on(session.unshare_drive(9)).unwrap();
+            assert_eq!(session.device_slices_waiting(), 8, "another folder's id");
+            block_on(session.unshare_drive(3)).unwrap();
+            while session.device_slices_waiting() > 0 {
+                block_on(session.send_device_slice()).unwrap();
+            }
+            block_on(session.send_device_slice()).unwrap();
+            let mut reassembly = Reassembly::new("rdpdr", 1 << 20);
+            let mut messages = Vec::new();
+            let all = sent.borrow().concat();
+            let mut at = 0;
+            while at < all.len() {
+                // A TPKT frame's length (RFC 1006 section 6).
+                let len = usize::from(u16::from_be_bytes([all[at + 2], all[at + 3]]));
+                let (channel, chunk) = mcs_request(&all[at..at + len]);
+                at += len;
+                assert_eq!(channel, RDPDR_CHANNEL);
+                assert_eq!(chunk[4] & 0x10, 0, "CHANNEL_FLAG_SHOW_PROTOCOL");
+                if let Outcome::Message(message) = reassembly.push(&chunk).outcome {
+                    messages.push(message);
+                }
+            }
+            let seen: Vec<(u32, u32, usize)> = messages
+                .iter()
+                .map(|m| {
+                    let field = |at| u32::from_le_bytes(m[at..at + 4].try_into().unwrap());
+                    (field(8), field(12), m.len())
+                })
+                .collect();
+            // The first read whole, then the second and the question that
+            // waited refused as a device that is gone.
+            assert_eq!(
+                seen,
+                [
+                    (2, 0, 20 + size as usize),
+                    (3, 0xC000_000E, 20),
+                    (4, 0xC000_000E, 20),
+                ]
+            );
         }
 
         #[test]
