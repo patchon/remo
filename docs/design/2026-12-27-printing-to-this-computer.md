@@ -1,7 +1,7 @@
 # Printing to this computer
 
-Decided 2026-12-27, the maintainer's yes to section 8; core's part (sections 2 and 3) built 2026-12-28. It is the first two
-steps of the plan agreed that day: the shared groundwork for device redirection, then printers. Shared
+Decided 2026-12-27, the maintainer's yes to section 8; built 2026-12-28. It is the first two steps of
+the plan agreed on 2026-12-27: the shared groundwork for device redirection, then printers. Shared
 folders come after it on the same groundwork.
 
 What the person gets: a printer named `remo` in the Windows session. Printing to it brings the
@@ -91,6 +91,33 @@ It is written so that a drive is one more kind of device. Nothing of drives is b
   job cut by a lost connection is dropped, and the page says so.
 - Not in Use all screens at first, as with the other devices.
 
+As built (2026-12-28):
+
+- The switch is the entry's `sharePrinter`. It works from go-live, as the microphone's does, waiting
+  for no channel: core keeps the printer until the server asks for devices. While it is on, the
+  page puts the printer there at every sign-in of the session, a redirect's and a reconnect's.
+- Every login outside Use all screens asks for the printer's channel (section 5, 1), the switch on
+  or off.
+- A server that refuses the printer: the group says so. A switch just turned on goes back off; one
+  the connection remembered stays, and the bar says it as a notice.
+- **The card is in the lower right corner of what shows**, clear of the bar's own place and of a
+  phone's row of keys, over the picture and under the bar's windows. The newest print is on top:
+  the card grows upward from its foot, so the buttons already there stay under the finger. A press
+  on it leaves the keys with the remote desktop.
+- **Open is a link to the document in a tab of its own.** Tried in Chrome with the page's own
+  policy (`object-src 'none'`) and a document Windows had printed: Chrome shows it in its PDF viewer,
+  with its print button. The viewer reads the document again when the person saves from it, and
+  once the page had let the document go that Save did nothing. So an opened print is kept for its
+  tab after it leaves the card, until its room is needed or the page closes. The viewer names a
+  file it saves after the document's address; the card's Save has the proper name.
+- **Two prints of one minute are saved under two names**, `Print 2026-12-27 21.57.pdf` and
+  `Print 2026-12-27 21.57 (2).pdf`. They had one name until the live check saved both and found one
+  file: a browser told to save over a file does so.
+- At most 20 prints wait on the card. Past that, or with no room left in the 256 MiB, a print is
+  dropped and the bar says so. Opened prints that have left the card give up their room first.
+- The bar has no mark for the printer. Statistics' Devices says its state, and how many prints came
+  and their bytes.
+
 ## 5. What the lab answered (2026-12-28)
 
 Asked with throwaway code in core, a printer announced and removed on a schedule:
@@ -122,10 +149,18 @@ Each step starts with its failing tests and is a commit of its own.
    arbitrary bytes, a fuzz target (`rdpdr`), and the sound-only login unchanged byte for byte.
 3. Print jobs in core and the wasm.
 4. The page: the setting, the card and their tests.
-5. A live check, `live.py print`: a page of known text printed in the guest, and the PDF that
-   reaches the page read back. It has to fail with `--alter-print`, which changes the file on its
-   way, before its passing is believed.
+5. A live check, `live.py print` (`tools/suite/live_print.py`): two documents of computed lines
+   printed in the guest on the page's printer (`tools/suite/print_guest.ps1`), opened and saved from
+   the card with the mouse, and each saved file's text, pages and paper held to what was printed.
+   Nothing may open or be saved before a press, and the switch off has to take the printer away.
+   `--alter-print` holds them to a line that was not printed, and has to fail. Passed on Windows 11
+   and Server 2025 on 2026-12-28, with the switch pressed and with it remembered; so did the input
+   checks on GNOME Remote Desktop and xrdp, whose logins now name the printer's channel with the
+   sound off, and the sound checks on Windows 11 and GNOME Remote Desktop.
 6. The README, `docs/compatibility.md`, `docs/protocols-and-formats.md` and `CLAUDE.md`.
+
+Not tried: a phone itself (the card was looked at in Chrome made a phone's size), and what Chrome on
+Android does with Open.
 
 ## 7. Not in this
 

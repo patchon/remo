@@ -132,6 +132,8 @@ computer. With remo you will only need a modern browser.
 
 - Sound, and your camera, microphone and USB devices in the session.
 
+- Printing from Windows to this computer, as a PDF.
+
 > [!TIP]
 > The [full list of features](docs/features.md) describes each of them.
 
@@ -151,7 +153,7 @@ pictures a second unless told otherwise.
 
 The browser client is built and tested in **Chrome**, on desktops and on
 Android, and needs a secure origin (`https://` or `http://localhost`). Firefox and Safari
-are best effort. Drive, printer and smart card redirection, RemoteApp, RD
+are best effort. Drive and smart card redirection, RemoteApp, RD
 Gateway and Kerberos sign-in are not supported.
 
 The [compatibility documentation](docs/compatibility.md) has the details for

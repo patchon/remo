@@ -1356,6 +1356,23 @@ export function devicesHelp() {
   ];
 }
 
+/// Devices' ? bubble on its Printer heading (docs/design/2026-12-27-printing-to-this-computer.md,
+/// 4 and 5): what the switch gives, which remote desktops take a printer,
+/// how the paper is chosen, and that nothing opens or saves by itself, a
+/// paragraph each. The systems named are those measured in the lab.
+export function printerHelp() {
+  return [
+    'Turn this on and the remote desktop has a printer named remo. '
+      + 'What you print on it comes to this browser as a PDF, which you can open, save or print here.',
+    'It works with Windows 10 and 11, and Windows Server 2016 and later. '
+      + 'xrdp and GNOME Remote Desktop take no printer.',
+    'The remote desktop sets the paper size, often US Letter. '
+      + 'If you use A4, choose A4 in the print dialog.',
+    'Nothing opens or is saved until you press a button. '
+      + 'A print waits in this browser until you save it, dismiss it, or until the session ends.',
+  ];
+}
+
 /// The session window's Sound ? bubble (docs/design/2026-11-10-sound-and-pointer-numbers.md,
 /// 11): what the picture shows, how to choose its kind and look, when it
 /// rests, and where sound is turned on, a paragraph each.
@@ -1695,6 +1712,9 @@ export function normaliseConnection(raw) {
     // picture and no sound is ever stored: these say whether and which.
     shareCamera: r.shareCamera === true,
     shareMicrophone: r.shareMicrophone === true,
+    // Whether what is printed on the remote desktop comes here, off unless
+    // stored on (docs/design/2026-12-27-printing-to-this-computer.md, 8).
+    sharePrinter: r.sharePrinter === true,
     cameraDevice: normaliseDeviceId(r.cameraDevice),
     microphoneDevice: normaliseDeviceId(r.microphoneDevice),
     // What that camera gave when it was last read, so that a sign-in can
@@ -1781,7 +1801,7 @@ export function scopeChip(entry, unsaved = { name: 'New connection', title: 'Sav
 /// computer (its name, target and domain), its colour and its use.
 const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
   'clipboardLimit',
-  'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'cameraDevice', 'microphoneDevice', 'cameraTypes'];
+  'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'cameraDevice', 'microphoneDevice', 'cameraTypes'];
 
 /// `items` most recently used first, those never used after them in the
 /// order they were saved. The list passed in is left as it is.
@@ -1840,7 +1860,7 @@ export function newEntrySettings(items) {
   // computer connected to for the first time is given neither until the
   // person turns it on there; which camera and microphone they use is
   // carried (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
-  return { ...Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]])), startMuted: true, shareCamera: false, shareMicrophone: false };
+  return { ...Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]])), startMuted: true, shareCamera: false, shareMicrophone: false, sharePrinter: false };
 }
 
 /// Whether a session of a connection with `settings` starts muted: as the
@@ -2509,7 +2529,8 @@ export function statisticsGroups(state, rates) {
 /// and bytes, and how long one took to encode; the microphone's state, the
 /// format it records in, the packets sent, of which silence, their bytes and
 /// the level now; the USB devices shared, their requests and the bytes each
-/// way. Each part only where `devices` has it, which is while it is shared.
+/// way; the printer's state, and how many prints came and their bytes. Each
+/// part only where `devices` has it, which is while it is shared.
 function devicesRows(d) {
   const part = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
   const rows = [];
@@ -2538,6 +2559,13 @@ function devicesRows(d) {
       row('USB devices', count(u.devices)),
       row('USB requests', count(u.requests)),
       row('USB in / out', `${formatBytes(u.bytesIn)} / ${formatBytes(u.bytesOut)}`),
+    );
+  }
+  const p = part(d.printer);
+  if (p) {
+    rows.push(
+      row('Printer', shown(p.state)),
+      row('Prints received', `${count(p.prints)}, ${formatBytes(p.bytes)}`),
     );
   }
   return rows;

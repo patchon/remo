@@ -131,6 +131,10 @@ pub struct Callbacks {
     /// `onUsb(event)`: what the USB channels say, a request to run on a
     /// device among them; required when `connect`'s `usb` is true.
     pub on_usb: Option<js_sys::Function>,
+    /// `onPrinter(event)`: whether the server took the printer, and what is
+    /// printed on it, part by part; required when `connect`'s `printer` is
+    /// true.
+    pub on_printer: Option<js_sys::Function>,
 }
 
 /// Everything [`run`] needs that is not the RDP protocol: where a session's
@@ -268,7 +272,7 @@ pub trait SessionHost {
     fn clipboard(&self, report: ClipboardReport);
 
     /// What the devices' channels say, or a device core refused, for the
-    /// page's `onCamera`, `onMicrophone` and `onUsb`
+    /// page's `onCamera`, `onMicrophone`, `onUsb` and `onPrinter`
     /// (docs/design/2026-12-03-camera-microphone-and-usb.md). A host with no
     /// devices hears nothing.
     fn device(&self, report: DeviceReport) {
@@ -485,6 +489,7 @@ impl SessionHost for BrowserHost {
             camera: self.cb.on_camera.as_ref(),
             microphone: self.cb.on_microphone.as_ref(),
             usb: self.cb.on_usb.as_ref(),
+            printer: self.cb.on_printer.as_ref(),
         };
         crate::devices::deliver_device(&callbacks, &report);
     }
@@ -1507,6 +1512,23 @@ async fn send_inputs<H: SessionHost>(
                 other => other,
             },
             InputEvent::UsbRemove { device } => session.usb_remove(device).await,
+            // One printer at a time, the latest shared: one before it goes
+            // first, so a share that crossed a login leaves nothing in the
+            // way of the page's own at that login's end.
+            InputEvent::SharePrinter { printer, name } => {
+                let shared = match session.unshare_printer().await {
+                    Ok(()) => session.share_printer(printer, &name).await,
+                    gone => gone,
+                };
+                match shared {
+                    Err(remo_core::RdpError::Protocol(reason)) => {
+                        host.device(DeviceReport::PrinterRefused { reason });
+                        Ok(())
+                    }
+                    other => other,
+                }
+            }
+            InputEvent::UnsharePrinter => session.unshare_printer().await,
             InputEvent::UsbComplete {
                 device,
                 request,

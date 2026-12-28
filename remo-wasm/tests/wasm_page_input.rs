@@ -244,6 +244,8 @@ fn send(controller: &RdpController, event: &InputEvent) {
         | InputEvent::MicrophoneData { .. }
         | InputEvent::UsbAdd { .. }
         | InputEvent::UsbRemove { .. }
+        | InputEvent::SharePrinter { .. }
+        | InputEvent::UnsharePrinter
         | InputEvent::UsbComplete { .. } => {
             controller.queue_device(event.clone());
         }

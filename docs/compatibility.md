@@ -185,6 +185,13 @@ These offer none of the ciphers remo-client takes, so the connection
 ends while agreeing on encryption. The page says the remote desktop ended the
 connection at that point, as it does for any server too old for it.
 
+#### What you print comes out as US Letter
+
+With Print to this computer on, Windows sets the paper of the printer named
+remo, and an English (United States) Windows sets US Letter whatever your
+region is. Choose A4 in the print dialog, and the PDF that comes to your
+browser is A4.
+
 #### Remote Desktop licensing is refused
 
 A Windows server that asks the client for a Remote Desktop licence, as a
@@ -227,8 +234,10 @@ Edge:
 
 ## Not supported
 
-- Drive, printer and smart card redirection. Files cross through the
-  clipboard instead.
+- Drive and smart card redirection. Files cross through the clipboard
+  instead.
+- Printing to this computer from anything but Windows: xrdp refuses a
+  printer, and GNOME Remote Desktop has none.
 - USB devices a browser cannot open, such as webcams, microphones, keyboards,
   mice and disks. Webcams and microphones go as a camera and a microphone
   instead.

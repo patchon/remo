@@ -57,6 +57,7 @@ is running.
 
 | Share camera | `shareCamera` | **mid-session** (`add_camera`, `remove_camera`; the camera is offered at each sign-in while it is on) | session window's Devices, and the card's window's before connecting (2026-12-04, `docs/design/2026-12-03-camera-microphone-and-usb.md`, 11) | exposed |
 | Share microphone | `shareMicrophone` | **mid-session** (its sound in place of silence; shared from go-live while it is on) | session window's Devices, and the card's window's before connecting | exposed |
+| Print to this computer | `sharePrinter` | **mid-session** (`share_printer`, `unshare_printer`; put on the remote desktop at each sign-in while it is on) | session window's Devices, and the card's window's before connecting (2026-12-28, `docs/design/2026-12-27-printing-to-this-computer.md`, 4) | exposed |
 | Which camera and microphone | `cameraDevice`, `microphoneDevice` | **mid-session** (the one shared changes with the choice) | session window's Devices, under each switch; a session's alone, since a browser names its devices only once it may use them | exposed |
 
 Not a setting, and so no row: the USB devices shared

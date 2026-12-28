@@ -158,3 +158,12 @@ otherwise.
 - Nothing is shared until you share it, and the session bar shows a mark
   while anything is
   ([devices from this computer](protocols-and-formats.md#devices-from-this-computer)).
+
+### Printing to this computer
+
+- A Windows server gets a printer named remo, once you turn on Print to this
+  computer in Settings, under Devices.
+- What you print on it comes to your browser as a PDF, and a card asks
+  whether to open or save it. Your browser prints it on your own printer
+  from there
+  ([printing to this computer](protocols-and-formats.md#printing-to-this-computer)).

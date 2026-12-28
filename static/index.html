@@ -2671,6 +2671,74 @@
       #quietToast, #quietToastCard { transition: none; }
       #quietToast[data-tone="warn"][data-shown="true"] #quietToastMark::after { animation: none; }
     }
+    /* What was printed on the remote desktop, waiting to be opened, saved
+       or dismissed (docs/design/2026-12-27-printing-to-this-computer.md, 4):
+       a card in the bar's look in the corner of what shows, placed by
+       printCardPlace as --prints-x and --prints-y and held to the room it
+       answers; over the picture, under the bar, its popovers and the
+       Disconnect question's dim. */
+    #prints {
+      position: fixed;
+      top: 0;
+      left: 0;
+      z-index: 4;
+      transform: translate(var(--prints-x, 0px), var(--prints-y, 0px));
+    }
+    #prints[hidden] { display: none; }
+    /* On its way out it takes no press. */
+    #prints[data-shown="false"] { pointer-events: none; }
+    #printsCard {
+      display: flex;
+      flex-direction: column;
+      width: max-content;
+      max-width: var(--prints-room, calc(100vw - 2 * var(--s-4)));
+      max-height: var(--prints-high, calc(100vh - 2 * var(--s-4)));
+      box-sizing: border-box;
+      padding: var(--s-3) var(--s-4) var(--s-4);
+      border: 1px solid var(--line);
+      border-radius: var(--r-xl);
+      background: var(--card);
+      box-shadow: 0 var(--s-2) var(--s-6) var(--shadow);
+      color: var(--text);
+      font-size: var(--t-s);
+      opacity: 0;
+      transform: translateY(8px);
+      transition: opacity var(--open) ease, transform var(--open) var(--ease);
+    }
+    #prints[data-shown="true"] #printsCard { opacity: 1; transform: none; }
+    #printsHead { display: flex; align-items: center; gap: var(--s-2); height: var(--control); flex: none; font-weight: 600; }
+    #printsHead svg { flex: none; color: var(--accent); }
+    #printsList {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: var(--s-3);
+      overflow-y: auto;
+      overscroll-behavior: contain;
+    }
+    .print { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+    .printLine { color: var(--muted); font-variant-numeric: tabular-nums; }
+    /* Beside the line where there is room, else under it, across the card. */
+    .printActs { flex: 1 0 auto; display: flex; align-items: center; gap: var(--s-2); }
+    .printActs :is(.primary, .ghost) { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; text-decoration: none; }
+    .printDismiss {
+      width: var(--control);
+      height: var(--control);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+      border: 0;
+      border-radius: var(--r-s);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    @media (hover: hover) { .printDismiss:hover { color: var(--text); background: var(--bar-fill); } }
+    :root:not([data-input="pointer"]) :is(.printDismiss, .printActs .ghost):focus-visible { box-shadow: 0 0 0 2px var(--card), 0 0 0 4px var(--accent); }
+    @media (prefers-reduced-motion: reduce) { #printsCard { transition: none; } }
     /* While files are dragged over the desktop, what a drop will do
        (docs/design/2026-10-23-drop-pastes-and-clipboard-summary.md, 1):
        over the stage, which is the whole window, under the bar, and
@@ -3239,6 +3307,21 @@
                 <div class="choices" id="devMicChoices" role="radiogroup" aria-label="Microphone" data-when="session"></div>
               </div>
               <select id="devMicSelect" class="sel" hidden></select>
+              </div>
+              <!-- The printer (docs/design/2026-12-27-printing-to-this-computer.md,
+                   4): one switch, the connection's as the two above are, off
+                   until turned on. What is printed waits on a card over the
+                   remote desktop (#prints). -->
+              <div class="pgroup devGroup" id="devPrinter">
+              <h4 class="ghead">Printer <button type="button" class="help" id="printerHelpBtn" aria-expanded="false" aria-controls="printerHelp" aria-label="About printing to this computer"><span aria-hidden="true">?</span></button> <span class="scope" data-conn="card">This connection</span></h4>
+              <div class="helpPop" id="printerHelp" hidden></div>
+              <div class="boxed">
+                <label class="prow" for="devPrinterShare">
+                  <span class="rowtext"><span class="title">Print to this computer</span>
+                    <span class="subtitle" id="devPrinterLine"></span></span>
+                  <span class="toggle"><input type="checkbox" id="devPrinterShare" role="switch" /><span class="switch" aria-hidden="true"></span></span>
+                </label>
+              </div>
               </div>
               <!-- USB devices (the design, 5): each picked once in the
                    browser's own chooser; the devices shared, each with
@@ -4118,6 +4201,16 @@
       <span id="quietToastWords"><span id="quietToastTitle"></span><span id="quietToastLine"></span></span>
     </div>
   </div>
+  <!-- What was printed on the remote desktop, a row a print with Open,
+       Save and a cross (docs/design/2026-12-27-printing-to-this-computer.md,
+       4). Nothing opens or saves but by a press here; the bar's live region
+       says a print has come. -->
+  <div id="prints" role="group" aria-labelledby="printsTitle" data-shown="false" hidden>
+    <div id="printsCard">
+      <div id="printsHead"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6V2h7v4M4.5 11.5h-2v-5h11v5h-2M4.5 9.5h7V14h-7z"></path></svg><span id="printsTitle"></span></div>
+      <ul id="printsList"></ul>
+    </div>
+  </div>
   <!-- What a phone's keyboard types into: read by difference and put back
        (softKeyDiff), never kept. Outside the bar, which its focus would
        hold out. -->
@@ -4181,7 +4274,7 @@
              layoutChoiceInSession, twoMonitorsHidden, fitTimes, FIT_TO_WINDOW, sizeRow, MORE_SPACE_NAMES, moreSpaceAmounts, sizeLine, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
-    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
+    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, printerHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
              clipboardAutoOption, scopeChip, commitLink, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
@@ -4197,6 +4290,7 @@
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
              presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
     import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
+    import { PRINTER_NAME, printerLine, printTray, printsTitle, printLine, printOpenLink, printCardPlace } from './input.mjs';
     import { cameraEncodes, deviceSupport, NO_DEVICES, deviceGroup, sharedAgainLine, sharedStartLine, notSharedLine, shareStartLine, deviceGone, devicesMarker, cameraTypesKept, cameraTypesOffered, sameCameraTypes, MIC_LISTENING_NEWS,
              deviceChoices, deviceFailure, cameraLine, microphoneLine, micLevelBars, MIC_LEVEL_BARS, usbDeviceName, usbNote, usbFailure,
              usbLine, usbInFlight, deviceLogLine, cameraName, deviceCounts, micNewsDue } from './input.mjs';
@@ -5809,6 +5903,7 @@
       showBarTab(glided);
       showBarLine(glided);
       placeQuietToast(false);
+      placePrints();
     }
     /// Each of the bar's menus, opened sideways from a standing bar, level
     /// with its button and moved up only as far as the window needs; the
@@ -8464,6 +8559,12 @@
     const devUsbSaidEl = document.getElementById('devUsbSaid');
     const devUsbAddEl = document.getElementById('devUsbAdd');
     const devUsbNoteEl = document.getElementById('devUsbNote');
+    const devPrinterShareEl = document.getElementById('devPrinterShare');
+    const devPrinterLineEl = document.getElementById('devPrinterLine');
+    const printsEl = document.getElementById('prints');
+    const printsCardEl = document.getElementById('printsCard');
+    const printsTitleEl = document.getElementById('printsTitle');
+    const printsListEl = document.getElementById('printsList');
     const devicesMarkerEl = document.getElementById('devicesMarker');
     const devicesMarkerWhyEl = document.getElementById('devicesMarkerWhy');
     const drawCameraChoices = choiceList(devCameraSelectEl, document.getElementById('devCameraChoices'), 'devCameraChoice');
@@ -8483,15 +8584,17 @@
     /// group can do (deviceGroups).
     let devAsked = { ...NO_DEVICES };
     let devAllScreens = false;
-    /// What the session's connection shares (the design, 11): Share camera
-    /// and Share microphone as the person left them, read off the card at
+    /// What the session's connection shares (the design, 11): Share camera,
+    /// Share microphone and Print to this computer as the person left them, read off the card at
     /// Connect and theirs to change during the session, the connection
     /// storing each change (shareSwitched). While one is on, the page shares
     /// the device whenever it can, at each sign-in of the session
     /// (shareWished); its line says what became of it.
-    const NOT_SHARING = { camera: false, microphone: false };
+    const NOT_SHARING = { camera: false, microphone: false, printer: false };
+    /// Where a connection stores each of the three switches.
+    const SHARE_KEYS = { camera: 'shareCamera', microphone: 'shareMicrophone', printer: 'sharePrinter' };
     let devWish = { ...NOT_SHARING };
-    /// The same two before connecting, the card's own: the chosen
+    /// The same three before connecting, the card's own: the chosen
     /// connection's as stored, or a typed target's until its session goes
     /// live (showSettings, cardSettings), with the camera and the
     /// microphone the connection uses, '' the browser's own choice.
@@ -8519,7 +8622,7 @@
     /// Why the page last could not share each by itself, as its notice
     /// said it: a sign-in of several logins fails the same way at each, and
     /// says it once a session.
-    const NOTHING_SAID = { camera: '', microphone: '' };
+    const NOTHING_SAID = { camera: '', microphone: '', printer: '' };
     let devNoticed = { ...NOTHING_SAID };
     /// One count for every share begun, so an open the browser answers
     /// after its switch went off, or after the session ended, shares nothing.
@@ -8541,6 +8644,23 @@
     const MIC_OFF = { state: 'off', why: '', opening: 0, deviceId: '', byHand: false };
     let micEngine = null;
     let mic = { ...MIC_OFF, held: false, listening: false, format: null, framesPerPacket: 0, newsAt: null };
+    /// The printer (docs/design/2026-12-27-printing-to-this-computer.md):
+    /// whether the remote desktop has it (printerLine's states) and whether
+    /// the person turned it on in this session, the ids the page counts for
+    /// the wasm, and what was printed (printTray): each document a blob URL
+    /// typed application/pdf whatever its bytes, which only a press opens or
+    /// saves.
+    const PRINTER_OFF = { state: 'off', byHand: false };
+    let printer = { ...PRINTER_OFF };
+    let printerIds = 0;
+    let printsHideTimer = null;
+    /// The card's rows as drawn, each with its Open, by the print's id.
+    const printRows = new Map();
+    const prints = printTray({
+      makeUrl: (parts) => URL.createObjectURL(new Blob(parts, { type: 'application/pdf' })),
+      letGo: (url) => URL.revokeObjectURL(url),
+      letGoLater: (url) => window.setTimeout(() => URL.revokeObjectURL(url), SAVED_URL_MS),
+    });
     /// USB devices shared this session, by the id the page gave each: its
     /// WebUSB device, its name, state and runner, and its requests in
     /// flight; the devices this browser was allowed before, kept across
@@ -8575,17 +8695,17 @@
     /// the remote desktop has not opened.
     function deviceGroups() {
       const session = { live: Boolean(controller), allScreens: devAllScreens, asked: devAsked, ready: devReady };
-      return { camera: deviceGroup('camera', session), microphone: deviceGroup('microphone', session), usb: deviceGroup('usb', session) };
+      return { camera: deviceGroup('camera', session), microphone: deviceGroup('microphone', session), usb: deviceGroup('usb', session), printer: deviceGroup('printer', session) };
     }
 
-    /// The same before connecting (the design, 11): the two switches a
+    /// The same before connecting (the design, 11): the three switches a
     /// connection stores, for use wherever this browser can share the
     /// device and the card's Desktop size is not Use all screens. The
     /// control is read by its id: this runs at the page's load, before the
     /// card's own names are made.
     function cardDeviceGroups() {
       const card = { card: true, allScreens: document.getElementById('display').value === ALL_SCREENS, asked: deviceSupport(window, cameraH264) };
-      return { camera: deviceGroup('camera', card), microphone: deviceGroup('microphone', card) };
+      return { camera: deviceGroup('camera', card), microphone: deviceGroup('microphone', card), printer: deviceGroup('printer', card) };
     }
 
     /// What is shared now, for the groups, a reconnect and Statistics.
@@ -8611,13 +8731,14 @@
       devicesMarkerEl.hidden = mark.hidden;
       if (!sessionEl.hidden) placeBar();
     }
-    /// The two switches before connecting (the design, 11): each as its
+    /// The three switches before connecting (the design, 11): each as its
     /// connection stores it, for use where this browser can share the
     /// device, its line what it does, or why it cannot be turned on. One
     /// that is on can always be turned off.
     function drawCardDevices() {
       const can = cardDeviceGroups();
-      for (const [kind, shareEl, lineEl] of [['camera', devCameraShareEl, devCameraLineEl], ['microphone', devMicShareEl, devMicLineEl]]) {
+      for (const [kind, shareEl, lineEl] of [['camera', devCameraShareEl, devCameraLineEl], ['microphone', devMicShareEl, devMicLineEl],
+        ['printer', devPrinterShareEl, devPrinterLineEl]]) {
         shareEl.checked = chosenShare[kind];
         shareEl.disabled = !can[kind].usable && !chosenShare[kind];
         lineEl.textContent = can[kind].usable ? shareStartLine(kind) : can[kind].why;
@@ -8626,14 +8747,14 @@
       devCameraPreviewEl.hidden = true;
       devMicLevelEl.hidden = true;
     }
-    /// The three groups of Settings' Devices as the session has them: each
+    /// The four groups of Settings' Devices as the session has them: each
     /// there for the whole session, its Add a device for use where the group
     /// can do something (deviceGroups), and its line its state, or, with
     /// nothing to say of a device, why the group can do nothing, or what its
     /// switch does. A switch is what the connection is set to share
     /// (devWish), never what happens to be shared: one that is on can always
     /// be turned off, and one that is off is for use where its device can be
-    /// shared now. Before connecting, with no session on screen, the two
+    /// shared now. Before connecting, with no session on screen, the three
     /// switches are the card's (drawCardDevices). The bar's mark is drawn
     /// either way.
     function drawDevices() {
@@ -8651,6 +8772,10 @@
       devMicLineEl.textContent = mic.state === 'off' && !mic.listening && !can.microphone.usable ? can.microphone.why : microphoneLine(mic);
       devMicLineEl.classList.toggle('warn', mic.state === 'failed');
       devMicLevelEl.hidden = !(shared.microphone && mic.held);
+      devPrinterShareEl.checked = devWish.printer;
+      devPrinterShareEl.disabled = !can.printer.usable && !devWish.printer;
+      devPrinterLineEl.textContent = printer.state === 'off' && !can.printer.usable ? can.printer.why : printerLine(printer);
+      devPrinterLineEl.classList.toggle('warn', printer.state === 'refused');
       // USB: why none can be added, in a box of its own over the devices
       // there are; Add a device only where one can be; and the note.
       devUsbWhyBoxEl.hidden = can.usb.usable;
@@ -8928,7 +9053,7 @@
       if (on && !can[kind].usable) { drawDevices(); return; }
       if (sessionEl.hidden) {
         chosenShare = { ...chosenShare, [kind]: on };
-        saveCardSettings(kind === 'camera' ? 'shareCamera' : 'shareMicrophone');
+        saveCardSettings(SHARE_KEYS[kind]);
         drawDevices();
         return;
       }
@@ -8938,14 +9063,14 @@
       // before is news again.
       devTried = { ...devTried, [kind]: true };
       devNoticed = { ...devNoticed, [kind]: '' };
-      if (kind === 'camera') cameraShare(on); else micShare(on);
+      if (kind === 'camera') cameraShare(on); else if (kind === 'printer') printerShare(on); else micShare(on);
     }
     /// What the session's connection shares of `kind` from here on, stored
     /// in it (keepSessionChange).
     function setWish(kind, on) {
       if (devWish[kind] === on) return;
       devWish = { ...devWish, [kind]: on };
-      keepSessionChange({ [kind === 'camera' ? 'shareCamera' : 'shareMicrophone']: on });
+      keepSessionChange({ [SHARE_KEYS[kind]]: on });
     }
     /// A share that came to nothing. One the person just turned on puts
     /// its switch back off, as they see it happen, and that is what the
@@ -8954,12 +9079,13 @@
     /// change, and is said as a notice: something asked for did not happen.
     function shareFailed(kind, auto) {
       if (!auto) { setWish(kind, false); return; }
-      const why = kind === 'camera' ? camera.why : mic.why;
+      const why = kind === 'camera' ? camera.why : kind === 'printer' ? printerLine(printer) : mic.why;
       if (devNoticed[kind] === why) return;
       devNoticed = { ...devNoticed, [kind]: why };
       sayOnBar(notSharedLine(kind, why), 'notice');
     }
     devCameraShareEl.addEventListener('change', () => shareSwitched('camera', devCameraShareEl.checked));
+    devPrinterShareEl.addEventListener('change', () => shareSwitched('printer', devPrinterShareEl.checked));
     // Another camera chosen: the connection's from here on, and while one
     // is shared that one goes and this one comes, under a new id.
     devCameraSelectEl.addEventListener('change', () => {
@@ -9461,6 +9587,151 @@
       drawDevices();
     }
 
+    // ── Printing to this computer (docs/design/2026-12-27-printing-to-this-computer.md) ──
+    /// The printer put on the remote desktop or taken off it. Core holds it
+    /// until the server asks for devices, so it goes at once, `auto` where
+    /// the page does it by itself at a sign-in.
+    function printerShare(on, auto = false) {
+      const there = printer.state === 'waiting' || printer.state === 'shared';
+      if (!on) {
+        if (there && controller) { try { controller.unshare_printer(); } catch (_) { /* the session is gone */ } }
+        if (there) pageLog('info', deviceLogLine('printer', { kind: 'unshared' }));
+        printsCut();
+        printer = { ...PRINTER_OFF };
+      } else if (controller && !there) {
+        printerIds += 1;
+        printer = { state: 'waiting', byHand: !auto };
+        try { controller.share_printer(printerIds, PRINTER_NAME); } catch (_) { /* the session is gone */ }
+        pageLog('info', deviceLogLine('printer', { kind: 'shared' }));
+      }
+      drawDevices();
+    }
+    /// The wasm's printer events (js-contract): whether the remote desktop
+    /// took the printer, and what is printed on it, part by part. A part is
+    /// the person's document: it goes to the tray and nowhere else.
+    function onPrinter(event) {
+      const kind = event && event.kind;
+      if (kind === 'accepted' || kind === 'refused') {
+        pageLog('info', deviceLogLine('printer', event));
+        if (printer.state !== 'waiting') return;
+        const auto = !printer.byHand;
+        printer = { state: kind === 'accepted' ? 'shared' : 'refused', byHand: false };
+        if (kind === 'refused') shareFailed('printer', auto);
+        drawDevices();
+        return;
+      }
+      const { said, notice, log } = prints.event(event, new Date());
+      if (log) pageLog('info', deviceLogLine('printer', log));
+      if (said) sayOnBar(said, notice ? 'notice' : 'news');
+      if (log) drawPrints();
+    }
+    /// What was on its way as a sign-in or the printer went, dropped and
+    /// said: the rest of it will not come.
+    function printsCut() {
+      const { said } = prints.cut();
+      if (said) sayOnBar(said, 'notice');
+    }
+    /// The card: a row a print waiting, the newest on top, or gone with the
+    /// last of them. Rows there already stay as they are and where they are,
+    /// so a print that comes meanwhile moves no focus and no button under a
+    /// finger.
+    function drawPrints() {
+      const list = prints.list();
+      const had = printsEl.contains(document.activeElement);
+      const kept = new Set(list.map((print) => print.id));
+      // The last rows stay as they are while the card fades out.
+      if (list.length) {
+        for (const [id, drawn] of printRows) {
+          if (!kept.has(id)) { drawn.row.remove(); printRows.delete(id); }
+        }
+      }
+      for (const print of list) {
+        if (printRows.has(print.id)) continue;
+        const drawn = printRow(print);
+        printRows.set(print.id, drawn);
+        // On top: the card grows upward from its foot, so what is there
+        // already stays where it is.
+        printsListEl.insertBefore(drawn.row, printsListEl.children[0] || null);
+      }
+      // A key's press that took its own row away: the next print has the
+      // focus, or the desktop once there is none.
+      if (had && !list.length) canvas.focus();
+      else if (had && !printsEl.contains(document.activeElement)) printRows.get(list.at(-1).id).open.focus();
+      window.clearTimeout(printsHideTimer);
+      printsHideTimer = null;
+      if (list.length) {
+        printsTitleEl.textContent = printsTitle(list.length);
+        const first = printsEl.hidden;
+        printsEl.hidden = false;
+        placePrints();
+        // Its place and its first look flushed before it fades in.
+        if (first) void printsCardEl.offsetWidth;
+        printsEl.dataset.shown = 'true';
+      } else if (!printsEl.hidden) {
+        printsEl.dataset.shown = 'false';
+        printsHideTimer = window.setTimeout(() => {
+          printsHideTimer = null;
+          printsEl.hidden = true;
+          printRows.clear();
+          printsListEl.textContent = '';
+        }, 200);
+      }
+    }
+    /// A print's row: when it came and its size, then Open, a link to it in
+    /// a tab of its own where the browser shows and prints it, Save, a
+    /// download under the page's name for it, and the cross. Never by the
+    /// page itself: any program on the remote desktop can print.
+    function printRow(print) {
+      const row = document.createElement('li');
+      row.className = 'print';
+      const line = document.createElement('span');
+      line.className = 'printLine';
+      line.textContent = printLine(print);
+      const acts = document.createElement('span');
+      acts.className = 'printActs';
+      const open = printOpenLink(document, print.url);
+      open.addEventListener('click', () => prints.opened(print.id));
+      const save = document.createElement('button');
+      save.type = 'button';
+      save.className = 'ghost';
+      save.textContent = 'Save';
+      save.addEventListener('click', () => {
+        const link = saveLink(document, print.name, print.url);
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        prints.remove(print.id, 'saved');
+        drawPrints();
+      });
+      const dismiss = document.createElement('button');
+      dismiss.type = 'button';
+      dismiss.className = 'printDismiss';
+      dismiss.setAttribute('aria-label', 'Dismiss');
+      dismiss.innerHTML = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7"></path></svg>';
+      dismiss.addEventListener('click', () => { prints.remove(print.id, 'dismissed'); drawPrints(); });
+      acts.append(open, save, dismiss);
+      row.append(line, acts);
+      return { row, open };
+    }
+    // A press on the card takes no focus from the desktop, as on the bar.
+    for (const type of ['pointerdown', 'mousedown']) printsCardEl.addEventListener(type, (e) => e.preventDefault());
+    /// Where the card stands (printCardPlace), the bar's resting place kept
+    /// clear whether or not the bar is tucked, so it stands still as the bar
+    /// comes and goes.
+    function placePrints() {
+      if (printsEl.hidden) return;
+      const view = barView();
+      const barRect = barSpot && !sessionEl.hidden ? inLayout(barSpot.rect, view) : null;
+      const measure = () => printCardPlace({ view, bar: barRect, width: printsCardEl.offsetWidth, height: printsCardEl.offsetHeight });
+      // Twice: the room it is held to can change the size it measures.
+      let at = measure();
+      printsEl.style.setProperty('--prints-room', at.room + 'px');
+      printsEl.style.setProperty('--prints-high', at.high + 'px');
+      at = measure();
+      printsEl.style.setProperty('--prints-x', Math.round(at.left) + 'px');
+      printsEl.style.setProperty('--prints-y', Math.round(at.top) + 'px');
+    }
+
     // ── A session's end, a redirect and a reconnect ──
     /// Every camera and the microphone stopped and forgotten, and the USB
     /// devices let go but kept, for a Share without the chooser. `how` says
@@ -9483,6 +9754,11 @@
       cameraClose();
       micEngineClose();
       mic = { ...MIC_OFF, deviceId: mic.deviceId, held: false, listening: false, format: null, framesPerPacket: 0, newsAt: null };
+      // The printer goes with the sign-in, and what was on its way with it;
+      // the prints that came whole stay until the session's own end.
+      printer = { ...PRINTER_OFF };
+      if (how === 'end') prints.end(); else printsCut();
+      drawPrints();
       for (const u of usbShared.values()) usbLetGo(u);
       usbShared.clear();
       usbTally = { requests: 0, bytesIn: 0, bytesOut: 0 };
@@ -9492,13 +9768,18 @@
     }
     /// What the session's connection shares, shared by the page itself (the
     /// design, 11): the camera once its channel is ready, the microphone
-    /// from go-live, at each sign-in of the session, the first, a
-    /// redirect's and a reconnect's, once each (devTried), with the camera
+    /// and the printer from go-live, at each sign-in of the session, the
+    /// first, a redirect's and a reconnect's, once each (devTried), with the camera
     /// or microphone the connection remembers. The bar says what was shared,
     /// as shared again after the first sign-in, once it is; what could not
     /// be is a notice (shareFailed).
     async function shareWished(kind) {
       if (!controller || !devWish[kind] || devTried[kind] || !deviceGroups()[kind].usable) return;
+      if (kind === 'printer') {
+        devTried = { ...devTried, printer: true };
+        printerShare(true, true);
+        return;
+      }
       // Shared already, or on its way: nothing to do.
       const state = kind === 'camera' ? camera.state : mic.state;
       if (state === 'opening' || state === 'shared' || state === 'streaming') return;
@@ -9526,6 +9807,7 @@
     function devicesLive() {
       if (devReady.camera) shareWished('camera');
       shareWished('microphone');
+      shareWished('printer');
       if (devReady.usb) usbShareAgain();
       if (mic.listening) micStart();
       drawDevices();
@@ -9540,6 +9822,7 @@
       if (!controller) return;
       if (devReady.camera) shareWished('camera');
       shareWished('microphone');
+      shareWished('printer');
       drawDevices();
     }
 
@@ -9548,11 +9831,13 @@
     // closes it at its own press.
     registerMenu(devicesMarkerEl, sessionWinEl, () => openBarWindow('devices'), barWindowClosed, true);
 
-    /// Statistics' Devices, while anything is shared: states, formats and
-    /// counts, never what a device carries.
+    /// Statistics' Devices, while anything is shared or was printed: states,
+    /// formats, counts and sizes, never what a device carries.
     function devicesNumbers() {
       const shared = devicesShared();
-      if (!shared.camera && !shared.microphone && !shared.usb) return undefined;
+      const printed = prints.numbers();
+      const printing = printer.state !== 'off' || printed.prints > 0;
+      if (!shared.camera && !shared.microphone && !shared.usb && !printing) return undefined;
       const out = {};
       if (shared.camera) {
         const k = deviceCounts(camSharer);
@@ -9566,6 +9851,7 @@
           silence: k.silence ?? k.silencePackets, level };
       }
       if (shared.usb) out.usb = { devices: shared.usb, ...usbTally };
+      if (printing) out.printer = { state: printerLine(printer), ...printed };
       return out;
     }
 
@@ -9784,10 +10070,10 @@
     // (the maintainer's asks of 2026-10-29 and 2026-11-05).
     const HELP_BUBBLES = [['desktopSizeHelpBtn', 'desktopSizeHelp'], ['allScreensHelpBtn', 'allScreensHelp'], ['clipboardHelpBtn', 'clipboardHelp'],
       ['swapKeysHelpBtn', 'swapKeysHelp'], ['isoKeysHelpBtn', 'isoKeysHelp'], ['typingHelpBtn', 'typingHelp'],
-      ['clipShowHelpBtn', 'clipShowHelp'], ['soundHelpBtn', 'soundHelp'], ['devicesHelpBtn', 'devicesHelp']];
+      ['clipShowHelpBtn', 'clipShowHelp'], ['soundHelpBtn', 'soundHelp'], ['devicesHelpBtn', 'devicesHelp'], ['printerHelpBtn', 'printerHelp']];
     // The Clipboard button's names the row's drag only where a row drags.
     for (const [paras, ids] of [[swapKeysHelp(), ['swapKeysHelp']], [isoKeysHelp(), ['isoKeysHelp']],
-      [typingHelp(), ['typingHelp']], [soundHelp(), ['soundHelp']], [devicesHelp(), ['devicesHelp']],
+      [typingHelp(), ['typingHelp']], [soundHelp(), ['soundHelp']], [devicesHelp(), ['devicesHelp']], [printerHelp(), ['printerHelp']],
       [clipShowHelp(dragsFilesOut(navigator)), ['clipShowHelp']]]) {
       for (const id of ids) {
         for (const words of paras) {
@@ -11267,7 +11553,7 @@
       // What the connection shares of this computer's devices, and which
       // camera and microphone (the devices' design, 11): the card's own
       // values, with no control on the card itself, drawn in Devices.
-      chosenShare = { camera: stored.shareCamera === true, microphone: stored.shareMicrophone === true };
+      chosenShare = { camera: stored.shareCamera === true, microphone: stored.shareMicrophone === true, printer: stored.sharePrinter === true };
       chosenCameraDevice = stored.cameraDevice;
       chosenMicDevice = stored.microphoneDevice;
       chosenCameraTypes = stored.cameraTypes;
@@ -11287,7 +11573,7 @@
         clipboardControls: clipboardControlsEl.value, clipboardAuto: clipboardAutoEl.checked,
         clipboardLimit: normaliseClipboardLimit(clipboardLimitEl.value),
         reconnect: reconnectEl.checked, typing: typingEl.value, ...cardFiles(),
-        shareCamera: chosenShare.camera, shareMicrophone: chosenShare.microphone,
+        shareCamera: chosenShare.camera, shareMicrophone: chosenShare.microphone, sharePrinter: chosenShare.printer,
         cameraDevice: chosenCameraDevice, microphoneDevice: chosenMicDevice, cameraTypes: chosenCameraTypes,
       };
     }
@@ -15558,7 +15844,7 @@
       // docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
       if (!reconnecting) {
         devicesEnded('end');
-        devWish = { camera: ran.shareCamera === true, microphone: ran.shareMicrophone === true };
+        devWish = { camera: ran.shareCamera === true, microphone: ran.shareMicrophone === true, printer: ran.sharePrinter === true };
         camera = { ...camera, deviceId: ran.cameraDevice };
         mic = { ...mic, deviceId: ran.microphoneDevice };
         devCameraTypes = ran.cameraTypes;
@@ -15580,9 +15866,12 @@
         // Use all screens for now (devicesAsked): asking shares nothing
         // (docs/design/2026-12-03-camera-microphone-and-usb.md, 2).
         camera: devices.camera, microphone: devices.microphone, usb: devices.usb,
+        // And, wherever it is not Use all screens, the channel a printer
+        // would come on, so that Print to this computer acts at once.
+        printer: devices.printer,
         onBitmap, onH264, onPicture, onAudio,
         onPointerHide, onPointerCached, onPointerUpdate,
-        onResize, onStatus, onClipboard, onCamera, onMicrophone, onUsb,
+        onResize, onStatus, onClipboard, onCamera, onMicrophone, onUsb, onPrinter,
       }, {
         live(c) {
           controller = c;

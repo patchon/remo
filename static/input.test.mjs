@@ -4109,6 +4109,12 @@ test('saveLink: the link a Save hands the browser, whose click goes no further t
   eq(stopped, 1, 'the click stays with the link');
 });
 
+test('printOpenLink: a print opens in a tab of its own, with no hold on the page', () => {
+  const doc = { createElement: (tag) => ({ tag }) };
+  const link = input.printOpenLink(doc, 'blob:x');
+  eq([link.tag, link.href, link.target, link.rel, link.textContent], ['a', 'blob:x', '_blank', 'noopener', 'Open']);
+});
+
 test('stageDropEffect: the stage takes a drop of files alone, and only where one is taken', () => {
   // The same amendment: a row of the box dragged and dropped back on the
   // page carries no files, so its operation is none, the drag ends as none
@@ -13183,18 +13189,18 @@ testAsync('cameraEncodes asks the encoder about H.264 once, and is false for any
 test('deviceSupport asks for each device only where this browser can serve it', () => {
   const win = (over = {}) => ({
     navigator: { mediaDevices: { getUserMedia() {} }, usb: { requestDevice() {} } },
-    VideoEncoder: function VideoEncoder() {}, AudioWorkletNode: function AudioWorkletNode() {}, ...over,
+    VideoEncoder: function VideoEncoder() {}, AudioWorkletNode: function AudioWorkletNode() {}, URL: { createObjectURL() {} }, ...over,
   });
-  eq(input.deviceSupport(win(), true), { camera: true, microphone: true, usb: true }, 'Chrome on a desktop');
-  eq(input.deviceSupport(win(), false), { camera: false, microphone: true, usb: true }, 'an encoder without H.264: no camera');
-  eq(input.deviceSupport(win({ VideoEncoder: undefined }), true), { camera: false, microphone: true, usb: true }, 'no VideoEncoder');
-  eq(input.deviceSupport(win({ AudioWorkletNode: undefined }), true), { camera: true, microphone: false, usb: true }, 'no AudioWorklet');
-  eq(input.deviceSupport(win({ navigator: { usb: { requestDevice() {} } } }), true), { camera: false, microphone: false, usb: true },
+  eq(input.deviceSupport(win(), true), { camera: true, microphone: true, usb: true, printer: true }, 'Chrome on a desktop');
+  eq(input.deviceSupport(win(), false), { camera: false, microphone: true, usb: true, printer: true }, 'an encoder without H.264: no camera');
+  eq(input.deviceSupport(win({ VideoEncoder: undefined }), true), { camera: false, microphone: true, usb: true, printer: true }, 'no VideoEncoder');
+  eq(input.deviceSupport(win({ AudioWorkletNode: undefined }), true), { camera: true, microphone: false, usb: true, printer: true }, 'no AudioWorklet');
+  eq(input.deviceSupport(win({ navigator: { usb: { requestDevice() {} } } }), true), { camera: false, microphone: false, usb: true, printer: true },
      'no getUserMedia (off a secure context): neither camera nor microphone');
-  eq(input.deviceSupport(win({ navigator: { mediaDevices: { getUserMedia() {} } } }), true), { camera: true, microphone: true, usb: false },
+  eq(input.deviceSupport(win({ navigator: { mediaDevices: { getUserMedia() {} } } }), true), { camera: true, microphone: true, usb: false, printer: true },
      'no WebUSB (Firefox, Safari)');
-  eq(input.deviceSupport(undefined, true), { camera: false, microphone: false, usb: false }, 'no window');
-  eq(input.NO_DEVICES, { camera: false, microphone: false, usb: false }, 'Use all screens asks for none');
+  eq(input.deviceSupport(undefined, true), { camera: false, microphone: false, usb: false, printer: false }, 'no window');
+  eq(input.NO_DEVICES, { camera: false, microphone: false, usb: false, printer: false }, 'Use all screens asks for none');
 });
 
 test('deviceGroup says whether a device can be shared in this session, and why where it cannot', () => {
@@ -13222,7 +13228,201 @@ test('deviceGroup says whether a device can be shared in this session, and why w
        { usable: false, reason: 'all-screens', why: 'Devices cannot be shared in Use all screens' }, kind);
   }
   eq(input.deviceGroup('camera', undefined), { usable: false, reason: 'offline', why: 'Not connected to the remote desktop' }, 'nothing given');
-  eq(input.deviceGroup('printer', session()), { usable: false, reason: 'browser', why: '' }, 'no such device');
+  eq(input.deviceGroup('scanner', session()), { usable: false, reason: 'browser', why: '' }, 'no such device');
+  // The printer (docs/design/2026-12-27-printing-to-this-computer.md, 4)
+  // goes ahead of the server's word, as the microphone does: core holds it
+  // until the server asks for devices.
+  const printer = { ...all, printer: true };
+  eq(input.deviceGroup('printer', session({ asked: printer, ready: none })), { usable: true, reason: '', why: '' });
+  eq(input.deviceGroup('printer', session()), { usable: false, reason: 'browser', why: 'This browser cannot take what is printed' });
+  eq(input.deviceGroup('printer', session({ asked: printer, live: false })).why, 'Not connected to the remote desktop');
+  eq(input.deviceGroup('printer', { card: true, asked: printer, allScreens: true }).reason, 'all-screens');
+});
+
+test('printerLine says what the switch does, and once on, whether the remote desktop has the printer', () => {
+  eq(input.printerLine({ state: 'off' }), 'What you print on the remote desktop comes here as a PDF');
+  eq(input.printerLine({ state: 'waiting' }), 'The remote desktop has not taken the printer yet');
+  eq(input.printerLine({ state: 'shared' }), 'Print to the printer named remo on the remote desktop');
+  eq(input.printerLine({ state: 'refused' }), 'The remote desktop takes no printer');
+  eq(input.printerLine(undefined), input.printerLine({ state: 'off' }));
+  eq(input.shareStartLine('printer'), 'Each session starts with the printer there');
+  eq(input.notSharedLine('printer', input.printerLine({ state: 'refused' })), 'Not printing to this computer: the remote desktop takes no printer');
+});
+
+const bytesOf = (text) => new TextEncoder().encode(text);
+const PDF = '%PDF-1.7\n1 0 obj\nhunter2\nendobj\n%%EOF\n';
+
+test('pdfWhole takes a document that begins as a PDF and has its end marker, however it is cut', () => {
+  const whole = bytesOf(PDF);
+  eq(input.pdfWhole([whole]), true);
+  // Cut anywhere, the header and the marker among the places.
+  for (let at = 0; at <= whole.length; at++) eq(input.pdfWhole([whole.slice(0, at), whole.slice(at)]), true, 'cut at ' + at);
+  eq(input.pdfWhole([...whole].map((b) => Uint8Array.of(b))), true, 'a byte at a time');
+  eq(input.pdfWhole([whole.slice(0, whole.length - 8)]), false, 'cut before its end');
+  eq(input.pdfWhole([whole.slice(1)]), false, 'no header');
+  eq(input.pdfWhole([bytesOf('<html>%PDF-%%EOF')]), false, 'a header that is not the beginning');
+  // The marker within the last 1024 bytes, as readers look for it.
+  eq(input.pdfWhole([whole, new Uint8Array(1000)]), true);
+  eq(input.pdfWhole([whole, new Uint8Array(1025)]), false);
+  for (const none of [[], [new Uint8Array(0)], undefined]) eq(input.pdfWhole(none), false);
+});
+
+test('printName is the time it was printed, in a name every system can save', () => {
+  eq(input.printName(new Date(2026, 11, 27, 21, 57, 40)), 'Print 2026-12-27 21.57.pdf');
+  eq(input.printName(new Date(2027, 0, 2, 3, 4)), 'Print 2027-01-02 03.04.pdf');
+});
+
+test('printsTitle and printLine say how many prints wait, when each came and its size', () => {
+  eq([1, 2, 12].map(input.printsTitle), ['Your print is ready', '2 prints are ready', '12 prints are ready']);
+  eq(input.printLine({ at: new Date(2026, 11, 27, 21, 7), bytes: 42499 }), 'Printed 21:07, 41.5 KiB');
+});
+
+/// What a tray answers of the bar's words, its line for Logs apart.
+const heard = ({ said, notice }) => ({ said, notice });
+/// A tray whose URLs are counted and whose letting go is recorded.
+const trayOf = (over = {}) => {
+  const made = []; const gone = []; const later = [];
+  const tray = input.printTray({ makeUrl: (parts) => { made.push(parts); return 'blob:' + made.length; }, letGo: (url) => gone.push(url), letGoLater: (url) => later.push(url), ...over });
+  const at = new Date(2026, 11, 27, 21, 57);
+  const job = (n, text = PDF) => {
+    tray.event({ kind: 'started', job: n }, at);
+    tray.event({ kind: 'data', job: n, bytes: bytesOf(text) }, at);
+    return heard(tray.event({ kind: 'ended', job: n }, at));
+  };
+  return { tray, made, gone, later, at, job };
+};
+
+test('printTray: a whole print waits on the card, byte for byte, until it is saved or dismissed', () => {
+  const { tray, made, gone, later, at } = trayOf();
+  eq(heard(tray.event({ kind: 'started', job: 1 }, at)), { said: '', notice: false });
+  const text = bytesOf(PDF);
+  tray.event({ kind: 'data', job: 1, bytes: text.slice(0, 9) }, at);
+  eq(tray.list(), [], 'not before its end');
+  tray.event({ kind: 'data', job: 1, bytes: text.slice(9) }, at);
+  eq(heard(tray.event({ kind: 'ended', job: 1 }, at)), { said: 'Your print is ready', notice: false });
+  eq(tray.list().map(({ id, name, bytes, url }) => ({ id, name, bytes, url })), [{ id: 1, name: 'Print 2026-12-27 21.57.pdf', bytes: text.length, url: 'blob:1' }]);
+  eq(new TextDecoder().decode(new Uint8Array(made[0].flatMap((p) => [...p]))), PDF, 'the document as it was sent');
+  eq(tray.numbers(), { prints: 1, bytes: text.length });
+  // Saved: off the card, its URL alive a while for the download to read.
+  tray.remove(1, 'saved');
+  eq([tray.list(), gone, later], [[], [], ['blob:1']]);
+  tray.remove(1, 'saved');
+  eq(later, ['blob:1'], 'once');
+});
+
+test('printTray: a print dismissed goes at once, but one opened stays for its tab until its room is needed', () => {
+  // The tab's own Save reads the URL again (measured in Chrome 158).
+  const { tray, gone, later, job } = trayOf({ cap: 3 * PDF.length + 10 });
+  job(1); job(2); job(3);
+  tray.opened(2);
+  eq(tray.list().map((p) => [p.id, p.opened]), [[1, false], [2, true], [3, false]], 'an opened print can still be saved');
+  tray.remove(1, 'dismissed'); tray.remove(2, 'dismissed');
+  eq([tray.list().map((p) => p.id), gone], [[3], ['blob:1']]);
+  job(4);
+  eq([tray.list().map((p) => p.id), gone], [[3, 4], ['blob:1']], 'room for it still');
+  job(5);
+  eq([tray.list().map((p) => p.id), gone], [[3, 4, 5], ['blob:1', 'blob:2']], 'the opened one gives way');
+  eq(later, []);
+});
+
+test('printTray: what does not fit, is unfinished or fails is dropped and said', () => {
+  const { tray, made, job, at } = trayOf({ cap: 2 * PDF.length + 10 });
+  job(1); job(2);
+  tray.event({ kind: 'started', job: 3 }, at);
+  eq(heard(tray.event({ kind: 'data', job: 3, bytes: bytesOf(PDF) }, at)), { said: input.PRINT_NO_ROOM, notice: true });
+  eq(heard(tray.event({ kind: 'data', job: 3, bytes: bytesOf(PDF) }, at)), { said: '', notice: false }, 'said once');
+  eq(heard(tray.event({ kind: 'ended', job: 3 }, at)), { said: '', notice: false });
+  tray.remove(1, 'dismissed');
+  eq(job(4, PDF.slice(0, 20)), { said: input.PRINT_UNFINISHED, notice: true });
+  eq(job(5, '<script>alert(1)</script>'), { said: input.PRINT_UNFINISHED, notice: true });
+  eq(made.length, 2, 'no URL is made of anything else');
+  for (const [why, said] of [['too-large', input.PRINT_TOO_LARGE], ['lost', input.PRINT_CUT], ['removed', input.PRINT_CUT]]) {
+    tray.event({ kind: 'started', job: 6 }, at);
+    eq(heard(tray.event({ kind: 'failed', job: 6, why }, at)), { said, notice: true }, why);
+  }
+  eq(heard(tray.event({ kind: 'failed', job: 6, why: 'lost' }, at)), { said: '', notice: false }, 'a job already over');
+  eq(heard(tray.event({ kind: 'too-many' }, at)), { said: input.PRINT_TOO_MANY, notice: true });
+  eq(tray.list().map((p) => p.id), [2]);
+  for (const junk of [undefined, null, {}, { kind: 'data', job: 9, bytes: 'x' }, { kind: 'toString' }]) eq(heard(tray.event(junk, at)), { said: '', notice: false });
+});
+
+test('printTray: a job sent a byte at a time costs its bytes, and a card holds so many prints', () => {
+  const { tray, made, job, at } = trayOf();
+  const text = bytesOf(PDF + ' '.repeat(5000) + '%%EOF');
+  tray.event({ kind: 'started', job: 1 }, at);
+  for (const b of text) tray.event({ kind: 'data', job: 1, bytes: Uint8Array.of(b) }, at);
+  tray.event({ kind: 'ended', job: 1 }, at);
+  eq([made[0].length, made[0][0].length], [1, text.length], 'one piece, not five thousand');
+  for (let n = 2; n <= input.PRINTS_WAITING_MOST; n++) job(n);
+  eq(tray.list().length, input.PRINTS_WAITING_MOST);
+  eq(job(99), { said: input.PRINT_NO_ROOM, notice: true });
+  eq(tray.list().length, input.PRINTS_WAITING_MOST);
+});
+
+test('printTray: a session lost cuts what was on its way and keeps what is whole; its end clears the card', () => {
+  const { tray, gone, job, at } = trayOf();
+  job(1); job(2); tray.opened(2);
+  eq(heard(tray.cut()), { said: '', notice: false }, 'nothing under way');
+  tray.event({ kind: 'started', job: 3 }, at);
+  eq(heard(tray.cut()), { said: input.PRINT_CUT, notice: true });
+  eq(tray.list().map((p) => p.id), [1, 2]);
+  // The next session counts its jobs from the start.
+  eq(job(1).said, 'Your print is ready');
+  eq(tray.list().map((p) => p.id), [1, 2, 3], 'ids are the page\'s own');
+  tray.event({ kind: 'started', job: 2 }, at);
+  tray.end();
+  eq([tray.list(), gone, tray.numbers()], [[], ['blob:1', 'blob:3'], { prints: 0, bytes: 0 }], 'the opened one stays for its tab');
+  eq(heard(tray.cut()), { said: '', notice: false });
+});
+
+test('printTray: two prints of one minute are saved under two names, whatever became of the first', () => {
+  // Found by the live check on 2026-12-28: two documents printed a second
+  // apart had one name, and the second saved took the first one's place.
+  const { tray, at, job } = trayOf();
+  job(1);
+  job(2);
+  const name = input.printName(at);
+  eq(tray.list().map((p) => p.name), [name, name.replace('.pdf', ' (2).pdf')]);
+  for (const p of tray.list()) tray.remove(p.id, 'saved');
+  job(3);
+  eq(tray.list()[0].name, name.replace('.pdf', ' (3).pdf'), 'the first two are files by now');
+});
+
+test("printTray: Logs hears of a job's number, size and end, never its bytes", () => {
+  const { tray, at } = trayOf();
+  eq(tray.event({ kind: 'started', job: 7 }, at).log, { kind: 'started', job: 7 });
+  eq(tray.event({ kind: 'data', job: 7, bytes: bytesOf(PDF) }, at).log, null);
+  eq(tray.event({ kind: 'ended', job: 7 }, at).log, { kind: 'ended', job: 7, size: PDF.length });
+  tray.event({ kind: 'started', job: 8 }, at);
+  eq(tray.event({ kind: 'ended', job: 8 }, at).log, { kind: 'dropped', job: 8, why: 'unfinished' });
+});
+
+test('printCardPlace: the bottom right corner of what shows, clear of a bar lying or standing there', () => {
+  const view = { width: 1280, height: 800, shift: { x: 0, y: 0 } };
+  const card = { width: 300, height: 100 };
+  const place = (bar, over = {}) => input.printCardPlace({ view, bar, ...card, ...over });
+  eq(place(null), { left: 964, top: 684, room: 1248, high: 768 });
+  eq(place({ x: 400, y: 752, width: 480, height: 40 }), { left: 964, top: 684, room: 1248, high: 768 }, 'a bar in the middle is no neighbour');
+  eq(place({ x: 700, y: 752, width: 480, height: 40 }).top, 636, 'above a bar that lies under it');
+  eq(place({ x: 1232, y: 200, width: 40, height: 592 }).left, 916, 'beside a column that stands there');
+  // A phone: the bar as wide as the window, a visual viewport of its own.
+  const phone = { view: { width: 400, height: 500, shift: { x: 0, y: 30 } }, width: 500, height: 600 };
+  eq(input.printCardPlace({ ...phone, bar: { x: 8, y: 482, width: 384, height: 40 } }), { left: 16, top: 46, room: 368, high: 420 }, 'no wider and no taller than its room');
+  eq(input.printCardPlace({ ...phone, bar: { x: 8, y: 38, width: 384, height: 40 } }), { left: 16, top: 94, room: 368, high: 420 }, 'under a bar on the top edge');
+});
+
+test('deviceLogLine for the printer says states, jobs, counts and sizes, never what is printed', () => {
+  const line = (event) => input.deviceLogLine('printer', event);
+  eq(line({ kind: 'shared' }), 'printer put on the remote desktop');
+  eq(line({ kind: 'unshared' }), 'printer taken off the remote desktop');
+  eq(line({ kind: 'accepted' }), 'printer: the remote desktop took it');
+  eq(line({ kind: 'refused', reason: 'the server refused it with status 0xc00000bb' }), 'printer: not taken: the server refused it with status 0xc00000bb');
+  eq(line({ kind: 'started', job: 3 }), 'print 3 began');
+  eq(line({ kind: 'ended', job: 3, size: 42499, bytes: bytesOf('hunter2') }), 'print 3 came whole, 41.5 KiB');
+  eq(line({ kind: 'dropped', job: 3, why: 'unfinished' }), 'print 3 dropped: unfinished');
+  eq(line({ kind: 'failed', job: 3, why: 'too-large' }), 'print 3 failed: too-large');
+  eq(line({ kind: 'too-many' }), 'print refused: too many at once');
+  eq(line({ kind: 'hunter2 <b>' }), 'printer event hunterb');
 });
 
 test("usbNote says what a browser cannot share as USB, or who takes USB devices where this remote desktop does not", () => {
@@ -13252,7 +13452,7 @@ test('deviceGroup before connecting: the switch a connection stores can be set w
   eq(input.deviceGroup('camera', card({ allScreens: true })), { usable: false, reason: 'all-screens', why: 'Devices cannot be shared in Use all screens' },
      'Use all screens chosen on the card');
   eq([input.shareStartLine('camera'), input.shareStartLine('microphone'), input.shareStartLine('printer')],
-     ['Each session starts with the camera shared', 'Each session starts with the microphone shared', ''], 'what the stored switch does');
+     ['Each session starts with the camera shared', 'Each session starts with the microphone shared', 'Each session starts with the printer there'], 'what the stored switch does');
 });
 
 test('sharedStartLine and notSharedLine say what a sign-in shared by itself, and what it could not', () => {
@@ -14057,10 +14257,11 @@ function bringWiring(raw, code) {
   if (!/(?<![\w$.])releaseCopy\(\s*offer\s*\)[^]*\bclearRemoteClipboard\(\s*\)/.test(functionBody(code, 'clearFiles'))) {
     missing.push('the cross lets go of what was brought and clears the remote clipboard (releaseCopy(offer) then clearRemoteClipboard(), in clearFiles)');
   }
-  const revokes = [...code.matchAll(/(?<![\w$])URL\.revokeObjectURL\(/g)];
+  // But for a print's, which printTray decides and counts (its tests).
+  const revokes = [...code.replace(/(?<![\w$])printTray\(\{[^]*?\n\s*\}\)/, '').matchAll(/(?<![\w$])URL\.revokeObjectURL\(/g)];
   if (!/\bif\s*\(\s*row\.handed\s*\)\s*setTimeout\(\s*\(\s*\)\s*=>\s*URL\.revokeObjectURL\(\s*([\w$]+)\s*\)\s*,\s*SAVED_URL_MS\s*\)/.test(functionBody(code, 'releaseRow'))
-    || !revokes.length || revokes.some((m) => (innermostFunction(code, m.index) || {}).name !== 'releaseRow')) {
-    missing.push('a link handed to the browser lives SAVED_URL_MS, and only releaseRow lets a link go '
+    || !revokes.length || revokes.length !== [...functionBody(code, 'releaseRow').matchAll(/(?<![\w$])URL\.revokeObjectURL\(/g)].length) {
+    missing.push('a link handed to the browser lives SAVED_URL_MS, and only releaseRow, and printTray for a print, lets a link go '
       + '(if (row.handed) setTimeout(() => URL.revokeObjectURL(url), SAVED_URL_MS), in releaseRow)');
   }
   // Names are the box's alone.
@@ -16987,11 +17188,11 @@ const CLIPBOARD_GUARD = "index.html reads and writes the clipboard only where th
 // added later cannot carry an event, a sample or a request out unseen.
 
 /// The page's device functions: every named function whose name says
-/// camera, microphone, USB or device, the wasm's three handlers among them,
+/// camera, microphone, USB, device or print, the wasm's four handlers among them,
 /// as `{ name, body }`, strings blanked. The engines' own lines
 /// (engineLine) are devices.mjs's words, which its own guards hold.
 function deviceFunctions(code) {
-  return functions(code).filter((f) => /camera|mic|usb|device/i.test(f.name)).map((f) => ({ name: f.name, body: code.slice(f.start, f.end) }));
+  return functions(code).filter((f) => /camera|mic|usb|device|print/i.test(f.name)).map((f) => ({ name: f.name, body: code.slice(f.start, f.end) }));
 }
 
 /// Whether `code`, strings blanked, calls pageLog or step with an argument
@@ -17011,12 +17212,12 @@ function deviceLogsMore(code) {
 
 /// What `html`'s device functions do with a device's bytes that they must
 /// not, as a list: a console line, a line of Logs of more than literals or
-/// deviceLogLine's words, a storage write; and the wasm's three handlers,
+/// deviceLogLine's words, a storage write; and the wasm's four handlers,
 /// which every event comes through, missing.
 function deviceGuard(html) {
   const code = blankStrings(pageCode(html));
   const fns = deviceFunctions(code);
-  const found = ['onCamera', 'onMicrophone', 'onUsb'].filter((n) => !fns.some((f) => f.name === n)).map((n) => 'no ' + n);
+  const found = ['onCamera', 'onMicrophone', 'onUsb', 'onPrinter'].filter((n) => !fns.some((f) => f.name === n)).map((n) => 'no ' + n);
   for (const { name, body } of fns) {
     if (/(?<![\w$])console\s*\./.test(body)) found.push(`a console line in ${name}`);
     if (deviceLogsMore(body)) found.push(`a log line of more than literals or deviceLogLine in ${name}`);
@@ -17032,6 +17233,7 @@ test('deviceGuard passes device functions that log literals and deviceLogLine al
     "function onCamera(event) {\n  if (event.kind === 'sample') { cameraSample(event); return; }\n  pageLog('info', deviceLogLine('camera', event));\n}",
     "function onMicrophone(event) {\n  pageLog('info', deviceLogLine('microphone', event));\n  step('info', 'page', 'microphone opened');\n}",
     'function onUsb(event) {\n  usbRequest(event);\n}',
+    "function onPrinter(event) {\n  pageLog('info', deviceLogLine('printer', event));\n}",
     ...lines].join('\n') + '\n</script>';
   eq(deviceGuard(dPage([])), []);
   for (const [what, line] of [
@@ -17039,13 +17241,14 @@ test('deviceGuard passes device functions that log literals and deviceLogLine al
     ['a log line of more than literals or deviceLogLine in usbRequest', "function usbRequest(event) { pageLog('debug', event.op); }"],
     ['a log line of more than literals or deviceLogLine in micStart', "function micStart(bytes) { step('debug', 'page', `sent ${bytes}`); }"],
     ['a log line of more than literals or deviceLogLine in usbComplete', "function usbComplete(c) { pageLog('debug', deviceLogLine('usb', c) + c.data); }"],
+    ['a log line of more than literals or deviceLogLine in printRow', "function printRow(print) { pageLog('debug', print.url); }"],
     ['storage in devicesEnded', "function devicesEnded() { localStorage.setItem('x', '1'); }"],
     ['storage in cameraShare', 'function cameraShare() { changePrefs({ camera: true }); }'],
   ]) {
     const found = deviceGuard(dPage([line]));
     if (!found.includes(what)) throw new Error(`passed a page with ${line}: ${JSON.stringify(found)}`);
   }
-  eq(deviceGuard('<script type="module">\nfunction onCamera() {}\n</script>'), ['no onMicrophone', 'no onUsb']);
+  eq(deviceGuard('<script type="module">\nfunction onCamera() {}\n</script>'), ['no onMicrophone', 'no onUsb', 'no onPrinter']);
 });
 
 const DEVICE_GUARD = "index.html's device functions log only literals and deviceLogLine's words, and store nothing a device carries";
@@ -17980,7 +18183,7 @@ function fakeWasm(run) {
 /// controller methods): kept apart from the input, on `devices`, each
 /// answering true as a call queued is answered.
 const DEVICE_CALLS = ['add_camera', 'remove_camera', 'camera_sample', 'camera_sample_failed', 'microphone_data', 'usb_add', 'usb_remove',
-  'usb_complete'];
+  'usb_complete', 'share_printer', 'unshare_printer'];
 
 /// RdpController's methods that put input on the wire, the clipboard's
 /// among them, since an offer goes on the same queue as the keys.
@@ -18295,7 +18498,7 @@ async function runPage(text, how = {}) {
   for (const id of ['session', 'barHint', 'barEdges', 'barRest', 'barLine', 'barTip', 'barTab', 'fullBtn', 'canvasWrapper', 'cancelBtn',
     'targetPort', 'dropHint', 'dropHintLine', 'win', 'sessPop', 'paneAway', 'paneDetails', 'paneStatistics', 'paneMonitor', 'paneSaved', 'paneDisplay', 'paneSound', 'paneClipboard', 'paneDevices', 'paneKeyboard',
     'paneConnection', 'paneAppearance', 'paneLogs', 'paneAbout', 'version', 'aboutDirtyRow', 'detailsCopy', 'detailsLines', 'detailsScroll', 'msgBox', 'savedFind', 'savedAll',
-    'loading', 'savedGroup', 'sideTuneWin', 'sideTuneOpen']) {
+    'loading', 'savedGroup', 'sideTuneWin', 'sideTuneOpen', 'prints']) {
     doc.getElementById(id).hidden = true;
   }
   doc.getElementById('islandWrap').dataset.expanded = 'false';
@@ -18574,6 +18777,8 @@ async function runPage(text, how = {}) {
   // gives `run.usbPick` (none, as a chooser closed, without one) and
   // whose getDevices the devices allowed before, `run.usbAllowed`.
   if (how.devices) {
+    // What is printed on the remote desktop becomes a file of this browser's.
+    tab.URL = globals.URL;
     run.mediaDevices = [{ kind: 'videoinput', deviceId: '', label: '' }, { kind: 'audioinput', deviceId: '', label: '' }];
     run.mediaListeners = {};
     globals.navigator.mediaDevices = {
@@ -23594,7 +23799,7 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
     // connection's, as the person left them; USB devices are the session's
     // alone, the window's third scope
     // (docs/design/2026-12-03-camera-microphone-and-usb.md, 10 and 11).
-    ['Camera', 'card'], ['Microphone', 'card'], ['USB devices', 'This session'],
+    ['Camera', 'card'], ['Microphone', 'card'], ['Printer', 'card'], ['USB devices', 'This session'],
     ['Modifier keys', 'Every connection'], ['Mac keyboard', 'Every connection'], ['Typing', 'card'], ['Sign-in', 'card'],
     // Ask before disconnecting, every connection's, beside Reconnect (the
     // maintainer's ask of 2026-10-29), in both windows.
@@ -34472,7 +34677,7 @@ pageRun('the clipboard popover keeps Share clipboard and the Direction choices i
   const summaryBox = box.slice(box.indexOf('id="barRemoteClipBox"'), box.indexOf('id="barClipboardBox"'));
   eq([box.indexOf('id="barRemoteClipBox"') < box.indexOf('id="barClipboardBox"'), summaryBox.includes('id="barFilesSave"')], [true, true],
      'the summary first, the files in it');
-  eq([text.includes('id="barFilesBox"'), /Dismiss/.test(text), text.includes('barFilesDismiss')], [false, false, false], 'no files box of its own, no Dismiss');
+  eq([text.includes('id="barFilesBox"'), /Dismiss/.test(box), text.includes('barFilesDismiss')], [false, false, false], 'no files box of its own, no Dismiss');
   const choicesAt = box.search(/<div class="choices" id="barDirectionChoices" role="radiogroup"/);
   const boxAt = box.indexOf('<div class="boxed" id="barClipboardBox">');
   eq(boxAt > 0 && choicesAt > boxAt && choicesAt < box.indexOf('id="barClipboardTextHead"'), true, 'the choices inside the box, before the text settings');
@@ -35973,8 +36178,8 @@ pageRun("devices: Settings has a Devices topic after Clipboard, the camera's and
   const pane = text.slice(text.indexOf('<section id="paneDevices"'), text.indexOf('</section>', text.indexOf('<section id="paneDevices"')));
   const heads = [...pane.matchAll(/<div class="pgroup devGroup" id="(\w+)"( data-when="session")?>\s*<h4 class="ghead">([^<]*?)(?: <button type="button" class="help"[^>]*><span aria-hidden="true">\?<\/span><\/button>)? <span class="scope"(?: data-conn="(card)")?>([^<]*)<\/span><\/h4>/g)]
     .map((m) => [m[1], m[3], m[4] || m[5], m[2] !== undefined]);
-  eq(heads, [['devCamera', 'Camera', 'card', false], ['devMic', 'Microphone', 'card', false], ['devUsb', 'USB devices', 'This session', true]],
-     "a group a device, in order: the connection's two, and USB a session's alone");
+  eq(heads, [['devCamera', 'Camera', 'card', false], ['devMic', 'Microphone', 'card', false], ['devPrinter', 'Printer', 'card', false], ['devUsb', 'USB devices', 'This session', true]],
+     "a group a device, in order: the connection's three, and USB a session's alone");
   eq(['devCameraShare', 'devMicShare'].map((id) => (pane.match(new RegExp(`id="${id}"`, 'g')) || []).length), [1, 1], 'a switch each, neither following the other');
   // What a session alone has is out of the window before connecting.
   eq(['devCameraChoices', 'devCameraPreview', 'devMicChoices', 'devMicLevel'].filter((id) => !new RegExp(`id="${id}"[^>]*data-when="session"`).test(pane)), [],
@@ -36784,6 +36989,119 @@ pageRun('devices, run: a redirect stops what is shared, and the redirected sign-
   eq([el('devCameraShare').checked, run.controller.devices.filter(([k]) => k === 'add_camera').length, run.controller.devices.filter(([k]) => k === 'usb_add').length,
       el('sessionStatus').textContent, el('devicesMarker').hidden],
      [true, 2, 1, 'Sharing the camera again', false], 'the camera again, said so; the USB device not');
+});
+
+/// The card's rows as drawn: each print's line, and its buttons' words.
+const printRowsOf = (el) => el('printsList').children.map((row) => [row.children[0].textContent, row.children[1].children.map((c) => c.textContent || c.getAttribute('aria-label'))]);
+/// A document printed on the remote desktop, as the wasm hands it on.
+const PRINTED = '%PDF-1.7\nthe-secret-page\n%%EOF\n';
+function printed(run, job, text = PRINTED) {
+  run.o.onPrinter({ kind: 'started', job });
+  const bytes = new TextEncoder().encode(text);
+  run.o.onPrinter({ kind: 'data', job, bytes: bytes.slice(0, 10) });
+  run.o.onPrinter({ kind: 'data', job, bytes: bytes.slice(10) });
+  run.o.onPrinter({ kind: 'ended', job });
+}
+
+pageRun('printing, run: the switch puts a printer on the remote desktop, and a print waits on a card with Open, Save and a cross', async (text) => {
+  // docs/design/2026-12-27-printing-to-this-computer.md, 4.
+  const run = await barLive(text, { devices: true });
+  const { el } = run;
+  eq([run.o.printer, typeof run.o.onPrinter], [true, 'function'], 'Connect names the channel a printer would come on');
+  eq([el('devPrinterShare').checked, el('devPrinterShare').disabled, run.controller.devices], [false, false, []], 'off until turned on');
+  choose(el, 'devPrinterShare', true);
+  eq(run.controller.devices, [['share_printer', 1, 'remo']], 'at once, by the name the person will look for');
+  eq([storedEntries(run)[0].sharePrinter, el('devPrinterLine').textContent], [true, input.printerLine({ state: 'waiting' })], "the connection's from here on");
+  run.o.onPrinter({ kind: 'accepted' });
+  eq([el('devPrinterLine').textContent, el('devicesMarker').hidden], [input.printerLine({ state: 'shared' }), true], 'there, and no mark on the bar');
+  eq(el('prints').hidden, true, 'nothing printed, no card');
+  // A print: the card says so, and nothing opens or saves by itself.
+  printed(run, 7);
+  eq([el('prints').hidden, el('prints').dataset.shown, el('printsTitle').textContent, el('sessionStatus').textContent],
+     [false, 'true', 'Your print is ready', 'Your print is ready']);
+  eq(printRowsOf(el).map((r) => r[1]), [['Open', 'Save', 'Dismiss']]);
+  eq([run.downloads || [], run.opened.length, run.blobs.revoked], [[], 0, []], 'nothing opened, nothing saved');
+  const url = run.blobs.made.at(-1);
+  eq([run.blobs.held[url].type, run.blobs.held[url].size], ['application/pdf', PRINTED.length], 'a PDF to the browser, whatever its bytes');
+  // Open is the link's own press; the card keeps the print.
+  const [open, save] = el('printsList').children[0].children[1].children;
+  eq([open.tagName, open.href, open.target, open.rel], ['A', url, '_blank', 'noopener']);
+  open.dispatch('click');
+  eq([printRowsOf(el).length, run.blobs.revoked], [1, []]);
+  // A second one while the first waits: its own row on top, since the card
+  // grows upward from its foot, so the first's buttons stay where they are.
+  const first = el('printsList').children[0];
+  printed(run, 8);
+  eq([printRowsOf(el).length, el('printsList').children[1] === first, el('printsTitle').textContent], [2, true, '2 prints are ready']);
+  // Save: the browser's download under the page's name, and the row goes.
+  save.dispatch('click');
+  eq([run.downloads.length, run.downloads[0].href, /^Print \d{4}-\d\d-\d\d \d\d\.\d\d\.pdf$/.test(run.downloads[0].name), printRowsOf(el).length], [1, url, true, 1]);
+  // The cross: dismissed, its document let go, and the card gone.
+  const second = run.blobs.made.at(-1);
+  el('printsList').children[0].children[1].children[2].dispatch('click');
+  eq([el('prints').dataset.shown, run.blobs.revoked.includes(second)], ['false', true]);
+  await waitOut(run, 200);
+  eq([el('prints').hidden, printRowsOf(el)], [true, []]);
+  // Logs has a print by its number and size, never what it says.
+  eq([logsText(el).includes(String(PRINTED.length)), logsText(el).includes('secret'), logsText(el).includes('blob:')], [true, false, false]);
+  // Off: taken from the remote desktop, and the connection's again.
+  choose(el, 'devPrinterShare', false);
+  eq([run.controller.devices.at(-1), storedEntries(run)[0].sharePrinter], [['unshare_printer'], false]);
+});
+
+pageRun('printing, run: a connection that prints here has its printer at each sign-in, and a print that came survives a redirect', async (text) => {
+  const run = await barLive(text, { devices: true, connections: [savedEntry({ sharePrinter: true })], lastUsed: 1 });
+  const { el } = run;
+  eq([run.controller.devices, el('devPrinterShare').checked], [[['share_printer', 1, 'remo']], true], 'from go-live');
+  run.o.onPrinter({ kind: 'accepted' });
+  printed(run, 1);
+  const kept = run.blobs.made.at(-1);
+  // One on its way as the sign-in ends is lost, and said.
+  run.o.onPrinter({ kind: 'started', job: 2 });
+  run.o.onStatus('redirecting', '');
+  await flush();
+  eq([el('sessionStatus').textContent, printRowsOf(el).length, run.blobs.revoked.includes(kept)], [input.PRINT_CUT, 1, false]);
+  run.o.onStatus('connected');
+  await flush();
+  eq(run.controller.devices.at(-1), ['share_printer', 2, 'remo'], 'the new sign-in has it too, a new id');
+  // The session's end takes the card and what nobody opened.
+  el('disconnectBtn').dispatch('click');
+  await flush();
+  eq([el('prints').dataset.shown, run.blobs.revoked.includes(kept)], ['false', true]);
+});
+
+pageRun('printing, run: a remote desktop that refuses the printer is said, a switch just turned on put back, a remembered one kept', async (text) => {
+  const byHand = await barLive(text, { devices: true });
+  choose(byHand.el, 'devPrinterShare', true);
+  byHand.o.onPrinter({ kind: 'refused', reason: '0xc0000001' });
+  eq([byHand.el('devPrinterShare').checked, storedEntries(byHand)[0].sharePrinter, byHand.el('devPrinterLine').textContent],
+     [false, false, input.printerLine({ state: 'refused' })]);
+  const kept = await barLive(text, { devices: true, connections: [savedEntry({ sharePrinter: true })], lastUsed: 1 });
+  kept.o.onPrinter({ kind: 'refused', reason: '0xc0000001' });
+  eq([kept.el('devPrinterShare').checked, storedEntries(kept)[0].sharePrinter, kept.el('sessionStatus').textContent],
+     [true, true, input.notSharedLine('printer', input.printerLine({ state: 'refused' }))]);
+});
+
+pageRun('printing, run: before connecting the switch is the connection\'s, its ? says the rest, and the card stands clear of the bar', async (text) => {
+  const card = await runPage(text, { devices: true, connections: [savedEntry({})], lastUsed: 1 });
+  const { el } = card;
+  el('optionsBtn').dispatch('click');
+  el('navDevices').dispatch('click');
+  eq([el('devPrinterShare').checked, el('devPrinterLine').textContent], [false, 'Each session starts with the printer there']);
+  choose(el, 'devPrinterShare', true);
+  eq(storedEntries(card)[0].sharePrinter, true, 'stored as it is changed');
+  eq(el('printerHelp').children.map((c) => c.textContent), card.store.printerHelp());
+  // Under the bar and its popovers, over the picture; its buttons a touch
+  // screen's size there, by the page's own control height.
+  eq([/z-index:\s*4/.test(cssRule(text, '#prints')), /pointer-events:\s*none/.test(cssRule(text, '#prints[data-shown="false"]')), /height:\s*var\(--control\)/.test(cssRule(text, '.printDismiss'))], [true, true, true]);
+  // Its buttons beside the line, or under it and as wide as the card where
+  // a phone is too narrow for both.
+  eq([/flex-wrap:\s*wrap/.test(cssRule(text, '.print')), /flex:\s*1 0 auto/.test(cssRule(text, '.printActs')), /flex:\s*1 1 auto/.test(cssRule(text, '.printActs :is(.primary, .ghost)'))], [true, true, true]);
+  // A mouse press on it takes no focus from the desktop.
+  const run = await barLive(text, { devices: true });
+  let kept = 0;
+  run.el('printsCard').dispatch('mousedown', { preventDefault: () => { kept += 1; } });
+  eq(kept, 1);
 });
 
 pageRun('devices, run: Use all screens asks for no device, whose companion window would need prompts of its own', async (text) => {
@@ -40062,7 +40380,7 @@ const SESSION_CONTROLS = {
   typing: 'typing', soundWhole: 'soundWhole',
   // What a connection shares of this computer's devices
   // (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
-  shareCamera: 'devCameraShare', shareMicrophone: 'devMicShare', cameraDevice: 'devCameraSelect', microphoneDevice: 'devMicSelect',
+  shareCamera: 'devCameraShare', shareMicrophone: 'devMicShare', sharePrinter: 'devPrinterShare', cameraDevice: 'devCameraSelect', microphoneDevice: 'devMicSelect',
 };
 
 /// What keeps `html`'s session bar from the inventory of `doc`, the design's

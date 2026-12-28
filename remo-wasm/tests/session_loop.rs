@@ -24,6 +24,7 @@ use async_trait::async_trait;
 use remo_core::bitmap::{Bitmap, Painted};
 use remo_core::display::monitors::{DesktopPart, PictureClip};
 use remo_core::protocol::autodetect::{NetworkSeen, SEC_AUTODETECT_REQ};
+use remo_core::protocol::rdpepc::{JobFailure, PrinterEvent};
 use remo_core::protocol::rdpsnd::AudioFormat;
 use remo_core::protocol::rdstls::build_authentication_request;
 use remo_core::protocol::x224::PROTOCOL_RDSTLS;
@@ -45,6 +46,7 @@ use remo_core::{
 use remo_core::{PictureStep, Readback};
 use remo_tls::PolicyKind;
 use remo_wasm::desk::{Desk, DeskRequest, DisplayRequest, Rect};
+use remo_wasm::devices::DeviceReport;
 use remo_wasm::events::{audio_args, bitmap_args, ClipboardReport, HeldOffer};
 use remo_wasm::events::{EndKind, EndStatus};
 use remo_wasm::input::{input_channel, InputEvent};
@@ -94,6 +96,8 @@ enum Call {
     /// which is the page's to have; the no-log test searches the records,
     /// not this.
     Clipboard(ClipboardReport),
+    /// What a device's channel said, or core of a device.
+    Device(DeviceReport),
 }
 
 /// The page, as the loop sees it: it records what it is told and hands out
@@ -354,6 +358,10 @@ impl SessionHost for Page {
 
     fn clipboard(&self, report: ClipboardReport) {
         self.calls.borrow_mut().push(Call::Clipboard(report));
+    }
+
+    fn device(&self, report: DeviceReport) {
+        self.calls.borrow_mut().push(Call::Device(report));
     }
 
     fn login_token(&self, token: Option<&[u8]>) {
@@ -1312,6 +1320,151 @@ fn input_sent_while_the_session_is_live_reaches_the_server() {
     );
 }
 
+/// The page's printer (docs/design/2026-12-27-printing-to-this-computer.md):
+/// a Client Drive Device List Remove (MS-RDPEFS 2.2.3.2) for device `id`.
+fn printer_removed(id: u8) -> Vec<u8> {
+    vec![0x72, 0x44, 0x4d, 0x44, 1, 0, 0, 0, id, 0, 0, 0]
+}
+
+/// A Device I/O Request (MS-RDPEFS 2.2.1.4) for the printer `id`.
+fn printer_request(id: u32, file: u32, major: u32, body: &[u8]) -> Vec<u8> {
+    let mut message = vec![0x72, 0x44, 0x52, 0x49];
+    for field in [id, file, 0, major, 0] {
+        message.extend_from_slice(&u32::to_le_bytes(field));
+    }
+    message.extend_from_slice(body);
+    message
+}
+
+/// The printer the page shares is announced, one shared after it takes its
+/// place, what is printed on it reaches the page in order, and one taken
+/// away in the middle of a job fails that job at once.
+#[test]
+fn the_pages_printer_is_announced_and_its_jobs_reach_the_page() {
+    const RDPDR_CHANNEL: u16 = 1011;
+    let mut script = Script::with_nla();
+    script.channels.push(RDPDR_CHANNEL);
+    let mut bytes = script.complete();
+    // The initialization (MS-RDPEFS 3.2.5.1): announce, client id, logon.
+    for message in [
+        &[0x72u8, 0x44, 0x6e, 0x49, 1, 0, 12, 0, 7, 0, 0, 0][..],
+        &[0x72, 0x44, 0x43, 0x43, 1, 0, 12, 0, 7, 0, 0, 0],
+        &[0x72, 0x44, 0x4c, 0x55],
+    ] {
+        bytes.extend(static_channel(RDPDR_CHANNEL, message));
+    }
+    let (server, transport) = Harness::new(&bytes);
+    let mut options = remo_core::testing::options();
+    options.printer = true;
+    let login = SessionLogin::without_layout(options).expect("no layout");
+    let page = Page::default();
+    let (controller, input_rx) = input_channel();
+    let (login_tx, _login_rx) = futures_channel::oneshot::channel();
+    let mut task = Box::pin(run(
+        transport,
+        PROXY_URL.into(),
+        login,
+        input_rx,
+        login_tx,
+        page.clone(),
+    ));
+    let mut turn = || {
+        for _ in 0..8 {
+            assert!(poll_once(&mut task).is_pending(), "the session goes on");
+        }
+    };
+    let printer_sent = || -> Vec<Vec<u8>> {
+        sent_on_channel(&server.sent(), RDPDR_CHANNEL)
+            .into_iter()
+            .map(|chunk| chunk.data)
+            .collect()
+    };
+    turn();
+    let before = printer_sent().len();
+
+    assert!(controller.share_printer(1, "remo"));
+    assert!(controller.share_printer(2, "remo"));
+    turn();
+    let sent = printer_sent().split_off(before);
+    assert_eq!(sent.len(), 3, "announced, taken away, announced again");
+    assert_eq!(sent[0][12..16], [1, 0, 0, 0], "device 1");
+    assert_eq!(sent[1], printer_removed(1));
+    assert_eq!(sent[2][12..16], [2, 0, 0, 0], "device 2");
+
+    let mut part = 7u32.to_le_bytes().to_vec();
+    part.extend_from_slice(&[0; 28]);
+    part.extend_from_slice(b"hunter2");
+    for message in [
+        vec![0x72, 0x44, 0x72, 0x64, 2, 0, 0, 0, 0, 0, 0, 0],
+        printer_request(2, 0, 0, &[0; 32]),
+        printer_request(2, 1, 4, &part),
+        printer_request(2, 1, 2, &[0; 32]),
+        printer_request(2, 0, 0, &[0; 32]),
+    ] {
+        server.push(&static_channel(RDPDR_CHANNEL, &message));
+    }
+    turn();
+    assert!(controller.unshare_printer());
+    turn();
+    let devices: Vec<DeviceReport> = page
+        .calls()
+        .into_iter()
+        .filter_map(|call| match call {
+            Call::Device(report) => Some(report),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        devices,
+        [
+            PrinterEvent::Accepted,
+            PrinterEvent::Started { job: 1 },
+            PrinterEvent::Data {
+                job: 1,
+                bytes: b"hunter2".to_vec().into(),
+            },
+            PrinterEvent::Ended { job: 1 },
+            PrinterEvent::Started { job: 2 },
+            PrinterEvent::Failed {
+                job: 2,
+                why: JobFailure::Removed,
+            },
+        ]
+        .map(DeviceReport::Printer)
+    );
+    assert_eq!(printer_sent().last(), Some(&printer_removed(2)));
+}
+
+/// A session whose login asked for no printer refuses one to the page, and
+/// goes on.
+#[test]
+fn a_printer_the_session_has_no_channel_for_is_refused_to_the_page() {
+    let (_server, transport) = leg(&[]);
+    let page = Page::default();
+    let (controller, input_rx) = input_channel();
+    let (login_tx, _login_rx) = futures_channel::oneshot::channel();
+    let mut task = Box::pin(run(
+        transport,
+        PROXY_URL.into(),
+        no_layout(),
+        input_rx,
+        login_tx,
+        page.clone(),
+    ));
+    assert!(poll_once(&mut task).is_pending(), "logged in and idle");
+    assert!(controller.share_printer(1, "remo"));
+    assert!(poll_once(&mut task).is_pending(), "the session goes on");
+    assert!(
+        matches!(
+            page.calls().last(),
+            Some(Call::Device(DeviceReport::PrinterRefused { reason }))
+                if reason.contains("no channel for a printer")
+        ),
+        "{:?}",
+        page.calls().last()
+    );
+}
+
 /// A keystroke the socket would not take is dropped and the session goes
 /// on, so its line is a `warn`: `error` is for what ends the session
 /// (CLAUDE.md, "Logging conventions"; decided 2026-10-02).
@@ -1934,6 +2087,7 @@ fn request(width: u16, height: u16, scale: u32) -> LoginRequest {
         camera: false,
         microphone: false,
         usb: false,
+        printer: false,
         domain: DOMAIN.into(),
         user: USER.into(),
         password: PASSWORD.into(),

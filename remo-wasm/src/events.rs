@@ -260,7 +260,9 @@ pub enum Outgoing {
     /// What the remote's clipboard brought, for `onClipboard`.
     Clipboard(ClipboardReport),
     /// What a device's channel said, for `onCamera`, `onMicrophone` or
-    /// `onUsb` (docs/design/2026-12-03-camera-microphone-and-usb.md).
+    /// `onUsb` (docs/design/2026-12-03-camera-microphone-and-usb.md), or the
+    /// printer brought, for `onPrinter`
+    /// (docs/design/2026-12-27-printing-to-this-computer.md).
     Device(crate::devices::DeviceReport),
     /// The server changed the desktop size (a ResetGraphics, MS-RDPEGFX
     /// 2.2.2.14). Core queues it ahead of the frames it applies to, so the
@@ -398,6 +400,9 @@ pub fn outgoing(result: Result<RdpEvent, RdpError>) -> Outgoing {
             Outgoing::Device(crate::devices::DeviceReport::Microphone(event))
         }
         Ok(RdpEvent::Usb(event)) => Outgoing::Device(crate::devices::DeviceReport::Usb(event)),
+        Ok(RdpEvent::Printer(event)) => {
+            Outgoing::Device(crate::devices::DeviceReport::Printer(event))
+        }
         // `RdpEvent` has no `Debug`, and a later variant may carry what no
         // log line may print, as the clipboard's text is, so the line says
         // only that one was dropped. A `ClipboardEvent` core adds lands here
