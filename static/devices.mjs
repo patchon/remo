@@ -1,10 +1,12 @@
 // The page's engines for devices of this computer's in the session
 // (docs/design/2026-12-03-camera-microphone-and-usb.md, sections 3 to 5): a
 // camera the remote desktop sees as a camera (MS-RDPECAM), a microphone it
-// hears as a microphone (MS-RDPEAI), and USB devices it takes as USB
-// (MS-RDPEUSB). Core speaks the protocols; these turn what it asks for into
-// what the browser's own APIs do (getUserMedia, WebCodecs' VideoEncoder,
-// AudioWorklet, WebUSB) and hand back what core sends on.
+// hears as a microphone (MS-RDPEAI), USB devices it takes as USB
+// (MS-RDPEUSB), and a folder it reads files from (MS-RDPEFS,
+// docs/design/2026-12-28-a-folder-of-this-computers.md). Core speaks the
+// protocols; these turn what it asks for into what the browser's own APIs do
+// (getUserMedia, WebCodecs' VideoEncoder, AudioWorklet, WebUSB, File System
+// Access) and hand back what core sends on.
 //
 // Every browser object is injected, so node tests all of it
 // (static/devices.test.mjs), as input.mjs's surfaceDecoders is tested; nothing
@@ -13,8 +15,9 @@
 //
 // What a device carries is the person's, as the clipboard is (CLAUDE.md,
 // Devices from this computer): no line written through `log` carries a
-// camera picture, microphone sound or a USB transfer's bytes, only states,
-// formats, counts, sizes and the names of errors. `log(level, ...parts)` is
+// camera picture, microphone sound, a USB transfer's bytes or a shared
+// folder's names or contents, only states, formats, counts, sizes and the
+// names of errors. `log(level, ...parts)` is
 // the page's pageLog: a console method's name, then parts joined by spaces.
 
 // ── The camera (MS-RDPECAM) ──────────────────────────────────────────────
@@ -1505,5 +1508,198 @@ export function usbRunner(device, { log = () => {} } = {}) {
       settle({ status: 'cancelled' });
       return true;
     },
+  };
+}
+
+// ── A folder (docs/design/2026-12-28-a-folder-of-this-computers.md) ──
+
+/// How long a folder's names, read to find one spelled in another case, are
+/// gone by before they are read again: a file manager asks for the same few
+/// files that are not there (a folder's settings, its picture) in every
+/// folder it draws.
+export const FOLDER_NAMES_KEPT_MS = 2000;
+/// How many folders' names are kept at a time.
+export const FOLDER_NAMES_KEPT = 16;
+/// How many files of a list are asked for their size and time at once.
+export const FOLDER_FILES_AT_ONCE = 32;
+
+/// Answers what the remote desktop asks of the folder `root`, a
+/// FileSystemDirectoryHandle the person picked, read-only: nothing here
+/// writes, creates or removes. `ask(event)` takes the wasm's onDrive events
+/// of the kinds 'find', 'list', 'read' and 'closed' (js-contract), and each
+/// question is answered once through `answer`: `found(ask, name, folder,
+/// size, modified)`, `listed(ask, names, folders, sizes, modified)`,
+/// `read(ask, bytes)`, or `failed(ask, why)`, `why` one of 'not-found',
+/// 'no-folder', 'denied' and 'changed'. Nothing is answered after `stop()`.
+/// `lost()` is called once, when the browser no longer lets the page read
+/// the folder.
+///
+/// A file found is the File of that moment, a snapshot (File System 2.2.2,
+/// getFile; File API 4): every part read of it is of one version, and once
+/// the file on disk has changed a read fails rather than give bytes of two.
+/// A name is looked up as it is spelled first and then in any case, as
+/// Windows compares names. A file that cannot be read is left out of a
+/// list. What the folder holds goes to `answer` alone: the counts of
+/// `stats()` name nothing.
+export function folderServer(root, { answer, lost = () => {}, now = () => performance.now() }) {
+  const open = new Map();
+  // A folder's names in lower case, each with its handle, by the folder's
+  // path: when they were read, and the promise of them.
+  const names = new Map();
+  const counts = { files: 0, folders: 0, bytes: 0 };
+  let stopped = false;
+  let lostSaid = false;
+
+  const failure = (why) => Object.assign(new Error(why), { why });
+  // Why a question has no answer. An error that is not the engine's own is
+  // the browser's, by its name (Web IDL 2.8.1): what its message says may
+  // name a file, so it goes nowhere.
+  function whyOf(e, missing) {
+    if (e && typeof e.why === 'string') return e.why;
+    const name = e && e.name;
+    if (name === 'NotFoundError' || name === 'TypeMismatchError' || name === 'TypeError') return missing;
+    if (name === 'NotAllowedError' || name === 'SecurityError') checkAllowed();
+    return 'denied';
+  }
+  // One file may be out of reach (a system's own) while the folder is not.
+  async function checkAllowed() {
+    let state = 'granted';
+    try { state = await root.queryPermission({ mode: 'read' }); } catch (_) { /* not asked about: taken as granted */ }
+    if (state === 'granted' || lostSaid || stopped) return;
+    lostSaid = true;
+    lost();
+  }
+
+  function namesIn(folder, path) {
+    const key = path.join('/');
+    const kept = names.get(key);
+    if (kept && now() - kept.at < FOLDER_NAMES_KEPT_MS) return kept.read;
+    const read = (async () => {
+      const found = new Map();
+      for await (const [name, handle] of folder.entries()) {
+        const lower = name.toLowerCase();
+        if (!found.has(lower)) found.set(lower, handle);
+      }
+      return found;
+    })();
+    names.delete(key);
+    names.set(key, { at: now(), read });
+    while (names.size > FOLDER_NAMES_KEPT) names.delete(names.keys().next().value);
+    return read;
+  }
+
+  // What `name` is in `folder`, itself at `path`: a handle, or undefined.
+  async function childOf(folder, path, name) {
+    for (const get of ['getFileHandle', 'getDirectoryHandle']) {
+      try {
+        return await folder[get](name);
+      } catch (e) {
+        // A folder where a file was asked for, nothing of that name, or a
+        // name this browser hands out no handle for (File System 2.3.2).
+        const next = e && ['TypeMismatchError', 'NotFoundError', 'TypeError'].includes(e.name);
+        if (!next) throw e;
+        if (e.name !== 'TypeMismatchError') break;
+      }
+    }
+    return (await namesIn(folder, path)).get(name.toLowerCase());
+  }
+
+  async function find({ ask, file, path }) {
+    let at = root;
+    for (let i = 0; i < path.length; i++) {
+      const last = i === path.length - 1;
+      let child;
+      try {
+        child = at.kind === 'directory' ? await childOf(at, path.slice(0, i), path[i]) : undefined;
+      } catch (e) {
+        throw failure(whyOf(e, 'no-folder'));
+      }
+      if (!child) throw failure(last && at.kind === 'directory' ? 'not-found' : 'no-folder');
+      at = child;
+    }
+    const name = path.length ? at.name : '';
+    if (at.kind === 'directory') {
+      return () => {
+        open.set(file, { folder: at, path });
+        answer.found(ask, name, true, 0, 0);
+      };
+    }
+    const found = await at.getFile();
+    return () => {
+      open.set(file, { file: found });
+      counts.files += 1;
+      answer.found(ask, name, false, found.size, found.lastModified);
+    };
+  }
+
+  async function list({ ask, file }) {
+    const held = open.get(file);
+    if (!held || !held.folder) throw failure('no-folder');
+    const handles = [];
+    for await (const [, handle] of held.folder.entries()) handles.push(handle);
+    const rows = new Array(handles.length);
+    let next = 0;
+    // Each takes the next file until there are none.
+    const worker = async () => {
+      while (next < handles.length && !stopped) {
+        const i = next;
+        next += 1;
+        const handle = handles[i];
+        if (handle.kind === 'directory') {
+          rows[i] = [handle.name, 1, 0, 0];
+          continue;
+        }
+        try {
+          const f = await handle.getFile();
+          rows[i] = [handle.name, 0, f.size, f.lastModified];
+        } catch (_) { /* gone since, or not to be read: left out */ }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(FOLDER_FILES_AT_ONCE, handles.length) }, worker));
+    const whole = rows.filter(Boolean);
+    return () => {
+      counts.folders += 1;
+      answer.listed(ask, whole.map((r) => r[0]), Uint8Array.from(whole, (r) => r[1]),
+        Float64Array.from(whole, (r) => r[2]), Float64Array.from(whole, (r) => r[3]));
+    };
+  }
+
+  async function read({ ask, file, offset, length }) {
+    const held = open.get(file);
+    if (!held || !held.file) throw failure('changed');
+    let bytes;
+    try {
+      bytes = new Uint8Array(await held.file.slice(offset, offset + length).arrayBuffer());
+    } catch (e) {
+      // NotReadableError: no longer the file that was opened (File API 4).
+      throw failure(e && e.name === 'NotAllowedError' ? whyOf(e, 'denied') : 'changed');
+    }
+    if (bytes.length !== length) throw failure('changed');
+    return () => {
+      counts.bytes += length;
+      answer.read(ask, bytes);
+    };
+  }
+
+  const questions = { find, list, read };
+  return {
+    ask(event) {
+      if (stopped) return Promise.resolve();
+      if (event.kind === 'closed') {
+        open.delete(event.file);
+        return Promise.resolve();
+      }
+      const question = questions[event.kind];
+      if (!question) return Promise.resolve();
+      return question(event).then((say) => { if (!stopped) say(); }, (e) => {
+        if (!stopped) answer.failed(event.ask, whyOf(e, 'not-found'));
+      });
+    },
+    stop() {
+      stopped = true;
+      open.clear();
+      names.clear();
+    },
+    stats: () => ({ ...counts }),
   };
 }

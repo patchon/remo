@@ -361,6 +361,29 @@ pub enum InputEvent {
     },
     /// The person's switch for printing here is off (`unshare_printer`).
     UnsharePrinter,
+    /// The person picked a folder to share (`share_drive`): one in the
+    /// session, in place of any before it
+    /// (docs/design/2026-12-28-a-folder-of-this-computers.md).
+    ShareDrive {
+        /// The page's id for it, a new one each time.
+        drive: u32,
+        /// The name it has there.
+        name: String,
+    },
+    /// The person stopped sharing the folder (`unshare_drive`).
+    UnshareDrive {
+        /// The page's id for it.
+        drive: u32,
+    },
+    /// The page's answer to something the server asked of the folder.
+    DriveAnswer {
+        /// The folder.
+        drive: u32,
+        /// The question.
+        ask: u32,
+        /// The answer, printed by sizes and counts.
+        answer: crate::devices::DriveAnswer,
+    },
     /// The page's answer to a USB request (`usb_complete`).
     UsbComplete {
         /// The device.
@@ -788,6 +811,10 @@ impl RdpController {
     /// a session took it: what native tests call.
     pub fn queue_device(&self, event: InputEvent) -> bool {
         self.input_tx.unbounded_send(event).is_ok()
+    }
+
+    fn answer_drive(&self, drive: u32, ask: u32, answer: crate::devices::DriveAnswer) -> bool {
+        self.queue_device(InputEvent::DriveAnswer { drive, ask, answer })
     }
 }
 
@@ -1377,6 +1404,92 @@ impl RdpController {
     /// Take the printer out of the session.
     pub fn unshare_printer(&self) -> bool {
         self.queue_device(InputEvent::UnsharePrinter)
+    }
+
+    /// Put a folder in the session under `drive`, an id the page counts up
+    /// for each share of the page's life, called `name` there, read-only:
+    /// what the server wants of it comes as `onDrive`'s
+    /// (docs/design/2026-12-28-a-folder-of-this-computers.md). Any folder
+    /// shared before gives way to it. A refusal, core's or the server's,
+    /// comes as `{ kind: 'refused' }`.
+    pub fn share_drive(&self, drive: u32, name: &str) -> bool {
+        self.queue_device(InputEvent::ShareDrive {
+            drive,
+            name: name.to_owned(),
+        })
+    }
+
+    /// Take the folder `drive` out of the session.
+    pub fn unshare_drive(&self, drive: u32) -> bool {
+        self.queue_device(InputEvent::UnshareDrive { drive })
+    }
+
+    /// Answer `onDrive`'s `{ kind: 'find' }` number `ask`: what the path
+    /// names, `name` as the folder spells it, a file's size and the time it
+    /// was last changed (`File.lastModified`). An answer for a folder no
+    /// longer shared is dropped, here and in the other three.
+    pub fn drive_found(
+        &self,
+        drive: u32,
+        ask: u32,
+        name: String,
+        folder: bool,
+        size: f64,
+        modified: f64,
+    ) -> bool {
+        let entry = crate::devices::drive_entry(name, folder, size, modified);
+        self.answer_drive(drive, ask, crate::devices::DriveAnswer::Found(entry))
+    }
+
+    /// Answer `onDrive`'s `{ kind: 'list' }` number `ask`: a column of
+    /// names, of whether each is a folder (1 or 0), of sizes and of the
+    /// times last changed.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` when the columns are not of one length.
+    pub fn drive_listed(
+        &self,
+        drive: u32,
+        ask: u32,
+        names: Vec<String>,
+        folders: &[u8],
+        sizes: &[f64],
+        modified: &[f64],
+    ) -> Result<bool, JsValue> {
+        let entries =
+            crate::devices::drive_entries(names, folders, sizes, modified).ok_or_else(|| {
+                type_error("RdpController.drive_listed: the columns must be of one length")
+            })?;
+        Ok(self.answer_drive(drive, ask, crate::devices::DriveAnswer::Listed(entries)))
+    }
+
+    /// Answer `onDrive`'s `{ kind: 'read' }` number `ask` with exactly the
+    /// bytes it asked for, a `Uint8Array`: any other number of them is
+    /// refused there as a file that changed. The bytes are the person's,
+    /// copied and never logged.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` when `bytes` is not a `Uint8Array`.
+    pub fn drive_read(&self, drive: u32, ask: u32, bytes: &JsValue) -> Result<bool, JsValue> {
+        let bytes = crate::options::js_bytes("RdpController.drive_read", "bytes", bytes)
+            .map_err(|why| type_error(&why))?;
+        let bytes = crate::devices::DeviceBytes(bytes);
+        Ok(self.answer_drive(drive, ask, crate::devices::DriveAnswer::Read(bytes)))
+    }
+
+    /// Say why `onDrive`'s question number `ask`, of any kind, has no
+    /// answer: `'not-found'`, `'no-folder'`, `'denied'` or `'changed'`.
+    ///
+    /// # Errors
+    ///
+    /// A `TypeError` for any other spelling.
+    pub fn drive_failed(&self, drive: u32, ask: u32, why: &str) -> Result<bool, JsValue> {
+        let why = crate::devices::drive_failure_of(why).ok_or_else(|| {
+            type_error("RdpController.drive_failed: `why` is none of the reasons there are")
+        })?;
+        Ok(self.answer_drive(drive, ask, crate::devices::DriveAnswer::Failed(why)))
     }
 
     /// Answer the server's request `streamId` for a range of an offered

@@ -61,9 +61,10 @@ is running.
 | Which camera and microphone | `cameraDevice`, `microphoneDevice` | **mid-session** (the one shared changes with the choice) | session window's Devices, under each switch; a session's alone, since a browser names its devices only once it may use them | exposed |
 
 Not a setting, and so no row: the USB devices shared
-(`docs/design/2026-12-03-camera-microphone-and-usb.md`, 10 and 11). Nothing of them is stored; they
-are a session's own, picked in the browser's chooser in the session window's Devices, whose USB
-group's chip says `This session` and which the card's window does not show.
+(`docs/design/2026-12-03-camera-microphone-and-usb.md`, 10 and 11) and the folder shared
+(`docs/design/2026-12-28-a-folder-of-this-computers.md`, 4). Nothing of them is stored; they are a
+session's own, picked in the browser's chooser in the session window's Devices, whose USB and Folder
+groups' chips say `This session` and which the card's window does not show.
 
 ### This-browser settings (`remo.prefs`)
 

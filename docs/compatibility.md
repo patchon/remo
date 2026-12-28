@@ -230,12 +230,15 @@ Edge:
 - Use all screens.
 - Sharing the clipboard without a key press.
 - Dragging files from the remote clipboard into a folder.
+- Sharing a folder with the remote computer.
 - Offering to save your password.
 
 ## Not supported
 
-- Drive and smart card redirection. Files cross through the clipboard
-  instead.
+- Smart card redirection.
+- Changing the files of a folder you share, which is read-only, and sharing
+  one with GNOME Remote Desktop, which takes none. Files go both ways
+  through the clipboard.
 - Printing to this computer from anything but Windows: xrdp refuses a
   printer, and GNOME Remote Desktop has none.
 - USB devices a browser cannot open, such as webcams, microphones, keyboards,

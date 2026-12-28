@@ -1901,10 +1901,11 @@
        and while it uses a camera or a microphone the lens or the capsule
        filled and a light at the mark's corner, in the danger colour, as a
        recording light is. Each picture is drawn until its state shows it. */
-    #devicesMarker .cam, #devicesMarker .mic, #devicesMarker .usb { display: none; }
+    #devicesMarker .cam, #devicesMarker .mic, #devicesMarker .usb, #devicesMarker .folder { display: none; }
     #devicesMarker[data-icon="camera"] .cam { display: block; }
     #devicesMarker[data-icon="microphone"] .mic { display: block; }
     #devicesMarker[data-icon="usb"] .usb { display: block; }
+    #devicesMarker[data-icon="folder"] .folder { display: block; }
     #devicesMarker[data-lit="true"] .core { fill: currentColor; }
     #devicesMarker { position: relative; }
     #devicesMarker[data-lit="true"]::after {
@@ -3323,6 +3324,20 @@
                 </label>
               </div>
               </div>
+              <!-- A folder (docs/design/2026-12-28-a-folder-of-this-computers.md):
+                   picked in the browser's own picker, read-only, and a
+                   session's alone, so never there unless picked. -->
+              <div class="pgroup devGroup" id="devFolder" data-when="session">
+              <h4 class="ghead">Folder <button type="button" class="help" id="folderHelpBtn" aria-expanded="false" aria-controls="folderHelp" aria-label="About sharing a folder"><span aria-hidden="true">?</span></button> <span class="scope">This session</span></h4>
+              <div class="helpPop" id="folderHelp" hidden></div>
+              <div class="boxed">
+                <div class="prow">
+                  <span class="rowtext"><span class="title" id="devFolderName">Share a folder</span>
+                    <span class="subtitle" id="devFolderLine"></span></span>
+                  <button type="button" id="devFolderBtn" class="ghost">Choose</button>
+                </div>
+              </div>
+              </div>
               <!-- USB devices (the design, 5): each picked once in the
                    browser's own chooser; the devices shared, each with
                    Remove, and those this browser was allowed before, each
@@ -4045,7 +4060,7 @@
          microphone. It shares nothing itself: a click opens Settings at
          Devices, where the switches are. -->
     <button type="button" id="devicesMarker" class="marker" aria-describedby="devicesMarkerWhy" aria-expanded="false" aria-label="Devices" hidden><svg class="barIcon" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-        <g class="cam"><circle cx="8" cy="6.5" r="4.75"></circle><circle class="core" cx="8" cy="6.5" r="1.6"></circle><path d="M8 11.25v2.25M5.25 14h5.5"></path></g><g class="mic"><rect class="core" x="5.75" y="1.5" width="4.5" height="7.5" rx="2.25"></rect><path d="M3.25 7.25a4.75 4.75 0 0 0 9.5 0M8 12v2.25M5.5 14.25h5"></path></g><g class="usb"><path d="M6 6.25v-4h4v4"></path><path d="M4.5 6.25h7v3.5a3.5 3.5 0 0 1-7 0z"></path><path d="M8 13.25v1.25"></path></g>
+        <g class="cam"><circle cx="8" cy="6.5" r="4.75"></circle><circle class="core" cx="8" cy="6.5" r="1.6"></circle><path d="M8 11.25v2.25M5.25 14h5.5"></path></g><g class="mic"><rect class="core" x="5.75" y="1.5" width="4.5" height="7.5" rx="2.25"></rect><path d="M3.25 7.25a4.75 4.75 0 0 0 9.5 0M8 12v2.25M5.5 14.25h5"></path></g><g class="usb"><path d="M6 6.25v-4h4v4"></path><path d="M4.5 6.25h7v3.5a3.5 3.5 0 0 1-7 0z"></path><path d="M8 13.25v1.25"></path></g><g class="folder"><path d="M1.75 12.25v-8.5a1 1 0 0 1 1-1h3.1l1.6 1.75h5.8a1 1 0 0 1 1 1v6.75a1 1 0 0 1-1 1H2.75a1 1 0 0 1-1-1z"></path></g>
       </svg></button>
     <span id="devicesMarkerWhy" hidden></span>
     <!-- Settings opens the session window at Display, the name at
@@ -4274,7 +4289,7 @@
              layoutChoiceInSession, twoMonitorsHidden, fitTimes, FIT_TO_WINDOW, sizeRow, MORE_SPACE_NAMES, moreSpaceAmounts, sizeLine, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
-    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, printerHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
+    import { CLIPBOARD_DIRECTION_OPTIONS, CLIPBOARD_CONTROLS_OPTIONS, CLIPBOARD_LIMIT_OPTIONS, CLIPBOARD_LIMITS, normaliseClipboardLimit, clipboardLimitBytes, clipboardSwitchHint, clipboardHelp, swapKeysHelp, isoKeysHelp, typingHelp, devicesHelp, printerHelp, folderHelp, soundHelp, soundHelpNote, VISUAL_OFF_LINE, TYPING_MODES, TYPING_AUTOMATIC, TYPING_DEFAULT, typingMode, clipShowHelp,
              clipboardControlsShown, switchesFromControls, controlsFromSwitches, controlsRemoveHint, CONTROLS_BIDI_HINT, normaliseConnection,
              clipboardDirectionControl, clipboardTally, clipboardAutoUnavailable,
              clipboardAutoOption, scopeChip, commitLink, startsMuted, rememberSoundLine, soundHelpThanks, noticeBlocks } from './store.mjs';
@@ -4290,11 +4305,12 @@
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
              presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
     import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
+    import { folderShareName, folderLine, folderState, folderFailure } from './input.mjs';
     import { PRINTER_NAME, printerLine, printTray, printsTitle, printLine, printOpenLink, printCardPlace } from './input.mjs';
     import { cameraEncodes, deviceSupport, NO_DEVICES, deviceGroup, sharedAgainLine, sharedStartLine, notSharedLine, shareStartLine, deviceGone, devicesMarker, cameraTypesKept, cameraTypesOffered, sameCameraTypes, MIC_LISTENING_NEWS,
              deviceChoices, deviceFailure, cameraLine, microphoneLine, micLevelBars, MIC_LEVEL_BARS, usbDeviceName, usbNote, usbFailure,
              usbLine, usbInFlight, deviceLogLine, cameraName, deviceCounts, micNewsDue } from './input.mjs';
-    import { cameraSharer, micSharer, usbDescriptors, usbRunner } from './devices.mjs';
+    import { cameraSharer, micSharer, usbDescriptors, usbRunner, folderServer } from './devices.mjs';
 
     const canvas = document.getElementById('rdp-canvas');
     // The canvas's own context, for the page's own video path and the
@@ -8561,6 +8577,9 @@
     const devUsbNoteEl = document.getElementById('devUsbNote');
     const devPrinterShareEl = document.getElementById('devPrinterShare');
     const devPrinterLineEl = document.getElementById('devPrinterLine');
+    const devFolderNameEl = document.getElementById('devFolderName');
+    const devFolderLineEl = document.getElementById('devFolderLine');
+    const devFolderBtnEl = document.getElementById('devFolderBtn');
     const printsEl = document.getElementById('prints');
     const printsCardEl = document.getElementById('printsCard');
     const printsTitleEl = document.getElementById('printsTitle');
@@ -8646,13 +8665,14 @@
     let mic = { ...MIC_OFF, held: false, listening: false, format: null, framesPerPacket: 0, newsAt: null };
     /// The printer (docs/design/2026-12-27-printing-to-this-computer.md):
     /// whether the remote desktop has it (printerLine's states) and whether
-    /// the person turned it on in this session, the ids the page counts for
-    /// the wasm, and what was printed (printTray): each document a blob URL
+    /// the person turned it on in this session, and what was printed (printTray): each document a blob URL
     /// typed application/pdf whatever its bytes, which only a press opens or
     /// saves.
     const PRINTER_OFF = { state: 'off', byHand: false };
     let printer = { ...PRINTER_OFF };
-    let printerIds = 0;
+    /// The ids of what goes on the channel the printer and a folder share,
+    /// counted for the page's life, so that none is ever another's.
+    let shareIds = 0;
     let printsHideTimer = null;
     /// The card's rows as drawn, each with its Open, by the print's id.
     const printRows = new Map();
@@ -8661,6 +8681,19 @@
       letGo: (url) => URL.revokeObjectURL(url),
       letGoLater: (url) => window.setTimeout(() => URL.revokeObjectURL(url), SAVED_URL_MS),
     });
+    /// The folder (docs/design/2026-12-28-a-folder-of-this-computers.md):
+    /// its state (folderLine's), the handle the browser's picker gave, its
+    /// name, shown here alone, and its name on the remote desktop. The
+    /// handle is kept for the session, so that a redirect's or a
+    /// reconnect's sign-in has the folder again, which is news once one
+    /// before it `had` it. `folderServes` is what answers for it in this
+    /// sign-in, under the share's id; `folderPicks` counts the sessions, so
+    /// that a folder picked as one ended is not the next's.
+    const FOLDER_OFF = { state: 'off', why: '', handle: null, name: '', label: '', had: false };
+    let folder = { ...FOLDER_OFF };
+    let folderServes = null;
+    let folderPicking = false;
+    let folderPicks = 0;
     /// USB devices shared this session, by the id the page gave each: its
     /// WebUSB device, its name, state and runner, and its requests in
     /// flight; the devices this browser was allowed before, kept across
@@ -8695,7 +8728,8 @@
     /// the remote desktop has not opened.
     function deviceGroups() {
       const session = { live: Boolean(controller), allScreens: devAllScreens, asked: devAsked, ready: devReady };
-      return { camera: deviceGroup('camera', session), microphone: deviceGroup('microphone', session), usb: deviceGroup('usb', session), printer: deviceGroup('printer', session) };
+      return { camera: deviceGroup('camera', session), microphone: deviceGroup('microphone', session), usb: deviceGroup('usb', session), printer: deviceGroup('printer', session),
+        folder: deviceGroup('folder', session) };
     }
 
     /// The same before connecting (the design, 11): the three switches a
@@ -8712,7 +8746,7 @@
     function devicesShared() {
       let usb = 0;
       for (const u of usbShared.values()) if (u.state === 'shared' || u.state === 'adding') usb += 1;
-      return { camera: camera.state === 'shared' || camera.state === 'streaming', microphone: mic.state === 'shared', usb };
+      return { camera: camera.state === 'shared' || camera.state === 'streaming', microphone: mic.state === 'shared', usb, folder: folder.state === 'shared' };
     }
 
     /// The bar's mark (devicesMarker; the design, 11): there only while
@@ -8747,7 +8781,7 @@
       devCameraPreviewEl.hidden = true;
       devMicLevelEl.hidden = true;
     }
-    /// The four groups of Settings' Devices as the session has them: each
+    /// The groups of Settings' Devices as the session has them: each
     /// there for the whole session, its Add a device for use where the group
     /// can do something (deviceGroups), and its line its state, or, with
     /// nothing to say of a device, why the group can do nothing, or what its
@@ -8776,6 +8810,14 @@
       devPrinterShareEl.disabled = !can.printer.usable && !devWish.printer;
       devPrinterLineEl.textContent = printer.state === 'off' && !can.printer.usable ? can.printer.why : printerLine(printer);
       devPrinterLineEl.classList.toggle('warn', printer.state === 'refused');
+      // The folder: its name while there is one, and one button that
+      // chooses it or takes it back.
+      const chosen = Boolean(folder.handle);
+      devFolderNameEl.textContent = chosen ? folder.name : 'Share a folder';
+      devFolderLineEl.textContent = !chosen && folder.state === 'off' && !can.folder.usable ? can.folder.why : folderLine(folder);
+      devFolderLineEl.classList.toggle('warn', ['refused', 'lost', 'failed'].includes(folder.state));
+      devFolderBtnEl.textContent = chosen ? 'Stop' : 'Choose';
+      devFolderBtnEl.disabled = !chosen && !can.folder.usable;
       // USB: why none can be added, in a box of its own over the devices
       // there are; Add a device only where one can be; and the note.
       devUsbWhyBoxEl.hidden = can.usb.usable;
@@ -9599,9 +9641,9 @@
         printsCut();
         printer = { ...PRINTER_OFF };
       } else if (controller && !there) {
-        printerIds += 1;
+        shareIds += 1;
         printer = { state: 'waiting', byHand: !auto };
-        try { controller.share_printer(printerIds, PRINTER_NAME); } catch (_) { /* the session is gone */ }
+        try { controller.share_printer(shareIds, PRINTER_NAME); } catch (_) { /* the session is gone */ }
         pageLog('info', deviceLogLine('printer', { kind: 'shared' }));
       }
       drawDevices();
@@ -9732,6 +9774,80 @@
       printsEl.style.setProperty('--prints-y', Math.round(at.top) + 'px');
     }
 
+    // ── A folder on the remote desktop (docs/design/2026-12-28-a-folder-of-this-computers.md) ──
+    /// The browser's own picker, on the button's press alone (WICG File
+    /// System Access 3.4 asks for one), read-only. On a phone it is another
+    /// app over this one, and the session may be lost and back meanwhile.
+    async function folderChoose() {
+      if (folderPicking || !deviceGroups().folder.usable) return;
+      const picks = folderPicks;
+      folderPicking = true;
+      let handle = null, why = '';
+      try {
+        handle = await window.showDirectoryPicker({ id: 'remo-folder', mode: 'read' });
+      } catch (e) {
+        why = folderFailure(e);
+        if (why) pageLog('info', deviceLogLine('folder', { kind: 'failed', error: e }));
+      }
+      folderPicking = false;
+      if (picks !== folderPicks) return;
+      if (handle) {
+        folder = { ...FOLDER_OFF, state: 'waiting', handle, name: handle.name, label: folderShareName(handle.name) };
+        folderPut();
+      } else {
+        folder = why ? { ...FOLDER_OFF, state: 'failed', why } : { ...FOLDER_OFF };
+      }
+      drawDevices();
+    }
+    /// The folder given to the sign-in there is: core holds it until the
+    /// server asks for devices. What the remote desktop asks of it is
+    /// answered to that very sign-in.
+    function folderPut() {
+      if (!controller || !folder.handle || folderServes) return;
+      shareIds += 1;
+      const drive = shareIds, session = controller;
+      const say = (method) => (...args) => { try { session[method](drive, ...args); } catch (_) { /* the session is gone */ } };
+      folderServes = { drive, server: folderServer(folder.handle, {
+        answer: { found: say('drive_found'), listed: say('drive_listed'), read: say('drive_read'), failed: say('drive_failed') },
+        lost: () => folderEnded('lost'),
+      }) };
+      folder.state = 'waiting';
+      try { controller.share_drive(drive, folder.label); } catch (_) { /* the session is gone */ }
+      pageLog('info', deviceLogLine('folder', { kind: 'shared' }));
+    }
+    /// Nothing is answered for the folder any more.
+    function folderLetGo() {
+      if (folderServes) folderServes.server.stop();
+      folderServes = null;
+    }
+    /// The folder is out of the session, by the person ('off') or because
+    /// it can no longer be read ('lost') or was not taken ('refused'), which
+    /// are news where the person did not just choose it.
+    function folderEnded(state) {
+      const there = folderServes, { had } = folder;
+      folderLetGo();
+      if (there && state !== 'refused' && controller) { try { controller.unshare_drive(there.drive); } catch (_) { /* the session is gone */ } }
+      if (there && state === 'off') pageLog('info', deviceLogLine('folder', { kind: 'unshared' }));
+      if (state === 'lost') pageLog('info', deviceLogLine('folder', { kind: 'lost' }));
+      folder = { ...FOLDER_OFF, state };
+      if (state === 'lost' || (state === 'refused' && had)) sayOnBar(notSharedLine('folder', folderLine(folder)), 'notice');
+      drawDevices();
+    }
+    /// The wasm's drive events (js-contract): whether the remote desktop
+    /// took the folder, and what it asks of it, which goes to what answers
+    /// for it and nowhere else. One of a folder shared before is nobody's.
+    function onDrive(event) {
+      if (!folderServes || !event || event.drive !== folderServes.drive) return;
+      if (event.kind !== 'accepted' && event.kind !== 'refused') { folderServes.server.ask(event); return; }
+      pageLog('info', deviceLogLine('folder', event));
+      if (event.kind === 'refused') { folderEnded('refused'); return; }
+      if (folder.had) sayOnBar(sharedAgainLine({ folder: true }));
+      folder.state = 'shared';
+      folder.had = true;
+      drawDevices();
+    }
+    devFolderBtnEl.addEventListener('click', () => { if (folder.handle) folderEnded('off'); else folderChoose(); });
+
     // ── A session's end, a redirect and a reconnect ──
     /// Every camera and the microphone stopped and forgotten, and the USB
     /// devices let go but kept, for a Share without the chooser. `how` says
@@ -9759,6 +9875,9 @@
       printer = { ...PRINTER_OFF };
       if (how === 'end') prints.end(); else printsCut();
       drawPrints();
+      // The folder is the session's: its next sign-in has it again.
+      folderLetGo();
+      if (how === 'end') { folder = { ...FOLDER_OFF }; folderPicks += 1; } else if (folder.handle) folder.state = 'waiting';
       for (const u of usbShared.values()) usbLetGo(u);
       usbShared.clear();
       usbTally = { requests: 0, bytesIn: 0, bytesOut: 0 };
@@ -9808,6 +9927,7 @@
       if (devReady.camera) shareWished('camera');
       shareWished('microphone');
       shareWished('printer');
+      folderPut();
       if (devReady.usb) usbShareAgain();
       if (mic.listening) micStart();
       drawDevices();
@@ -9823,6 +9943,7 @@
       if (devReady.camera) shareWished('camera');
       shareWished('microphone');
       shareWished('printer');
+      folderPut();
       drawDevices();
     }
 
@@ -9837,7 +9958,7 @@
       const shared = devicesShared();
       const printed = prints.numbers();
       const printing = printer.state !== 'off' || printed.prints > 0;
-      if (!shared.camera && !shared.microphone && !shared.usb && !printing) return undefined;
+      if (!shared.camera && !shared.microphone && !shared.usb && !printing && !folder.handle) return undefined;
       const out = {};
       if (shared.camera) {
         const k = deviceCounts(camSharer);
@@ -9852,6 +9973,7 @@
       }
       if (shared.usb) out.usb = { devices: shared.usb, ...usbTally };
       if (printing) out.printer = { state: printerLine(printer), ...printed };
+      if (folder.handle) out.folder = { state: folderState(folder), ...(folderServes ? folderServes.server.stats() : {}) };
       return out;
     }
 
@@ -10070,10 +10192,10 @@
     // (the maintainer's asks of 2026-10-29 and 2026-11-05).
     const HELP_BUBBLES = [['desktopSizeHelpBtn', 'desktopSizeHelp'], ['allScreensHelpBtn', 'allScreensHelp'], ['clipboardHelpBtn', 'clipboardHelp'],
       ['swapKeysHelpBtn', 'swapKeysHelp'], ['isoKeysHelpBtn', 'isoKeysHelp'], ['typingHelpBtn', 'typingHelp'],
-      ['clipShowHelpBtn', 'clipShowHelp'], ['soundHelpBtn', 'soundHelp'], ['devicesHelpBtn', 'devicesHelp'], ['printerHelpBtn', 'printerHelp']];
+      ['clipShowHelpBtn', 'clipShowHelp'], ['soundHelpBtn', 'soundHelp'], ['devicesHelpBtn', 'devicesHelp'], ['printerHelpBtn', 'printerHelp'], ['folderHelpBtn', 'folderHelp']];
     // The Clipboard button's names the row's drag only where a row drags.
     for (const [paras, ids] of [[swapKeysHelp(), ['swapKeysHelp']], [isoKeysHelp(), ['isoKeysHelp']],
-      [typingHelp(), ['typingHelp']], [soundHelp(), ['soundHelp']], [devicesHelp(), ['devicesHelp']], [printerHelp(), ['printerHelp']],
+      [typingHelp(), ['typingHelp']], [soundHelp(), ['soundHelp']], [devicesHelp(), ['devicesHelp']], [printerHelp(), ['printerHelp']], [folderHelp(), ['folderHelp']],
       [clipShowHelp(dragsFilesOut(navigator)), ['clipShowHelp']]]) {
       for (const id of ids) {
         for (const words of paras) {
@@ -15869,9 +15991,11 @@
         // And, wherever it is not Use all screens, the channel a printer
         // would come on, so that Print to this computer acts at once.
         printer: devices.printer,
+        // And one for a folder, for the same reason.
+        drive: devices.folder,
         onBitmap, onH264, onPicture, onAudio,
         onPointerHide, onPointerCached, onPointerUpdate,
-        onResize, onStatus, onClipboard, onCamera, onMicrophone, onUsb, onPrinter,
+        onResize, onStatus, onClipboard, onCamera, onMicrophone, onUsb, onPrinter, onDrive,
       }, {
         live(c) {
           controller = c;

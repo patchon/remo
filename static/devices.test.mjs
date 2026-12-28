@@ -1,6 +1,7 @@
 // Unit tests for devices.mjs, the page's engines for a camera, a microphone
 // and USB devices of this computer's in the session
-// (docs/design/2026-12-03-camera-microphone-and-usb.md, sections 3 to 5).
+// (docs/design/2026-12-03-camera-microphone-and-usb.md, sections 3 to 5) and
+// for a folder (docs/design/2026-12-28-a-folder-of-this-computers.md).
 // Any ES module runtime will do:
 //   node static/devices.test.mjs
 //   deno run --allow-read=static static/devices.test.mjs
@@ -16,6 +17,7 @@ import {
   MIC_WORKLET_NAME, MIC_TICK_MS, MIC_CATCH_UP_MS, MIC_CAPTURE_QUIET_MS, MIC_DEFAULT_PACKET_MS,
   pcm16, mixPlanes, resampler, packetizer, micSharer,
   usbSetup, usbHighSpeed, usbDescriptors, usbRunner,
+  FOLDER_NAMES_KEPT_MS, FOLDER_NAMES_KEPT, FOLDER_FILES_AT_ONCE, folderServer,
 } from './devices.mjs';
 
 const failures = [];
@@ -1244,6 +1246,149 @@ test('the worklet posts each render quantum\'s planes, copied and transferred, a
   eq(p.process([[]], [], {}), true, 'no input yet: nothing posted');
   eq(p.process([], [], {}), true);
   eq(p.port.posted.length, 1);
+});
+
+// ── A folder ──
+const named = (name) => Object.assign(new Error('a name no line may hold'), { name });
+// A FileSystemDirectoryHandle over `tree`, a value a name: an object for a
+// folder, a string for a file's text. `calls` counts what is asked of it.
+function fakeFolder(tree, name = 'root', calls = { lists: 0, files: 0, atOnce: 0, most: 0 }) {
+  const handleOf = (key) => {
+    const value = tree[key];
+    if (typeof value === 'object' && !value.error) return fakeFolder(value, key, calls);
+    return {
+      kind: 'file', name: key,
+      async getFile() {
+        calls.files += 1;
+        calls.atOnce += 1;
+        calls.most = Math.max(calls.most, calls.atOnce);
+        await Promise.resolve();
+        calls.atOnce -= 1;
+        if (value.error) throw named(value.error);
+        const text = new TextEncoder().encode(tree[key]);
+        const snapshot = tree[key];
+        return {
+          size: text.length, lastModified: 1000 + text.length,
+          slice: (from, to) => ({
+            async arrayBuffer() {
+              if (tree[key] !== snapshot) throw named('NotReadableError');
+              return text.slice(from, to).buffer;
+            },
+          }),
+        };
+      },
+    };
+  };
+  const get = (kind) => async (key) => {
+    if (calls.denied) throw named('NotAllowedError');
+    if (key.startsWith('~')) throw named('TypeError');
+    if (!Object.hasOwn(tree, key)) throw named('NotFoundError');
+    const handle = handleOf(key);
+    if (handle.kind !== kind) throw named('TypeMismatchError');
+    return handle;
+  };
+  return {
+    kind: 'directory', name, calls,
+    getFileHandle: get('file'), getDirectoryHandle: get('directory'),
+    queryPermission: async () => (calls.denied === 'all' ? 'prompt' : 'granted'),
+    async* entries() {
+      calls.lists += 1;
+      for (const key of Object.keys(tree)) yield [key, handleOf(key)];
+    },
+  };
+}
+// A server over `tree`, and each answer it gave as an array.
+function folderOver(tree) {
+  const said = [];
+  const answer = {
+    found: (...a) => said.push(['found', ...a]),
+    listed: (ask, names, folders, sizes, modified) => said.push(['listed', ask, names, [...folders], [...sizes], [...modified]]),
+    read: (ask, bytes) => said.push(['read', ask, new TextDecoder().decode(bytes)]),
+    failed: (...a) => said.push(['failed', ...a]),
+  };
+  const clock = { t: 0 };
+  let lost = 0;
+  const root = fakeFolder(tree);
+  const server = folderServer(root, { answer, lost: () => { lost += 1; }, now: () => clock.t });
+  const last = async (event) => { await server.ask(event); return said[said.length - 1]; };
+  return { server, said, clock, calls: root.calls, last, lost: () => lost };
+}
+
+test('folder: a path is found in any case, a file with its size and time, and the folder itself', async () => {
+  const f = folderOver({ Docs: { 'Å 日本.txt': 'hello', deep: { x: 'y' } }, a: '1' });
+  eq(await f.last({ kind: 'find', ask: 1, file: 1, path: [] }), ['found', 1, '', true, 0, 0]);
+  eq(await f.last({ kind: 'find', ask: 2, file: 2, path: ['Docs', 'Å 日本.txt'] }), ['found', 2, 'Å 日本.txt', false, 5, 1005]);
+  eq(f.calls.lists, 0, 'spelled as it is: no folder read');
+  eq(await f.last({ kind: 'find', ask: 3, file: 3, path: ['DOCS', 'å 日本.TXT'] }), ['found', 3, 'Å 日本.txt', false, 5, 1005]);
+  eq(await f.last({ kind: 'find', ask: 4, file: 4, path: ['docs', 'Deep'] }), ['found', 4, 'deep', true, 0, 0]);
+});
+test('folder: what is not there says whether it is the name or its folder', async () => {
+  const f = folderOver({ sub: { a: '1' }, plain: '2', locked: { error: 'NotAllowedError' }, bad: { error: 'NotReadableError' } });
+  const why = async (...path) => (await f.last({ kind: 'find', ask: 1, file: 1, path })).slice(2);
+  eq(await why('gone'), ['not-found']);
+  eq(await why('sub', 'gone'), ['not-found']);
+  eq(await why('gone', 'a'), ['no-folder']);
+  eq(await why('plain', 'a'), ['no-folder'], 'a file is no folder');
+  eq(await why('~$plain'), ['not-found'], 'a name the browser hands no handle for');
+  eq(await why('locked'), ['denied']);
+  eq(await why('bad'), ['denied']);
+  eq(f.lost(), 0, 'one file out of reach is not the folder lost');
+});
+test('folder: names read for one spelled in another case are gone by for a moment, for a bounded number of folders', async () => {
+  const tree = Object.fromEntries(Array.from({ length: FOLDER_NAMES_KEPT + 1 }, (_, i) => ['d' + i, {}]));
+  const f = folderOver(tree);
+  const ask = (folder) => f.last({ kind: 'find', ask: 1, file: 1, path: [folder, 'desktop.ini'] });
+  await ask('d0');
+  await ask('d0');
+  eq(f.calls.lists, 1);
+  f.clock.t = FOLDER_NAMES_KEPT_MS - 1;
+  tree.d0['Desktop.ini'] = 'new';
+  eq((await ask('d0'))[0], 'failed');
+  f.clock.t = FOLDER_NAMES_KEPT_MS;
+  eq((await ask('d0'))[2], 'Desktop.ini');
+  eq(f.calls.lists, 2);
+  for (let i = 1; i <= FOLDER_NAMES_KEPT; i++) await ask('d' + i);
+  delete tree.d0['Desktop.ini'];
+  eq((await ask('d0'))[0], 'failed', 'read again, since it was let go of');
+});
+test('folder: a list has each file with its size and time, but one that cannot be read, a few asked at a time', async () => {
+  const f = folderOver({ sub: {}, a: 'one', locked: { error: 'NotReadableError' }, b: 'three' });
+  await f.last({ kind: 'find', ask: 1, file: 9, path: [] });
+  eq(await f.last({ kind: 'list', ask: 2, file: 9 }), ['listed', 2, ['sub', 'a', 'b'], [1, 0, 0], [0, 3, 5], [0, 1003, 1005]]);
+  const many = folderOver(Object.fromEntries(Array.from({ length: 200 }, (_, i) => ['f' + i, 'x'])));
+  await many.last({ kind: 'find', ask: 1, file: 1, path: [] });
+  eq((await many.last({ kind: 'list', ask: 2, file: 1 }))[2].length, 200);
+  eq([many.calls.files, many.calls.most], [200, FOLDER_FILES_AT_ONCE]);
+  eq(await many.last({ kind: 'list', ask: 3, file: 7 }), ['failed', 3, 'no-folder'], 'nothing it has open');
+});
+test('folder: every part read is of the file as it was found, and a file changed since gives none', async () => {
+  const tree = { a: 'hello world' };
+  const f = folderOver(tree);
+  await f.last({ kind: 'find', ask: 1, file: 1, path: ['a'] });
+  eq(await f.last({ kind: 'read', ask: 2, file: 1, offset: 6, length: 5 }), ['read', 2, 'world']);
+  eq(await f.last({ kind: 'read', ask: 3, file: 1, offset: 6, length: 6 }), ['failed', 3, 'changed'], 'never short');
+  tree.a = 'HELLO WORLD';
+  eq(await f.last({ kind: 'read', ask: 4, file: 1, offset: 0, length: 5 }), ['failed', 4, 'changed']);
+  await f.last({ kind: 'find', ask: 5, file: 2, path: ['a'] });
+  eq(await f.last({ kind: 'read', ask: 6, file: 2, offset: 0, length: 5 }), ['read', 6, 'HELLO']);
+  eq(f.server.stats(), { files: 2, folders: 0, bytes: 10 });
+  await f.server.ask({ kind: 'closed', file: 2 });
+  eq(await f.last({ kind: 'read', ask: 7, file: 2, offset: 0, length: 5 }), ['failed', 7, 'changed'], 'let go of');
+});
+test('folder: a permission taken back is said once, and nothing is answered after stop', async () => {
+  const f = folderOver({ a: '1' });
+  f.calls.denied = 'all';
+  eq(await f.last({ kind: 'find', ask: 1, file: 1, path: ['a'] }), ['failed', 1, 'denied']);
+  await f.last({ kind: 'find', ask: 2, file: 2, path: ['a'] });
+  await settle();
+  eq(f.lost(), 1);
+  f.calls.denied = '';
+  const before = f.said.length;
+  const asked = f.server.ask({ kind: 'find', ask: 3, file: 3, path: ['a'] });
+  f.server.stop();
+  await asked;
+  await f.server.ask({ kind: 'find', ask: 4, file: 4, path: ['a'] });
+  eq(f.said.length, before);
 });
 
 for (const [name, fn] of tests) {

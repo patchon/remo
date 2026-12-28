@@ -1,14 +1,17 @@
 //! A camera, a microphone and USB devices of the person's computer, between
 //! core's hubs and the page (`docs/design/2026-12-03-camera-microphone-and-usb.md`;
 //! the page's side of the contract is `static/devices.mjs`), and the printer
-//! whose jobs come here (`docs/design/2026-12-27-printing-to-this-computer.md`).
+//! whose jobs come here (`docs/design/2026-12-27-printing-to-this-computer.md`),
+//! and the folder shared there (`docs/design/2026-12-28-a-folder-of-this-computers.md`).
 //!
 //! What a device carries is the person's (CLAUDE.md, Devices from this
-//! computer): a camera sample, a microphone packet, a USB transfer and a
-//! printed document cross here as values the page owns, never into a log line, and every type here
-//! that holds such bytes prints their length in `Debug`.
+//! computer): a camera sample, a microphone packet, a USB transfer, a
+//! printed document and a folder's names and files cross here as values the
+//! page owns, never into a log line, and every type here that holds such
+//! bytes prints their length in `Debug`.
 
 use js_sys::{Array, Object, Uint8Array};
+use remo_core::protocol::drive::{DriveAsk, DriveEntry, DriveEvent, DriveFailure};
 use remo_core::protocol::rdpeai::{MicEvent, MicFormat};
 use remo_core::protocol::rdpecam::{CameraEvent, CameraId, MediaType, VideoFormat};
 use remo_core::protocol::rdpepc::{JobFailure, PrinterEvent};
@@ -18,7 +21,7 @@ use wasm_bindgen::JsValue;
 use crate::deliver::set;
 
 /// What the session tells the page of the devices, for `onCamera`,
-/// `onMicrophone`, `onUsb` and `onPrinter`.
+/// `onMicrophone`, `onUsb`, `onPrinter` and `onDrive`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceReport {
     /// What the camera channels said.
@@ -48,6 +51,82 @@ pub enum DeviceReport {
         /// Core's words.
         reason: String,
     },
+    /// What the shared folder brought.
+    Drive {
+        /// The page's id for it.
+        drive: u32,
+        /// What.
+        event: DriveEvent,
+    },
+    /// Core refused the folder the page shared, with its reason.
+    DriveRefused {
+        /// The page's id for it.
+        drive: u32,
+        /// Core's words.
+        reason: String,
+    },
+}
+
+/// The page's answer to something the server asked of the shared folder, on
+/// the input queue. Its `Debug` names sizes and counts, as core's types do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DriveAnswer {
+    /// What a path names.
+    Found(DriveEntry),
+    /// What is in a folder.
+    Listed(Vec<DriveEntry>),
+    /// A file's bytes.
+    Read(DeviceBytes),
+    /// Why there is none.
+    Failed(DriveFailure),
+}
+
+/// Why the page has no answer, the contract's spelling.
+pub fn drive_failure_of(name: &str) -> Option<DriveFailure> {
+    match name {
+        "not-found" => Some(DriveFailure::NotFound),
+        "no-folder" => Some(DriveFailure::NoFolder),
+        "denied" => Some(DriveFailure::Denied),
+        "changed" => Some(DriveFailure::Changed),
+        _ => None,
+    }
+}
+
+/// A file or folder as the page has it: its size and the time it was last
+/// changed are JavaScript numbers, a file's `size` and `lastModified`. A
+/// number that is no size or time is 0.
+pub fn drive_entry(name: String, folder: bool, size: f64, modified: f64) -> DriveEntry {
+    // `as` saturates a float out of range and takes NaN as 0.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let (size, modified) = (size as u64, modified as i64);
+    DriveEntry {
+        name,
+        folder,
+        size,
+        modified,
+    }
+}
+
+/// A folder's list as the page hands it over, a column of each kind; `None`
+/// when they are not of one length.
+pub fn drive_entries(
+    names: Vec<String>,
+    folders: &[u8],
+    sizes: &[f64],
+    modified: &[f64],
+) -> Option<Vec<DriveEntry>> {
+    if [folders.len(), sizes.len(), modified.len()] != [names.len(); 3] {
+        return None;
+    }
+    let rest = folders.iter().zip(sizes).zip(modified);
+    let entries = names.into_iter().zip(rest);
+    Some(
+        entries
+            .map(|(name, ((folder, size), modified))| {
+                drive_entry(name, *folder != 0, *size, *modified)
+            })
+            .collect(),
+    )
 }
 
 /// A device's bytes on the input queue: a camera sample or a microphone
@@ -196,6 +275,20 @@ pub fn report_kind(report: &DeviceReport) -> (Callback, &'static str) {
             },
         ),
         DeviceReport::PrinterRefused { .. } => (Callback::Printer, "refused"),
+        DeviceReport::Drive { event, .. } => (
+            Callback::Drive,
+            match event {
+                DriveEvent::Accepted => "accepted",
+                DriveEvent::Refused { .. } => "refused",
+                DriveEvent::Ask { what, .. } => match what {
+                    DriveAsk::Find { .. } => "find",
+                    DriveAsk::List { .. } => "list",
+                    DriveAsk::Read { .. } => "read",
+                },
+                DriveEvent::Closed { .. } => "closed",
+            },
+        ),
+        DeviceReport::DriveRefused { .. } => (Callback::Drive, "refused"),
     }
 }
 
@@ -208,7 +301,7 @@ pub fn job_failure(why: JobFailure) -> &'static str {
     }
 }
 
-/// Which of the page's four callbacks a report goes to.
+/// Which of the page's five callbacks a report goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callback {
     /// `onCamera`.
@@ -219,6 +312,8 @@ pub enum Callback {
     Usb,
     /// `onPrinter`.
     Printer,
+    /// `onDrive`.
+    Drive,
 }
 
 /// The page's device callbacks, each present when `connect` asked for its
@@ -232,6 +327,8 @@ pub struct DeviceCallbacks<'a> {
     pub usb: Option<&'a js_sys::Function>,
     /// `onPrinter`.
     pub printer: Option<&'a js_sys::Function>,
+    /// `onDrive`.
+    pub drive: Option<&'a js_sys::Function>,
 }
 
 /// Hand one report to its callback as the contract's object. A report for a
@@ -244,6 +341,7 @@ pub fn deliver_device(callbacks: &DeviceCallbacks<'_>, report: &DeviceReport) {
         Callback::Microphone => callbacks.microphone,
         Callback::Usb => callbacks.usb,
         Callback::Printer => callbacks.printer,
+        Callback::Drive => callbacks.drive,
     };
     let Some(target) = target else {
         log::debug!("device report {kind} for a device the page did not ask for, dropped");
@@ -267,9 +365,58 @@ pub fn deliver_device(callbacks: &DeviceCallbacks<'_>, report: &DeviceReport) {
         DeviceReport::PrinterRefused { reason } => {
             set(&event, "reason", &JsValue::from_str(reason));
         }
+        DeviceReport::Drive {
+            drive,
+            event: event_,
+        } => {
+            set(&event, "drive", &JsValue::from(*drive));
+            drive_fields(&event, event_);
+        }
+        DeviceReport::DriveRefused { drive, reason } => {
+            set(&event, "drive", &JsValue::from(*drive));
+            set(&event, "reason", &JsValue::from_str(reason));
+        }
     }
     if let Err(e) = target.call1(&JsValue::NULL, &event) {
         log::warn!("the page's device callback threw for {kind}: {e:?}");
+    }
+}
+
+/// A refusal's NTSTATUS, for Logs: the page has words of its own.
+fn refused_with(status: u32) -> String {
+    format!("the server refused it with status 0x{status:08x}")
+}
+
+/// A question's number and what it asks, a path as an array of its names.
+/// An offset is a JavaScript number, exact to 2^53 as a file's `size` is.
+fn drive_fields(event: &Object, drive_event: &DriveEvent) {
+    match drive_event {
+        DriveEvent::Accepted => {}
+        DriveEvent::Refused { status } => {
+            set(event, "reason", &JsValue::from_str(&refused_with(*status)));
+        }
+        DriveEvent::Closed { file } => set(event, "file", &JsValue::from(*file)),
+        DriveEvent::Ask { ask, what } => {
+            set(event, "ask", &JsValue::from(*ask));
+            match what {
+                DriveAsk::Find { file, path } => {
+                    set(event, "file", &JsValue::from(*file));
+                    let names: Array = path.names().iter().map(|n| JsValue::from_str(n)).collect();
+                    set(event, "path", &names.into());
+                }
+                DriveAsk::List { file } => set(event, "file", &JsValue::from(*file)),
+                DriveAsk::Read {
+                    file,
+                    offset,
+                    length,
+                } => {
+                    set(event, "file", &JsValue::from(*file));
+                    #[allow(clippy::cast_precision_loss)] // The page's file sizes are numbers.
+                    set(event, "offset", &JsValue::from(*offset as f64));
+                    set(event, "length", &JsValue::from(*length));
+                }
+            }
+        }
     }
 }
 
@@ -278,9 +425,7 @@ fn printer_fields(event: &Object, printer_event: &PrinterEvent) {
     match printer_event {
         PrinterEvent::Accepted | PrinterEvent::TooManyJobs => {}
         PrinterEvent::Refused { status } => {
-            // The NTSTATUS, for Logs: the page has words of its own.
-            let reason = format!("the server refused it with status 0x{status:08x}");
-            set(event, "reason", &JsValue::from_str(&reason));
+            set(event, "reason", &JsValue::from_str(&refused_with(*status)));
         }
         PrinterEvent::Started { job } | PrinterEvent::Ended { job } => {
             set(event, "job", &JsValue::from(*job));

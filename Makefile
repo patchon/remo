@@ -778,7 +778,8 @@ fmt:
 # JavaScript runtime fails test_js.
 SHELL_SCRIPTS := .githooks/commit-msg .githooks/pre-commit .githooks/pre-push \
 	container/entrypoint.sh \
-	remo-proxy/tests/fixtures/make-certs.sh tools/fuzz_run.sh
+	remo-proxy/tests/fixtures/make-certs.sh tools/fuzz_run.sh \
+	tools/suite/folder_guest.sh
 
 lint_scripts:
 	@for tool in shellcheck ruff; do \
@@ -852,6 +853,7 @@ test_tools:
 	$(STEP) python3 -m doctest tools/suite/live.py
 	$(STEP) python3 -m doctest tools/suite/devices.py
 	$(STEP) python3 -m doctest tools/suite/live_print.py
+	$(STEP) python3 -m doctest tools/suite/live_folder.py
 	$(STEP) python3 -m doctest tools/suite/live_usb.py
 	$(STEP) python3 -m doctest tools/usb_gadget.py
 	$(STEP) python3 -m doctest .githooks/private_terms.py

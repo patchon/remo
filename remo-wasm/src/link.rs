@@ -269,6 +269,17 @@ impl Link {
     /// the proxy and the watch of a pasted text's last chunk nothing to go
     /// by). The handshake follows the server's first bytes.
     pub fn ping(&self, now_ms: f64) {
+        self.send_ping(|probe| probe.ask(now_ms));
+    }
+
+    /// Ask the proxy for a round trip behind what was just sent, whether or
+    /// not other pings wait ([`PathProbe::ask_behind`]): its answer says
+    /// that has arrived (`pace.rs`).
+    pub fn ping_behind(&self, now_ms: f64) {
+        self.send_ping(|probe| probe.ask_behind(now_ms));
+    }
+
+    fn send_ping(&self, ask: impl FnOnce(&mut PathProbe) -> Option<u32>) {
         if self.0.policy.get().is_none() {
             return;
         }
@@ -277,7 +288,7 @@ impl Link {
             return;
         };
         let mut probe = self.0.probe.borrow_mut();
-        if let Some(number) = probe.ask(now_ms) {
+        if let Some(number) = ask(&mut probe) {
             if let Err(e) = send_note(socket.as_ref(), NoteKind::Ping, &number.to_string()) {
                 probe.unsent();
                 log::debug!("ping to the proxy not sent: {e}");
@@ -297,7 +308,8 @@ impl Link {
 
     /// What has been heard of the path to the proxy on the current socket,
     /// for the session loop's watch of a pasted text's last chunk
-    /// (`late.rs`, the workaround for gnome-remote-desktop's four seconds):
+    /// (`late.rs`, the workaround for gnome-remote-desktop's four seconds)
+    /// and its pace of a shared folder's files (`pace.rs`):
     /// how many pings were answered, when the one last answered was sent,
     /// and the latest round trip.
     #[must_use]
@@ -309,8 +321,8 @@ impl Link {
                 .answered_sent_ms()
                 .map(crate::session::since_the_time_origin),
             round_trip: probe
-                .latest_ms()
-                .map(|ms| Duration::from_millis(u64::from(ms))),
+                .latest()
+                .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok()),
         }
     }
 

@@ -1373,6 +1373,21 @@ export function printerHelp() {
   ];
 }
 
+/// Devices' ? bubble on its Folder heading
+/// (docs/design/2026-12-28-a-folder-of-this-computers.md): what sharing one
+/// gives, who can read it and for how long, and where it is there, a
+/// paragraph each. The systems named are those measured in the lab.
+export function folderHelp() {
+  return [
+    'Choose a folder on this computer and you can open its files on the remote desktop without copying them there first. '
+      + 'Nothing in it can be changed from there.',
+    'While it is shared, every program on the remote desktop can read all of it, the folders inside it too. '
+      + 'It is shared until you stop it or the session ends, and it is not remembered.',
+    'Windows shows it under This PC. With xrdp it is in thinclient_drives in your home folder. '
+      + 'GNOME Remote Desktop takes no folder.',
+  ];
+}
+
 /// The session window's Sound ? bubble (docs/design/2026-11-10-sound-and-pointer-numbers.md,
 /// 11): what the picture shows, how to choose its kind and look, when it
 /// rests, and where sound is turned on, a paragraph each.
@@ -2529,7 +2544,8 @@ export function statisticsGroups(state, rates) {
 /// and bytes, and how long one took to encode; the microphone's state, the
 /// format it records in, the packets sent, of which silence, their bytes and
 /// the level now; the USB devices shared, their requests and the bytes each
-/// way; the printer's state, and how many prints came and their bytes. Each
+/// way; the printer's state, and how many prints came and their bytes; the
+/// folder's state, how much of it was opened and the bytes read. Each
 /// part only where `devices` has it, which is while it is shared.
 function devicesRows(d) {
   const part = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
@@ -2566,6 +2582,14 @@ function devicesRows(d) {
     rows.push(
       row('Printer', shown(p.state)),
       row('Prints received', `${count(p.prints)}, ${formatBytes(p.bytes)}`),
+    );
+  }
+  const f = part(d.folder);
+  if (f) {
+    rows.push(
+      row('Folder', shown(f.state)),
+      row('Files opened / folders listed', `${count(f.files)} / ${count(f.folders)}`),
+      row('Read from the folder', formatBytes(f.bytes)),
     );
   }
   return rows;

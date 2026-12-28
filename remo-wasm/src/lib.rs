@@ -87,6 +87,7 @@ pub mod link;
 pub mod logger;
 pub mod login;
 pub mod options;
+pub mod pace;
 pub mod panic_hook;
 pub mod paste;
 pub mod policy;

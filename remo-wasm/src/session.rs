@@ -17,7 +17,7 @@ use crate::deliver::{
     deliver_audio, deliver_bitmap, deliver_clipboard, deliver_h264, deliver_picture_read,
     deliver_picture_step, deliver_pointer, deliver_resize, notify_status,
 };
-use crate::devices::DeviceReport;
+use crate::devices::{DeviceReport, DriveAnswer};
 use crate::events::EndStatus;
 use crate::events::{
     audio_status, outgoing, redirect_route, resize_parts, ClipboardReport, HeldOffer, Outgoing,
@@ -27,6 +27,7 @@ use crate::input::InputEvent;
 use crate::late::{End, PathSeen, Step, END_SETTLE, GNOME_REMOTE_DESKTOP_WAIT};
 use crate::link::Link;
 use crate::login::{rdstls_allowed, SessionLogin};
+use crate::pace::Pace;
 use crate::socket::Traffic;
 use crate::socket::WsClose;
 use crate::transport::WsTransport;
@@ -135,6 +136,9 @@ pub struct Callbacks {
     /// printed on it, part by part; required when `connect`'s `printer` is
     /// true.
     pub on_printer: Option<js_sys::Function>,
+    /// `onDrive(event)`: whether the server took the shared folder, and what
+    /// it asks of it; required when `connect`'s `drive` is true.
+    pub on_drive: Option<js_sys::Function>,
 }
 
 /// Everything [`run`] needs that is not the RDP protocol: where a session's
@@ -177,13 +181,18 @@ pub trait SessionHost {
     /// Ask the proxy for a round trip now, on the session's socket, unless
     /// a ping still waits for its answer (`Link::ping`).
     ///
-    /// This and the three after it are here for **the workaround for
+    /// This and `path_answer` and `sleep` below are here for **the workaround for
     /// gnome-remote-desktop's four seconds** alone
     /// (docs/design/2026-11-24-a-text-that-arrives-late.md, `late.rs`): the
     /// loop reads off the proxy's answers when a pasted text has arrived,
     /// and so whether its last chunk, which core holds back, goes at once
     /// or behind the paste's keys.
     fn ask_path(&self);
+
+    /// Ask the proxy for a round trip behind what was just sent, whether or
+    /// not other pings wait (`Link::ping_behind`): how the loop knows how
+    /// much of a shared folder's file is still on its way (`pace.rs`).
+    fn ask_path_behind(&self);
 
     /// What has been heard of the path to the proxy: how many pings were
     /// answered, when the one last answered was sent, on
@@ -272,7 +281,7 @@ pub trait SessionHost {
     fn clipboard(&self, report: ClipboardReport);
 
     /// What the devices' channels say, or a device core refused, for the
-    /// page's `onCamera`, `onMicrophone`, `onUsb` and `onPrinter`
+    /// page's `onCamera`, `onMicrophone`, `onUsb`, `onPrinter` and `onDrive`
     /// (docs/design/2026-12-03-camera-microphone-and-usb.md). A host with no
     /// devices hears nothing.
     fn device(&self, report: DeviceReport) {
@@ -415,6 +424,11 @@ impl SessionHost for BrowserHost {
         self.link.ping(now.as_secs_f64() * 1000.0);
     }
 
+    fn ask_path_behind(&self) {
+        let now = page_clock()();
+        self.link.ping_behind(now.as_secs_f64() * 1000.0);
+    }
+
     fn path_seen(&self) -> PathSeen {
         self.link.path_seen()
     }
@@ -490,6 +504,7 @@ impl SessionHost for BrowserHost {
             microphone: self.cb.on_microphone.as_ref(),
             usb: self.cb.on_usb.as_ref(),
             printer: self.cb.on_printer.as_ref(),
+            drive: self.cb.on_drive.as_ref(),
         };
         crate::devices::deliver_device(&callbacks, &report);
     }
@@ -710,6 +725,10 @@ pub async fn run<H: SessionHost + 'static>(
             let mut end = End::None;
             let mut path_answer: Option<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>> = None;
             let mut last_call: Option<std::pin::Pin<Box<dyn Future<Output = ()> + '_>>> = None;
+            // How many parts of a shared folder's files may be on their way
+            // to the proxy, so that a key pressed during a copy does not
+            // wait behind it (`pace.rs`).
+            let mut pace = Pace::default();
             let redirect: Result<Box<ServerRedirection>, TaskEnd> = loop {
                 // After every batch of input, so a layout asked for while display
                 // control is ready goes out at once, and after every event: the
@@ -727,7 +746,9 @@ pub async fn run<H: SessionHost + 'static>(
                         send_desktop_size(&mut session, &mut login, size).await;
                     }
                 }
-                if breath.is_none() && session.clipboard_slices_waiting() > 0 {
+                pace.heard(host.path_seen());
+                let file_part_due = session.device_slices_waiting() > 0 && pace.may_send();
+                if breath.is_none() && (session.clipboard_slices_waiting() > 0 || file_part_due) {
                     breath = Some(host.breath());
                 }
                 let mut breathed = false;
@@ -736,8 +757,9 @@ pub async fn run<H: SessionHost + 'static>(
                     None => Either::Right(std::future::pending()),
                 }
                 .fuse();
-                // The held last chunk's two waits (the workaround above).
-                if path_answer.is_none() && end.awaits_an_answer() {
+                // The held last chunk's two waits (the workaround above), the
+                // first of which a file's next part waits for too.
+                if path_answer.is_none() && (end.awaits_an_answer() || pace.on_the_way()) {
                     path_answer = Some(host.path_answer());
                 }
                 let (mut answered, mut slept) = (false, false);
@@ -866,6 +888,13 @@ pub async fn run<H: SessionHost + 'static>(
                     if let Err(e) = session.send_clipboard_slice().await {
                         log::warn!("a slice of the clipboard's message was not sent: {e}");
                     }
+                    if file_part_due {
+                        if let Err(e) = session.send_device_slice().await {
+                            log::warn!("a part of a file was not sent: {e}");
+                        }
+                        pace.sent(clock());
+                        host.ask_path_behind();
+                    }
                 }
                 // The held last chunk's watch (the workaround above), after
                 // the slice, which is what leaves one held.
@@ -883,7 +912,9 @@ pub async fn run<H: SessionHost + 'static>(
                     // again, or there never was one.
                     (None, _) => {
                         end = End::None;
-                        path_answer = None;
+                        if !pace.on_the_way() {
+                            path_answer = None;
+                        }
                         last_call = None;
                         Step::Wait
                     }
@@ -892,7 +923,7 @@ pub async fn run<H: SessionHost + 'static>(
                         end = next;
                         step
                     }
-                    (Some(held), _) if answered => {
+                    (Some(held), _) if answered && end.awaits_an_answer() => {
                         let (next, step) = end.answered(host.path_seen(), held, now);
                         end = next;
                         step
@@ -1529,6 +1560,32 @@ async fn send_inputs<H: SessionHost>(
                 }
             }
             InputEvent::UnsharePrinter => session.unshare_printer().await,
+            // One folder at a time too, and an answer names the one it is
+            // of (docs/design/2026-12-28-a-folder-of-this-computers.md).
+            InputEvent::ShareDrive { drive, name } => {
+                let unshared = match session.shared_drive() {
+                    Some(before) => session.unshare_drive(before).await,
+                    None => Ok(()),
+                };
+                let shared = match unshared {
+                    Ok(()) => session.share_drive(drive, &name).await,
+                    failed => failed,
+                };
+                match shared {
+                    Err(remo_core::RdpError::Protocol(reason)) => {
+                        host.device(DeviceReport::DriveRefused { drive, reason });
+                        Ok(())
+                    }
+                    other => other,
+                }
+            }
+            InputEvent::UnshareDrive { drive } => session.unshare_drive(drive).await,
+            InputEvent::DriveAnswer { drive, ask, answer } => match answer {
+                DriveAnswer::Found(entry) => session.drive_found(drive, ask, entry).await,
+                DriveAnswer::Listed(entries) => session.drive_listed(drive, ask, entries).await,
+                DriveAnswer::Read(bytes) => session.drive_read(drive, ask, &bytes.0).await,
+                DriveAnswer::Failed(why) => session.drive_failed(drive, ask, why).await,
+            },
             InputEvent::UsbComplete {
                 device,
                 request,

@@ -1061,6 +1061,20 @@ test('printerHelp says where the printer works, how paper is chosen, and that no
   eq(paras.filter((p) => !p.endsWith('.') || p.includes(';')), []);
 });
 
+test('folderHelp says what a shared folder gives, who can read it, for how long, and where it is', () => {
+  const paras = store.folderHelp();
+  eq(paras.length, 3);
+  eq([/Nothing in it can be changed/.test(paras[0]), /every program on the remote desktop can read all of it/.test(paras[1]), /until you stop it or the session ends/.test(paras[1]),
+      /under This PC/.test(paras[2]), /thinclient_drives/.test(paras[2]), /GNOME Remote Desktop takes no folder/.test(paras[2])], [true, true, true, true, true, true]);
+  eq(paras.filter((p) => !p.endsWith('.') || p.includes(';')), []);
+});
+
+test("Statistics' Devices says how much of a shared folder was read, never what", () => {
+  const rows = store.statisticsGroups({ devices: { folder: { state: 'Shared, read-only', files: 12, folders: 3, bytes: 84998 } } }, {})
+    .find((g) => g.title === 'Devices').rows.map((r) => r.key + '=' + r.value);
+  eq(rows, ['Folder=Shared, read-only', 'Files opened / folders listed=12 / 3', 'Read from the folder=83.0 KiB']);
+});
+
 test("Statistics' Devices says whether the printer is there and how much came, never what", () => {
   const rows = store.statisticsGroups({ devices: { printer: { state: 'Print to the printer named remo on the remote desktop', prints: 2, bytes: 84998 } } }, {})
     .find((g) => g.title === 'Devices').rows.map((r) => r.key + '=' + r.value);

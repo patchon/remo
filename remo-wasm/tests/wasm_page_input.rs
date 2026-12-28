@@ -246,6 +246,9 @@ fn send(controller: &RdpController, event: &InputEvent) {
         | InputEvent::UsbRemove { .. }
         | InputEvent::SharePrinter { .. }
         | InputEvent::UnsharePrinter
+        | InputEvent::ShareDrive { .. }
+        | InputEvent::UnshareDrive { .. }
+        | InputEvent::DriveAnswer { .. }
         | InputEvent::UsbComplete { .. } => {
             controller.queue_device(event.clone());
         }

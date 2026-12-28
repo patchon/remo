@@ -29,10 +29,9 @@ read. The one exception is the WebSocket between the two.
 | [MS-RDPEA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpea/) | Sound from the remote computer |
 | [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/) | Your camera, in the session |
 | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/) | Your microphone, in the session |
-| [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | The channel device redirection runs on, which a printer needs, and a Windows server before it sends sound |
+| [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | A folder of your computer's in the session, read-only, and the channel a printer needs, and a Windows server before it sends sound |
 | [MS-RDPEPC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpepc/) | A printer in the session, whose documents come to your browser |
 | [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/) | Your other USB devices, in the session (Windows servers) |
-| [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | Only the start of device redirection, with no device announced, since a Windows server only sets sound up for a client that answers it |
 | [MS-RDPEGDI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/) | The planar bitmap codec |
 | [MS-RDPNSC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/) | The NSCodec bitmap codec |
 | [ITU-T X.224](https://www.itu.int/rec/T-REC-X.224) | The connection request and confirm |
@@ -106,7 +105,7 @@ below is offered.
 - The server picks the format from those offered.
 - A Windows server only sets sound up for a client that answers the start of
   [device redirection](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/),
-  which remo-client does, announcing no device.
+  which remo-client does, announcing a device only once you share one.
 - A Windows server also waits until something plays before it sets sound
   up, so until then the speaker on the session bar waits too.
 
@@ -119,19 +118,19 @@ browser cannot pass a webcam on as a USB device, since
 and mouse, storage, smart card and wireless classes.
 
 - Nothing is shared until you share it, in Settings, under Devices. The
-  camera, the microphone, the printer and USB devices each have a group of
-  their own,
-  which says whether the remote computer takes it.
+  camera, the microphone, the printer, a folder and USB devices each have a
+  group of their own, which says whether the remote computer takes it.
 - A connection remembers whether it shares the camera and the microphone,
-  and which ones, and whether it prints here, so its next session starts as you left it. A connection
-  you have not used before shares nothing, and USB devices are picked for
-  each session.
+  and which ones, and whether it prints here, so its next session starts as
+  you left it. A connection you have not used before shares nothing, and a
+  folder and USB devices are picked for each session.
 - The camera and the microphone are only turned on while an application on
   the remote computer uses them, and for a moment as you turn a switch on,
   when the browser asks you. Where the browser asks every time, it asks as
   you connect.
-- The session bar shows a mark while a camera, a microphone or a USB device
-  is shared, lit while it is in use.
+- The session bar shows a mark while a camera, a microphone, a USB device or
+  a folder is shared, lit while the remote computer uses the camera or the
+  microphone.
 
 | Device | How | Format | Servers |
 |---|---|---|---|
@@ -158,6 +157,35 @@ browser as a PDF.
   dialog if that is what you use.
 - It works with Windows 10 and 11, and Windows Server 2016 and later. xrdp
   refuses a printer, and GNOME Remote Desktop has none.
+
+### A folder of this computer's
+
+Choose a folder, in Settings, under Devices, and programs on the remote
+computer open its files from there, without you copying them over first.
+
+- It goes as a drive over
+  [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/),
+  the folder read through the browser's
+  [File System Access](https://wicg.github.io/file-system-access/).
+- It is read-only. Making, changing, renaming and deleting are refused.
+- While it is shared, any program on the remote computer can read all of it,
+  the folders inside it too. It is shared until you stop it or the session
+  ends, it comes back with the session after a lost connection, and it is
+  not remembered.
+- Windows shows it under This PC, and at `\\tsclient`. With xrdp it is in
+  `thinclient_drives` in your home folder. GNOME Remote Desktop takes no
+  folder.
+- Its name there is the first seven letters and digits of the folder's own,
+  the most Windows reads whole.
+- Only Chrome and Edge let a page read a folder, and not in Use all screens.
+- A server asks for one thing at a time and waits for each answer, so many
+  small files over a slow connection take a while. The clipboard sends such
+  files faster.
+- One rule of the specification is left out, as other RDP clients leave it
+  out: the channel's long messages do not carry
+  `CHANNEL_FLAG_SHOW_PROTOCOL`
+  ([MS-RDPBCGR](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/),
+  3.1.5.2.1), since Windows drops the folder at the first one that does.
 
 ### Smart card readers
 
