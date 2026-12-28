@@ -1,22 +1,24 @@
 //! A camera, a microphone and USB devices of the person's computer, between
 //! core's hubs and the page (`docs/design/2026-12-03-camera-microphone-and-usb.md`;
-//! the page's side of the contract is `static/devices.mjs`).
+//! the page's side of the contract is `static/devices.mjs`), and the printer
+//! whose jobs come here (`docs/design/2026-12-27-printing-to-this-computer.md`).
 //!
 //! What a device carries is the person's (CLAUDE.md, Devices from this
-//! computer): a camera sample, a microphone packet and a USB transfer cross
-//! here as values the page owns, never into a log line, and every type here
+//! computer): a camera sample, a microphone packet, a USB transfer and a
+//! printed document cross here as values the page owns, never into a log line, and every type here
 //! that holds such bytes prints their length in `Debug`.
 
 use js_sys::{Array, Object, Uint8Array};
 use remo_core::protocol::rdpeai::{MicEvent, MicFormat};
 use remo_core::protocol::rdpecam::{CameraEvent, CameraId, MediaType, VideoFormat};
+use remo_core::protocol::rdpepc::{JobFailure, PrinterEvent};
 use remo_core::protocol::rdpeusb::{UsbDeviceInfo, UsbEvent, UsbId, UsbOp, UsbStatus};
 use wasm_bindgen::JsValue;
 
 use crate::deliver::set;
 
 /// What the session tells the page of the devices, for `onCamera`,
-/// `onMicrophone` and `onUsb`.
+/// `onMicrophone`, `onUsb` and `onPrinter`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DeviceReport {
     /// What the camera channels said.
@@ -36,6 +38,13 @@ pub enum DeviceReport {
     UsbRefused {
         /// The device.
         device: UsbId,
+        /// Core's words.
+        reason: String,
+    },
+    /// What the printer brought.
+    Printer(PrinterEvent),
+    /// Core refused the printer the page shared, with its reason.
+    PrinterRefused {
         /// Core's words.
         reason: String,
     },
@@ -174,10 +183,32 @@ pub fn report_kind(report: &DeviceReport) -> (Callback, &'static str) {
             },
         ),
         DeviceReport::UsbRefused { .. } => (Callback::Usb, "refused"),
+        DeviceReport::Printer(event) => (
+            Callback::Printer,
+            match event {
+                PrinterEvent::Accepted => "accepted",
+                PrinterEvent::Refused { .. } => "refused",
+                PrinterEvent::Started { .. } => "started",
+                PrinterEvent::Data { .. } => "data",
+                PrinterEvent::Ended { .. } => "ended",
+                PrinterEvent::Failed { .. } => "failed",
+                PrinterEvent::TooManyJobs => "too-many",
+            },
+        ),
+        DeviceReport::PrinterRefused { .. } => (Callback::Printer, "refused"),
     }
 }
 
-/// Which of the page's three callbacks a report goes to.
+/// Why a print job came to nothing, the contract's spelling.
+pub fn job_failure(why: JobFailure) -> &'static str {
+    match why {
+        JobFailure::TooLarge => "too-large",
+        JobFailure::Removed => "removed",
+        JobFailure::Lost => "lost",
+    }
+}
+
+/// Which of the page's four callbacks a report goes to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Callback {
     /// `onCamera`.
@@ -186,6 +217,8 @@ pub enum Callback {
     Microphone,
     /// `onUsb`.
     Usb,
+    /// `onPrinter`.
+    Printer,
 }
 
 /// The page's device callbacks, each present when `connect` asked for its
@@ -197,6 +230,8 @@ pub struct DeviceCallbacks<'a> {
     pub microphone: Option<&'a js_sys::Function>,
     /// `onUsb`.
     pub usb: Option<&'a js_sys::Function>,
+    /// `onPrinter`.
+    pub printer: Option<&'a js_sys::Function>,
 }
 
 /// Hand one report to its callback as the contract's object. A report for a
@@ -208,6 +243,7 @@ pub fn deliver_device(callbacks: &DeviceCallbacks<'_>, report: &DeviceReport) {
         Callback::Camera => callbacks.camera,
         Callback::Microphone => callbacks.microphone,
         Callback::Usb => callbacks.usb,
+        Callback::Printer => callbacks.printer,
     };
     let Some(target) = target else {
         log::debug!("device report {kind} for a device the page did not ask for, dropped");
@@ -227,9 +263,36 @@ pub fn deliver_device(callbacks: &DeviceCallbacks<'_>, report: &DeviceReport) {
             set(&event, "device", &JsValue::from(*device));
             set(&event, "reason", &JsValue::from_str(reason));
         }
+        DeviceReport::Printer(event_) => printer_fields(&event, event_),
+        DeviceReport::PrinterRefused { reason } => {
+            set(&event, "reason", &JsValue::from_str(reason));
+        }
     }
     if let Err(e) = target.call1(&JsValue::NULL, &event) {
         log::warn!("the page's device callback threw for {kind}: {e:?}");
+    }
+}
+
+/// A job's number, and its bytes as a `Uint8Array` the page owns.
+fn printer_fields(event: &Object, printer_event: &PrinterEvent) {
+    match printer_event {
+        PrinterEvent::Accepted | PrinterEvent::TooManyJobs => {}
+        PrinterEvent::Refused { status } => {
+            // The NTSTATUS, for Logs: the page has words of its own.
+            let reason = format!("the server refused it with status 0x{status:08x}");
+            set(event, "reason", &JsValue::from_str(&reason));
+        }
+        PrinterEvent::Started { job } | PrinterEvent::Ended { job } => {
+            set(event, "job", &JsValue::from(*job));
+        }
+        PrinterEvent::Data { job, bytes } => {
+            set(event, "job", &JsValue::from(*job));
+            set(event, "bytes", &Uint8Array::from(bytes.as_slice()).into());
+        }
+        PrinterEvent::Failed { job, why } => {
+            set(event, "job", &JsValue::from(*job));
+            set(event, "why", &JsValue::from_str(job_failure(*why)));
+        }
     }
 }
 
@@ -471,9 +534,81 @@ mod tests {
                 Callback::Usb,
                 "refused",
             ),
+            (
+                DeviceReport::Printer(PrinterEvent::Accepted),
+                Callback::Printer,
+                "accepted",
+            ),
+            (
+                DeviceReport::Printer(PrinterEvent::Refused {
+                    status: 0xC000_00BB,
+                }),
+                Callback::Printer,
+                "refused",
+            ),
+            (
+                DeviceReport::PrinterRefused {
+                    reason: String::new(),
+                },
+                Callback::Printer,
+                "refused",
+            ),
+            (
+                DeviceReport::Printer(PrinterEvent::Started { job: 1 }),
+                Callback::Printer,
+                "started",
+            ),
+            (
+                DeviceReport::Printer(PrinterEvent::Data {
+                    job: 1,
+                    bytes: b"hunter2".to_vec().into(),
+                }),
+                Callback::Printer,
+                "data",
+            ),
+            (
+                DeviceReport::Printer(PrinterEvent::Ended { job: 1 }),
+                Callback::Printer,
+                "ended",
+            ),
+            (
+                DeviceReport::Printer(PrinterEvent::Failed {
+                    job: 1,
+                    why: JobFailure::Lost,
+                }),
+                Callback::Printer,
+                "failed",
+            ),
+            (
+                DeviceReport::Printer(PrinterEvent::TooManyJobs),
+                Callback::Printer,
+                "too-many",
+            ),
         ];
         for (report, callback, kind) in cases {
             assert_eq!(report_kind(&report), (callback, kind));
+        }
+    }
+
+    #[test]
+    fn a_failed_job_says_why_in_the_contracts_words() {
+        assert_eq!(job_failure(JobFailure::TooLarge), "too-large");
+        assert_eq!(job_failure(JobFailure::Removed), "removed");
+        assert_eq!(job_failure(JobFailure::Lost), "lost");
+    }
+
+    /// The privacy rule: a report of a printed document prints its length
+    /// alone, however it is printed.
+    #[test]
+    fn a_printed_documents_report_prints_its_length_alone() {
+        let report = DeviceReport::Printer(PrinterEvent::Data {
+            job: 1,
+            bytes: b"hunter2".to_vec().into(),
+        });
+        for printed in [format!("{report:?}"), format!("{report:#?}")] {
+            assert!(printed.contains("7 bytes"), "{printed}");
+            assert!(!printed.contains("hunter2"), "{printed}");
+            assert!(!printed.contains("104"), "{printed}");
         }
     }
 

@@ -362,6 +362,7 @@ import browser_repro as br  # tools/browser_repro.py, found through the path abo
 import devices  # beside this file: the camera's and the microphone's files, readers and rules
 import harness_log
 import record  # beside this file: the stage's server
+import live_print  # beside this file: the print check
 import live_usb  # beside this file: the usb check
 
 ROOT = os.path.abspath(
@@ -1628,13 +1629,15 @@ class Live:
         relay, as a slow downlink holds it; with `front_stalls` that relay is there whatever the caps
         and takes `stall_down`. `query` is the scene's own options, put on its address.
         `chrome_args` are the check's own flags for the harness's Chrome: its fake camera or
-        microphone."""
+        microphone. With `scene` None no stage is served and the guest's browser is not started, for
+        a check whose guest's side is a program: the page signed in, and None."""
         args, out = self.args, self.out
         host, port = (
             os.environ["RDP_HOST"],
             int(os.environ.get("RDP_PORT") or 3389),
         )
-        self.stage = Stage(args.stage_listen)
+        if scene is not None:
+            self.stage = Stage(args.stage_listen)
         if delay_ms or stalls:
             # A path's delay between the proxy and the server
             # (tools/netem_relay.py, a delay line each way), which the page
@@ -1772,6 +1775,9 @@ class Live:
         if not br.connect(page, ns, os.environ["RDP_PASSWORD"]):
             raise RuntimeError(f"the page did not sign in: {page.status()}")
         self.type_sign_in(args.sign_in)
+        if scene is None:
+            note("signed in")
+            return None
         note("signed in; starting the scene")
         url = (
             record.stage_url(args.stage_listen, scene)
@@ -6084,6 +6090,7 @@ def main():
         "slow downlink does: with --burst, gaps in the sound are then counted, not faults",
     )
     snd.set_defaults(scale=1)
+    live_print.add_parser(sub)
     live_usb.add_parser(sub)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
@@ -6206,6 +6213,9 @@ def main():
             report.get("tone_after_ms"),
             len(report["faults"]),
         )
+    elif args.what == "print":
+        report = live_print.print_check(args, where)
+        summary = live_print.summary(report)
     elif args.what == "usb":
         report = live_usb.usb_check(args, where)
         summary = live_usb.summary(report)

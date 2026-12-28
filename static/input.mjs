@@ -6082,6 +6082,21 @@ export function saveLink(doc, name, url) {
   return link;
 }
 
+/// The link that opens a print (docs/design/2026-12-27-printing-to-this-computer.md,
+/// 4): `url` in a tab of its own, which the browser shows and prints from
+/// where it can, and which gets no hold on the page that opened it (HTML
+/// 4.6.7.13, noopener). A link and never a script's window: Chrome counts a
+/// press on it as the person's own.
+export function printOpenLink(doc, url) {
+  const link = doc.createElement('a');
+  link.className = 'primary';
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener';
+  link.textContent = 'Open';
+  return link;
+}
+
 /// Whether files copied on the remote desktop wait, for the clipboard
 /// marker's dot (docs/design/2026-10-24-one-clipboard-box.md, 3): an
 /// `offer`, the page's, the popover not `opened` since it came. A newer
@@ -9858,13 +9873,16 @@ export function deviceSupport(win, h264) {
     camera: capture && Boolean(win) && typeof win.VideoEncoder === 'function' && h264 === true,
     microphone: capture && Boolean(win) && typeof win.AudioWorkletNode === 'function',
     usb: Boolean(nav && nav.usb && typeof nav.usb.requestDevice === 'function'),
+    // What is printed becomes a file the browser opens or saves (File API
+    // 8.3.1, createObjectURL).
+    printer: Boolean(win && win.URL && typeof win.URL.createObjectURL === 'function'),
   };
 }
 
 /// No device: what Use all screens asks for for now, since its companion
 /// window would need permission prompts of its own, and a prompt there
 /// ends the fullscreen of every window of the opener chain.
-export const NO_DEVICES = Object.freeze({ camera: false, microphone: false, usb: false });
+export const NO_DEVICES = Object.freeze({ camera: false, microphone: false, usb: false, printer: false });
 
 /// Why a device cannot be shared in this session, by what stops it (the
 /// design, 10): each group of Settings' Devices shows for the whole session
@@ -9873,10 +9891,11 @@ export const DEVICES_OFFLINE = 'Not connected to the remote desktop';
 export const DEVICES_ALL_SCREENS = 'Devices cannot be shared in Use all screens';
 const DEVICE_NO_BROWSER = Object.freeze({
   camera: 'This browser cannot share a camera', microphone: 'This browser cannot share a microphone', usb: 'This browser cannot share USB devices',
+  printer: 'This browser cannot take what is printed',
 });
 const DEVICE_NOT_TAKEN = Object.freeze({ camera: 'The remote desktop takes no camera', usb: 'The remote desktop takes no USB devices' });
 
-/// Whether `kind` ('camera', 'microphone' or 'usb') can be shared in this
+/// Whether `kind` ('camera', 'microphone', 'usb' or 'printer') can be shared in this
 /// session, and where it cannot, by what (`reason`) and in which words
 /// (`why`), the first of: Use all screens, which asks for no device
 /// ('all-screens'); no session to share with, as while a reconnect waits
@@ -9885,8 +9904,9 @@ const DEVICE_NOT_TAKEN = Object.freeze({ camera: 'The remote desktop takes no ca
 /// remote desktop has not opened (`ready`, 'server'). The microphone waits
 /// for no channel: gnome-remote-desktop opens its only while an application
 /// records, so it is shared ahead of that, for a person to turn on before
-/// a call. The camera and a USB device are announced on their channel, and
-/// wait for it. Before connecting (`card` true; the design, 11) the switch
+/// a call; nor does the printer, which core holds until the server asks for
+/// devices (docs/design/2026-12-27-printing-to-this-computer.md, 4). The
+/// camera and a USB device are announced on their channel, and wait for it. Before connecting (`card` true; the design, 11) the switch
 /// is what the connection stores, with no session and no channel to wait
 /// for: it can be set wherever this browser can share the device (`asked`,
 /// what a Connect would ask for) and the connection is not one of Use all
@@ -9898,16 +9918,17 @@ export function deviceGroup(kind, session) {
   if (s.allScreens === true) return no('all-screens', DEVICES_ALL_SCREENS);
   if (!card && s.live !== true) return no('offline', DEVICES_OFFLINE);
   if (!(s.asked && s.asked[kind] === true)) return no('browser', DEVICE_NO_BROWSER[kind] || '');
-  if (!card && kind !== 'microphone' && !(s.ready && s.ready[kind] === true)) return no('server', DEVICE_NOT_TAKEN[kind] || '');
+  if (!card && kind !== 'microphone' && kind !== 'printer' && !(s.ready && s.ready[kind] === true)) return no('server', DEVICE_NOT_TAKEN[kind] || '');
   return { usable: true, reason: '', why: '' };
 }
 
-/// What Share camera and Share microphone do as a connection's stored
-/// switch, their line before connecting (the design, 11): the camera or
+/// What Share camera, Share microphone and Print to this computer do as a
+/// connection's stored switch, their line before connecting (the design, 11): the camera or
 /// the microphone is shared from each session's sign-in on, where in a
 /// session the line says its state (cameraLine, microphoneLine).
 const SHARE_START = Object.freeze({
   camera: 'Each session starts with the camera shared', microphone: 'Each session starts with the microphone shared',
+  printer: 'Each session starts with the printer there',
 });
 export function shareStartLine(kind) {
   return Object.prototype.hasOwnProperty.call(SHARE_START, kind) ? SHARE_START[kind] : '';
@@ -9940,12 +9961,13 @@ export function sharedStartLine(shared) {
 }
 
 /// The bar's notice where the page could not share by itself what the
-/// connection is set to share (the design, 11): the camera or the
-/// microphone (`kind`), and `why` in deviceFailure's words.
+/// connection is set to share (the design, 11): the camera, the microphone
+/// or the printer (`kind`), and `why` in deviceFailure's or printerLine's
+/// words.
 export function notSharedLine(kind, why) {
-  const noun = kind === 'microphone' ? 'microphone' : 'camera';
   const w = typeof why === 'string' ? why.trim() : '';
-  return `Not sharing the ${noun}` + (w ? ': ' + w.charAt(0).toLowerCase() + w.slice(1) : '');
+  const not = kind === 'printer' ? 'Not printing to this computer' : `Not sharing the ${kind === 'microphone' ? 'microphone' : 'camera'}`;
+  return not + (w ? ': ' + w.charAt(0).toLowerCase() + w.slice(1) : '');
 }
 
 /// Whether getUserMedia's rejection says the camera or microphone named is
@@ -10109,6 +10131,216 @@ export function microphoneLine(mic) {
   return 'The remote desktop is listening, but your microphone is not shared, so it hears silence';
 }
 
+// ── Printing to this computer ──────────────────────────────────────────────
+// docs/design/2026-12-27-printing-to-this-computer.md: a printer on the
+// remote desktop whose jobs come here as PDFs, each waiting on a card over
+// the remote desktop until it is opened, saved or dismissed. What is printed
+// is the person's, as the clipboard is: nothing here logs, stores or shows
+// it but as times, counts and sizes, and nothing opens or saves it but a
+// press.
+
+/// What the printer is called in the remote desktop's print dialogs, where
+/// Windows adds the session to it (`remo (redirected 2)`).
+export const PRINTER_NAME = 'remo';
+
+/// The line under Print to this computer in a session, from
+/// `printer.state`: 'waiting' while the remote desktop has not said, which a
+/// sign-in screen or one with no printers of this kind never does, 'shared'
+/// once it has the printer, 'refused' where it takes none, and anything else
+/// (off) what the switch does.
+export function printerLine(printer) {
+  const state = printer && typeof printer === 'object' ? printer.state : '';
+  if (state === 'waiting') return 'The remote desktop has not taken the printer yet';
+  if (state === 'shared') return `Print to the printer named ${PRINTER_NAME} on the remote desktop`;
+  if (state === 'refused') return 'The remote desktop takes no printer';
+  return 'What you print on the remote desktop comes here as a PDF';
+}
+
+/// Whether `parts`, a document's bytes in order as Uint8Arrays, begin as a
+/// PDF and have its end marker (ISO 32000-1 7.5.2 and 7.5.5), the marker
+/// within the last 1024 bytes, where readers look for it: anything else is
+/// no finished print, whatever the server says of it.
+export function pdfWhole(parts) {
+  const list = (Array.isArray(parts) ? parts : []).filter((p) => p instanceof Uint8Array && p.length > 0);
+  let head = '';
+  for (const p of list) {
+    head += String.fromCharCode(...p.subarray(0, 5 - head.length));
+    if (head.length === 5) break;
+  }
+  let tail = '';
+  for (let i = list.length - 1; i >= 0 && tail.length < 1024; i--) {
+    tail = String.fromCharCode(...list[i].subarray(Math.max(0, list[i].length - (1024 - tail.length)))) + tail;
+  }
+  return head === '%PDF-' && tail.includes('%%EOF');
+}
+
+const two = (n) => String(n).padStart(2, '0');
+/// The file a print printed at `at` (a Date) is saved as, by this computer's
+/// clock, with no character a file system refuses, the `nth` of its minute
+/// numbered as a browser numbers a second file of one name. The document's
+/// own name is inside the PDF, which the page does not read.
+export function printName(at, nth = 1) {
+  return `Print ${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())} ${two(at.getHours())}.${two(at.getMinutes())}${nth > 1 ? ` (${nth})` : ''}.pdf`;
+}
+
+/// The card's title, by how many prints wait on it, and a print's line
+/// there: when it came and its size.
+export function printsTitle(count) {
+  return count === 1 ? 'Your print is ready' : `${count} prints are ready`;
+}
+export function printLine({ at, bytes }) {
+  return `Printed ${two(at.getHours())}:${two(at.getMinutes())}, ${formatBytes(bytes)}`;
+}
+
+/// The most the page holds of prints, on their way, waiting and opened
+/// together, and the most that wait on the card: a program on the remote
+/// desktop can print without end.
+export const PRINTS_HELD_BYTES = MAX_DOWNLOAD_HELD_BYTES;
+export const PRINTS_WAITING_MOST = 20;
+/// Why a print came to nothing, as the bar says it.
+export const PRINT_NO_ROOM = 'A print did not fit, so save or dismiss the ones waiting here and print it again';
+export const PRINT_UNFINISHED = 'A print came unfinished and was dropped';
+export const PRINT_TOO_LARGE = 'A print was too large and was dropped';
+export const PRINT_CUT = 'A print was cut off on its way, so print it again';
+export const PRINT_TOO_MANY = 'A print was refused, since too many came at once';
+
+/// The size of the pieces a print is gathered in, whatever the pieces it
+/// comes in: a server may send a byte at a time.
+const PRINT_PIECE_BYTES = 1024 * 1024;
+
+/// The prints of a session as the page holds them: those on their way, by
+/// core's job number, those whole and waiting on the card, and those opened
+/// and dismissed, which their tab still reads, since its own Save asks for
+/// the URL again (measured in Chrome 158, 2026-12-28). `makeUrl(parts)` makes
+/// a whole document's URL, `letGo(url)` lets one go at once and
+/// `letGoLater(url)` once a download has read it.
+///
+/// `event(e, at)` takes the wasm's `onPrinter` events, `at` the time, and
+/// answers `{ said, notice, log }`: what the bar says, or '', whether it is a
+/// notice, and the event deviceLogLine makes Logs' line of, or null, which
+/// holds a job's number, its size and why it was dropped, never its bytes. `list()` is what the card shows, `opened(id)` and `remove(id,
+/// how)`, 'saved' or 'dismissed', its buttons. `cut()` drops what is on its
+/// way as a sign-in ends, `end()` everything but what was opened as the
+/// session does. `numbers()` counts what came whole.
+export function printTray({ makeUrl, letGo, letGoLater, cap = PRINTS_HELD_BYTES }) {
+  const quiet = (log = null) => ({ said: '', notice: false, log });
+  const trouble = (said, log = null) => ({ said, notice: true, log });
+  const coming = new Map();
+  let ready = [];
+  let kept = [];
+  let ids = 0;
+  // How many prints each minute's name has been given to, saved ones too: a
+  // second file of one name takes the first one's place in some browsers.
+  const named = new Map();
+  let tally = { prints: 0, bytes: 0 };
+  const held = () => [...coming.values(), ...ready, ...kept].reduce((sum, p) => sum + p.bytes, 0);
+  /// Room for `bytes` more, the opened prints giving way first, the oldest
+  /// before the rest.
+  const room = (bytes) => {
+    while (kept.length && held() + bytes > cap) letGo(kept.shift().url);
+    return held() + bytes <= cap;
+  };
+  const gather = (print, bytes) => {
+    for (let at = 0; at < bytes.length;) {
+      if (!print.piece || print.used === print.piece.length) {
+        print.piece = new Uint8Array(PRINT_PIECE_BYTES);
+        print.used = 0;
+        print.pieces.push(print.piece);
+      }
+      const part = bytes.subarray(at, at + print.piece.length - print.used);
+      print.piece.set(part, print.used);
+      print.used += part.length;
+      at += part.length;
+    }
+    print.bytes += bytes.length;
+  };
+  return {
+    event(e, at) {
+      const kind = e && typeof e === 'object' ? e.kind : '';
+      if (kind === 'too-many') return trouble(PRINT_TOO_MANY, { kind });
+      if (kind === 'started') {
+        coming.set(e.job, { pieces: [], piece: null, used: 0, bytes: 0 });
+        return quiet({ kind, job: e.job });
+      }
+      const print = coming.get(e && e.job);
+      if (!print) return quiet();
+      if (kind === 'data' && e.bytes instanceof Uint8Array) {
+        if (room(e.bytes.length)) { gather(print, e.bytes); return quiet(); }
+        coming.delete(e.job);
+        return trouble(PRINT_NO_ROOM, { kind: 'dropped', job: e.job, why: 'no-room' });
+      }
+      if (kind === 'failed') {
+        coming.delete(e.job);
+        return trouble(e.why === 'too-large' ? PRINT_TOO_LARGE : PRINT_CUT, { kind, job: e.job, why: e.why });
+      }
+      if (kind !== 'ended') return quiet();
+      coming.delete(e.job);
+      if (print.piece) print.pieces[print.pieces.length - 1] = print.piece.subarray(0, print.used);
+      if (!pdfWhole(print.pieces)) return trouble(PRINT_UNFINISHED, { kind: 'dropped', job: e.job, why: 'unfinished' });
+      if (ready.length >= PRINTS_WAITING_MOST) return trouble(PRINT_NO_ROOM, { kind: 'dropped', job: e.job, why: 'no-room' });
+      ids += 1;
+      const nth = (named.get(printName(at)) || 0) + 1;
+      named.set(printName(at), nth);
+      ready.push({ id: ids, name: printName(at, nth), at, bytes: print.bytes, url: makeUrl(print.pieces), opened: false });
+      tally = { prints: tally.prints + 1, bytes: tally.bytes + print.bytes };
+      return { said: printsTitle(1), notice: false, log: { kind, job: e.job, size: print.bytes } };
+    },
+    list: () => ready.map((p) => ({ ...p })),
+    opened(id) {
+      for (const p of ready) if (p.id === id) p.opened = true;
+    },
+    remove(id, how) {
+      const print = ready.find((p) => p.id === id);
+      if (!print) return;
+      ready = ready.filter((p) => p !== print);
+      if (print.opened) kept.push(print);
+      else if (how === 'saved') letGoLater(print.url);
+      else letGo(print.url);
+    },
+    cut() {
+      const any = coming.size > 0;
+      coming.clear();
+      return any ? trouble(PRINT_CUT) : quiet();
+    },
+    end() {
+      coming.clear();
+      for (const p of ready) if (p.opened) kept.push(p); else letGo(p.url);
+      ready = [];
+      tally = { prints: 0, bytes: 0 };
+    },
+    numbers: () => ({ ...tally }),
+  };
+}
+
+/// Where the prints' card stands, as a fixed element's offsets `{ left, top
+/// }` and the most it may take, `room` across and `high` down: the bottom
+/// right corner of what shows (`view`, visualView's), `margin` in from its
+/// edges, above or under a bar lying there and beside one standing there.
+/// `bar` is the bar's resting place as a rectangle in the same offsets,
+/// whether or not it is tucked, so that the card stands still as the bar
+/// comes and goes, or null; `width` and `height` the card's own.
+export function printCardPlace({ view, bar, width, height, margin = 16 }) {
+  let x0 = view.shift.x + margin;
+  let x1 = view.shift.x + view.width - margin;
+  let y0 = view.shift.y + margin;
+  let y1 = view.shift.y + view.height - margin;
+  const at = () => {
+    const w = Math.min(width, Math.max(0, x1 - x0));
+    const h = Math.min(height, Math.max(0, y1 - y0));
+    return { left: x1 - w, top: y1 - h, w, h };
+  };
+  const c = at();
+  if (bar && bar.x < c.left + c.w && bar.x + bar.width > c.left && bar.y < c.top + c.h && bar.y + bar.height > c.top) {
+    if (bar.height > bar.width) {
+      if (bar.x + bar.width / 2 < view.shift.x + view.width / 2) x0 = bar.x + bar.width + margin;
+      else x1 = bar.x - margin;
+    } else if (bar.y + bar.height / 2 < view.shift.y + view.height / 2) y0 = bar.y + bar.height + margin;
+    else y1 = bar.y - margin;
+  }
+  const { left, top } = at();
+  return { left, top, room: Math.max(0, x1 - x0), high: Math.max(0, y1 - y0) };
+}
+
 /// How many of `bars` small bars the microphone's level lights: its peak,
 /// 0 to 1 of full scale, in dBFS over the 60 dB below it, so speech lights
 /// most and a quiet room one or two, and silence none.
@@ -10220,11 +10452,13 @@ export function micFormatWords(format) {
 
 /// A device's line for Logs (the design, 2): states, formats, counts and
 /// sizes, never what a device carries. Made from `event`, the wasm's
-/// (onCamera, onMicrophone, onUsb) or the page's own (`shared`, `unshared`,
+/// (onCamera, onMicrophone, onUsb, onPrinter) or the page's own (`shared`, `unshared`,
 /// `failed`), by its kind and the fields that name a state, a format, an
 /// id or a number alone, so a sample's, a packet's or a transfer's bytes,
 /// a control transfer's setup and a device's descriptors never reach it,
-/// whatever the event holds. `channel` is 'camera', 'microphone' or 'usb';
+/// whatever the event holds, nor a printed document's (docs/design/
+/// 2026-12-27-printing-to-this-computer.md). `channel` is 'camera',
+/// 'microphone', 'usb' or 'printer';
 /// an error is named by its name alone, never its message, which a browser
 /// may fill with a device's label.
 export function deviceLogLine(channel, event) {
@@ -10260,6 +10494,25 @@ export function deviceLogLine(channel, event) {
       case 'unshared': return 'microphone no longer shared';
       case 'failed': return `microphone not shared${why}`;
       default: return `microphone event ${kind || '?'}`;
+    }
+  }
+  if (channel === 'printer') {
+    const print = 'print ' + id(e.job);
+    // The two words an event may bring: core's for a refusal, which name a
+    // status, and why a job failed, one of three.
+    const reason = typeof e.reason === 'string' && e.reason ? ': ' + e.reason.slice(0, 120) : '';
+    const for_ = typeof e.why === 'string' ? ': ' + e.why.replace(/[^a-z-]/g, '').slice(0, 24) : '';
+    switch (kind) {
+      case 'shared': return 'printer put on the remote desktop';
+      case 'unshared': return 'printer taken off the remote desktop';
+      case 'accepted': return 'printer: the remote desktop took it';
+      case 'refused': return 'printer: not taken' + reason;
+      case 'started': return `${print} began`;
+      case 'ended': return `${print} came whole, ${formatBytes(e.size)}`;
+      case 'dropped': return `${print} dropped${for_}`;
+      case 'failed': return `${print} failed${for_}`;
+      case 'too-many': return 'print refused: too many at once';
+      default: return `printer event ${kind || '?'}`;
     }
   }
   const dev = 'USB device ' + id(e.device);

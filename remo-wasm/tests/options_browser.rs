@@ -435,6 +435,29 @@ fn on_clipboard_must_be_a_function() {
 }
 
 /// Not an object at all -- `connect()` with nothing, or with a string.
+/// What is printed would otherwise go nowhere, core having answered the
+/// server for it.
+#[wasm_bindgen_test]
+fn a_printer_asked_for_needs_its_callback() {
+    let set = |o: &Object, k: &str, v: JsValue| {
+        Reflect::set(o, &JsValue::from_str(k), &v).unwrap();
+    };
+    let read = ConnectOptions::from_js(&complete().into());
+    assert!(!read.ok().expect("a page with no printer").login.printer);
+    let o = complete();
+    set(&o, "printer", JsValue::from_bool(true));
+    let err = ConnectOptions::from_js(&o.into()).err();
+    assert_eq!(
+        err.as_deref(),
+        Some("connect: `onPrinter` must be a function when `printer` is true")
+    );
+    let o = complete();
+    set(&o, "printer", JsValue::from_bool(true));
+    set(&o, "onPrinter", Function::new_no_args("").into());
+    let read = ConnectOptions::from_js(&o.into());
+    assert!(read.ok().expect("a page that takes prints").login.printer);
+}
+
 #[wasm_bindgen_test]
 fn something_that_is_not_an_object_says_so() {
     for v in [JsValue::UNDEFINED, JsValue::NULL, JsValue::from_str("hi")] {

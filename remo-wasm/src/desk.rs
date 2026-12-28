@@ -1086,6 +1086,7 @@ mod tests {
             camera: false,
             microphone: false,
             usb: false,
+            printer: false,
             domain: String::new(),
             user: "alice".into(),
             password: "hunter2".into(),

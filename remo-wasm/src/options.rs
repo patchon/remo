@@ -624,9 +624,11 @@ const CONNECT_KEYS: &[&str] = &[
     "camera",
     "microphone",
     "usb",
+    "printer",
     "onCamera",
     "onMicrophone",
     "onUsb",
+    "onPrinter",
     "signal",
 ];
 
@@ -714,6 +716,9 @@ impl ConnectOptions {
                 camera: f.bool_opt("camera")?,
                 microphone: f.bool_opt("microphone")?,
                 usb: f.bool_opt("usb")?,
+                // And whether its session may have a printer
+                // (docs/design/2026-12-27-printing-to-this-computer.md).
+                printer: f.bool_opt("printer")?,
                 // Read last, so a key refused after it cannot drop the
                 // password before the request that wipes it holds it.
                 password: f.string("password")?,
@@ -732,6 +737,7 @@ impl ConnectOptions {
                 on_camera: f.function_opt("onCamera")?,
                 on_microphone: f.function_opt("onMicrophone")?,
                 on_usb: f.function_opt("onUsb")?,
+                on_printer: f.function_opt("onPrinter")?,
             },
             cancel: f.signal()?,
         })
@@ -760,6 +766,12 @@ impl ConnectOptions {
                 self.callbacks.on_usb.is_some(),
                 "usb",
                 "onUsb",
+            ),
+            (
+                self.login.printer,
+                self.callbacks.on_printer.is_some(),
+                "printer",
+                "onPrinter",
             ),
         ];
         for (asked, has, key, callback) in pairs {

@@ -29,6 +29,8 @@ read. The one exception is the WebSocket between the two.
 | [MS-RDPEA](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpea/) | Sound from the remote computer |
 | [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/) | Your camera, in the session |
 | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/) | Your microphone, in the session |
+| [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | The channel device redirection runs on, which a printer needs, and a Windows server before it sends sound |
+| [MS-RDPEPC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpepc/) | A printer in the session, whose documents come to your browser |
 | [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/) | Your other USB devices, in the session (Windows servers) |
 | [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | Only the start of device redirection, with no device announced, since a Windows server only sets sound up for a client that answers it |
 | [MS-RDPEGDI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/) | The planar bitmap codec |
@@ -117,24 +119,45 @@ browser cannot pass a webcam on as a USB device, since
 and mouse, storage, smart card and wireless classes.
 
 - Nothing is shared until you share it, in Settings, under Devices. The
-  camera, the microphone and USB devices each have a group of their own,
+  camera, the microphone, the printer and USB devices each have a group of
+  their own,
   which says whether the remote computer takes it.
 - A connection remembers whether it shares the camera and the microphone,
-  and which ones, so its next session starts as you left it. A connection
-  you have not used before shares neither, and USB devices are picked for
+  and which ones, and whether it prints here, so its next session starts as you left it. A connection
+  you have not used before shares nothing, and USB devices are picked for
   each session.
 - The camera and the microphone are only turned on while an application on
   the remote computer uses them, and for a moment as you turn a switch on,
   when the browser asks you. Where the browser asks every time, it asks as
   you connect.
-- The session bar shows a mark while anything is shared, lit while it is in
-  use.
+- The session bar shows a mark while a camera, a microphone or a USB device
+  is shared, lit while it is in use.
 
 | Device | How | Format | Servers |
 |---|---|---|---|
 | Camera | [MS-RDPECAM](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpecam/), the camera read with [`getUserMedia`](https://www.w3.org/TR/mediacapture-streams/) | [H.264](https://www.itu.int/rec/T-REC-H.264) constrained baseline, encoded by the browser's [`VideoEncoder`](https://www.w3.org/TR/webcodecs/#videoencoder-interface), a sample each time the server asks | GNOME Remote Desktop 51, Windows 10 and 11 |
 | Microphone | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/), asked for with `INFO_AUDIOCAPTURE` in the Client Info PDU | PCM, 16 bits, as the server chooses from those offered; silence until you share it | GNOME Remote Desktop 51, Windows |
 | Other USB devices | [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/), the device opened with WebUSB | The device's own transfers: control, bulk, interrupt and isochronous | Windows; Chromium's browsers alone, and only a device WebUSB opens (on Windows one with the WinUSB driver) |
+
+### Printing to this computer
+
+Turn on Print to this computer, in Settings, under Devices, and the remote
+computer has a printer named remo. What is printed on it comes to your
+browser as a PDF.
+
+- The printer is announced over
+  [MS-RDPEPC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpepc/)
+  with the driver Microsoft Print To PDF, which Windows already has, so
+  Windows itself writes the PDF and nothing is installed there.
+- A card over the remote desktop says the print is ready, with Open, Save
+  and a cross. Nothing opens or is saved until you press one of them, since
+  any program on the remote computer can print.
+- A print is at most 128 MiB, and the browser holds 256 MiB of them until
+  you save or dismiss them, or the session ends.
+- Windows sets the paper size, often US Letter. Choose A4 in the print
+  dialog if that is what you use.
+- It works with Windows 10 and 11, and Windows Server 2016 and later. xrdp
+  refuses a printer, and GNOME Remote Desktop has none.
 
 ### Smart card readers
 

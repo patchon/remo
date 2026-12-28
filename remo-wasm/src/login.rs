@@ -467,6 +467,9 @@ pub struct LoginRequest {
     /// Whether the login takes USB devices (`connect()`'s `usb`; see
     /// `LoginOptions::usb`).
     pub usb: bool,
+    /// Whether the session may have a printer (`connect()`'s `printer`; see
+    /// `LoginOptions::printer`).
+    pub printer: bool,
 }
 
 impl LoginRequest {
@@ -567,6 +570,9 @@ impl LoginRequest {
         options.camera = self.camera;
         options.microphone = self.microphone;
         options.usb = self.usb;
+        // Naming the channel shares nothing either: the printer comes with
+        // the person's switch (docs/design/2026-12-27-printing-to-this-computer.md).
+        options.printer = self.printer;
         // The page reads and writes `image/png` (the Clipboard API's
         // mandatory type), so images follow the clipboard switch and no
         // control of their own (D1 of docs/design/2026-10-17-clipboard-images.md).
@@ -616,6 +622,7 @@ mod tests {
             camera: false,
             microphone: false,
             usb: false,
+            printer: false,
             domain: "CORP".into(),
             user: "alice".into(),
             password: "hunter2".into(),

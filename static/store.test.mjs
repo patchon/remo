@@ -971,13 +971,13 @@ const ENTRY_MOVED = Object.freeze({ reconnect: true, filesClearAfter: true, file
 const CONNECTION_KEYS = [
   'audio', 'cameraDevice', 'cameraTypes', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'clipboardLimit', 'colour',
   'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'microphoneDevice', 'name', 'port', 'reconnect',
-  'rememberSound', 'shareCamera', 'shareMicrophone', 'soundWhole', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
+  'rememberSound', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'soundWhole', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
 ];
 
 /// What a connection shares of this computer's devices, at its defaults:
 /// nothing, by the browser's own choice of camera and microphone
 /// (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
-const ENTRY_SHARES = Object.freeze({ shareCamera: false, shareMicrophone: false, cameraDevice: '', microphoneDevice: '', cameraTypes: Object.freeze([]) });
+const ENTRY_SHARES = Object.freeze({ shareCamera: false, shareMicrophone: false, sharePrinter: false, cameraDevice: '', microphoneDevice: '', cameraTypes: Object.freeze([]) });
 
 function conn(over) {
   return Object.assign({
@@ -1044,6 +1044,29 @@ test("devicesHelp says whose the two switches are, when the devices are on, when
   eq(paras.filter((p) => !p.endsWith('.') || p.includes(';')), []);
 });
 
+test('a connection remembers whether what is printed there comes here, off unless stored on', () => {
+  // docs/design/2026-12-27-printing-to-this-computer.md, 4 and 8.
+  const read = (v) => normaliseConnection({ host: 'testhost', sharePrinter: v }).sharePrinter;
+  eq([read(true), read(undefined)], [true, false]);
+  for (const junk of ['true', 1, {}, null]) eq(read(junk), false, JSON.stringify(junk));
+  eq(JSON.parse(serialiseConnections({ v: CONNECTIONS_VERSION, items: [conn({ sharePrinter: true })] })).items[0].sharePrinter, true);
+});
+
+test('printerHelp says where the printer works, how paper is chosen, and that nothing opens or saves by itself', () => {
+  const paras = store.printerHelp();
+  eq(paras.length, 4);
+  eq([/printer named remo/.test(paras[0]), /Windows 10 and 11, and Windows Server 2016 and later/.test(paras[1]), /xrdp and GNOME Remote Desktop take no printer/.test(paras[1])], [true, true, true]);
+  eq(/choose A4 in the print dialog/.test(paras[2]), true);
+  eq([/Nothing opens or is saved until you press/.test(paras[3]), /until the session ends/.test(paras[3])], [true, true]);
+  eq(paras.filter((p) => !p.endsWith('.') || p.includes(';')), []);
+});
+
+test("Statistics' Devices says whether the printer is there and how much came, never what", () => {
+  const rows = store.statisticsGroups({ devices: { printer: { state: 'Print to the printer named remo on the remote desktop', prints: 2, bytes: 84998 } } }, {})
+    .find((g) => g.title === 'Devices').rows.map((r) => r.key + '=' + r.value);
+  eq(rows, ['Printer=Print to the printer named remo on the remote desktop', 'Prints received=2, 83.0 KiB']);
+});
+
 test('a connection remembers whether it shares the camera and the microphone, and which, off unless stored on', () => {
   // docs/design/2026-12-03-camera-microphone-and-usb.md, 11: the two
   // switches of Settings' Devices are the connection's, as the person left
@@ -1103,7 +1126,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
       clipboardDirection: 'to-local', colour: 5 })];
   const d = store.newEntrySettings(items);
   eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
-    'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'cameraDevice', 'microphoneDevice', 'cameraTypes'],
+    'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'cameraDevice', 'microphoneDevice', 'cameraTypes'],
      'the settings, and no name, target, domain, colour or id');
   eq([d.display, d.audio, d.clipboard, d.clipboardDirection], ['1280 × 800', true, true, 'to-local'], "the last one's");
   const fresh = normaliseConnection({});
@@ -1126,6 +1149,7 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
   // (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
   const shares = store.newEntrySettings([conn({ id: 1, usedAt: 5, shareCamera: true, shareMicrophone: true, cameraDevice: 'cam-a', microphoneDevice: 'mic-b' })]);
   eq([shares.shareCamera, shares.shareMicrophone, shares.cameraDevice, shares.microphoneDevice], [false, false, 'cam-a', 'mic-b'], 'never shared from the start');
+  eq(store.newEntrySettings([conn({ id: 1, usedAt: 5, sharePrinter: true })]).sharePrinter, false, 'nor printing here');
   // Never used, the newest saved is the last one.
   eq(store.newEntrySettings([conn({ id: 1 }), conn({ id: 2, audio: true })]).audio, true, 'the newest');
 });

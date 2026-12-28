@@ -350,6 +350,17 @@ pub enum InputEvent {
         /// The page's id for it.
         device: remo_core::protocol::rdpeusb::UsbId,
     },
+    /// The person's switch for printing here is on (`share_printer`): one
+    /// printer in the session, in place of any before it
+    /// (docs/design/2026-12-27-printing-to-this-computer.md).
+    SharePrinter {
+        /// The page's id for it, a new one each time.
+        printer: u32,
+        /// Its name, as the remote desktop's print dialogs show it.
+        name: String,
+    },
+    /// The person's switch for printing here is off (`unshare_printer`).
+    UnsharePrinter,
     /// The page's answer to a USB request (`usb_complete`).
     UsbComplete {
         /// The device.
@@ -1349,6 +1360,23 @@ impl RdpController {
             request,
             completion: Box::new(completion),
         }))
+    }
+
+    /// Put a printer in the session under `printer`, an id the page counts
+    /// up, called `name` in the remote desktop's print dialogs; its jobs come
+    /// as `onPrinter`'s (docs/design/2026-12-27-printing-to-this-computer.md).
+    /// Any printer shared before gives way to it. A refusal, core's or the
+    /// server's, comes as `{ kind: 'refused' }`.
+    pub fn share_printer(&self, printer: u32, name: &str) -> bool {
+        self.queue_device(InputEvent::SharePrinter {
+            printer,
+            name: name.to_owned(),
+        })
+    }
+
+    /// Take the printer out of the session.
+    pub fn unshare_printer(&self) -> bool {
+        self.queue_device(InputEvent::UnsharePrinter)
     }
 
     /// Answer the server's request `streamId` for a range of an offered

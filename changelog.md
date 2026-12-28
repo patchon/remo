@@ -2,6 +2,14 @@
 
 This file lists what each release of remo brings, newest first.
 
+## Unreleased
+
+- **Printing to this computer.** Turn on Print to this computer in Settings,
+  under Devices, and a Windows server has a printer named remo. What you
+  print on it comes to your browser as a PDF, to open, save or print here.
+- A Windows server that points at an empty place in its picture cache
+  (ClearCodec) no longer leaves a column of the old picture on the screen.
+
 ## 0.1.0 (2026-12-21)
 
 The first release of remo: Remote Desktop in the browser, made of
