@@ -1191,6 +1191,33 @@ core skips.
   run as a Wayland client is not affected; whether Bambu Studio can be was
   not tried.
 
+- **SC-47. Windows reads the name of a shared folder a byte a character,
+  where MS-RDPEFS has it as UTF-16.** 2.2.3.1 puts a drive's full name in
+  DeviceData "as a null-terminated Unicode string", and 1.1 says "Unicode
+  strings follow the UTF-16LE encoding scheme". Measured 2026-12-28 in the
+  lab with a throwaway drive: `remo` in UTF-16 was `\\tsclient\r` and `r on
+  remo` under This PC on Windows 11, and the same name in single bytes was
+  whole on Windows 10, 11 and Server 2025. With no DeviceData and no DRIVE_CAPS_SET, which the
+  specification allows, the name in PreferredDosName, at most seven ASCII
+  characters, was whole on Windows 10 and Server 2025; with
+  DRIVE_CAPS_SET and no DeviceData there was no folder on Server 2025.
+  Nothing of remo's uses it yet
+  (`docs/design/2026-12-28-a-folder-of-this-computers.md`).
+
+- **SC-46. Windows drops a redirected drive at the first message of more
+  than one chunk that carries CHANNEL_FLAG_SHOW_PROTOCOL, which
+  MS-RDPBCGR 3.1.5.2.1 requires on it.** Measured 2026-12-28 on Windows 11
+  and Server 2025, a run each way on each: the answer to the first 64 KiB
+  read, in chunks of 1,600 bytes with the flag, ended the device (`The
+  device is not connected`), and without the flag reads went on, in 1 MiB
+  pieces. The clipboard's channel takes the flag on the same servers, and
+  xrdp takes it on this one. Answers short enough for one chunk are no way
+  round: Windows' `copy` then wrote files of the right length with other
+  contents and reported success. Printing is not affected, since a
+  client's answers to it are all under one chunk. Whether remo shares a
+  folder with Windows at all is the maintainer's decision
+  (`docs/design/2026-12-28-a-folder-of-this-computers.md`, 3).
+
 - **SC-44. On a GNOME desktop reached remotely, an X11 application whose
   window X holds outside its screen is drawn on the desktop and takes no
   clicks. Between GNOME and the position the application stored for its
