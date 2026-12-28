@@ -18249,7 +18249,7 @@ function fakeWasm(run) {
 /// answering true as a call queued is answered.
 const DEVICE_CALLS = ['add_camera', 'remove_camera', 'camera_sample', 'camera_sample_failed', 'microphone_data', 'usb_add', 'usb_remove',
   'usb_complete', 'share_printer', 'unshare_printer',
-  'share_drive', 'unshare_drive', 'drive_found', 'drive_listed', 'drive_read', 'drive_failed'];
+  'share_drive', 'unshare_drive', 'drive_found', 'drive_listed', 'drive_read', 'drive_failed', 'start_program'];
 
 /// RdpController's methods that put input on the wire, the clipboard's
 /// among them, since an offer goes on the same queue as the keys.
@@ -23893,6 +23893,7 @@ pageRun("each group of the window says whose its settings are, and Swap Alt and 
     // (docs/design/2026-12-03-camera-microphone-and-usb.md, 10 and 11).
     ['Camera', 'card'], ['Microphone', 'card'], ['Printer', 'card'], ['Folder', 'This session'], ['USB devices', 'This session'],
     ['Modifier keys', 'Every connection'], ['Mac keyboard', 'Every connection'], ['Typing', 'card'], ['Sign-in', 'card'],
+    ['What opens', 'card'],
     // Ask before disconnecting, every connection's, beside Reconnect (the
     // maintainer's ask of 2026-10-29), in both windows.
     ['Reconnect', 'card'], ['Disconnect', 'Every connection'], ['Theme', 'Every connection'], ['Session bar', 'Every connection'], ['Clipboard button', 'Every connection'],
@@ -31365,7 +31366,7 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
   // docs/design/2026-10-30-connect-progress.md.
   // remo flies in place of the spinner
   // (docs/design/2026-11-11-remo-flying-while-connecting.md).
-  eq(/<div id="loading" hidden>\s*<img id="loadingRobot" src="robot-flying\.webp" width="379" height="291" alt="" aria-hidden="true" \/>\s*<img id="loadingReconnect" src="robot-reconnecting\.webp" width="354" height="309" alt="" aria-hidden="true" \/>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<!--[^]*?-->\s*<a id="loadingSignIn" class="primary" href="\?signed-in" target="_blank" rel="noopener">Sign in again<\/a>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
+  eq(/<div id="loading" hidden>\s*<img id="loadingRobot" src="robot-flying\.webp" width="379" height="291" alt="" aria-hidden="true" \/>\s*<img id="loadingReconnect" src="robot-reconnecting\.webp" width="354" height="309" alt="" aria-hidden="true" \/>\s*<p id="loadingStage" role="status" aria-live="polite"><\/p>\s*<!--[^]*?-->\s*<a id="loadingSignIn" class="primary" href="\?signed-in" target="_blank" rel="noopener">Sign in again<\/a>\s*<!--[^]*?-->\s*<div id="loadingProgram"><button type="button" id="programAgain" class="primary">Start again<\/button><button type="button" id="programLeave" class="ghost">Disconnect<\/button><\/div>\s*<p id="loadingWhim" aria-hidden="true"><\/p>\s*<\/div>/.test(text), true,
      'remo flying, decoration; the stage as a polite live region, a sign-in\'s link under it (docs/design/2026-12-17-a-sign-in-that-runs-out.md), the whimsy hidden from a screen reader');
   const flying = styleRules(text).find(([sel]) => sel === '#loadingRobot');
   eq([Boolean(flying) && /animation:\s*remoFly/.test(flying[1]), /@keyframes remoFly/.test(text),
@@ -31373,7 +31374,7 @@ pageRun("the loading view says the stage over the black canvas from go-live unti
      'he floats, and holds still while no picture can come');
   // While a reconnect is under way the cloud robot stands in his place, still.
   const rule = (sel) => (styleRules(text).find(([s]) => s === sel) || ['', ''])[1];
-  eq([/display:\s*none/.test(rule('#loading:not([data-mode="reconnect"]) #loadingReconnect')), /display:\s*none/.test(rule('#loading[data-mode="reconnect"] #loadingRobot')),
+  eq([/display:\s*none/.test(rule('#loading:not([data-mode="reconnect"], [data-mode="closed"]) #loadingReconnect')), /display:\s*none/.test(rule('#loading:is([data-mode="reconnect"], [data-mode="closed"]) #loadingRobot')),
       /animation/.test(rule('#loadingReconnect')), /height:\s*86px/.test(rule('#loadingReconnect')) && /height:\s*86px/.test(rule('#loadingRobot')), /white-space:\s*pre-line/.test(rule('#loadingStage > span'))],
      [true, true, false, true, true], 'one robot at a time, the reconnect\'s still, both the card robot\'s 86 px, the line break kept');
   eq(/font-size:\s*var\(--t-stage\)/.test(rule('#loadingStage')) && /--t-stage:\s*12px/.test(text), true, 'the stage line at 12 px (the maintainer\'s size)');
@@ -37235,6 +37236,159 @@ function fakePicked(name, files) {
   return folder;
 }
 const folderGroup = (el) => [el('devFolderName').textContent, el('devFolderLine').textContent, el('devFolderBtn').textContent, el('devFolderBtn').disabled];
+
+/// What the stage says over the picture, or null where the picture shows:
+/// its two lines, the newest words, and which robot and buttons are with
+/// them.
+function stageOver(el) {
+  if (el('loading').hidden || el('loading').classList.contains('leaving')) return null;
+  const spans = el('loadingStage').children;
+  return [spans[spans.length - 1].textContent, el('loading').dataset.mode];
+}
+const NOTEPAD = { openProgram: true, programName: 'notepad', programArguments: 'a.txt' };
+async function programLive(text, over = {}) {
+  const run = await runPage(text, { connections: [savedEntry({ ...NOTEPAD, ...over })], lastUsed: 1 });
+  await oneWindowLive(text, '1280 × 800', run);
+  run.picture = () => run.o.onBitmap(0, 0, { width: 2, height: 2, data: new Uint8ClampedArray(16) });
+  run.program = async (word) => { run.o.onStatus('program', word); await flush(); };
+  return run;
+}
+
+pageRun('one program, run: Connect asks for it, the stage is covered until its window is there, and closed it can be started again', async (text) => {
+  // docs/design/2026-12-28-one-program-in-the-tab.md, 5.
+  const run = await programLive(text);
+  const { el } = run;
+  eq(run.o.program, { name: 'notepad', arguments: 'a.txt' });
+  eq(stageOver(el), ['Starting notepad', 'connect']);
+  // The empty desktop the server draws first is not shown, and what the
+  // server says of the sign-in is Logs' (step).
+  run.picture();
+  run.o.onStatus('stage', 'logged-on');
+  await run.program('started');
+  eq(stageOver(el), ['Starting notepad', 'connect'], 'the empty desktop stays covered');
+  await run.program('shown');
+  eq(stageOver(el), null, 'the program');
+  await waitOut(run, 400);
+  // Closed: a moment later, since a splash window goes before the program's.
+  await run.program('closed');
+  await waitOut(run, input.PROGRAM_GONE_MS - 1);
+  eq(stageOver(el), null);
+  run.doc.activeElement = el('rdp-canvas');
+  await waitOut(run, 1);
+  eq(stageOver(el), ['notepad is closed\nThe remote desktop disconnects you by itself in a moment', 'closed']);
+  eq(run.doc.activeElement === el('programAgain'), true, 'the keys are with the buttons');
+  // Again, in the same session.
+  el('programAgain').dispatch('click');
+  await flush();
+  eq([run.controller.devices, stageOver(el), run.doc.activeElement === el('rdp-canvas')], [[['start_program']], ['Starting notepad', 'connect'], true]);
+  await run.program('shown');
+  eq(stageOver(el), null);
+  // Closed, and Windows ends the session some 20 s later with a reason that
+  // names an administrator: the card says the program closed, plainly.
+  await run.program('closed');
+  await waitOut(run, 20000);
+  run.o.onStatus('closed', 'the server ended the session: the disconnection was initiated by an administrative tool (ERRINFO_X, 0x1)', { kind: 'server' });
+  await flush();
+  eq([el('session').hidden, el('loading').hidden, el('msgTitle').textContent, el('msgHint').textContent, el('msgBox').dataset.kind],
+     [true, true, 'The program is closed', 'notepad has no window left, so the session is over.', 'said']);
+});
+
+pageRun('one program, run: a splash window, a program still running, one that waits for an answer, and the connection lost', async (text) => {
+  let run = await programLive(text);
+  let { el } = run;
+  // A splash window gone, and the program's own there within the moment.
+  run.picture();
+  await run.program('shown');
+  await run.program('closed');
+  await waitOut(run, input.PROGRAM_GONE_MS / 2);
+  await run.program('shown');
+  await waitOut(run, input.PROGRAM_GONE_MS * 2);
+  eq(stageOver(el), null, 'never said to be closed');
+  // Lost on the way, the session is brought back, and the program with it.
+  run.o.onStatus('closed', LOST_1006, { kind: 'lost', code: 1006 });
+  await flush();
+  eq([stageOver(el)[1], el('session').hidden], ['reconnect', false]);
+  run.pending = null;
+  await waitOut(run, 60000);
+  eq(run.pending.options.program, { name: 'notepad', arguments: 'a.txt' });
+  run.controller = fakeController();
+  run.pending.resolve(run.controller);
+  await flush();
+  run.o = run.pending.options;
+  await run.program('running');
+  eq(stageOver(el), ['Bringing notepad back', 'connect']);
+  await run.program('shown');
+  eq(stageOver(el)[1], 'connect', 'no picture of this session yet');
+  run.picture();
+  eq(stageOver(el), null);
+  // Closed while the connection is lost: nothing to come back to.
+  await run.program('closed');
+  run.o.onStatus('closed', LOST_1006, { kind: 'lost', code: 1006 });
+  await flush();
+  eq([el('session').hidden, el('msgTitle').textContent], [true, 'The program is closed']);
+  // A question before the program's window: shown once it has waited.
+  run = await programLive(text);
+  ({ el } = run);
+  run.picture();
+  await waitOut(run, input.PROGRAM_START_MS - 1);
+  eq(stageOver(el), ['Starting notepad', 'connect']);
+  await waitOut(run, 1);
+  eq(stageOver(el), null, 'what the remote desktop shows');
+});
+
+pageRun('one program, run: refused, the session is ended and the card says why', async (text) => {
+  const run = await programLive(text);
+  const { el } = run;
+  await run.program('refused:not-allowed');
+  eq(run.controller.freed, 0, "not inside the wasm's own call");
+  await waitOut(run, 0);
+  eq([run.controller.freed, el('session').hidden, el('msgTitle').textContent, el('msgBox').dataset.kind],
+     [1, true, "The remote desktop didn't open the program", 'failed']);
+  eq(/no program called notepad/.test(el('msgHint').textContent), true, el('msgHint').textContent);
+  // The whole desktop hears nothing of it, whatever a server says.
+  const whole = await programLive(text, { openProgram: false });
+  eq('program' in whole.o, false);
+  await whole.program('refused:not-allowed');
+  await waitOut(whole, 0);
+  eq(whole.controller.freed, 0);
+});
+
+pageRun('one program, run: chosen in Settings under Connection, kept with the connection, and Connect asks for a name', async (text) => {
+  const run = await runPage(text, { connections: [savedEntry({})], lastUsed: 1 });
+  const { el } = run;
+  const rows = () => [el('programNameRow').hidden, el('programArgumentsRow').hidden, el('opensLine').hidden];
+  eq([el('opens').value, rows()], ['desktop', [true, true, true]], 'the whole desktop unless chosen');
+  el('opensChoices').children[1].dispatch('click');
+  eq([el('opens').value, rows(), storedEntries(run)[0].openProgram], ['program', [false, false, true], true]);
+  run.pending = null;
+  el('loginForm').dispatch('submit');
+  await flush();
+  eq([run.pending, el('msgTitle').textContent], [null, 'Name the program to open, or choose Whole desktop, in Settings, under Connection']);
+  el('programName').value = 'notepad';
+  el('programName').dispatch('input');
+  el('programArguments').value = 'a.txt';
+  el('programArguments').dispatch('input');
+  const kept = storedEntries(run)[0];
+  eq([kept.programName, kept.programArguments], ['notepad', 'a.txt']);
+  // Two monitors has no one window to fill: the whole desktop, said.
+  el('display').value = store.TWO_MONITORS;
+  el('display').dispatch('change');
+  eq([/whole desktop opens/.test(el('opensLine').textContent), el('opensLine').hidden, el('opensLine').classList.contains('warn')], [true, false, true]);
+  el('display').value = '1280 × 800';
+  el('display').dispatch('change');
+  eq((await connectCard(run)).program, { name: 'notepad', arguments: 'a.txt' });
+});
+
+test("the server's refusals of a program are each said so a person can act on them", () => {
+  const said = (why) => input.explainFailure(input.programRefused('notepad', why));
+  const hints = ['not-allowed', 'not-found', 'session-locked', 'not-ready', 'failed', 'malformed', 'other'].map((why) => {
+    const { title, hint, failed } = said(why);
+    eq([title, failed, hint.includes('undefined')], ["The remote desktop didn't open the program", true, false], why);
+    return hint;
+  });
+  eq([hints[4] === hints[5], hints[5] === hints[6], new Set(hints).size], [true, true, 5]);
+  eq(input.explainFailure('Unsupported: the server does not open single programs').title, "The remote desktop can't open a single program");
+});
 
 pageRun('a folder, run: chosen in the browser, read-only, answered from there, and taken back', async (text) => {
   // docs/design/2026-12-28-a-folder-of-this-computers.md

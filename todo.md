@@ -58,13 +58,6 @@ directly and weakens SEC-01's rule, so it needs its own design.
 
 ## Core
 
-### Single applications, RemoteApp (MS-RDPERP)
-
-Approved by the maintainer on 2026-12-27: one Windows program in the tab
-rather than a whole desktop. The lab's answers and the choices left are in
-[One Windows program in the tab](docs/design/2026-12-28-one-program-in-the-tab.md);
-the build waits for the maintainer's word on them.
-
 ### AVC444 v1 chroma frames are refused, not combined
 
 GNOME Remote Desktop never sends AVC444 to this client, so the test needs

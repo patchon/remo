@@ -322,7 +322,8 @@ pub fn set_step_sink(sink: JsValue) -> Result<(), JsValue> {
 /// `RdpEvent::AudioAgreed`, [`events::audio_status`]), only when that
 /// changes: each login, a redirect's included, starts with none agreed and
 /// unsaid, so the page draws its speaker on only after "agreed", never from
-/// `audio` alone (R3-11). `reason` is empty only when the returned
+/// `audio` alone (R3-11). ("program", word) says what became of the one
+/// program `program` asked for ([`events::program_status`]). `reason` is empty only when the returned
 /// `RdpController` was freed (a user disconnect) and every other end of the
 /// task names its cause (see `TaskEnd::reason`), and `status` is `{ kind,
 /// code, reason }`, the kind of end the page reads its reconnect rule from

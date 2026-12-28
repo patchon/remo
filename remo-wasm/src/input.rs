@@ -361,6 +361,10 @@ pub enum InputEvent {
     },
     /// The person's switch for printing here is off (`unshare_printer`).
     UnsharePrinter,
+    /// The person starts the session's one program again (`start_program`),
+    /// after its last window closed
+    /// (docs/design/2026-12-28-one-program-in-the-tab.md).
+    StartProgram,
     /// The person picked a folder to share (`share_drive`): one in the
     /// session, in place of any before it
     /// (docs/design/2026-12-28-a-folder-of-this-computers.md).
@@ -1404,6 +1408,13 @@ impl RdpController {
     /// Take the printer out of the session.
     pub fn unshare_printer(&self) -> bool {
         self.queue_device(InputEvent::UnsharePrinter)
+    }
+
+    /// Start the session's one program again, once its last window is closed
+    /// (`onStatus('program', 'closed')`) or the server could not start it.
+    /// What becomes of it comes as `onStatus('program', …)`'s.
+    pub fn start_program(&self) -> bool {
+        self.queue_device(InputEvent::StartProgram)
     }
 
     /// Put a folder in the session under `drive`, an id the page counts up

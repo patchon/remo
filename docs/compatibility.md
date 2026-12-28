@@ -192,6 +192,59 @@ remo, and an English (United States) Windows sets US Letter whatever your
 region is. Choose A4 in the print dialog, and the PDF that comes to your
 browser is A4.
 
+#### One program in place of the desktop
+
+remo-client can open [one program](client.md#opening-one-program) on a Windows
+computer (RemoteApp). **Windows opens only the programs it has been told to
+allow**, and as installed it allows none, so each one is refused until you add
+it.
+
+On a Windows 10 or 11 computer, or a Windows Server that is not in a Remote
+Desktop deployment, run this in PowerShell as an administrator:
+
+```powershell
+# Allow Notepad to be opened by the name notepad
+PS > $list = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Terminal Server\TSAppAllowList\Applications'
+PS > New-Item -Path "$list\notepad" -Force
+PS > Set-ItemProperty "$list\notepad" Name 'Notepad'
+PS > Set-ItemProperty "$list\notepad" Path 'C:\Windows\System32\notepad.exe'
+
+# Let the person say what it is started with (0 allows nothing)
+PS > Set-ItemProperty "$list\notepad" CommandLineSetting 1 -Type DWord
+```
+
+It applies from the next sign-in, with no restart. `notepad` at the end of the
+key's name is what goes in **Program**. To take a program back, delete its key.
+
+In a Remote Desktop deployment, publish the program in a session collection
+instead, with Server Manager or
+[`New-RDRemoteApp`](https://learn.microsoft.com/en-us/powershell/module/remotedesktop/new-rdremoteapp).
+Its alias is what goes in **Program**. This way has not been tried with remo.
+
+> [!IMPORTANT]
+> The list is for convenience, not a wall. Many programs can start others,
+> from an Open dialog for example. A person who can open one program has the
+> rights their account has.
+
+- **After the program closes, Windows disconnects the session but keeps the
+  account signed in.** That is how Windows does it, and an administrator can
+  have it sign out instead, with the policy **Set time limit for logoff of
+  RemoteApp sessions**
+  ([Microsoft](https://learn.microsoft.com/en-us/troubleshoot/windows-server/remote/remoteapp-sessions-disconnected)).
+- **Give the program a name like its file's.** When you come back to a program
+  left running, remo-client recognises it by the ID Windows gives its window,
+  such as `microsoft.windows.notepad`. Under a name that is not in the ID
+  (`word` for `WINWORD.EXE`), it asks for the program again, and you may get a
+  second window of it.
+- **A program whose window cannot be maximised**, such as Character Map, keeps
+  its own size, with black round it.
+- **xrdp** offers single programs without following the protocol to the end.
+  With xrdp 0.10.1 its sign-in window comes up after 15 seconds. Nothing past
+  that was tried, so choose Whole desktop there.
+
+Checked with Notepad on Windows 10 and 11 and Windows Server 2016, 2019 and
+2025 ([how it is checked](testing/one-program.md)).
+
 #### Remote Desktop licences
 
 A company's terminal server, a Windows Server set up as a Remote Desktop
@@ -261,4 +314,7 @@ Edge:
 - USB devices a browser cannot open, such as webcams, microphones, keyboards,
   mice and disks. Webcams and microphones go as a camera and a microphone
   instead.
-- RemoteApp, RD Gateway and Kerberos sign-in.
+- RD Gateway and Kerberos sign-in.
+- One program in place of the desktop from anything but Windows, more than one
+  program in a connection, and each window of a program in a browser window of
+  its own.

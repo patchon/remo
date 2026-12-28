@@ -4,6 +4,11 @@ This file lists what each release of remo brings, newest first.
 
 ## Unreleased
 
+- **One Windows program in place of the whole desktop.** In a connection's
+  settings, under Connection, choose One program and give its name. The
+  program fills the tab, with its menus and dialogs over it. Microsoft calls
+  this RemoteApp, and whoever runs the Windows computer has to allow the
+  program first.
 - **A folder of this computer's in the session.** Choose a folder in
   Settings, under Devices, and open its files on a Windows or xrdp desktop
   without copying them there first. It is read-only, and shared until you

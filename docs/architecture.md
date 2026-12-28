@@ -163,6 +163,7 @@ flowchart LR
     msg("<b>Message channel</b><br/>auto-detect, heartbeats")
     snd("<b>rdpsnd</b><br/>RdpsndHandler")
     dr("<b>rdpdr</b><br/>RdpdrHandler:<br/>a printer, a folder")
+    rail("<b>rail</b>, and the<br/>window orders<br/>RailHandler:<br/>one program")
     clip("<b>cliprdr</b><br/>CliprdrHandler:<br/>copy intent, clean-up,<br/>echo rule, size limit")
     dvc("<b>drdynvc</b><br/>DrdynvcHandler")
     gfx("<b>Graphics</b><br/>ZGFX, surfaces, cache,<br/>ClearCodec, Planar,<br/>Progressive, H.264")
@@ -175,6 +176,7 @@ flowchart LR
     evG["Bitmap · Painted ·<br/>H264Nal · Pictures ·<br/>PictureRead · Resize"]
     evD["Camera · Microphone<br/>· Usb"]
     evP["Printer · Drive"]
+    evO["Program"]
 
     rx --> fp
     fp -- yes --> fpu --> evB
@@ -183,6 +185,8 @@ flowchart LR
     mcs --> msg
     mcs --> snd --> evA
     mcs --> dr --> evP
+    mcs --> rail --> evO
+    fpu -- "orders" --> rail
     mcs --> clip --> evC
     mcs --> dvc
     dvc -- "graphics" --> gfx --> evG
@@ -195,8 +199,8 @@ flowchart LR
     classDef event fill:#dafbe1,stroke:#1a7f37,stroke-width:1px,color:#1f2328
     class rx io
     class fp check
-    class fpu,mcs,io,msg,snd,dr,clip,dvc,gfx,devs handler
-    class evB,evR,evA,evC,evG,evD,evP event
+    class fpu,mcs,io,msg,snd,dr,rail,clip,dvc,gfx,devs handler
+    class evB,evR,evA,evC,evG,evD,evP,evO event
     linkStyle default stroke-width:2px
 ```
 
@@ -233,6 +237,37 @@ Input goes the other way, through `send_key_down` and `send_key_up`,
 - What the person shares goes through `add_camera`, `microphone_data`,
   `usb_add`, `share_printer` and `share_drive`, and the methods beside them:
   [sharing this computer's devices](#sharing-this-computers-devices).
+
+## One program
+
+A login with a `LoginOptions::program` opens one Windows program in place of
+the desktop (MS-RDPERP). The server still sends one picture, the size of the
+desktop, with the program's windows drawn on black, so nothing about graphics
+or input is different. What is new is knowing what the windows do:
+
+- **Core** (`protocol/rail/`, driven by `client/program.rs`) reads the `rail`
+  channel and the window orders, which come outside the channel, as drawing
+  orders of an Orders update. `RailHandler` is a state machine with no I/O:
+  each message or order goes in, and the messages to send come back.
+  - It asks for the program once the server has listed the windows already
+    there. If one of them is the program's, a sign-in has come back to a
+    program left running, and it is not started a second time.
+  - It maximises each window once, gives the first the keyboard, and restores
+    the program when its last window is minimised.
+  - It says what happened as `RdpEvent::Program`: `Started`, `Refused`,
+    `Shown` and `Closed`.
+- **remo-wasm** hands those on as `onStatus('program', word)` and has
+  `start_program`, for Start again.
+- **The page** (`programWatch` in `static/input.mjs`) covers the empty desktop
+  with the loading view until the program's window is there, and with Start
+  again and Disconnect once it is gone. It waits a second before it says a
+  program is closed, since a splash window goes before the program's own
+  comes. After 15 seconds with no window it shows the picture as it is, which
+  may hold a question from Windows.
+
+The page keeps no copy of the window list, and nothing of a window's title
+leaves core. The [design](design/2026-12-28-one-program-in-the-tab.md) has the
+choices and what the lab said.
 
 ## Sharing this computer's devices
 

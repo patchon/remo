@@ -108,6 +108,7 @@ pub use protocol::cliprdr::{
 pub use protocol::lic::{License, LicenseDevice, LicenseNews, MAX_LICENSES};
 pub use protocol::pdu::error_info::ErrorInfo;
 pub use protocol::pdu::input::{KBDFLAGS_EXTENDED, KBDFLAGS_EXTENDED1};
+pub use protocol::rail::{BadProgram, Program, ProgramEvent, ProgramRefusal};
 pub use protocol::rdpedisp::{DisplayControl, DisplayScale, Monitor};
 pub use protocol::rdpgfx::{H264NalEvent, MonitorArea, PictureRegion, PictureStep, Readback};
 pub use protocol::redirection::ServerRedirection;

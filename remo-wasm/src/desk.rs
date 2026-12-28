@@ -1088,6 +1088,7 @@ mod tests {
             usb: false,
             printer: false,
             drive: false,
+            program: None,
             license_device: None,
             licenses: Vec::new(),
             domain: String::new(),

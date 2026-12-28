@@ -14,7 +14,7 @@
 )]
 
 use js_sys::{Array, Function, Object, Reflect, Uint8Array};
-use remo_core::{ClipboardControls, ClipboardDirection, DisplayScale};
+use remo_core::{ClipboardControls, ClipboardDirection, DisplayScale, Program};
 use remo_wasm::input::{input_channel, InputEvent};
 use remo_wasm::license::licenses_kept;
 use remo_wasm::login::MonitorRequest;
@@ -433,6 +433,29 @@ fn on_clipboard_must_be_a_function() {
         .err()
         .expect("not a function");
     assert_eq!(err, "connect: `onClipboard` must be a function");
+}
+
+/// `program` is `{ name, arguments }`, or absent for the whole desktop, and
+/// a name core cannot send is refused by it.
+#[wasm_bindgen_test]
+fn one_program_is_read_by_its_name_and_arguments() {
+    let with = |name: &str| {
+        let program = Object::new();
+        for (key, value) in [("name", name), ("arguments", "notes.txt")] {
+            Reflect::set(&program, &key.into(), &value.into()).unwrap();
+        }
+        let o = complete();
+        Reflect::set(&o, &"program".into(), &program).unwrap();
+        ConnectOptions::from_js(&o.into())
+    };
+    let desktop = ConnectOptions::from_js(&complete().into());
+    assert!(desktop.ok().expect("a desktop").login.program.is_none());
+    let one = with("notepad").ok().expect("one program");
+    assert_eq!(one.login.program, Program::new("notepad", "notes.txt").ok());
+    assert_eq!(
+        with(" ").err().as_deref(),
+        Some("connect: `program`: a program needs a name")
+    );
 }
 
 /// What is printed would otherwise go nowhere, core having answered the

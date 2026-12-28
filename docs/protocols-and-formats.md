@@ -31,6 +31,7 @@ read. The one exception is the WebSocket between the two.
 | [MS-RDPEAI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeai/) | Your microphone, in the session |
 | [MS-RDPEFS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpefs/) | A folder of your computer's in the session, read-only, and the channel a printer needs, and a Windows server before it sends sound |
 | [MS-RDPEPC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpepc/) | A printer in the session, whose documents come to your browser |
+| [MS-RDPERP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdperp/) | [One program](#one-program) in place of the desktop, on Windows |
 | [MS-RDPEUSB](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpeusb/) | Your other USB devices, in the session (Windows servers) |
 | [MS-RDPEGDI](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegdi/) | The planar bitmap codec |
 | [MS-RDPNSC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpnsc/) | The NSCodec bitmap codec |
@@ -76,6 +77,37 @@ so in its first message, and nothing more is sent.
   2.2.2.2 gives it for keeping track of licences, and that server lists the
   computer name the connection starts with (`clientName`, MS-RDPBCGR
   2.2.1.3.2), which is `remo` for every browser.
+
+## One program
+
+A sign-in that asks for one program sets `INFO_RAIL` in its Client Info
+(MS-RDPERP 3.2.5.1.3), sends the Remote Programs and Window List capability
+sets (2.2.1.1.1, 2.2.1.1.2) and names the static channel `rail`. A server
+without those sets is left, as 3.2.5.1.5 has it. A sign-in to the whole desktop
+sends none of this.
+
+There are two ways to get the picture. remo-client asks for the ordinary one,
+where the server draws the program's windows into the one desktop picture and
+says beside it where each window is. It does not ask for Enhanced RemoteApp
+(`INFO_HIDEF_RAIL_SUPPORTED`), where every window is a picture of its own.
+
+| Step | Message | What remo-client does |
+|---|---|---|
+| The server begins | Server Handshake or HandshakeEx (2.2.2.2.1, 2.2.2.2.3) | Answers with its own handshake, Client Information (2.2.2.2.2) asking for no window icons, and its system parameters (2.2.2.4.1) |
+| The windows already there | Window and Desktop Information Orders (2.2.1.3.1, 2.2.1.3.3), from the list's beginning to its end | Waits for the end. If a program's window is there, asks whose (Client Get Application ID, 2.2.2.6.5) |
+| The program is not running | Client Execute (2.2.2.3.1) | Asks for `\|\|` and the program's name, with its arguments, whose environment variables the server expands |
+| The server answers | Server Execute Result (2.2.2.3.2) | Goes on, or says why it was refused |
+| A window comes | New or Existing Window (2.2.1.3.1.2.1) | Maximises it (Client System Command, 2.2.2.6.3), if it can be, and gives it the keyboard (Client Activate, 2.2.2.6.1) |
+| The last window is minimised | The same order | Restores it, and gives it the keyboard |
+| The last window goes | Deleted Window (2.2.1.3.1.2.4), or a list without it | The page says the program is closed |
+
+- **No work area is sent** (`SPI_SETWORKAREA`). Told one, a program went back to
+  that size after the desktop had grown.
+- **Other orders are read past**: window icons, notification icons, and the
+  local move and size of a window, which the server is told this client does
+  not do.
+- **A window's title is not used**, and neither it nor what the program is
+  started with is in a log line.
 
 ## Graphics
 

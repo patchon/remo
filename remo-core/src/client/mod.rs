@@ -30,7 +30,7 @@ use crate::protocol::pdu::{
     ShareControlHeader, ShareDataHeader, PDUTYPE2_FONTMAP, PDUTYPE2_INPUT,
     PDUTYPE2_SAVE_SESSION_INFO, PDUTYPE2_SET_ERROR_INFO_PDU, PDUTYPE2_STATUS_INFO_PDU,
     PDUTYPE2_UPDATE, PDUTYPE_DATAPDU, PDUTYPE_DEACTIVATEALLPDU, PDUTYPE_DEMANDACTIVEPDU,
-    PDUTYPE_SERVER_REDIR_PKT, UPDATETYPE_BITMAP,
+    PDUTYPE_SERVER_REDIR_PKT, UPDATETYPE_BITMAP, UPDATETYPE_ORDERS,
 };
 use crate::protocol::rdpsnd::RdpsndHandler;
 use crate::protocol::redirection::ServerRedirection;
@@ -49,6 +49,7 @@ mod login;
 pub(crate) mod nscodec;
 mod options;
 mod pdu;
+mod program;
 mod surface;
 
 use crate::protocol::pdu::caps::{
@@ -168,6 +169,9 @@ pub struct RdpSession<T: Transport> {
     printing: bool,
     /// Whether the login asked for a folder.
     folders: bool,
+    /// The one program the session opened in place of a desktop, if its
+    /// login named one.
+    program: Option<program::ProgramChannel>,
     /// Channel ID assigned to the "rdpsnd" static virtual channel
     rdpsnd_channel: Option<u16>,
     /// RDPSND protocol state machine
@@ -684,6 +688,7 @@ impl<T: Transport> RdpSession<T> {
             if !self.clipboard.as_ref().is_some_and(|c| c.id == ch) {
                 self.tick_clipboard().await?;
             }
+            self.tick_program().await?;
 
             // `McsClient::recv_data` reports a fast-path update under this
             // sentinel because such a PDU carries no MCS framing and so has no
@@ -696,6 +701,7 @@ impl<T: Transport> RdpSession<T> {
                 budget.finish();
                 self.pending_acks.extend(result.frame_ids.iter().copied());
                 self.flush_pending_acks().await?;
+                self.handle_orders(result.orders).await?;
                 // Everything the PDU carried goes out, bitmaps first and then
                 // every pointer in the order sent (CL-3); the loop's top
                 // delivers the queue before reading again.
@@ -737,6 +743,11 @@ impl<T: Transport> RdpSession<T> {
             // asks of the printer and the folder.
             if Some(ch) == self.rdpdr_channel {
                 self.handle_rdpdr_data(&data).await?;
+                continue;
+            }
+
+            if self.is_rail(ch) {
+                self.handle_rail_data(&data).await?;
                 continue;
             }
 
@@ -913,6 +924,17 @@ impl<T: Transport> RdpSession<T> {
                         log::trace!("[recv_event] slow-path bitmaps={}", bitmaps.len());
                         if !bitmaps.is_empty() {
                             self.pending_events.push_back(RdpEvent::Bitmap(bitmaps));
+                        }
+                    }
+                    // TS_UPDATE_ORDERS_PDU_DATA (MS-RDPEGDI 2.2.2.1): two
+                    // octets of padding on each side of numberOrders.
+                    if update_type == UPDATETYPE_ORDERS && self.program.is_some() {
+                        if let Some((head, orders)) =
+                            pdu.get(pos..).and_then(|d| d.split_first_chunk::<6>())
+                        {
+                            let number = u16::from_le_bytes([head[2], head[3]]);
+                            let updates = vec![(number, orders.to_vec())];
+                            self.handle_orders(updates).await?;
                         }
                     }
                 }
@@ -2783,6 +2805,7 @@ mod tests {
             rdpdr_outbox: Outbox::for_devices(),
             printing: false,
             folders: false,
+            program: None,
             rdpdr_reassembly: Reassembly::new(
                 crate::protocol::rdpdr::RDPDR,
                 crate::protocol::rdpdr::MAX_RDPDR_MESSAGE_LEN,

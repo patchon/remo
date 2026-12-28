@@ -1388,6 +1388,17 @@ export function folderHelp() {
   ];
 }
 
+/// The ? on What opens (docs/design/2026-12-28-one-program-in-the-tab.md, 5):
+/// what one program is, what it takes, and what closing it does.
+export function opensHelp() {
+  return [
+    'One program fills this tab in place of the remote desktop, its menus and dialogs over it. Microsoft calls this RemoteApp.',
+    'It takes a Windows computer whose administrator has allowed the program and given it a name, and that name goes here. '
+      + 'Start it with is what would follow the program on a command line, such as a file to open. It is kept in this browser, so leave passwords out.',
+    'When you close the program, the remote desktop disconnects you by itself. If you disconnect while it is open, it goes on running and is there when you come back.',
+  ];
+}
+
 /// The session window's Sound ? bubble (docs/design/2026-11-10-sound-and-pointer-numbers.md,
 /// 11): what the picture shows, how to choose its kind and look, when it
 /// rests, and where sound is turned on, a paragraph each.
@@ -1735,7 +1746,53 @@ export function normaliseConnection(raw) {
     // What that camera gave when it was last read, so that a sign-in can
     // offer it to the remote desktop without turning it on.
     cameraTypes: normaliseCameraTypes(r.cameraTypes),
+    // One program in place of the desktop, off unless stored on, with its
+    // name and what to start it with, which stay when it is off
+    // (docs/design/2026-12-28-one-program-in-the-tab.md, 5).
+    openProgram: r.openProgram === true,
+    programName: programText(r.programName, PROGRAM_NAME_UNITS),
+    programArguments: programText(r.programArguments, PROGRAM_ARGUMENTS_UNITS),
   };
+}
+
+/// The longest name and arguments of a program, in UTF-16 units: MS-RDPERP
+/// 2.2.2.3.1's fields hold 520 and 16,000 bytes, and core puts `||` before a
+/// name.
+export const PROGRAM_NAME_UNITS = 258;
+export const PROGRAM_ARGUMENTS_UNITS = 8000;
+function programText(value, most) {
+  return typeof value === 'string' && value.length <= most && !value.includes('\0') ? value : '';
+}
+
+/// What opens, in the order of its choice (`openProgram`).
+export const OPENS_OPTIONS = [{ value: 'desktop', label: 'Whole desktop' }, { value: 'program', label: 'One program' }];
+
+/// What a connection with `settings` opens
+/// (docs/design/2026-12-28-one-program-in-the-tab.md): `program`, connect()'s
+/// key, or null for the whole desktop; `error`, why Connect cannot go on; and
+/// `line`, what the setting says of itself, `warn` when it is not what the
+/// person chose. One program needs one window, so Two monitors and Use all
+/// screens open the whole desktop.
+export function programAsked(settings) {
+  const s = settings || {};
+  const whole = { program: null, error: '', line: '', warn: false };
+  if (s.openProgram !== true) return whole;
+  if (s.display === TWO_MONITORS || s.display === ALL_SCREENS) {
+    return { ...whole, line: 'With this Desktop size the whole desktop opens. Choose another under Display to open one program.', warn: true };
+  }
+  const name = programText(s.programName, PROGRAM_NAME_UNITS).trim();
+  if (programTitle(name) === '') {
+    return { ...whole, error: 'Name the program to open, or choose Whole desktop, in Settings, under Connection' };
+  }
+  return { program: { name, arguments: programText(s.programArguments, PROGRAM_ARGUMENTS_UNITS).trim() }, error: '', line: '', warn: false };
+}
+
+/// What the page calls the program `name`: the name without the `||` a
+/// server's list is asked by, or the file's own out of a path to it.
+export function programTitle(name) {
+  const short = typeof name === 'string' ? name.trim().replace(/^\|+/, '') : '';
+  const file = short.split(/[\\/]/).pop();
+  return file.replace(/\.exe$/i, '').trim();
 }
 
 /// What a camera gave when the page last read it, as a connection keeps it
@@ -1816,7 +1873,8 @@ export function scopeChip(entry, unsaved = { name: 'New connection', title: 'Sav
 /// computer (its name, target and domain), its colour and its use.
 const ENTRY_SETTINGS = ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
   'clipboardLimit',
-  'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'cameraDevice', 'microphoneDevice', 'cameraTypes'];
+  'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'cameraDevice', 'microphoneDevice', 'cameraTypes',
+  'openProgram', 'programName', 'programArguments'];
 
 /// `items` most recently used first, those never used after them in the
 /// order they were saved. The list passed in is left as it is.
@@ -1875,7 +1933,9 @@ export function newEntrySettings(items) {
   // computer connected to for the first time is given neither until the
   // person turns it on there; which camera and microphone they use is
   // carried (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
-  return { ...Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]])), startMuted: true, shareCamera: false, shareMicrophone: false, sharePrinter: false };
+  // Nor does it open a program: another computer has other programs.
+  return { ...Object.fromEntries(ENTRY_SETTINGS.map((key) => [key, last[key]])), startMuted: true, shareCamera: false, shareMicrophone: false, sharePrinter: false,
+           openProgram: false, programName: '', programArguments: '' };
 }
 
 /// Whether a session of a connection with `settings` starts muted: as the

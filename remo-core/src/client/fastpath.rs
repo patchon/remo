@@ -22,6 +22,10 @@ use crate::core::lines::{log_per_message, PerMessage};
 use crate::protocol::pdu::caps::MAX_REQUEST_SIZE;
 use crate::protocol::pdu::PACKET_COMPRESSED;
 
+/// Drawing orders, of which this client offers none (MS-RDPBCGR 2.2.7.1.3);
+/// a session with one program has its windows told in them (MS-RDPERP
+/// 2.2.1.3).
+pub(crate) const FASTPATH_UPDATETYPE_ORDERS: u8 = 0x00;
 pub(crate) const FASTPATH_UPDATETYPE_BITMAP: u8 = 0x01;
 pub(crate) const FASTPATH_UPDATETYPE_SURFCMDS: u8 = 0x04;
 pub(crate) const FASTPATH_UPDATETYPE_PTR_NULL: u8 = 0x05;
@@ -42,6 +46,10 @@ pub(super) struct FastPathUpdateResult {
     pub(super) bitmaps: Vec<Bitmap>,
     pub(super) frame_ids: Vec<u32>,
     pub(super) pointers: Vec<PointerEvent>,
+    /// Each orders update's numberOrders and orderData (2.2.9.1.2.1.1's
+    /// TS_FP_UPDATE_ORDERS, MS-RDPEGDI 2.2.2.2), read only by a session with
+    /// one program.
+    pub(super) orders: Vec<(u16, Vec<u8>)>,
 }
 
 /// The fragment chain being reassembled across fast-path PDUs (MS-RDPBCGR
@@ -85,6 +93,7 @@ pub(crate) fn parse_fastpath_updates(
         bitmaps: Vec::new(),
         frame_ids: Vec::new(),
         pointers: Vec::new(),
+        orders: Vec::new(),
     };
     let mut pos = 0;
 
@@ -164,7 +173,8 @@ pub(crate) fn parse_fastpath_updates(
         // does not reach (PROTO-012). grd sends every other shape as a New
         // or Large Pointer update and the Cached Pointer update naming it,
         // and a hidden cursor as PTR_NULL.
-        if update_code != FASTPATH_UPDATETYPE_BITMAP
+        if update_code != FASTPATH_UPDATETYPE_ORDERS
+            && update_code != FASTPATH_UPDATETYPE_BITMAP
             && update_code != FASTPATH_UPDATETYPE_SURFCMDS
             && update_code != FASTPATH_UPDATETYPE_PTR_NULL
             && update_code != FASTPATH_UPDATETYPE_CACHED
@@ -232,6 +242,13 @@ fn parse_fastpath_update_payload(
     budget: &mut UpdateBudget,
 ) {
     match update_code {
+        FASTPATH_UPDATETYPE_ORDERS => {
+            if let Some((number, data)) = payload.split_first_chunk::<2>() {
+                result
+                    .orders
+                    .push((u16::from_le_bytes(*number), data.to_vec()));
+            }
+        }
         FASTPATH_UPDATETYPE_BITMAP => {
             let mut p = 2; // FastPathBitmapUpdateDataPDU header
             let mut rects = parse_bitmap_update(payload, &mut p, budget);

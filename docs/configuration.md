@@ -67,7 +67,7 @@ In `localStorage`, remo-client keeps up to three entries:
 | Entry | What it holds |
 |---|---|
 | `remo.prefs` | This browser's own settings |
-| `remo.connections` | The saved connections with their settings |
+| `remo.connections` | The saved connections with their settings, and for one that opens [one program](client.md#opening-one-program) its name and what to start it with |
 | `remo.licenses` | This browser's ID for Remote Desktop licence servers and the licences they gave it, from the first time a server asks for one ([Remote Desktop licences](compatibility.md#remote-desktop-licences)) |
 
 > [!IMPORTANT]

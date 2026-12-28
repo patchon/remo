@@ -284,6 +284,19 @@ readme's "Choose how the browser checks the RDP server"). What is known:
   see the whole path before any code here; then the choice between a KDC
   proxy kept out of remo-proxy's sight and waiting for IAKerb.
 
+### Several single programs for one server, and a list to choose from
+
+A connection opens [one program](docs/design/2026-12-28-one-program-in-the-tab.md),
+and one server and user name can be saved once, so a person who uses three
+programs there changes the setting between them. Two ways on, neither looked
+into: a connection known by its program as well as its target (`targetKey` in
+`static/store.mjs`, which the clipboard's permission and going live go by
+too), or the list of programs a company publishes, which is the RemoteApp feed
+of RD Web Access, an HTTPS service of its own that the page would need a way
+to reach. Each window of a program in a browser window of its own was choice
+1b of the same design: Enhanced RemoteApp, a popup permission for each window,
+and several times the work.
+
 ## Browser page
 
 

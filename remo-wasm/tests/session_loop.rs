@@ -32,17 +32,18 @@ use remo_core::protocol::x224::PROTOCOL_RDSTLS;
 use remo_core::testing::data_pdu;
 use remo_core::testing::{
     block_on, fastpath_bitmap, fastpath_pointer_hide, gfx_channel_open, gfx_h264_key_frame,
-    gfx_reset_graphics, gfx_reset_graphics_with, marker_forms, poll_once, rdpsnd_formats,
-    rdpsnd_wave, redirection, redirection_with_guid, sent_on_channel, static_channel, Harness,
-    Script, Scripted, SentChunk, AUDIO_BITS_PER_SAMPLE, AUDIO_CHANNELS, AUDIO_SAMPLE_RATE,
-    CLIPRDR_CHANNEL, DOMAIN, DRDYNVC_CHANNEL, GRD_CLIPRDR_CAPS, H264_FRAME_ORIGIN, H264_KEY_FRAME,
-    PASSWORD, RDPECLIP_4_1_2, RDPECLIP_4_1_6, RDPECLIP_4_4_1, RDPSND_CHANNEL, USER,
+    gfx_reset_graphics, gfx_reset_graphics_with, marker_forms, poll_once, program_result,
+    program_windows, rail_handshake, rdpsnd_formats, rdpsnd_wave, redirection,
+    redirection_with_guid, sent_on_channel, static_channel, Harness, Script, Scripted, SentChunk,
+    AUDIO_BITS_PER_SAMPLE, AUDIO_CHANNELS, AUDIO_SAMPLE_RATE, CLIPRDR_CHANNEL, DOMAIN,
+    DRDYNVC_CHANNEL, GRD_CLIPRDR_CAPS, H264_FRAME_ORIGIN, H264_KEY_FRAME, PASSWORD, RAIL_CHANNEL,
+    RDPECLIP_4_1_2, RDPECLIP_4_1_6, RDPECLIP_4_4_1, RDPSND_CHANNEL, USER,
 };
 use remo_core::{
     unicode_text_len, ClipboardBytes, ClipboardControls, ClipboardDirection, ClipboardImage,
     ClipboardOffer, ClipboardText, ClipboardTextOffered, Clock, Credentials, DisplayScale,
     H264NalEvent, LicenseDevice, LicenseNews, LoginOptions, MonitorArea, NotCopied, PointerEvent,
-    RedirectBudget, CLIPBOARD_SLICE_BYTES,
+    Program, RedirectBudget, CLIPBOARD_SLICE_BYTES,
 };
 use remo_core::{PictureStep, Readback};
 use remo_tls::PolicyKind;
@@ -1373,6 +1374,66 @@ fn input_sent_while_the_session_is_live_reaches_the_server() {
     );
 }
 
+/// One program in place of a desktop
+/// (docs/design/2026-12-28-one-program-in-the-tab.md): what becomes of it
+/// reaches the page, and its Start again reaches the server.
+#[test]
+fn the_pages_program_starts_closes_and_starts_again() {
+    let mut script = Script::with_nla();
+    script.programs = Some(0x81);
+    script.channels = vec![DRDYNVC_CHANNEL, RAIL_CHANNEL];
+    let (server, transport) = Harness::new(&script.complete());
+    let mut options = remo_core::testing::options();
+    options.audio = false;
+    options.program = Program::new("notepad", "").ok();
+    let login = SessionLogin::without_layout(options).expect("no layout");
+    let page = Page::default();
+    let (controller, input_rx) = input_channel();
+    let (login_tx, _login_rx) = futures_channel::oneshot::channel();
+    let mut task = Box::pin(run(
+        transport,
+        PROXY_URL.into(),
+        login,
+        input_rx,
+        login_tx,
+        page.clone(),
+    ));
+    for bytes in [
+        rail_handshake(),
+        program_windows(&[]),
+        program_result(0),
+        program_windows(&[7]),
+        program_windows(&[]),
+    ] {
+        server.push(&bytes);
+    }
+    let mut turn = || {
+        for _ in 0..8 {
+            assert!(
+                poll_once(&mut task).is_pending(),
+                "the session goes on: {:?}",
+                page.calls()
+            );
+        }
+    };
+    turn();
+    let said = |word: &str| Call::Status("program".into(), word.into());
+    assert_eq!(
+        statuses_and_sound(&page)[1..],
+        [said("started"), said("shown"), said("closed")]
+    );
+    let asked = || {
+        sent_on_channel(&server.sent(), RAIL_CHANNEL)
+            .iter()
+            .filter(|chunk| chunk.data.starts_with(&[1, 0]))
+            .count()
+    };
+    assert_eq!(asked(), 1);
+    assert!(controller.start_program());
+    turn();
+    assert_eq!(asked(), 2);
+}
+
 /// The page's printer (docs/design/2026-12-27-printing-to-this-computer.md):
 /// a Client Drive Device List Remove (MS-RDPEFS 2.2.3.2) for device `id`.
 fn printer_removed(id: u8) -> Vec<u8> {
@@ -2289,6 +2350,7 @@ fn request(width: u16, height: u16, scale: u32) -> LoginRequest {
         usb: false,
         printer: false,
         drive: false,
+        program: None,
         license_device: None,
         licenses: Vec::new(),
         domain: DOMAIN.into(),

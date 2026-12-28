@@ -970,14 +970,16 @@ const ENTRY_MOVED = Object.freeze({ reconnect: true, filesClearAfter: true, file
 /// A stored entry has exactly these keys, and a password is not among them.
 const CONNECTION_KEYS = [
   'audio', 'cameraDevice', 'cameraTypes', 'clipboard', 'clipboardAuto', 'clipboardControls', 'clipboardDirection', 'clipboardLimit', 'colour',
-  'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'microphoneDevice', 'name', 'port', 'reconnect',
+  'density', 'display', 'domain', 'filesArchive', 'filesBundle', 'filesClearAfter', 'host', 'id', 'microphoneDevice', 'name', 'openProgram', 'port',
+  'programArguments', 'programName', 'reconnect',
   'rememberSound', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'soundWhole', 'startMuted', 'typing', 'usedAt', 'user', 'volume',
 ];
 
 /// What a connection shares of this computer's devices, at its defaults:
 /// nothing, by the browser's own choice of camera and microphone
 /// (docs/design/2026-12-03-camera-microphone-and-usb.md, 11).
-const ENTRY_SHARES = Object.freeze({ shareCamera: false, shareMicrophone: false, sharePrinter: false, cameraDevice: '', microphoneDevice: '', cameraTypes: Object.freeze([]) });
+const ENTRY_SHARES = Object.freeze({ shareCamera: false, shareMicrophone: false, sharePrinter: false, cameraDevice: '', microphoneDevice: '', cameraTypes: Object.freeze([]),
+  openProgram: false, programName: '', programArguments: '' });
 
 function conn(over) {
   return Object.assign({
@@ -1133,6 +1135,33 @@ test('byRecentUse puts the entry used most recently first, and those never used 
   eq(store.byRecentUse(null), [], 'nothing');
 });
 
+test('a connection opens one program only where it says so, and keeps its name when it does not (docs/design/2026-12-28-one-program-in-the-tab.md, 5)', () => {
+  const read = (over) => normaliseConnection({ host: 'testhost', ...over });
+  eq([read({}).openProgram, read({ openProgram: 'yes' }).openProgram, read({ openProgram: true }).openProgram], [false, false, true]);
+  eq(read({ programName: 'notepad', programArguments: 'a.txt' }).programName, 'notepad', 'kept while off');
+  eq([read({ programName: 7 }).programName, read({ programName: 'a\0b' }).programName, read({ programName: 'a'.repeat(259) }).programName], ['', '', ''],
+     'what core would refuse is no name');
+  const asked = (over) => store.programAsked({ openProgram: true, display: 'Fit to browser window', programName: 'notepad', programArguments: '', ...over });
+  eq(asked({ programArguments: ' a.txt ' }).program, { name: 'notepad', arguments: 'a.txt' });
+  eq(asked({ openProgram: false }), { program: null, error: '', line: '', warn: false }, 'the whole desktop');
+  // Two windows have no one program to fill them.
+  for (const display of [store.TWO_MONITORS, store.ALL_SCREENS]) {
+    const two = asked({ display, programName: '' });
+    eq([two.program, two.error, two.warn], [null, '', true], display);
+  }
+  for (const programName of ['', ' ', '||']) {
+    const none = asked({ programName });
+    eq([none.program, none.error !== ''], [null, true], 'Connect asks for a name');
+  }
+});
+
+test('a program is called by its short name or its file', () => {
+  for (const [name, title] of [['notepad', 'notepad'], ['||notepad', 'notepad'], ['Word 2026', 'Word 2026'],
+    ['C:\\Windows\\System32\\Notepad.EXE', 'Notepad'], [' ', ''], ['||', ''], [undefined, '']]) {
+    eq(store.programTitle(name), title);
+  }
+});
+
 test("newEntrySettings is the last-used entry's settings, never what names a computer", () => {
   // Decision 3: a new connection starts with the settings of the one used last.
   const items = [conn({ id: 1, usedAt: 100, display: 'Fit to browser window' }),
@@ -1140,7 +1169,8 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
       clipboardDirection: 'to-local', colour: 5 })];
   const d = store.newEntrySettings(items);
   eq(Object.keys(d), ['display', 'audio', 'volume', 'startMuted', 'rememberSound', 'soundWhole', 'density', 'clipboard', 'clipboardDirection', 'clipboardAuto', 'clipboardControls',
-    'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'cameraDevice', 'microphoneDevice', 'cameraTypes'],
+    'clipboardLimit', 'reconnect', 'filesClearAfter', 'filesBundle', 'filesArchive', 'typing', 'shareCamera', 'shareMicrophone', 'sharePrinter', 'cameraDevice', 'microphoneDevice', 'cameraTypes',
+    'openProgram', 'programName', 'programArguments'],
      'the settings, and no name, target, domain, colour or id');
   eq([d.display, d.audio, d.clipboard, d.clipboardDirection], ['1280 × 800', true, true, 'to-local'], "the last one's");
   const fresh = normaliseConnection({});
@@ -1164,6 +1194,8 @@ test("newEntrySettings is the last-used entry's settings, never what names a com
   const shares = store.newEntrySettings([conn({ id: 1, usedAt: 5, shareCamera: true, shareMicrophone: true, cameraDevice: 'cam-a', microphoneDevice: 'mic-b' })]);
   eq([shares.shareCamera, shares.shareMicrophone, shares.cameraDevice, shares.microphoneDevice], [false, false, 'cam-a', 'mic-b'], 'never shared from the start');
   eq(store.newEntrySettings([conn({ id: 1, usedAt: 5, sharePrinter: true })]).sharePrinter, false, 'nor printing here');
+  const programs = store.newEntrySettings([conn({ id: 1, usedAt: 5, openProgram: true, programName: 'notepad', programArguments: 'a.txt' })]);
+  eq([programs.openProgram, programs.programName, programs.programArguments], [false, '', ''], "nor another computer's program");
   // Never used, the newest saved is the last one.
   eq(store.newEntrySettings([conn({ id: 1 }), conn({ id: 2, audio: true })]).audio, true, 'the newest');
 });

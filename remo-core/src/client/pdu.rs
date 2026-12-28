@@ -173,6 +173,10 @@ const INFO_NOAUDIOPLAYBACK: u32 = 0x0008_0000;
 /// input only for a client that sets it) nor Windows opens `AUDIO_INPUT`
 /// without it (docs/design/2026-12-03-camera-microphone-and-usb.md).
 const INFO_AUDIOCAPTURE: u32 = 0x0020_0000;
+/// "Indicates that the remote session being established is a RemoteApp
+/// session" in MS-RDPERP's words (2.2.1.11.1.1): set for a login that opens
+/// one program ([`LoginOptions::program`](crate::client::LoginOptions::program)).
+const INFO_RAIL: u32 = 0x0000_8000;
 
 // TS_EXTENDED_INFO_PACKET performanceFlags (2.2.1.11.1.1.1) this client sets.
 const PERF_DISABLE_WALLPAPER: u32 = 0x0000_0001;
@@ -189,7 +193,8 @@ const PERF_ENABLE_DESKTOP_COMPOSITION: u32 = 0x0000_0100;
 /// [`LoginOptions::audio`](crate::client::LoginOptions::audio): without it the
 /// flags say `INFO_NOAUDIOPLAYBACK`. `microphone` is the login's
 /// [`LoginOptions::microphone`](crate::client::LoginOptions::microphone): with
-/// it the flags say `INFO_AUDIOCAPTURE`.
+/// it the flags say `INFO_AUDIOCAPTURE`. `program` is whether the login opens
+/// one program in place of a desktop: `INFO_RAIL`.
 ///
 /// The PDU carries the password in cleartext UTF-16LE, so it comes back in
 /// `Zeroizing` and its buffer is sized up front rather than grown (SEC-18):
@@ -203,6 +208,7 @@ pub(super) fn build_client_info(
     password: Option<&str>,
     audio: bool,
     microphone: bool,
+    program: bool,
 ) -> Zeroizing<Vec<u8>> {
     let domain_utf16 = to_utf16_le(domain);
     let user_utf16 = to_utf16_le(user);
@@ -230,6 +236,11 @@ pub(super) fn build_client_info(
     }
     if microphone {
         flags |= INFO_AUDIOCAPTURE;
+    }
+    if program {
+        // MS-RDPERP 3.2.5.1.3. INFO_HIDEF_RAIL_SUPPORTED is left out: this
+        // client does not ask for Enhanced RemoteApp (`protocol::rail`).
+        flags |= INFO_RAIL;
     }
 
     let mut info = Zeroizing::new(Vec::with_capacity(
@@ -355,7 +366,7 @@ mod tests {
     /// Security's encryption gives a meaning (MS-RDPBCGR 2.2.1.11.1.1, 5.4).
     #[test]
     fn client_info_carries_the_credentials_as_null_terminated_utf16() {
-        let info = build_client_info("D", "user", Some("pw"), true, false);
+        let info = build_client_info("D", "user", Some("pw"), true, false, false);
         assert_eq!(&info[..4], &[0x40, 0x00, 0x00, 0x00], "SEC_INFO_PKT");
         assert_eq!(&info[4..8], &[0, 0, 0, 0], "CodePage");
         // MOUSE, DISABLECTRLALTDEL, AUTOLOGON, UNICODE, MAXIMIZESHELL,
@@ -387,7 +398,7 @@ mod tests {
 
     #[test]
     fn client_info_uses_sec_info_pkt_constant() {
-        let info = build_client_info("", "u", Some("p"), true, false);
+        let info = build_client_info("", "u", Some("p"), true, false, false);
         assert_eq!(
             &info[..2],
             &crate::protocol::sec::SEC_INFO_PKT.to_le_bytes()
@@ -396,7 +407,7 @@ mod tests {
 
     #[test]
     fn client_info_with_empty_credentials_has_only_terminators() {
-        let info = build_client_info("", "", Some(""), true, false);
+        let info = build_client_info("", "", Some(""), true, false, false);
         assert_eq!(&info[12..18], &[0u8; 6]);
         assert_eq!(&info[22..32], &[0u8; 10]);
         assert_eq!(info.len(), 4 + 18 + 10 + 190);
@@ -406,8 +417,8 @@ mod tests {
     fn client_info_without_a_password_drops_autologon() {
         // SEC-01: no credential, and no INFO_AUTOLOGON that would make the
         // server try an empty one; the rest of the PDU is unchanged.
-        let info = build_client_info("D", "user", None, true, false);
-        let with = build_client_info("D", "user", Some(""), true, false);
+        let info = build_client_info("D", "user", None, true, false, false);
+        let with = build_client_info("D", "user", Some(""), true, false, false);
         assert_eq!(&info[8..12], &0x0003_0173u32.to_le_bytes(), "flags");
         assert_eq!(&with[8..12], &0x0003_017Bu32.to_le_bytes(), "flags");
         assert_eq!(&info[16..18], &[0, 0], "cbPassword");
@@ -430,7 +441,7 @@ mod tests {
             ("dömän", "üser", Some("påsswörd")),
             ("", "u", Some("clef 𝄞")),
         ] {
-            let info = build_client_info(domain, user, password, true, false);
+            let info = build_client_info(domain, user, password, true, false, false);
             assert_eq!(
                 info.len(),
                 info.capacity(),
@@ -445,7 +456,14 @@ mod tests {
     #[test]
     fn client_info_wipes_itself_when_dropped() {
         fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>(_: &T) {}
-        assert_zeroize_on_drop(&build_client_info("D", "user", Some("pw"), true, false));
+        assert_zeroize_on_drop(&build_client_info(
+            "D",
+            "user",
+            Some("pw"),
+            true,
+            false,
+            false,
+        ));
     }
 
     /// PROTO-003 (CH-51): INFO_NOAUDIOPLAYBACK says audio redirection "MUST
@@ -454,8 +472,8 @@ mod tests {
     /// goes with neither. Nothing else in the PDU depends on the choice.
     #[test]
     fn client_info_says_no_audio_playback_exactly_when_the_login_wants_no_audio() {
-        let with_audio = build_client_info("D", "user", Some("pw"), true, false);
-        let without = build_client_info("D", "user", Some("pw"), false, false);
+        let with_audio = build_client_info("D", "user", Some("pw"), true, false, false);
+        let without = build_client_info("D", "user", Some("pw"), false, false, false);
         let flags = |info: &[u8]| u32::from_le_bytes([info[8], info[9], info[10], info[11]]);
         assert_eq!(flags(&with_audio) & 0x0008_0000, 0, "audio on");
         assert_eq!(flags(&without) & 0x0008_0000, 0x0008_0000, "audio off");
@@ -467,14 +485,28 @@ mod tests {
         assert_eq!(with_audio[12..], without[12..]);
     }
 
+    /// A login that opens one program says INFO_RAIL (0x00008000, MS-RDPERP
+    /// 3.2.5.1.3) and never INFO_HIDEF_RAIL_SUPPORTED (0x02000000), Enhanced
+    /// RemoteApp's; nothing else in the PDU depends on the choice.
+    #[test]
+    fn a_program_is_the_rail_flag() {
+        let with = build_client_info("D", "user", Some("pw"), true, false, true);
+        let without = build_client_info("D", "user", Some("pw"), true, false, false);
+        let flags = |info: &[u8]| u32::from_le_bytes([info[8], info[9], info[10], info[11]]);
+        assert_eq!(flags(&with), flags(&without) | 0x0000_8000);
+        assert_eq!(flags(&with) & 0x0200_0000, 0);
+        assert_eq!(with[..8], without[..8]);
+        assert_eq!(with[12..], without[12..]);
+    }
+
     /// A login that takes a microphone says INFO_AUDIOCAPTURE (0x00200000,
     /// MS-RDPBCGR 2.2.1.11.1.1), without which neither gnome-remote-desktop
     /// nor Windows opens MS-RDPEAI's channel; one that does not, does not.
     /// Nothing else in the PDU depends on the choice.
     #[test]
     fn client_info_says_audio_capture_exactly_when_the_login_takes_a_microphone() {
-        let with = build_client_info("D", "user", Some("pw"), true, true);
-        let without = build_client_info("D", "user", Some("pw"), true, false);
+        let with = build_client_info("D", "user", Some("pw"), true, true, false);
+        let without = build_client_info("D", "user", Some("pw"), true, false, false);
         let flags = |info: &[u8]| u32::from_le_bytes([info[8], info[9], info[10], info[11]]);
         assert_eq!(flags(&with) & 0x0020_0000, 0x0020_0000, "microphone on");
         assert_eq!(flags(&without) & 0x0020_0000, 0, "microphone off");

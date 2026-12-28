@@ -22,7 +22,7 @@ const MAX_BODY: usize = 0x7FFF - 3;
 
 /// `body` behind a fast-path update PDU header, as `testing::fastpath_update`
 /// frames the fixtures (its length1/length2 rule).
-fn frame(body: &[u8]) -> Vec<u8> {
+pub(crate) fn frame(body: &[u8]) -> Vec<u8> {
     let body = &body[..body.len().min(MAX_BODY)];
     let mut pdu = vec![0x00];
     match u8::try_from(body.len() + 2) {

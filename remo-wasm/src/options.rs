@@ -31,7 +31,7 @@ use remo_core::protocol::rdpecam::MediaType;
 use remo_core::protocol::rdpeusb::{UsbCompletion, UsbDeviceInfo};
 use remo_core::{
     ClipboardControls, ClipboardDirection, ClipboardFile, ClipboardFileOffer, License,
-    LicenseDevice,
+    LicenseDevice, Program,
 };
 use wasm_bindgen::{JsCast, JsValue};
 
@@ -387,6 +387,20 @@ impl<'a> Fields<'a> {
         Ok((Some(device), held))
     }
 
+    /// `program`: absent, or `{ name, arguments }`, the one program to open
+    /// in place of a desktop (docs/design/2026-12-28-one-program-in-the-tab.md).
+    fn program(&self) -> Result<Option<Program>, String> {
+        let key = "program";
+        if self.optional(key)?.is_none() {
+            return Ok(None);
+        }
+        let value = self.object(key)?;
+        let of = Fields::of(&value, self.who, format!("{}.", self.name(key)));
+        Program::new(&of.string("name")?, &of.string("arguments")?)
+            .map(Some)
+            .map_err(|bad| format!("{}: `{}`: {bad}", self.who, self.name(key)))
+    }
+
     /// `signal`: absent, or an `AbortSignal` (`crate::cancel`).
     fn signal(&self) -> Result<Option<web_sys::AbortSignal>, String> {
         let key = "signal";
@@ -663,6 +677,7 @@ const CONNECT_KEYS: &[&str] = &[
     "usb",
     "printer",
     "drive",
+    "program",
     "onCamera",
     "onMicrophone",
     "onUsb",
@@ -764,6 +779,8 @@ impl ConnectOptions {
                 // Or a folder of this computer's
                 // (docs/design/2026-12-28-a-folder-of-this-computers.md).
                 drive: f.bool_opt("drive")?,
+                // Optional: the whole desktop without it.
+                program: f.program()?,
                 // Optional: without it a server that asks for a licence is
                 // refused (docs/design/2026-12-28-remote-desktop-licensing.md).
                 license_device,

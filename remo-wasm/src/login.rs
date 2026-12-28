@@ -9,8 +9,8 @@
 use remo_core::display::dpi::PixelRatio;
 use remo_core::{
     ClipboardControls, ClipboardDirection, Clock, Credentials, DisplayScale, License,
-    LicenseDevice, LicenseNews, LicenseSink, LoginOptions, Monitor, MonitorLayout, RdpError,
-    ServerRedirection, StageSink,
+    LicenseDevice, LicenseNews, LicenseSink, LoginOptions, Monitor, MonitorLayout, Program,
+    RdpError, ServerRedirection, StageSink,
 };
 use remo_tls::PolicyKind;
 use std::cell::RefCell;
@@ -162,11 +162,13 @@ impl SessionLogin {
     /// window read it (`LoginOptions::clock`), and core adds no clock of its
     /// own for a session given none, so without it no request would expire
     /// and every key since grd's answer would count as a copy
-    /// (docs/design/2026-09-28-clipboard.md, "Public API"). Nothing else
-    /// reads it, so a session without the clipboard is lent none. Each
-    /// redirected login keeps it, since [`follow`](Self::follow) does.
+    /// (docs/design/2026-09-28-clipboard.md, "Public API"). Or when it opens
+    /// one program: how long the server may take to say whose a window is
+    /// (docs/design/2026-12-28-one-program-in-the-tab.md). Nothing else
+    /// reads it, so a session with neither is lent none. Each redirected
+    /// login keeps it, since [`follow`](Self::follow) does.
     pub fn lend_clock(&mut self, clock: Clock) {
-        if self.options.clipboard.is_some() {
+        if self.options.clipboard.is_some() || self.options.program.is_some() {
             self.options.clock = Some(clock);
         }
     }
@@ -499,6 +501,9 @@ pub struct LoginRequest {
     /// Whether the session may have a folder of this computer's
     /// (`connect()`'s `drive`; see `LoginOptions::drive`).
     pub drive: bool,
+    /// The one program to open in place of a desktop (`connect()`'s
+    /// `program`; see `LoginOptions::program`).
+    pub program: Option<Program>,
     /// What this browser is to a licence server (`connect()`'s `license`;
     /// see `LoginOptions::license_device`), or `None` to refuse a server
     /// that asks for a licence.
@@ -612,6 +617,7 @@ impl LoginRequest {
         // (docs/design/2026-12-28-a-folder-of-this-computers.md).
         options.printer = self.printer;
         options.drive = self.drive;
+        options.program = self.program.take();
         // Told to a server only once it asks for a licence
         // (docs/design/2026-12-28-remote-desktop-licensing.md).
         options.license_device = self.license_device.take();
@@ -655,7 +661,8 @@ impl Drop for LoginRequest {
 mod tests {
     use super::{clipboard_line, login_scale, LoginRequest, MonitorRequest, SessionLogin};
     use remo_core::{
-        ClipboardControls, ClipboardDirection, Clock, DisplayScale, Monitor, ServerRedirection,
+        ClipboardControls, ClipboardDirection, Clock, DisplayScale, Monitor, Program,
+        ServerRedirection,
     };
     use std::rc::Rc;
     use std::time::Duration;
@@ -667,6 +674,7 @@ mod tests {
             usb: false,
             printer: false,
             drive: false,
+            program: None,
             license_device: None,
             licenses: Vec::new(),
             domain: "CORP".into(),
@@ -1120,6 +1128,14 @@ mod tests {
         assert!(off.options().clock.is_none());
         off.follow(&redirect);
         assert!(off.options().clock.is_none());
+
+        let mut one = request(0);
+        one.program = Some(Program::new("notepad", "").expect("a program"));
+        let mut one = one.session_login().expect("no layout");
+        one.lend_clock(clock());
+        one.follow(&redirect);
+        assert_eq!(read(&one), Some(Duration::from_secs(7)), "one program's");
+        assert!(one.options().program.is_some(), "a redirect keeps it");
     }
 
     #[test]

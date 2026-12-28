@@ -70,6 +70,8 @@
 //!   units.
 //! - `frame_name` — target names as a browser asks for them, the longest
 //!   from `remo_tls::longest_frame_name`.
+//! - `program` — the `rail` channel's messages and window orders, from
+//!   `remo_core::testing::program_windows` and MS-RDPERP's captures.
 //! - `session_all` — `session`'s frames, and the clipboard's (MS-RDPECLIP
 //!   section 4's dumps as `remo_core::testing` carries them), rdpdr's
 //!   (MS-RDPEFS 2.2.2.2 and its neighbours), a Heartbeat PDU (MS-RDPBCGR
@@ -998,6 +1000,89 @@ fn seed_rdpsnd() {
     write(&d, "formats.bin", &framed(&[formats]));
     write(&d, "formats_then_wave2.bin", &framed(&[formats, wave]));
     write(&d, "wave2_unnegotiated.bin", &framed(&[wave]));
+}
+
+// ── program ──────────────────────────────────────────────────────────────
+
+/// One program's session (MS-RDPERP), each chunk behind its kind: the
+/// handshake, the list, the program started and its window there, minimised
+/// and gone, and started again; one left running, asked after and known by
+/// its Application ID (4.5.7), then waited for in vain; and a refusal
+/// (4.3.2).
+fn seed_program() {
+    use remo_core::testing::program_windows;
+    let d = dir("program");
+    let message = |order: u16, body: &[u8]| {
+        let mut v = vec![0];
+        v.extend_from_slice(&order.to_le_bytes());
+        v.extend_from_slice(
+            &u16::try_from(body.len() + 4)
+                .expect("a message")
+                .to_le_bytes(),
+        );
+        v.extend_from_slice(body);
+        v
+    };
+    // The update's body out of the fixture's fast-path frame: past the
+    // PDU's header, its length of one byte or two, and the update's own.
+    let windows = |ids: &[u32]| {
+        let framed = program_windows(ids);
+        let length = if framed[1] & 0x80 == 0 { 1 } else { 2 };
+        let mut v = vec![1];
+        v.extend_from_slice(&framed[1 + length + 3..]);
+        v
+    };
+    let handshake = message(0x0005, &[0x71, 0x17, 0, 0]);
+    let result = |code: u8, raw: u8| {
+        let mut body = [0; 12];
+        (body[2], body[4]) = (code, raw);
+        message(0x0080, &body)
+    };
+    let mut app = 7u32.to_le_bytes().to_vec();
+    for unit in "microsoft.windows.notepad".encode_utf16() {
+        app.extend_from_slice(&unit.to_le_bytes());
+    }
+    app.resize(4 + 520, 0);
+    let app = message(0x000F, &app);
+    let (again, second) = (vec![2], vec![3]);
+    write(
+        &d,
+        "started_closed_again.bin",
+        &framed(&[
+            &handshake,
+            &windows(&[]),
+            &result(0, 0),
+            &windows(&[7]),
+            &windows(&[7, 8]),
+            &windows(&[]),
+            &again,
+            &result(0, 0),
+            &windows(&[9]),
+        ]),
+    );
+    write(
+        &d,
+        "left_running.bin",
+        &framed(&[&handshake, &windows(&[7]), &app, &windows(&[])]),
+    );
+    write(
+        &d,
+        "nobody_says_whose.bin",
+        &framed(&[
+            &handshake,
+            &windows(&[7, 8]),
+            &second,
+            &second,
+            &second,
+            &second,
+            &result(0, 0),
+        ]),
+    );
+    write(
+        &d,
+        "refused.bin",
+        &framed(&[&handshake, &windows(&[]), &result(3, 0x15)]),
+    );
 }
 
 // ── rdpdr ────────────────────────────────────────────────────────────────
@@ -2037,6 +2122,7 @@ fn main() {
     seed_rdpedisp();
     seed_rdstls();
     seed_drdynvc();
+    seed_program();
     seed_rdpdr();
     seed_folder();
     seed_zgfx();
