@@ -1981,6 +1981,13 @@ const FAILURE_WORDS = [
     'It asks for a Remote Desktop licence, and its licence server gave none. Whoever runs the server can add licences or take back unused ones.'],
   [(t) => /\blicensing(?: failed)?: /.test(t), "The remote desktop's licence check went wrong",
     'It asks for a Remote Desktop licence, and the exchange broke off. Details says where.'],
+  // One program in place of the desktop
+  // (docs/design/2026-12-28-one-program-in-the-tab.md): a server that opens
+  // none (core's words, held to them by core's page_spellings), and one that
+  // did not open this one (programRefused).
+  [(t) => t.includes(PROGRAMS_UNSUPPORTED), "The remote desktop can't open a single program",
+    'It takes a Windows computer set up for it. Choose Whole desktop in Settings, under Connection.'],
+  [(t) => t.startsWith(PROGRAM_REFUSED), "The remote desktop didn't open the program", programRefusedReason],
   // DEC-REQ-004: after one picture the page cannot read, every later one
   // would be wrong, so core ends the session; connectionLost leaves it to
   // the person, since what went wrong once would go wrong again.
@@ -1999,6 +2006,8 @@ const FAILURE_WORDS = [
 ];
 // Ends nobody did wrong: the session was over, so Details stays plain.
 const ENDED_WORDS = [
+  [(t) => t.startsWith(PROGRAM_ENDED), 'The program is closed',
+    (t) => `${t.slice(PROGRAM_ENDED.length)} has no window left, so the session is over.`],
   [(t) => t.includes('server side ended'), 'The remote desktop closed the connection',
     'It ended the session, or signed you out.'],
   [(t) => closeCodeIn(t) === 1000 && /: idle\b/.test(t), 'The proxy closed the session after a long time with nothing sent', ''],
@@ -2030,6 +2039,73 @@ const WASM_PANICKED = 'the browser client panicked';
 /// docs/audit/2026-11-06-release-review/).
 export function wasmPanicked(level, source, text) {
   return level === 'error' && source === 'wasm' && typeof text === 'string' && text.startsWith(WASM_PANICKED);
+}
+
+/// Core's words for a server that opens no single programs.
+const PROGRAMS_UNSUPPORTED = 'the server does not open single programs';
+/// The page's own end of a session whose program closed, and of one whose
+/// program the server did not open: each followed by what explainFailure's
+/// rows say it with.
+const PROGRAM_ENDED = 'the program closed: ';
+const PROGRAM_REFUSED = 'the program was not opened: ';
+export const programEnded = (title) => PROGRAM_ENDED + title;
+export const programRefused = (title, why) => `${PROGRAM_REFUSED}${why}: ${title}`;
+
+/// Why the server did not open it, core's names for MS-RDPERP 2.2.2.3.2's
+/// codes, as a person can use it. Windows says `not-allowed` of a program it
+/// does not have as well.
+function programRefusedReason(text) {
+  const [, why, title] = /^([a-z-]+): (.*)$/s.exec(text.slice(PROGRAM_REFUSED.length)) || [null, '', 'the program'];
+  return {
+    'not-allowed': `It has no program called ${title} that it lets people open. Check the name in Settings, under Connection, or ask whoever runs the server to allow it.`,
+    'not-found': `It found no program called ${title}. Check the name in Settings, under Connection.`,
+    'session-locked': `The session there is locked. Choose Whole desktop in Settings, under Connection, to unlock it, and then open ${title} again.`,
+    'not-ready': 'It was not ready to open one. Connect again in a moment.',
+  }[why] || `It could not start ${title}, and did not say why.`;
+}
+
+/// How long the stage stays covered while a program starts: past it what the
+/// remote desktop shows is shown, which may be a question that waits for an
+/// answer before the program's window comes.
+export const PROGRAM_START_MS = 15000;
+/// How long no window has to be there before the program is said to be
+/// closed: a program's splash window may go before its own window comes.
+export const PROGRAM_GONE_MS = 1000;
+
+/// What the stage says of the one program a session opened, over a picture
+/// that shows an empty desktop without it
+/// (docs/design/2026-12-28-one-program-in-the-tab.md). `said` takes the
+/// wasm's onStatus('program', word), `again` the person's Start again and
+/// `live` the session's going live, each with the time; `view` answers
+/// `{ words, closed, until }`: the lines to cover the stage with, or null to
+/// show the picture, whether Start again is offered, and when the answer
+/// changes by itself, or null.
+export function programWatch(title, now) {
+  let phase = 'starting';
+  let since = now;
+  let running = false;
+  const to = (next, at) => { phase = next; since = at; };
+  return {
+    title,
+    live(at) { if (phase === 'starting') since = at; },
+    again(at) { running = false; to('starting', at); },
+    said(word, at) {
+      if (word === 'running') running = true;
+      if (word === 'shown') to('open', at);
+      if (word === 'closed') to('closed', at);
+    },
+    view(at) {
+      if (phase === 'open') return { words: null, closed: false, until: null };
+      if (phase === 'closed') {
+        const due = since + PROGRAM_GONE_MS;
+        if (at < due) return { words: null, closed: false, until: due };
+        return { words: [`${title} is closed`, 'The remote desktop disconnects you by itself in a moment'], closed: true, until: null };
+      }
+      const due = since + PROGRAM_START_MS;
+      if (at >= due) return { words: null, closed: false, until: null };
+      return { words: [running ? `Bringing ${title} back` : `Starting ${title}`], closed: false, until: due };
+    },
+  };
 }
 
 /// Core's words in front of the server's reason (`RdpError::Disconnected`).

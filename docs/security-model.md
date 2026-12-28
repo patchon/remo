@@ -130,6 +130,12 @@ share it, and any program there can use what you do share.
   counts and sizes, never a picture, a sound, a document, or the name of a
   shared folder or a file in it.
 
+- **One program is not a smaller sign-in.** A connection that opens one
+  program signs in with the whole account, and the program can do what that
+  account can. Which programs may be opened is for the remote computer's own
+  list to say, and remo-client only asks. What the program is started with is
+  stored in this browser in plain text and sent inside TLS, so it is no place
+  for a password.
 - **A server that asks for a Remote Desktop licence gets an ID of this
   browser's.** It is random, says nothing of you or the computer, and is the
   same for every server that asks, so two that compare lists can see that one

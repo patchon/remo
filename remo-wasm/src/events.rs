@@ -11,7 +11,7 @@ use remo_core::protocol::rdpsnd::{AudioCodec, AudioFormat};
 use remo_core::{
     ClipboardBytes, ClipboardEvent, ClipboardFileList, ClipboardImage, ClipboardOffer,
     ClipboardText, FileFailed, FileFetch, H264NalEvent, Monitor, MonitorArea, NotCopied,
-    PictureStep, PointerEvent, RdpError, RdpEvent, Readback, ServerRedirection,
+    PictureStep, PointerEvent, ProgramEvent, RdpError, RdpEvent, Readback, ServerRedirection,
 };
 
 /// Why the connect task ended. `reason()` is the text handed to
@@ -255,6 +255,9 @@ pub enum Outgoing {
     /// `RdpEvent::AudioAgreed`, for `onStatus('audio', detail)` in
     /// [`audio_status`]'s spelling.
     AudioAgreed(bool),
+    /// What became of the one program the session opened, for
+    /// `onStatus('program', detail)` in [`program_status`]'s spelling.
+    Program(ProgramEvent),
     /// The pointer was hidden, set to a cached shape, or given a new one.
     Pointer(PointerEvent),
     /// What the remote's clipboard brought, for `onClipboard`.
@@ -322,6 +325,7 @@ pub fn outgoing(result: Result<RdpEvent, RdpError>) -> Outgoing {
         Ok(RdpEvent::PictureRead(read)) => Outgoing::PictureRead(read),
         Ok(RdpEvent::Audio { format, data }) => Outgoing::Audio { format, data },
         Ok(RdpEvent::AudioAgreed(agreed)) => Outgoing::AudioAgreed(agreed),
+        Ok(RdpEvent::Program(event)) => Outgoing::Program(event),
         Ok(RdpEvent::Pointer(ptr)) => Outgoing::Pointer(ptr),
         Ok(RdpEvent::Clipboard(ClipboardEvent::RemoteText(text))) => {
             Outgoing::Clipboard(ClipboardReport::Text(text))
@@ -1157,6 +1161,25 @@ pub fn audio_args(format: &AudioFormat) -> (u32, u32, u32) {
 #[must_use]
 pub fn audio_status(agreed: bool) -> (&'static str, &'static str) {
     ("audio", if agreed { "agreed" } else { "none" })
+}
+
+/// The `onStatus` arguments for what became of the one program a session
+/// opened (docs/design/2026-12-28-one-program-in-the-tab.md): `('program',
+/// 'started')`, `'running'` when it was in the session already, `'shown'`
+/// once a window of it is there, `'closed'` once the last is gone, and
+/// `'refused:'` with core's name for why. The one place the page's spelling
+/// is made; an event core adds later is `None`, and not said.
+#[must_use]
+pub fn program_status(event: ProgramEvent) -> Option<(&'static str, String)> {
+    let detail = match event {
+        ProgramEvent::Started { already: false } => "started".into(),
+        ProgramEvent::Started { already: true } => "running".into(),
+        ProgramEvent::Refused(why) => format!("refused:{}", why.name()),
+        ProgramEvent::Shown => "shown".into(),
+        ProgramEvent::Closed => "closed".into(),
+        _ => return None,
+    };
+    Some(("program", detail))
 }
 
 /// The codec name `onAudio` is given: `"pcm"` for interleaved PCM (the page's

@@ -210,3 +210,35 @@ fn the_page_reads_an_agreed_audio_format_by_its_words() {
         "onStatus reads {detail:?}"
     );
 }
+
+/// What the wasm says of the one program a session opened
+/// (`program_status`), each word of which the page acts on, and core's
+/// names for a refusal, each of which the card has words for but the two
+/// that say no more than that it failed
+/// (docs/design/2026-12-28-one-program-in-the-tab.md, 5).
+#[test]
+fn the_page_reads_what_becomes_of_a_program_by_its_words() {
+    use remo_core::{ProgramEvent, ProgramRefusal};
+    let said = |event| remo_wasm::events::program_status(event).expect("a word").1;
+    for event in [
+        ProgramEvent::Started { already: true },
+        ProgramEvent::Shown,
+        ProgramEvent::Closed,
+    ] {
+        let word = said(event);
+        assert!(PAGE.contains(&format!("word === '{word}'")), "{word}");
+    }
+    for why in [
+        ProgramRefusal::NotReady,
+        ProgramRefusal::NotAllowed,
+        ProgramRefusal::NotFound,
+        ProgramRefusal::SessionLocked,
+    ] {
+        let word = said(ProgramEvent::Refused(why));
+        let name = word.strip_prefix("refused:").expect("a refusal");
+        assert!(
+            PAGE.contains(&format!("'{name}': `")) || PAGE.contains(&format!("'{name}': '")),
+            "{name}"
+        );
+    }
+}

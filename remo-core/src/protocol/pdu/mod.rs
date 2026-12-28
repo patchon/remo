@@ -295,8 +295,11 @@ pub(crate) fn build_font_list() -> Vec<u8> {
 pub(crate) const PACKET_COMPRESSED: u8 = 0x20;
 
 /// The `updateType` of a slow-path Update PDU that carries bitmap rectangles
-/// (MS-RDPBCGR 2.2.9.1.1.3.1.2). The only one this client acts on.
+/// (MS-RDPBCGR 2.2.9.1.1.3.1.2). The one a desktop's session acts on.
 pub const UPDATETYPE_BITMAP: u16 = 0x0001;
+/// Of one that carries drawing orders (2.2.9.1.1.3.1), read by a session
+/// with one program alone (MS-RDPERP 2.2.1.3).
+pub(crate) const UPDATETYPE_ORDERS: u16 = 0x0000;
 
 /// The Share Control Header (MS-RDPBCGR 2.2.8.1.1.1.1) that precedes every
 /// slow-path PDU above MCS.

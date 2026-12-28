@@ -20,8 +20,8 @@ use crate::deliver::{
 use crate::devices::{DeviceReport, DriveAnswer};
 use crate::events::EndStatus;
 use crate::events::{
-    audio_status, outgoing, redirect_route, resize_parts, ClipboardReport, HeldOffer, Outgoing,
-    TaskEnd,
+    audio_status, outgoing, program_status, redirect_route, resize_parts, ClipboardReport,
+    HeldOffer, Outgoing, TaskEnd,
 };
 use crate::input::InputEvent;
 use crate::late::{End, PathSeen, Step, END_SETTLE, GNOME_REMOTE_DESKTOP_WAIT};
@@ -113,8 +113,9 @@ pub struct Callbacks {
     /// `onStatus(state, detail)`: `("connected", "")`, `("redirecting",
     /// host)`, `("stage", name)`, `("audio", "agreed")` or `("audio",
     /// "none")` (whether an audio format is agreed with the server now,
-    /// said when it changes, none at each login: [`audio_status`]), or
-    /// `("closed", reason, status)`, the last with the kind of end beside
+    /// said when it changes, none at each login: [`audio_status`]),
+    /// `("program", word)` (what became of the one program the session
+    /// opened: [`program_status`]), or `("closed", reason, status)`, the last with the kind of end beside
     /// the text ([`notify_closed`]). The only callback that fires after the
     /// session has ended, and the page's cue to free the controller.
     pub on_status: js_sys::Function,
@@ -226,7 +227,8 @@ pub trait SessionHost {
     /// `("redirecting", host)`; a login's stage, `("stage", name)`; or
     /// whether an audio format is agreed with the server now, `("audio",
     /// "agreed")` or `("audio", "none")` ([`audio_status`]), said when it
-    /// changes. A session's or a login's end goes through
+    /// changes; or the one program's `("program", word)`
+    /// ([`program_status`]). A session's or a login's end goes through
     /// [`closed`](Self::closed).
     fn status(&self, state: &str, detail: &str);
 
@@ -869,6 +871,11 @@ pub async fn run<H: SessionHost + 'static>(
                             Outgoing::AudioAgreed(agreed) => {
                                 let (state, detail) = audio_status(agreed);
                                 host.status(state, detail);
+                            }
+                            Outgoing::Program(event) => {
+                                if let Some((state, detail)) = program_status(event) {
+                                    host.status(state, &detail);
+                                }
                             }
                             Outgoing::Pointer(ptr) => {
                                 host.pointer(ptr);
@@ -1585,6 +1592,15 @@ async fn send_inputs<H: SessionHost>(
                 }
             }
             InputEvent::UnsharePrinter => session.unshare_printer().await,
+            // A page that asks in a session with no program is told nothing:
+            // it offers the button in no other.
+            InputEvent::StartProgram => match session.start_program().await {
+                Err(remo_core::RdpError::Protocol(reason)) => {
+                    log::debug!("the program is not started: {reason}");
+                    Ok(())
+                }
+                other => other,
+            },
             // One folder at a time too, and an answer names the one it is
             // of (docs/design/2026-12-28-a-folder-of-this-computers.md).
             InputEvent::ShareDrive { drive, name } => {

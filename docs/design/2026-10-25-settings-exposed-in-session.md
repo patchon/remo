@@ -43,6 +43,7 @@ is running.
 |---|---|---|---|---|
 | Connect to (host, port, user) | `host`, `port`, `user` | fixed at login | — | correct: card only |
 | Domain | `domain` | fixed at login | — | correct: card only |
+| Open: the whole desktop or one program, its name and what to start it with | `openProgram`, `programName`, `programArguments` | fixed at login (it names a channel, and the program is asked for as the session starts) | — | correct: card only; the session window's Connection shows it as a fact (2026-12-28, `docs/design/2026-12-28-one-program-in-the-tab.md`) |
 | Play remote audio | `audio` | fixed at login (names `rdpsnd`) | Mute and the volume on the bar's speaker, which a session without sound does not have; the session window's Sound says where to turn it on for the next sign-in, with no switch (2026-11-08) | correct |
 | Volume | `volume` | **mid-session** (client-side gain; the server keeps sending full-scale PCM) | bar audio popover (the speaker) | exposed |
 | Remember the volume | `rememberSound` | applied at go-live (the bar's Mute and volume change playback after, and write `startMuted` and `volume`); Start muted until 2026-11-10 | — | correct: card only |

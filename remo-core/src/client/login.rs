@@ -10,6 +10,7 @@
 
 use super::channel::{Outbox, Reassembly, MAX_CHANNEL_MESSAGE_LEN};
 use super::options::Stage;
+use super::program::{ProgramChannel, NO_SINGLE_PROGRAMS};
 use super::{
     fastpath_input_allowed, hwheel_input_allowed, unicode_input_allowed, ClipboardChannel,
 };
@@ -23,7 +24,9 @@ use crate::protocol::autodetect::AutoDetect;
 use crate::protocol::drdynvc::DrdynvcHandler;
 use crate::protocol::lic::{is_licensing_pdu, secured, LicenseNews, Licensing, Step};
 use crate::protocol::nla::cssp::Cssp;
-use crate::protocol::pdu::caps::{build_all_capabilities, parse_demand_active, DemandActive};
+use crate::protocol::pdu::caps::{
+    build_all_capabilities, build_program_capabilities, parse_demand_active, DemandActive,
+};
 use crate::protocol::pdu::error_info::ErrorInfo;
 use crate::protocol::pdu::{
     build_confirm_active, build_control, build_font_list, build_synchronize, keep_error_info,
@@ -32,6 +35,7 @@ use crate::protocol::pdu::{
     PDUTYPE2_SYNCHRONIZE, PDUTYPE_CONFIRMACTIVEPDU, PDUTYPE_DATAPDU, PDUTYPE_DEACTIVATEALLPDU,
     PDUTYPE_DEMANDACTIVEPDU, PDUTYPE_SERVER_REDIR_PKT,
 };
+use crate::protocol::rail::{RAIL, RAIL_OPTIONS};
 use crate::protocol::rdpdr::{RdpdrHandler, MAX_RDPDR_MESSAGE_LEN, RDPDR, RDPDR_OPTIONS};
 use crate::protocol::rdpsnd::RdpsndHandler;
 use crate::protocol::rdstls::{
@@ -341,6 +345,12 @@ impl<T: Transport> RdpSession<T> {
                 options: RDPDR_OPTIONS,
             });
         }
+        if options.program.is_some() {
+            client_data.channels.push(Channel {
+                name: RAIL.into(),
+                options: RAIL_OPTIONS,
+            });
+        }
         let gcc_data = create_gcc_data(&client_data)?;
         options.stage(Stage::Connecting);
         let mut mcs = McsClient::new(x224);
@@ -422,6 +432,7 @@ impl<T: Transport> RdpSession<T> {
             info_password,
             options.audio,
             options.microphone,
+            options.program.is_some(),
         );
         mcs.send_data(io_channel, &info_pdu).await?;
         log::debug!("[client] Client Info sent");
@@ -592,6 +603,22 @@ impl<T: Transport> RdpSession<T> {
             "a Windows server sets no sound up, and there are no devices",
         );
         in_use.push((rdpdr_channel, RDPDR));
+        let program = match &options.program {
+            None => None,
+            Some(program) => {
+                let id = distinct_channel(
+                    RAIL,
+                    server_data.static_channel_id(&client_data.channels, RAIL),
+                    &in_use,
+                    "the program cannot be asked for",
+                );
+                let (Some(id), Some(support)) = (id, active.programs) else {
+                    return Err(RdpError::Unsupported(NO_SINGLE_PROGRAMS.into()));
+                };
+                in_use.push((Some(id), RAIL));
+                Some(ProgramChannel::new(id, support, program.clone()))
+            }
+        };
         let clipboard = options.clipboard.and_then(|direction| {
             let id = server_data.static_channel_id(&client_data.channels, CLIPRDR);
             let Some(id) = id else {
@@ -632,6 +659,7 @@ impl<T: Transport> RdpSession<T> {
             rdpdr_outbox: Outbox::for_devices(),
             printing: options.printer,
             folders: options.drive,
+            program,
             drdynvc_channel,
             msg_channel,
             autodetect,
@@ -704,7 +732,13 @@ impl<T: Transport> RdpSession<T> {
     /// whose Demand Active it answers.
     pub(super) async fn send_activation(&mut self, lines: &mut PerMessage) -> Result<(), RdpError> {
         // Confirm Active PDU (2.2.1.13.2)
-        let (caps, num_caps) = build_all_capabilities(self.width, self.height, self.kbd_layout);
+        let (mut caps, mut num_caps) =
+            build_all_capabilities(self.width, self.height, self.kbd_layout);
+        if let Some(program) = &self.program {
+            let (sets, num) = build_program_capabilities(&program.support);
+            caps.extend_from_slice(&sets);
+            num_caps += num;
+        }
         let confirm_body = build_confirm_active(self.share_id, &caps, num_caps)?;
         let confirm_sch = ShareControlHeader::build(
             PDUTYPE_CONFIRMACTIVEPDU,
@@ -762,6 +796,11 @@ impl<T: Transport> RdpSession<T> {
             );
             return Ok(false);
         };
+        if let Some(program) = &mut self.program {
+            program.support = active
+                .programs
+                .ok_or_else(|| RdpError::Unsupported(NO_SINGLE_PROGRAMS.into()))?;
+        }
         self.share_id = active.share_id;
         (self.width, self.height) =
             session_desktop((self.width, self.height), active.desktop, context, lines);
@@ -789,6 +828,11 @@ impl<T: Transport> RdpSession<T> {
         loop {
             let (ch, data) = self.mcs.recv_data().await?;
             if ch == 0xFFFF {
+                self.handle_early_fastpath(&data).await?;
+                continue;
+            }
+            if self.is_rail(ch) {
+                self.handle_rail_data(&data).await?;
                 continue;
             }
             if Some(ch) == self.msg_channel {
@@ -1495,9 +1539,10 @@ mod tests {
             !sent.iter().any(|f| contains(f, b"NTLMSSP\0")),
             "no CredSSP"
         );
-        assert!(sent
-            .iter()
-            .any(|f| contains(f, &build_client_info("CORP", "alice", None, true, false))));
+        assert!(sent.iter().any(|f| contains(
+            f,
+            &build_client_info("CORP", "alice", None, true, false, false)
+        )));
         assert!(!sent.iter().any(|f| contains(f, &to_utf16_le(PASSWORD))));
 
         let debug = debug_lines();
@@ -1967,7 +2012,7 @@ mod tests {
         // TLS without NLA: the Client Info goes out without the password.
         assert!(contains(
             info,
-            &build_client_info("CORP", "alice", None, true, false)
+            &build_client_info("CORP", "alice", None, true, false, false)
         ));
     }
 
@@ -2020,7 +2065,7 @@ mod tests {
         assert!(sent[1..4].iter().all(|f| f[0] == 0x30), "TSRequests");
         assert!(contains(
             &sent[11],
-            &build_client_info("CORP", "alice", Some("secret"), true, false)
+            &build_client_info("CORP", "alice", Some("secret"), true, false, false)
         ));
         let warns: Vec<String> = crate::test_log::records()
             .into_iter()
@@ -2120,10 +2165,10 @@ mod tests {
         let (h, transport) = Harness::new(&script.complete());
         login_ready(transport, &options());
         assert_eq!(h.tls_starts(), 1);
-        assert!(h
-            .sent()
-            .iter()
-            .any(|f| contains(f, &build_client_info("CORP", "alice", None, true, false))));
+        assert!(h.sent().iter().any(|f| contains(
+            f,
+            &build_client_info("CORP", "alice", None, true, false, false)
+        )));
         assert!(crate::test_log::records().iter().any(|(l, m)| *l == log::Level::Warn
             && m == "[client] selected_protocol=0x00000001 is not PROTOCOL_HYBRID: the password stays out of Client Info, log in on the remote logon screen"));
     }

@@ -127,3 +127,17 @@ fn the_page_reads_a_changed_protocol_echo_by_cores_words() {
     );
     assert!(PAGE.contains(words), "explainFailure reads {words:?}");
 }
+
+/// A server that opens no single programs ends the login in core's words,
+/// which the card has its own for
+/// (docs/design/2026-12-28-one-program-in-the-tab.md, 5).
+#[test]
+fn the_page_reads_a_server_with_no_single_programs_by_cores_words() {
+    let core = include_str!("../src/client/program.rs");
+    let words = core
+        .split("const NO_SINGLE_PROGRAMS: &str = \"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .expect("core's words");
+    assert!(PAGE.contains(&format!("'{words}'")), "{words:?}");
+}

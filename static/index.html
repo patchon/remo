@@ -391,8 +391,13 @@
     #loadingSignIn { pointer-events: auto; display: inline-flex; align-items: center; text-decoration: none; }
     #loading:not([data-sign-in="true"]) #loadingSignIn { display: none; }
     #loading[data-sign-in="true"] #loadingWhim { visibility: hidden; }
-    #loading:not([data-mode="reconnect"]) #loadingReconnect { display: none; }
-    #loading[data-mode="reconnect"] #loadingRobot { display: none; }
+    /* The program a session opened, closed: he stands by too, over what the
+       person can do about it (docs/design/2026-12-28-one-program-in-the-tab.md, 5). */
+    #loadingProgram { pointer-events: auto; display: flex; gap: var(--s-2); }
+    #loading:not([data-mode="closed"]) #loadingProgram { display: none; }
+    #loading[data-mode="closed"] #loadingWhim { visibility: hidden; }
+    #loading:not([data-mode="reconnect"], [data-mode="closed"]) #loadingReconnect { display: none; }
+    #loading:is([data-mode="reconnect"], [data-mode="closed"]) #loadingRobot { display: none; }
     /* Each line is a box that clips, its words a span inside: a change adds
        the new span and lets the old leave. The stage line slides up, the
        whimsy crossfades (the maintainer's choice from the design's
@@ -3403,6 +3408,25 @@
               <div class="boxed" data-when="session">
                 <div class="prow"><span class="rowtext"><span class="title">Domain</span><span class="subtitle" id="factDomain"></span></span></div>
               </div>
+              <!-- docs/design/2026-12-28-one-program-in-the-tab.md, 5: read
+                   when you connect; the two fields show with One program. -->
+              <h4 class="ghead">What opens <button type="button" class="help" id="opensHelpBtn" aria-expanded="false" aria-controls="opensHelp" aria-label="About opening one program"><span aria-hidden="true">?</span></button> <span class="scope" data-conn="card">This connection</span></h4>
+              <div class="helpPop" id="opensHelp" hidden></div>
+              <div class="boxed" data-read="connect">
+              <div class="prow">
+                <span class="rowtext"><span class="title" id="opensTitle">Open</span>
+                  <span class="subtitle" id="opensLine" hidden></span></span>
+                <div class="seg" id="opensChoices" role="group" aria-labelledby="opensTitle"></div>
+              </div>
+              <label class="entry" for="programName" id="programNameRow" hidden><span>Program</span>
+                <input type="text" id="programName" value="" placeholder="Its name on the server, such as notepad" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+              <label class="entry" for="programArguments" id="programArgumentsRow" hidden><span>Start it with (optional)</span>
+                <input type="text" id="programArguments" value="" placeholder="A file to open, for example" autocomplete="off" autocapitalize="none" spellcheck="false" /></label>
+              </div>
+              <select id="opens" class="sel" hidden></select>
+              <div class="boxed" data-when="session">
+                <div class="prow"><span class="rowtext"><span class="title">Open</span><span class="subtitle" id="factOpens"></span></span></div>
+              </div>
               <!-- docs/design/2026-10-19-reconnect.md: on by default, each
                    connection's since 2026-10-26. -->
               <h4 class="ghead">Reconnect <span class="scope" data-conn="card">This connection</span></h4>
@@ -4201,6 +4225,9 @@
            itself, or in a new tab where the browser opens no popup
            (docs/design/2026-12-17-a-sign-in-that-runs-out.md, 6). -->
       <a id="loadingSignIn" class="primary" href="?signed-in" target="_blank" rel="noopener">Sign in again</a>
+      <!-- The one program a session opened, closed (programWatch;
+           docs/design/2026-12-28-one-program-in-the-tab.md, 5). -->
+      <div id="loadingProgram"><button type="button" id="programAgain" class="primary">Start again</button><button type="button" id="programLeave" class="ghost">Disconnect</button></div>
       <p id="loadingWhim" aria-hidden="true"></p>
     </div>
   </div>
@@ -4289,7 +4316,7 @@
              removeConnection, findConnection, connectionAddress,
              byRecentUse, chipsShown, usedWords, savedMatches, connectionColour, settingsLeftInPrefs, PREFS_KEY, CONNECTIONS_KEY,
              parseTarget, targetPortGiven,
-             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
+             decoderHint, DECODER_CHOICES, stageWords, whimsyPick, WHIMSY_AFTER_MS, WHIMSY_EVERY_MS, statisticsGroups, picturesShown, roundTripFeed, statisticsLines, streamLine, streamStep, streamStopLine, STREAM_EVERY_MS, DEBUG_LINES_A_SESSION, numbersRate, monitorTake, monitorRates, monitorLine, monotonePath, nearestRate, monitorPeak, monitorAgo, monitorLabel, pathYAt, timeTicks, monitorEvents, keyPressed, keysAnswered, valueScale, valueWords, autoTyping, roundTripTail, MONITOR_WINDOW_MS, MONITOR_DELAY_MS, levelAboveFloor, SESSION_VIEWS, sessionTopicFor, connectFact, OPENS_OPTIONS, programAsked, programTitle, opensHelp, connectionSignal, signalStep, parseVersion, parseProxyInfo, versionLine, versionDate, sourceLink, TWO_MONITORS, ALL_SCREENS, displayLayout, sizeLocked,
              layoutChoiceInSession, twoMonitorsHidden, fitTimes, FIT_TO_WINDOW, sizeRow, MORE_SPACE_NAMES, moreSpaceAmounts, sizeLine, allScreensUnavailable, allScreensChoice,
              followsWindow, settleResize, sizeNotes, standingLine, standingWrite, dockHint, hiddenCompanionLine } from './store.mjs';
     // The clipboard's (docs/design/2026-09-28-clipboard.md, "The page").
@@ -4308,6 +4335,7 @@
              spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
              presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
+    import { programWatch, programEnded, programRefused } from './input.mjs';
     import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes, licenses_kept } from './pkg/rdp_wasm.js';
     import { folderShareName, folderLine, folderState, folderFailure } from './input.mjs';
     import { PRINTER_NAME, printerLine, printTray, printsTitle, printLine, printOpenLink, printCardPlace } from './input.mjs';
@@ -4412,6 +4440,82 @@
       noPictureWhy = why;
       if (loading) stageSaid(why);
     }
+    /// The one program the session opens in place of the desktop
+    /// (programWatch), or null; whether a picture has come since it was
+    /// asked for; and the timer of its next change of mind.
+    let oneProgram = null;
+    let programPicture = false;
+    let programTimer = null;
+    /// Forget the program, or take `next` in its place: the session is
+    /// over, or another begins.
+    function programOver(next = null) {
+      window.clearTimeout(programTimer);
+      programTimer = null;
+      programPicture = false;
+      oneProgram = next;
+    }
+    /// Draw what the program's state says of the stage: covered with its
+    /// words, or the picture shown, once there is one. A state that ends by
+    /// itself is looked at again when it does.
+    function drawProgram() {
+      window.clearTimeout(programTimer);
+      programTimer = null;
+      if (!oneProgram || !controller || reconnecting) return;
+      const now = performance.now();
+      const { words, closed, until } = oneProgram.view(now);
+      if (until !== null) programTimer = window.setTimeout(drawProgram, Math.max(0, until - now));
+      const was = loading !== null && loadingEl.dataset.mode === 'closed';
+      if (words) {
+        showLoading(noPictureWhy || words.join('\n'));
+        loadingEl.dataset.mode = closed ? 'closed' : 'connect';
+        if (closed && !was) {
+          step('info', 'page', `${oneProgram.title} has no window left`);
+          // The keys that went to the program are the buttons' now.
+          if (document.activeElement === canvas) programAgainEl.focus();
+        }
+        return;
+      }
+      if (programPicture) hideLoading(true);
+      else if (loading) stageSaid(noPictureWhy || stageWords('picture'));
+    }
+    /// Whether the program's words cover the picture now.
+    function programCovers() {
+      return oneProgram !== null && oneProgram.view(performance.now()).words !== null;
+    }
+    /// A picture has been drawn: the loading view fades out over it, but
+    /// where the picture is a desktop with no program on it yet.
+    function pictureDrawn() {
+      shownPicture = true;
+      programPicture = true;
+      if (!programCovers()) hideLoading(true);
+    }
+    /// The wasm's word on the program: `onStatus('program', word)`.
+    function programSaid(word) {
+      if (!oneProgram) return;
+      const refused = /^refused:(.+)$/.exec(word);
+      if (refused) {
+        // Nothing comes of the session, which the server leaves empty and
+        // open. Ended at the next task: this one is the wasm's own call.
+        const why = programRefused(oneProgram.title, refused[1]);
+        step('error', 'page', why);
+        const generation = connectGeneration;
+        window.setTimeout(() => { if (generation === connectGeneration) disconnect('Disconnected: ' + why); }, 0);
+        return;
+      }
+      if (word === 'running') step('info', 'page', `${oneProgram.title} was still running, and is brought back as it was`);
+      oneProgram.said(word, performance.now());
+      drawProgram();
+    }
+    const programAgainEl = document.getElementById('programAgain');
+    programAgainEl.addEventListener('click', () => {
+      if (!oneProgram || !controller) return;
+      controller.start_program();
+      step('info', 'page', `starting ${oneProgram.title} again`);
+      oneProgram.again(performance.now());
+      canvas.focus();
+      drawProgram();
+    });
+    document.getElementById('programLeave').addEventListener('click', () => disconnect());
     /// The view's fade as the first picture comes, while it runs: its end
     /// hides the view ( + D + ).
     let loadingLeave = null;
@@ -7759,7 +7863,7 @@
     // changes and read at the next Connect (askDecoder).
     const decoderEl = document.getElementById('decoder');
     const decoderNoteEl = document.getElementById('decoderNote');
-    fillClipboardChoices(decoderEl, DECODER_CHOICES);
+    fillChoices(decoderEl, DECODER_CHOICES);
     const drawDecoder = segChoice(decoderEl, document.getElementById('decoderChoices'));
     decoderEl.value = prefs.decoder;
     drawDecoder();
@@ -7888,7 +7992,7 @@
       const archive = part('Archive');
       const archiveRow = part('ArchiveRow');
       const archiveChoices = part('ArchiveChoices');
-      fillClipboardChoices(archive, FILE_ARCHIVE_OPTIONS);
+      fillChoices(archive, FILE_ARCHIVE_OPTIONS);
       const drawArchive = segChoice(archive, archiveChoices);
       function draw() {
         const v = read();
@@ -8263,6 +8367,7 @@
     let sessionDomain = '';
     function drawFacts() {
       document.getElementById('factDomain').textContent = connectFact(sessionDomain || 'None');
+      document.getElementById('factOpens').textContent = connectFact(oneProgram ? `One program, ${oneProgram.title}` : 'Whole desktop');
       const decoder = DECODER_CHOICES.find((c) => c.value === h264Acceleration);
       document.getElementById('factDecoder').textContent = connectFact(decoder ? decoder.label : 'No preference');
       document.getElementById('factAllScreensTab').textContent = connectFact(allScreensTab === TAB_FULLSCREEN ? 'On' : 'Off');
@@ -8856,7 +8961,7 @@
     function fillDeviceChoices(select, choices, using) {
       const keep = using || select.value;
       select.textContent = '';
-      fillClipboardChoices(select, choices);
+      fillChoices(select, choices);
       if (choices.some((c) => c.value === keep)) select.value = keep;
     }
 
@@ -10203,10 +10308,12 @@
     // (the maintainer's asks of 2026-10-29 and 2026-11-05).
     const HELP_BUBBLES = [['desktopSizeHelpBtn', 'desktopSizeHelp'], ['allScreensHelpBtn', 'allScreensHelp'], ['clipboardHelpBtn', 'clipboardHelp'],
       ['swapKeysHelpBtn', 'swapKeysHelp'], ['isoKeysHelpBtn', 'isoKeysHelp'], ['typingHelpBtn', 'typingHelp'],
-      ['clipShowHelpBtn', 'clipShowHelp'], ['soundHelpBtn', 'soundHelp'], ['devicesHelpBtn', 'devicesHelp'], ['printerHelpBtn', 'printerHelp'], ['folderHelpBtn', 'folderHelp']];
+      ['clipShowHelpBtn', 'clipShowHelp'], ['soundHelpBtn', 'soundHelp'], ['devicesHelpBtn', 'devicesHelp'], ['printerHelpBtn', 'printerHelp'], ['folderHelpBtn', 'folderHelp'],
+      ['opensHelpBtn', 'opensHelp']];
     // The Clipboard button's names the row's drag only where a row drags.
     for (const [paras, ids] of [[swapKeysHelp(), ['swapKeysHelp']], [isoKeysHelp(), ['isoKeysHelp']],
       [typingHelp(), ['typingHelp']], [soundHelp(), ['soundHelp']], [devicesHelp(), ['devicesHelp']], [printerHelp(), ['printerHelp']], [folderHelp(), ['folderHelp']],
+      [opensHelp(), ['opensHelp']],
       [clipShowHelp(dragsFilesOut(navigator)), ['clipShowHelp']]]) {
       for (const id of ids) {
         for (const words of paras) {
@@ -11256,7 +11363,7 @@
     /// Share clipboard on (clipboardAutoOption's `shown`, showClipboardAuto).
     let clipboardAutoShown = false;
 
-    function fillClipboardChoices(select, options) {
+    function fillChoices(select, options) {
       for (const { value, label } of options) {
         const option = document.createElement('option');
         option.value = value;
@@ -11264,14 +11371,21 @@
         select.appendChild(option);
       }
     }
-    fillClipboardChoices(clipboardDirectionEl, CLIPBOARD_DIRECTION_OPTIONS);
-    fillClipboardChoices(clipboardControlsEl, CLIPBOARD_CONTROLS_OPTIONS);
+    fillChoices(clipboardDirectionEl, CLIPBOARD_DIRECTION_OPTIONS);
+    fillChoices(clipboardControlsEl, CLIPBOARD_CONTROLS_OPTIONS);
     const drawCardControls = controlsSwitches(clipboardControlsEl, 'clipboardControls');
     // Largest text, a segmented choice over its hidden select
     // (docs/design/2026-11-23-a-paste-in-slices.md, 14).
     const clipboardLimitEl = document.getElementById('clipboardLimit');
-    fillClipboardChoices(clipboardLimitEl, CLIPBOARD_LIMIT_OPTIONS);
+    fillChoices(clipboardLimitEl, CLIPBOARD_LIMIT_OPTIONS);
     const drawCardLimit = segChoice(clipboardLimitEl, document.getElementById('clipboardLimitChoices'));
+    // What the connection opens, and the program where that is one
+    // (docs/design/2026-12-28-one-program-in-the-tab.md, 5).
+    const opensEl = document.getElementById('opens');
+    const programNameEl = document.getElementById('programName');
+    const programArgumentsEl = document.getElementById('programArguments');
+    fillChoices(opensEl, OPENS_OPTIONS);
+    const drawOpens = segChoice(opensEl, document.getElementById('opensChoices'));
 
     /// A list of choices drawn from `select` into `box`, a radio a row named
     /// `name`, its option's title the row's own (a disabled choice says
@@ -11691,7 +11805,24 @@
       chosenMicDevice = stored.microphoneDevice;
       chosenCameraTypes = stored.cameraTypes;
       drawDevices();
+      opensEl.value = stored.openProgram ? 'program' : 'desktop';
+      programNameEl.value = stored.programName;
+      programArgumentsEl.value = stored.programArguments;
+      showOpens();
       showCard();
+    }
+    /// What the connection opens (programAsked): the program's fields shown
+    /// for One program alone, and the line under the choice.
+    function showOpens() {
+      drawOpens();
+      const { line, warn } = programAsked(cardSettings());
+      const one = opensEl.value === 'program';
+      document.getElementById('programNameRow').hidden = !one;
+      document.getElementById('programArgumentsRow').hidden = !one;
+      const lineEl = document.getElementById('opensLine');
+      lineEl.textContent = line;
+      lineEl.hidden = line === '';
+      lineEl.classList.toggle('warn', warn);
     }
 
     /// The card's settings, as its controls hold them: what Connect runs
@@ -11708,6 +11839,7 @@
         reconnect: reconnectEl.checked, typing: typingEl.value, ...cardFiles(),
         shareCamera: chosenShare.camera, shareMicrophone: chosenShare.microphone, sharePrinter: chosenShare.printer,
         cameraDevice: chosenCameraDevice, microphoneDevice: chosenMicDevice, cameraTypes: chosenCameraTypes,
+        openProgram: opensEl.value === 'program', programName: programNameEl.value, programArguments: programArgumentsEl.value,
       };
     }
     /// A setting changed on the card or in the window, `keys` its fields of
@@ -11751,6 +11883,10 @@
     displayEl.addEventListener('change', () => drawDevices());
     showAllScreensTab();
     domainEl.addEventListener('input', () => saveCardSettings('domain'));
+    opensEl.addEventListener('change', () => { saveCardSettings('openProgram'); showOpens(); });
+    programNameEl.addEventListener('input', () => { saveCardSettings('programName'); showOpens(); });
+    programArgumentsEl.addEventListener('input', () => saveCardSettings('programArguments'));
+    displayEl.addEventListener('change', () => showOpens());
 
     /// The entry the session is, or null: from Connect the connection its
     /// target calls, none for a target no entry holds yet, and from go-live
@@ -12460,8 +12596,7 @@
     // to be a million iterations of it on this thread (WASM-04). The image
     // is a view of the wasm heap and must be used before this returns.
     function onBitmap(x, y, image) {
-      hideLoading(true);
-      shownPicture = true;
+      pictureDrawn();
       monitorPicture();
       if (desk) { allScreensBitmap(x, y, image); return; }
       if (videoInWorker()) {
@@ -14074,10 +14209,10 @@
     const clipboardMarkerLabel = document.getElementById('clipboardMarkerLabel');
     setBarWhy(clipboardMarkerEl, CLIPBOARD_MARKER_TITLE);
     clipboardMarkerWhy.textContent = CLIPBOARD_MARKER_TITLE;
-    fillClipboardChoices(barClipboardControls, CLIPBOARD_CONTROLS_OPTIONS);
+    fillChoices(barClipboardControls, CLIPBOARD_CONTROLS_OPTIONS);
     const barClipboardLimit = document.getElementById('barClipboardLimit');
     const barClipboardLimitRow = document.getElementById('barClipboardLimitRow');
-    fillClipboardChoices(barClipboardLimit, CLIPBOARD_LIMIT_OPTIONS);
+    fillChoices(barClipboardLimit, CLIPBOARD_LIMIT_OPTIONS);
     const drawBarLimit = segChoice(barClipboardLimit, document.getElementById('barClipboardLimitChoices'));
     const drawBarDirection = choiceList(barClipboardDirection, barDirectionChoices, 'barDirectionChoice');
     const drawBarControls = controlsSwitches(barClipboardControls, 'barClipboardControls');
@@ -14162,7 +14297,7 @@
       barDirectionChoices.hidden = paused;
       const control = clipboardDirectionControl(s);
       barClipboardDirection.textContent = '';
-      fillClipboardChoices(barClipboardDirection, control.options);
+      fillChoices(barClipboardDirection, control.options);
       barClipboardDirection.value = paused ? s.resume : s.direction;
       barClipboardDirection.disabled = control.disabled;
       for (const el of [barClipboardDirection, barDirectionChoices]) {
@@ -14759,8 +14894,7 @@
           // reads what the decoders are doing now rather than what they
           // managed at login.
           decoded(surfaceId, took) {
-            hideLoading(true);
-            shownPicture = true;
+            pictureDrawn();
             silentWatch.decoded(surfaceId);
             // Monitor's Key to picture: a picture answers the keys waiting.
             monitorPicture();
@@ -15078,7 +15212,8 @@
     function onResize(width, height, parts) {
       // The stream after a resize may be one the decoders take.
       if (h264Supported()) noPictureWhy = '';
-      stageSaid(noPictureWhy || stageWords('picture'));
+      if (programCovers()) drawProgram();
+      else stageSaid(noPictureWhy || stageWords('picture'));
       desktopParts = parts || [];
       // Use all screens draws each monitor in its own view, and #rdp-canvas
       // is not the union there, so the comparison below would take the
@@ -15158,7 +15293,13 @@
       if (state === 'redirecting') connRedirecting = true;
       else if (state === 'connected' || state === 'closed') connRedirecting = false;
       if (state === 'stage') {
-        stageSaid(stageWords(detail));
+        // Signed in, a program's session says what the program does.
+        if (!(controller && programCovers())) stageSaid(stageWords(detail));
+        return;
+      }
+      // What became of the one program the session opened.
+      if (state === 'program') {
+        programSaid(detail);
         return;
       }
       // An audio format agreed with the server, or none any more (RD-14).
@@ -15171,6 +15312,8 @@
         sayOnBar('');
         // Signed in again: Keys' word that it could not send is old.
         if (keysSentEl.textContent === KEYS_SIGNING_IN) keysSentEl.hidden = true;
+        // A redirected login asks for the program itself.
+        if (oneProgram) { oneProgram.live(performance.now()); drawProgram(); }
         // The silence watch starts afresh from the session's sign-in, as
         // the first login's does from go-live: a redirected login's
         // connect-time requests say nothing of a cadence (T1-18,
@@ -15191,6 +15334,7 @@
         // the parts again.
         if (desk) allScreensRedirect();
         sayOnBar(detail ? `redirecting via ${detail}…` : 'redirecting…');
+        if (oneProgram) oneProgram.again(performance.now());
         // The redirected login agrees its own audio format, or none.
         sessionAudioAgreed = false;
         showAudioState();
@@ -15261,7 +15405,11 @@
         // A live session lost on the way is connected again by itself,
         // the session view kept, where the switch is on and outside Use all
         // screens (reconnectPlan).
-        const plan = controller
+        // Nor one whose program was closed: Windows ends such a session by
+        // itself some 20 s later, saying an administrative tool did, and
+        // there is nothing to come back to.
+        const programGone = oneProgram !== null && oneProgram.view(Infinity).closed;
+        const plan = controller && !programGone
           ? reconnectPlan({ enabled: sessionSettings.reconnect, allScreens: Boolean(allScreensLive || desk), text: detail, status: lastClosed.status, attempt: 0 })
           : { again: false };
         if (allScreensLive) closeWindows(detail ? 'Disconnected: ' + detail : 'Disconnected');
@@ -15294,7 +15442,9 @@
         resetInputState();
         if (plan.again) { waitToReconnect(plan, detail); return; }
         endSteps(detail);
-        showLogin(detail ? 'Disconnected: ' + detail : 'Disconnected');
+        const said = programGone ? programEnded(oneProgram.title) : detail;
+        programOver();
+        showLogin(said ? 'Disconnected: ' + said : 'Disconnected');
       }
     }
 
@@ -15587,6 +15737,7 @@
       // The lost session's token is held from its end to its reconnect's
       // attempts and no longer (CLAUDE.md, Rejoin): Disconnect ends those.
       rejoinToken = null;
+      programOver();
       // In Use all screens' windows phase the button reads Cancel, and the
       // flow gives up: it closes what is open and brings the card back
       // with why, the wasm's panic in its own words (T3-01 in
@@ -15739,6 +15890,11 @@
       // What this Connect runs with, which going live records as the
       // connection's (rememberLive); never the password.
       const ran = Object.assign(cardSettings(), { host, port: target.port, user, domain });
+      const opens = programAsked(ran);
+      if (opens.error) {
+        sayOnCard(opens.error);
+        return;
+      }
       // Shown in a session as what it signed in with (drawFacts).
       sessionDomain = domain;
       sessionSettings = {
@@ -15986,6 +16142,9 @@
       }
       const devices = devicesAsked(Boolean(windows));
       devicesSession(devices, Boolean(windows));
+      // Before the attempt, whose first words of the program can come ahead
+      // of live().
+      programOver(opens.program ? programWatch(programTitle(opens.program.name), performance.now()) : null);
       await attempts.attempt(connect, {
         url: wsUrl, domain, user, password: pass,
         width, height, audio, audioOpus: audio && audioOpusSupported, scale: want.scale,
@@ -16005,6 +16164,7 @@
         printer: devices.printer,
         // And one for a folder, for the same reason.
         drive: devices.folder,
+        ...(opens.program ? { program: opens.program } : {}),
         // For a server that asks for a licence, which alone is told it.
         license: licences.identity(),
         onBitmap, onH264, onPicture, onAudio,
@@ -16069,6 +16229,7 @@
           stopReconnecting();
           showSession(connectionAddress({ user, host }), { back });
           if (back) sayOnBar('Reconnected');
+          if (oneProgram) { oneProgram.live(performance.now()); drawProgram(); }
           // The stage is on screen from here, and measures what the box is
           // held to (showCanvasBox), whether the login's resize came before
           // this or not.

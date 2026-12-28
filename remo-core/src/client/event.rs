@@ -10,6 +10,7 @@ use crate::bitmap::{Bitmap, Painted};
 use crate::core::lines::{log_per_message, PerMessage};
 use crate::protocol::cliprdr::ClipboardEvent;
 use crate::protocol::drive::DriveEvent;
+use crate::protocol::rail::ProgramEvent;
 use crate::protocol::rdpeai::MicEvent;
 use crate::protocol::rdpecam::CameraEvent;
 use crate::protocol::rdpepc::PrinterEvent;
@@ -419,6 +420,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
 ///         RdpEvent::Printer(_) => "printer",
 ///         RdpEvent::Drive { .. } => "drive",
+///         RdpEvent::Program(_) => "program",
 ///         _ => "unknown",
 ///     }
 /// }
@@ -449,6 +451,7 @@ fn outline_inverting(rgba: &mut [u8], inverting: &[usize], w: usize, h: usize) {
 ///         RdpEvent::Camera(_) | RdpEvent::Microphone(_) | RdpEvent::Usb(_) => "device",
 ///         RdpEvent::Printer(_) => "printer",
 ///         RdpEvent::Drive { .. } => "drive",
+///         RdpEvent::Program(_) => "program",
 ///     }
 /// }
 /// ```
@@ -623,6 +626,11 @@ pub enum RdpEvent {
         /// What.
         event: DriveEvent,
     },
+    /// What became of the one program the session opened in place of a
+    /// desktop (MS-RDPERP). Only a session whose login set
+    /// [`LoginOptions::program`](crate::client::LoginOptions::program) sends
+    /// it.
+    Program(ProgramEvent),
 }
 
 impl RdpEvent {
@@ -663,6 +671,8 @@ impl RdpEvent {
             | RdpEvent::Usb(_)
             | RdpEvent::Printer(_)
             | RdpEvent::Drive { .. }
+            // Told beside the picture, never the picture itself.
+            | RdpEvent::Program(_)
             // A count of what `Bitmap` events already carried.
             | RdpEvent::Painted(_)
             // A question of core's, about a picture already handed on.

@@ -637,6 +637,17 @@ pub fn demand_active_with_desktop(share_id: u32, width: u16, height: u16) -> Vec
     demand_active_with_caps(share_id, &caps, 1)
 }
 
+/// A Demand Active with the two capability sets of a server that opens
+/// single programs (MS-RDPERP 2.2.1.1), as Windows Server 2025's say it but
+/// for `level`, the RailSupportLevel.
+pub fn demand_active_with_programs(share_id: u32, level: u32) -> Vec<u8> {
+    let mut caps = vec![0x17, 0, 8, 0]; // CAPSTYPE_RAIL
+    caps.extend_from_slice(&level.to_le_bytes());
+    // CAPSTYPE_WINDOW: TS_WINDOW_LEVEL_SUPPORTED_EX, 3 icon caches of 12.
+    caps.extend_from_slice(&[0x18, 0, 11, 0, 2, 0, 0, 0, 3, 12, 0]);
+    demand_active_with_caps(share_id, &caps, 2)
+}
+
 /// A Demand Active carrying `caps`, `count` capability sets already framed.
 fn demand_active_with_caps(share_id: u32, caps: &[u8], count: u16) -> Vec<u8> {
     let mut body = Vec::new();
@@ -1235,6 +1246,69 @@ fn redirection_pdu(
     )
 }
 
+// ── one program in place of a desktop (MS-RDPERP) ───────────────────────
+
+/// The channel id a script gives `rail`: past the ids of a login's others.
+pub const RAIL_CHANNEL: u16 = 1010;
+
+/// The server's Handshake PDU on `rail` (MS-RDPERP 2.2.2.2.1), as 4.2.1
+/// captured it.
+pub fn rail_handshake() -> Vec<u8> {
+    static_channel(RAIL_CHANNEL, &[0x05, 0, 8, 0, 0x71, 0x17, 0, 0])
+}
+
+/// A Server Execute Result PDU on `rail` (2.2.2.3.2) with `result` as its
+/// ExecResult.
+pub fn program_result(result: u16) -> Vec<u8> {
+    let mut pdu = vec![0x80, 0, 0x10, 0, 0, 0];
+    pdu.extend_from_slice(&result.to_le_bytes());
+    pdu.extend_from_slice(&[0; 8]);
+    static_channel(RAIL_CHANNEL, &pdu)
+}
+
+/// The windows there are, as a server lists them from the start (1.3.2.3):
+/// each `id` an ordinary program's window, on screen, that can be made to
+/// fill the desktop. One fast-path orders update (MS-RDPEGDI 2.2.2.2).
+pub fn program_windows(ids: &[u32]) -> Vec<u8> {
+    let (number, orders) = window_list(ids);
+    fastpath_update(0x00, &[number.to_le_bytes().as_slice(), &orders].concat())
+}
+
+/// [`program_windows`] as a slow-path Update PDU (MS-RDPEGDI 2.2.2.1).
+pub fn program_windows_slow_path(ids: &[u32]) -> Vec<u8> {
+    let (number, orders) = window_list(ids);
+    // updateType, pad2OctetsA, numberOrders, pad2OctetsB.
+    let mut body = vec![0, 0, 0, 0];
+    body.extend_from_slice(&number.to_le_bytes());
+    body.extend_from_slice(&[0, 0]);
+    body.extend_from_slice(&orders);
+    mcs_indication(IO_CHANNEL, &data_pdu(0x0003_0003, 2, &body))
+}
+
+fn window_list(ids: &[u32]) -> (u16, Vec<u8>) {
+    use crate::protocol::rail::orders::{build_desktop, build_window, Desktop, Fields};
+    let window = Fields {
+        owner: Some(0),
+        style: Some((0x000F_0000, 0)),
+        show: Some(5),
+        size: Some((946, 572)),
+    };
+    let mut orders = build_desktop(Desktop {
+        hooked: true,
+        list_began: true,
+        ..Desktop::default()
+    });
+    for id in ids {
+        orders.extend(build_window(*id, true, &window));
+    }
+    orders.extend(build_desktop(Desktop {
+        list_completed: true,
+        ..Desktop::default()
+    }));
+    let number = u16::try_from(ids.len() + 2).expect("a few windows");
+    (number, orders)
+}
+
 /// The server's side of a whole connection sequence, in the order the client
 /// reads it.
 pub struct Script {
@@ -1266,6 +1340,10 @@ pub struct Script {
     /// The clientRequestedProtocols the Server Core Data echoes (MS-RDPBCGR
     /// 2.2.1.4.2): `None`, the field left out, by default.
     pub echoed_protocols: Option<u32>,
+    /// The RailSupportLevel of the two capability sets of a server that
+    /// opens single programs (MS-RDPERP 2.2.1.1), or `None` for a Demand
+    /// Active without them, by default.
+    pub programs: Option<u32>,
 }
 
 impl Default for Script {
@@ -1279,6 +1357,7 @@ impl Default for Script {
             channels: CHANNELS.to_vec(),
             rdstls_result: 0,
             echoed_protocols: None,
+            programs: None,
         }
     }
 }
@@ -1356,6 +1435,9 @@ impl Script {
         // The spec's 0x0035 has UNICODE among its bits already; without
         // fast-path, SCANCODES | UNICODE.
         let active = match (self.fastpath_input, self.unicode_input) {
+            _ if self.programs.is_some() => {
+                demand_active_with_programs(self.share_id, self.programs.unwrap_or_default())
+            }
             (true, _) => demand_active_with_fastpath(self.share_id),
             (false, true) => demand_active_with_input(self.share_id, 0x0011),
             (false, false) => demand_active(self.share_id),

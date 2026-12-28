@@ -364,6 +364,7 @@ import harness_log
 import record  # beside this file: the stage's server
 import live_folder  # beside this file: the folder check
 import live_license  # beside this file: the licence check
+import live_program  # beside this file: one program's check
 import live_print  # beside this file: the print check
 import live_usb  # beside this file: the usb check
 
@@ -6116,6 +6117,7 @@ def main():
     live_print.add_parser(sub)
     live_folder.add_parser(sub)
     live_license.add_parser(sub)
+    live_program.add_parser(sub)
     live_usb.add_parser(sub)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
@@ -6247,6 +6249,9 @@ def main():
     elif args.what == "license":
         report = live_license.license_check(args, where)
         summary = live_license.summary(report)
+    elif args.what == "program":
+        report = live_program.program_check(args, where)
+        summary = live_program.summary(report)
     elif args.what == "usb":
         report = live_usb.usb_check(args, where)
         summary = live_usb.summary(report)

@@ -70,6 +70,10 @@ pub(crate) const CAPSTYPE_VIRTUAL_CHANNEL: u16 = 0x0014;
 /// TS_COMPDESK_CAPABILITYSET: whether the client can display a composited
 /// (Aero-style) desktop.
 pub(crate) const CAPSETTYPE_COMPDESK: u16 = 0x0019;
+/// Remote Programs (MS-RDPERP 2.2.1.1.1): one program in place of a desktop.
+pub(crate) const CAPSTYPE_RAIL: u16 = 0x0017;
+/// The Window List (MS-RDPERP 2.2.1.1.2), which goes with it.
+pub(crate) const CAPSTYPE_WINDOW: u16 = 0x0018;
 /// TS_MULTIFRAGMENTUPDATE_CAPABILITYSET (MS-RDPBCGR 2.2.7.2.6): the
 /// reassembly buffer a fast-path update may be split across. Its value is
 /// [`MAX_REQUEST_SIZE`].
@@ -336,6 +340,64 @@ pub(crate) fn server_desktop_size(data: &[u8], pos: usize) -> Option<(u16, u16)>
     })
 }
 
+/// What a server says of single programs in its Demand Active (MS-RDPERP
+/// 2.2.1.1.1, 2.2.1.1.2): it "MUST specify" both sets to a client that asked
+/// (3.3.5.1.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ProgramSupport {
+    /// RailSupportLevel.
+    rail: u32,
+    /// WndSupportLevel.
+    window: u32,
+    /// NumIconCaches and NumIconCacheEntries.
+    icons: (u8, u16),
+}
+
+const TS_RAIL_LEVEL_SUPPORTED: u32 = 0x0000_0001;
+const TS_RAIL_LEVEL_HANDSHAKE_EX_SUPPORTED: u32 = 0x0000_0080;
+const TS_WINDOW_LEVEL_SUPPORTED_EX: u32 = 0x0000_0002;
+
+/// Both sets of the Demand Active whose `lengthSourceDescriptor` starts at
+/// `pos`, or `None` for a server that does not open single programs, whose
+/// connection "the client MUST drop" (3.2.5.1.5): a set missing or short, or
+/// one that says not supported.
+pub(crate) fn server_program_support(data: &[u8], pos: usize) -> Option<ProgramSupport> {
+    let field = |wanted: u16, len: usize| {
+        walk_capability_sets(data, pos, |data, cap_type, set_start, cap_len| {
+            (cap_type == wanted).then(|| {
+                let body = data.get(set_start.checked_add(4)?..set_start.checked_add(cap_len)?)?;
+                body.get(..len).map(<[u8]>::to_vec)
+            })
+        })
+    };
+    let rail = field(CAPSTYPE_RAIL, 4)?;
+    let window = field(CAPSTYPE_WINDOW, 7)?;
+    let support = ProgramSupport {
+        rail: u32::from_le_bytes([rail[0], rail[1], rail[2], rail[3]]),
+        window: u32::from_le_bytes([window[0], window[1], window[2], window[3]]),
+        icons: (window[4], u16::from_le_bytes([window[5], window[6]])),
+    };
+    (support.rail & TS_RAIL_LEVEL_SUPPORTED != 0 && support.window != 0).then_some(support)
+}
+
+/// The two sets as the Confirm Active of a login that opens one program
+/// carries them (MS-RDPERP 3.2.5.1.6), and how many they are. No level, and
+/// no icon cache, past the server's: more of those than it has is what it
+/// checks for (3.3.5.1.5).
+pub(crate) fn build_program_capabilities(server: &ProgramSupport) -> (Vec<u8>, u16) {
+    let level = TS_RAIL_LEVEL_SUPPORTED | (server.rail & TS_RAIL_LEVEL_HANDSHAKE_EX_SUPPORTED);
+    let mut window = server
+        .window
+        .min(TS_WINDOW_LEVEL_SUPPORTED_EX)
+        .to_le_bytes()
+        .to_vec();
+    window.push(server.icons.0);
+    window.extend_from_slice(&server.icons.1.to_le_bytes());
+    let mut caps = build_capability(CAPSTYPE_RAIL, &level.to_le_bytes());
+    caps.extend_from_slice(&build_capability(CAPSTYPE_WINDOW, &window));
+    (caps, 2)
+}
+
 /// The one walk of a Demand Active's capability sets, from the
 /// `lengthSourceDescriptor` at `pos`: `read` sees each set's type, where it
 /// starts and its `lengthCapability`, over `data` cut at
@@ -385,6 +447,8 @@ pub(crate) struct DemandActive {
     pub(crate) input_flags: Option<u16>,
     /// The Bitmap Capability Set's desktop size, as [`server_desktop_size`].
     pub(crate) desktop: Option<(u16, u16)>,
+    /// What it says of single programs, as [`server_program_support`].
+    pub(crate) programs: Option<ProgramSupport>,
 }
 
 /// The Demand Active whose `shareId` starts at `pos` (just past its Share
@@ -398,6 +462,7 @@ pub(crate) fn parse_demand_active(data: &[u8], pos: usize) -> Option<DemandActiv
         share_id,
         input_flags: server_input_flags(data, at),
         desktop: server_desktop_size(data, at),
+        programs: server_program_support(data, at),
     })
 }
 

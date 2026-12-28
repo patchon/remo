@@ -12,6 +12,7 @@ use crate::client::RdpEvent;
 use crate::client::RdpSession;
 use crate::protocol::cliprdr::{ClipboardControls, ClipboardDirection};
 use crate::protocol::lic::{License, LicenseDevice, LicenseNews};
+use crate::protocol::rail::Program;
 use crate::protocol::rdpedisp::DisplayScale;
 use crate::protocol::redirection::{RedirectCredentials, ServerRedirection, REDIRECT_CREDENTIALS};
 use std::rc::Rc;
@@ -480,6 +481,14 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
     /// [`rejoin`](Self::rejoin).
     pub drive: bool,
+    /// The one program to open in place of a desktop (MS-RDPERP;
+    /// docs/design/2026-12-28-one-program-in-the-tab.md), or `None` for the
+    /// desktop. The session then has
+    /// [`RdpEvent::Program`](crate::RdpEvent::Program), and a server that
+    /// opens no single programs ends the login. `None` in
+    /// [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
+    /// [`rejoin`](Self::rejoin).
+    pub program: Option<Program>,
     /// What this client is to a licence server (MS-RDPELE), for a Remote
     /// Desktop Session Host that asks for a client access licence; `None`
     /// refuses such a server. A licence server hands each device one licence
@@ -567,6 +576,7 @@ impl LoginOptions {
             usb: false,
             printer: false,
             drive: false,
+            program: None,
             license_device: None,
             licenses: Vec::new(),
             license_sink: None,
@@ -605,8 +615,8 @@ impl LoginOptions {
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
     /// control-character mode, text limit, images, files and slices, the
-    /// devices (camera, microphone, USB, printer, folder), what this client
-    /// is to a licence server and the clock are kept.
+    /// devices (camera, microphone, USB, printer, folder), the one program,
+    /// what this client is to a licence server and the clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of

@@ -9,7 +9,8 @@
 //! [`rdpepc`] and [`drive`], [`drdynvc`] and under it [`rdpgfx`] with
 //! [`zgfx`], [`rdpedisp`], [`rdpecam`], [`rdpeai`] and [`rdpeusb`]) carry
 //! audio, the clipboard, a printer and a folder of this computer's, graphics,
-//! the desktop's size, a camera, a microphone and USB devices.
+//! the desktop's size, a camera, a microphone and USB devices, and [`rail`]
+//! one program in place of the desktop.
 //! [`nla`] is the CredSSP/NTLM authentication that runs inside the TLS the
 //! [`Transport`] sets up, and [`rdstls`] the authentication a redirected
 //! login runs instead when the server selects it.
@@ -25,6 +26,7 @@ pub mod drive;
 pub mod lic;
 pub mod nla;
 pub mod pdu;
+pub mod rail;
 pub mod rdpdr;
 pub mod rdpeai;
 pub mod rdpecam;

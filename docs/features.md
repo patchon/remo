@@ -36,6 +36,13 @@ yet.
   itself, and each browser uses one licence however often it signs in
   ([Remote Desktop licences](compatibility.md#remote-desktop-licences)).
 
+### One program instead of a desktop
+
+A connection can open a single Windows program that fills the tab, with its
+menus and dialogs over it, and find it again as you left it the next time you
+connect ([opening one program](client.md#opening-one-program)). Microsoft calls
+this RemoteApp.
+
 ### No passwords stored
 
 Your password is never saved by remo-client. Your browser's password manager

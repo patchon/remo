@@ -246,6 +246,7 @@ fn send(controller: &RdpController, event: &InputEvent) {
         | InputEvent::UsbRemove { .. }
         | InputEvent::SharePrinter { .. }
         | InputEvent::UnsharePrinter
+        | InputEvent::StartProgram
         | InputEvent::ShareDrive { .. }
         | InputEvent::UnshareDrive { .. }
         | InputEvent::DriveAnswer { .. }

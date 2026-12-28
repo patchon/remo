@@ -150,6 +150,8 @@ picked for each one. Where something cannot be shared, its line says why.
 
 - **Domain** is the Windows domain to sign in to, when the user name does not
   name one.
+- **Open** chooses between the whole desktop and
+  [one program](#opening-one-program).
 - **Reconnect automatically**, on by default, brings a lost session back by
   itself.
 - **Ask before disconnecting** asks before **Disconnect** ends the session.
@@ -337,6 +339,41 @@ without copying them there first. It takes Chrome or Edge on your side.
 - It is not available in **Use all screens**, and GNOME Remote Desktop takes
   no folder.
 
+## Opening one program
+
+A connection can open one Windows program instead of the whole desktop. The
+program fills the tab, and its menus and dialogs come over it. Microsoft calls
+this RemoteApp.
+
+Whoever runs the Windows computer has to allow the program first, and gives it
+a name. The [compatibility documentation](compatibility.md#one-program-in-place-of-the-desktop)
+shows how.
+
+1. Before you connect, open the settings and then **Connection**.
+2. Under **What opens**, choose **One program**.
+3. In **Program**, write the name it was given, such as `notepad`.
+4. In **Start it with**, write what would follow the program on a command
+   line, such as a file to open. You can leave it empty.
+5. Connect.
+
+- **When you close the program**, the page says so, and **Start again** opens
+  it anew. If you do nothing, Windows disconnects you after about 20 seconds,
+  and you are back at the start page.
+- **If you disconnect while it is open**, it goes on running. The next time you
+  connect, it comes back as you left it, and what is in **Start it with** is
+  not used.
+- **A minimised program comes back by itself**, since there is no taskbar to
+  bring it back from.
+- **The session bar works as it does on a desktop**, with the clipboard,
+  printing and shared folders.
+- **Start it with is stored in this browser** with the connection, so leave
+  passwords out of it.
+- Each saved connection opens one thing, and a server and user name can only
+  be saved once. To open another program there, change the connection.
+- It is not available with **Two monitors in this window** or **Use all
+  screens**: with those the whole desktop opens. xrdp and GNOME Remote Desktop
+  have no single programs.
+
 ## On a phone or tablet
 
 A finger works the remote mouse:
@@ -412,6 +449,7 @@ describes them.
   remo's address.
 - Whether a connection shares the camera and the microphone, which ones, and
   whether it prints to this computer.
+- The one program a connection opens, and what it is started with.
 - An ID for Remote Desktop licences and the licences themselves, once a
   company's server has asked for one
   ([below](#remote-desktop-licences)).

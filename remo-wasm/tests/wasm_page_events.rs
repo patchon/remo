@@ -23,11 +23,11 @@ use remo_core::display::monitors::{DesktopPart, PictureClip};
 use remo_core::protocol::rdpsnd::{AudioCodec, AudioFormat};
 use remo_core::{
     ClipboardEvent, ClipboardText, H264NalEvent, Monitor, MonitorArea, NotCopied, PointerEvent,
-    RdpError, RdpEvent, RedirectBudget, ServerRedirection,
+    ProgramEvent, ProgramRefusal, RdpError, RdpEvent, RedirectBudget, ServerRedirection,
 };
 use remo_wasm::events::{
     audio_args, audio_status, bitmap_args, clip_fields, clipboard_fields, h264_fields, outgoing,
-    redirect_route, resize_parts, ClipboardReport, JsScalar, Outgoing, TaskEnd,
+    program_status, redirect_route, resize_parts, ClipboardReport, JsScalar, Outgoing, TaskEnd,
 };
 
 /// A monitor a ResetGraphics can list: anywhere, at least a pixel each way
@@ -574,6 +574,28 @@ fn an_audio_agreement_crosses_to_on_status_in_one_spelling() {
                 assert_eq!(audio_status(routed), ("audio", detail));
             }
             _ => panic!("an audio agreement routed elsewhere"),
+        }
+    }
+}
+
+/// What became of the one program reaches `onStatus('program', word)`.
+#[test]
+fn the_programs_events_cross_to_on_status_in_one_spelling() {
+    for (event, word) in [
+        (ProgramEvent::Started { already: false }, "started"),
+        (ProgramEvent::Started { already: true }, "running"),
+        (ProgramEvent::Shown, "shown"),
+        (ProgramEvent::Closed, "closed"),
+        (
+            ProgramEvent::Refused(ProgramRefusal::NotAllowed),
+            "refused:not-allowed",
+        ),
+    ] {
+        match outgoing(Ok(RdpEvent::Program(event))) {
+            Outgoing::Program(routed) => {
+                assert_eq!(program_status(routed), Some(("program", word.to_owned())));
+            }
+            _ => panic!("the program's event routed elsewhere"),
         }
     }
 }
