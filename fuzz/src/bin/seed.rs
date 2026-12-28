@@ -33,7 +33,8 @@
 //! - `redirection` — `remo_core::testing::redirection` and
 //!   `redirection_with_guid`, the body after their ShareControlHeader.
 //! - `login` — `remo_core::testing::Script`'s login streams after the
-//!   X.224 Connection Confirm the target prepends.
+//!   X.224 Connection Confirm the target prepends, two of them with a
+//!   Server License Request, the specifications' examples.
 //! - `rdpsnd` — `remo_core::testing`'s Server Audio Formats and WAVE2
 //!   PDUs, taken out of the static channel frames they come in, each framed
 //!   with the target's u16 length prefix.
@@ -1319,7 +1320,8 @@ fn seed_redirection() {
 fn seed_login() {
     use remo_core::protocol::x224::PROTOCOL_SSL;
     use remo_core::testing::{
-        connection_confirm, Script, CLIPRDR_CHANNEL, DRDYNVC_CHANNEL, RDPSND_CHANNEL,
+        connection_confirm, license_valid_client, mcs_indication, Script, CLIPRDR_CHANNEL,
+        DRDYNVC_CHANNEL, IO_CHANNEL, RDPSND_CHANNEL,
     };
     let d = dir("login");
     let skip = connection_confirm(Some(PROTOCOL_SSL)).len();
@@ -1334,6 +1336,33 @@ fn seed_login() {
         "until_joined.bin",
         &after_confirm(Script::default().until_joined()),
     );
+    // The Server License Request of MS-RDPELE 4.1, behind its security
+    // header, and the same with MS-RDPBCGR 4.1.4's proprietary certificate
+    // for its X.509 chain.
+    let request =
+        include_bytes!("../../../remo-core/src/protocol/lic/spec/server_license_request.bin");
+    let proprietary =
+        include_bytes!("../../../remo-core/src/protocol/lic/spec/proprietary_certificate.bin");
+    let chain = 0x70..0x70 + 0x0812;
+    let short = [
+        &request[..chain.start - 2],
+        &u16::try_from(proprietary.len()).expect("184").to_le_bytes(),
+        proprietary,
+        &request[chain.end..],
+    ]
+    .concat();
+    for (name, message) in [
+        ("license_request.bin", &request[..]),
+        ("license_request_proprietary.bin", &short),
+    ] {
+        let mut bytes = Script::default().until_joined();
+        bytes.extend(mcs_indication(
+            IO_CHANNEL,
+            &[&[0x80, 0, 0, 0], message].concat(),
+        ));
+        bytes.extend(license_valid_client());
+        write(&d, name, &after_confirm(bytes));
+    }
     let channels = Script {
         channels: vec![RDPSND_CHANNEL, DRDYNVC_CHANNEL, CLIPRDR_CHANNEL],
         fastpath_input: true,

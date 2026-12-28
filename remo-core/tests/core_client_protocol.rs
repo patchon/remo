@@ -14,7 +14,7 @@
 
 use async_trait::async_trait;
 use proptest::prelude::*;
-use remo_core::protocol::lic::{parse_license_pdu, STATUS_VALID_CLIENT};
+use remo_core::protocol::lic::{Licensing, Step, STATUS_VALID_CLIENT};
 use remo_core::protocol::pdu::caps::build_all_capabilities;
 use remo_core::protocol::pdu::input::{
     build_keyboard_event, build_mouse_event, build_sync_event, hwheel_flags, wheel_flags,
@@ -190,7 +190,9 @@ fn capability_sets_licensing_and_security_header_are_reachable() {
     let (caps, num) = build_all_capabilities(800, 600, 0x0409);
     assert_eq!(num, 21);
     assert!(!caps.is_empty());
-    assert!(parse_license_pdu(&[0xFF, 0x03, 0x10, 0x00, 0x07, 0, 0, 0]).unwrap());
+    let valid = [0xFF, 0x03, 0x10, 0x00, 0x07, 0, 0, 0];
+    let step = Licensing::new(None, &[], "alice").receive(&valid);
+    assert!(matches!(step, Ok(Step::Done(None))));
     assert_eq!(STATUS_VALID_CLIENT, 7);
     assert_eq!(SEC_INFO_PKT.to_le_bytes(), [0x40, 0]);
 }
@@ -235,7 +237,7 @@ proptest! {
 
     #[test]
     fn license_and_share_parsers_never_panic(data in proptest::collection::vec(any::<u8>(), 0..24)) {
-        let _ = parse_license_pdu(&data);
+        let _ = Licensing::new(None, &[], "alice").receive(&data);
         let _ = ShareControlHeader::parse(&data, &mut 0);
         let _ = ShareDataHeader::parse(&data, &mut 0);
     }

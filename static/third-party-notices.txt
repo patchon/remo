@@ -19,7 +19,7 @@ file is written by tools/third_party_notices.py from the crates' own files,
 and from the texts it keeps in tools/rust-std-notices/ for the standard
 library and in tools/adapted-notices/ for the works remo's code follows.
 
-Crates (136)
+Crates (142)
 ------------
 
 anstream 1.0.0
@@ -154,45 +154,60 @@ const-oid 0.10.2
     Licence: Apache-2.0 OR MIT
     Files: LICENSE-APACHE [13], LICENSE-MIT [24]
 
+cpubits 0.1.1
+    Compiled into: the browser's bundle
+    Licence: MIT OR Apache-2.0
+    Files: LICENSE-APACHE [13], LICENSE-MIT [25]
+
 cpufeatures 0.2.17
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [25]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [26]
 
 cpufeatures 0.3.1
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
     Files: LICENSE-APACHE [13], LICENSE-MIT [24]
 
+crypto-bigint 0.7.12
+    Compiled into: the browser's bundle
+    Licence: Apache-2.0 OR MIT
+    Files: LICENSE-APACHE [13], LICENSE-MIT [27]
+
 crypto-common 0.1.7
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [26]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [28]
 
 crypto-common 0.2.2
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [27]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [29]
 
-ctutils 0.4.7
+crypto-primes 0.7.2
     Compiled into: the browser's bundle
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [21], LICENSE-MIT [28]
+    Files: LICENSE-APACHE [21], LICENSE-MIT [30]
+
+ctutils 0.4.9
+    Compiled into: the browser's bundle
+    Licence: Apache-2.0 OR MIT
+    Files: LICENSE-APACHE [21], LICENSE-MIT [31]
 
 data-encoding 2.11.1
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [29]
+    Files: LICENSE [32]
 
 digest 0.10.7
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [30]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [33]
 
 digest 0.11.3
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [31]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [34]
 
 env_filter 2.0.0
     Compiled into: the proxy
@@ -207,102 +222,102 @@ env_logger 0.11.11
 errno 0.3.14
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [32]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [35]
 
 form_urlencoded 1.2.2
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [33]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [36]
 
 futures-channel 0.3.34
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [34], LICENSE-MIT [35]
+    Files: LICENSE-APACHE [37], LICENSE-MIT [38]
 
 futures-core 0.3.34
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [34], LICENSE-MIT [35]
+    Files: LICENSE-APACHE [37], LICENSE-MIT [38]
 
 futures-macro 0.3.34
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [34], LICENSE-MIT [35]
+    Files: LICENSE-APACHE [37], LICENSE-MIT [38]
 
 futures-sink 0.3.34
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [34], LICENSE-MIT [35]
+    Files: LICENSE-APACHE [37], LICENSE-MIT [38]
 
 futures-task 0.3.34
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [34], LICENSE-MIT [35]
+    Files: LICENSE-APACHE [37], LICENSE-MIT [38]
 
 futures-util 0.3.34
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [34], LICENSE-MIT [35]
+    Files: LICENSE-APACHE [37], LICENSE-MIT [38]
 
 generic-array 0.14.7
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [36]
+    Files: LICENSE [39]
 
 getrandom 0.2.17
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [37], LICENSE-MIT [38]
+    Files: LICENSE-APACHE [40], LICENSE-MIT [41]
 
 getrandom 0.3.4
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [37], LICENSE-MIT [39]
+    Files: LICENSE-APACHE [40], LICENSE-MIT [42]
 
 getrandom 0.4.3
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [37], LICENSE-MIT [40]
+    Files: LICENSE-APACHE [40], LICENSE-MIT [43]
 
 heck 0.5.0
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [41]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [44]
 
 hmac 0.13.0
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [30]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [33]
 
 http 1.5.0
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [42], LICENSE-MIT [43]
+    Files: LICENSE-APACHE [45], LICENSE-MIT [46]
 
 http-body 1.1.0
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [44]
+    Files: LICENSE [47]
 
 http-body-util 0.1.5
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [44]
+    Files: LICENSE [47]
 
 http-range-header 0.4.2
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [45]
+    Files: LICENSE [48]
 
 httparse 1.10.1
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [46]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [49]
 
 httpdate 1.0.3
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [47], LICENSE-MIT [48]
+    Files: LICENSE-APACHE [50], LICENSE-MIT [51]
 
 hybrid-array 0.4.15
     Compiled into: the proxy and the browser's bundle
@@ -312,17 +327,17 @@ hybrid-array 0.4.15
 hyper 1.12.0
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [49]
+    Files: LICENSE [52]
 
 hyper-util 0.1.21
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [50]
+    Files: LICENSE [53]
 
 inout 0.2.4
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [51]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [54]
 
 is_terminal_polyfill 1.70.2
     Compiled into: the proxy
@@ -337,12 +352,12 @@ itoa 1.0.18
 jiff 0.2.38
     Compiled into: the proxy
     Licence: Unlicense OR MIT
-    Files: COPYING [52], LICENSE-MIT [53]
+    Files: COPYING [55], LICENSE-MIT [56]
 
 jiff-core 0.1.1
     Compiled into: the proxy
     Licence: Unlicense OR MIT
-    Files: COPYING [52], LICENSE-MIT [53]
+    Files: COPYING [55], LICENSE-MIT [56]
 
 js-sys 0.3.106
     Compiled into: the browser's bundle
@@ -352,17 +367,17 @@ js-sys 0.3.106
 keccak 0.2.2
     Compiled into: the browser's bundle
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [13], LICENSE-MIT [54]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [57]
 
 kem 0.3.0
     Compiled into: the browser's bundle
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [55], LICENSE-MIT [27]
+    Files: LICENSE-APACHE [58], LICENSE-MIT [29]
 
 libc 0.2.191
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [3], LICENSE-MIT [56]
+    Files: LICENSE-APACHE [3], LICENSE-MIT [59]
 
 log 0.4.34
     Compiled into: the proxy and the browser's bundle
@@ -372,47 +387,47 @@ log 0.4.34
 matchit 0.8.4
     Compiled into: the proxy
     Licence: MIT AND BSD-3-Clause
-    Files: LICENSE [57], LICENSE.httprouter [58]
+    Files: LICENSE [60], LICENSE.httprouter [61]
 
 md-5 0.11.0
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [59]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [62]
 
 md4 0.11.0
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [60]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [63]
 
 memchr 2.8.3
     Compiled into: the proxy
     Licence: Unlicense OR MIT
-    Files: COPYING [52], LICENSE-MIT [53]
+    Files: COPYING [55], LICENSE-MIT [56]
 
 mime 0.3.17
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [61]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [64]
 
 mime_guess 2.0.5
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [62]
+    Files: LICENSE [65]
 
 mio 1.2.4
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [63]
+    Files: LICENSE [66]
 
 ml-kem 0.3.2
     Compiled into: the browser's bundle
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [13], LICENSE-MIT [64]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [67]
 
 module-lattice 0.2.3
     Compiled into: the browser's bundle
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [13], LICENSE-MIT [64]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [67]
 
 num-traits 0.2.19
     Compiled into: the browser's bundle
@@ -427,17 +442,17 @@ once_cell 1.21.4
 percent-encoding 2.3.2
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [65]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [68]
 
 pin-project-lite 0.2.17
     Compiled into: the proxy and the browser's bundle
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [66], LICENSE-MIT [4]
+    Files: LICENSE-APACHE [69], LICENSE-MIT [4]
 
 ppv-lite86 0.2.21
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [67], LICENSE-MIT [68]
+    Files: LICENSE-APACHE [70], LICENSE-MIT [71]
 
 proc-macro2 1.0.107
     Compiled into: the proxy and the browser's bundle
@@ -452,22 +467,22 @@ quote 1.0.47
 rand 0.9.5
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [69], LICENSE-MIT [70]
+    Files: LICENSE-APACHE [72], LICENSE-MIT [73]
 
 rand_chacha 0.9.0
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [69], LICENSE-MIT [70]
+    Files: LICENSE-APACHE [72], LICENSE-MIT [73]
 
 rand_core 0.9.5
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [71], LICENSE-MIT [70]
+    Files: LICENSE-APACHE [74], LICENSE-MIT [73]
 
 rand_core 0.10.1
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [71], LICENSE-MIT [72]
+    Files: LICENSE-APACHE [74], LICENSE-MIT [75]
 
 rc4 0.2.0
     Compiled into: the browser's bundle
@@ -477,27 +492,32 @@ rc4 0.2.0
 ring 0.17.14
     Compiled into: the browser's bundle
     Licence: Apache-2.0 AND ISC
-    Files: LICENSE [73], LICENSE-BoringSSL [74], LICENSE-other-bits [75]
+    Files: LICENSE [76], LICENSE-BoringSSL [77], LICENSE-other-bits [78]
+
+rsa 0.10.0
+    Compiled into: the browser's bundle
+    Licence: MIT OR Apache-2.0
+    Files: LICENSE-APACHE [5], LICENSE-MIT [4]
 
 rustls 0.23.46
     Compiled into: the proxy and the browser's bundle
     Licence: Apache-2.0 OR ISC OR MIT
-    Files: LICENSE-APACHE [5], LICENSE-ISC [76], LICENSE-MIT [77]
+    Files: LICENSE-APACHE [5], LICENSE-ISC [79], LICENSE-MIT [80]
 
 rustls-pki-types 1.15.1
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [78], LICENSE-MIT [79]
+    Files: LICENSE-APACHE [81], LICENSE-MIT [82]
 
 rustls-webpki 0.103.16
     Compiled into: the proxy and the browser's bundle
     Licence: ISC
-    Files: LICENSE [80]
+    Files: LICENSE [83]
 
 ryu 1.0.23
     Compiled into: the proxy
     Licence: Apache-2.0 OR BSL-1.0
-    Files: LICENSE-APACHE [3], LICENSE-BOOST [81]
+    Files: LICENSE-APACHE [3], LICENSE-BOOST [84]
 
 serde 1.0.229
     Compiled into: the proxy
@@ -517,37 +537,47 @@ serde_path_to_error 0.1.20
 serde_urlencoded 0.7.1
     Compiled into: the proxy
     Licence: MIT/Apache-2.0
-    Files: LICENSE-APACHE [3], LICENSE-MIT [82]
+    Files: LICENSE-APACHE [3], LICENSE-MIT [85]
 
 sha1 0.10.7
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [83]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [86]
+
+sha1 0.11.0
+    Compiled into: the browser's bundle
+    Licence: MIT OR Apache-2.0
+    Files: LICENSE-APACHE [13], LICENSE-MIT [62]
 
 sha2 0.11.1
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [59]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [62]
 
 sha3 0.11.0
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [13], LICENSE-MIT [84]
+    Files: LICENSE-APACHE [13], LICENSE-MIT [87]
 
 signal-hook-registry 1.4.8
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [85]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [88]
+
+signature 3.0.0
+    Compiled into: the browser's bundle
+    Licence: Apache-2.0 OR MIT
+    Files: LICENSE-APACHE [13], LICENSE-MIT [89]
 
 slab 0.4.12
     Compiled into: the proxy and the browser's bundle
     Licence: MIT
-    Files: LICENSE [86]
+    Files: LICENSE [90]
 
 smallvec 1.16.3
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [87]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [91]
 
 socket2 0.6.5
     Compiled into: the proxy
@@ -557,12 +587,12 @@ socket2 0.6.5
 strsim 0.11.1
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [88]
+    Files: LICENSE [92]
 
 subtle 2.6.1
     Compiled into: the proxy and the browser's bundle
     Licence: BSD-3-Clause
-    Files: LICENSE [89]
+    Files: LICENSE [93]
 
 syn 3.0.9
     Compiled into: the proxy and the browser's bundle
@@ -572,7 +602,7 @@ syn 3.0.9
 sync_wrapper 1.0.2
     Compiled into: the proxy
     Licence: Apache-2.0
-    Files: LICENSE [66]
+    Files: LICENSE [69]
 
 thiserror 2.0.21
     Compiled into: the proxy and the browser's bundle
@@ -587,77 +617,77 @@ thiserror-impl 2.0.21
 tokio 1.53.3
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [90]
+    Files: LICENSE [94]
 
 tokio-macros 2.7.2
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [91]
+    Files: LICENSE [95]
 
 tokio-rustls 0.26.6
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [92], LICENSE-MIT [93]
+    Files: LICENSE-APACHE [96], LICENSE-MIT [97]
 
 tokio-tungstenite 0.29.0
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [94]
+    Files: LICENSE [98]
 
 tokio-util 0.7.20
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [90]
+    Files: LICENSE [94]
 
 tower 0.5.3
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [95]
+    Files: LICENSE [99]
 
 tower-http 0.7.1
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [96]
+    Files: LICENSE [100]
 
 tower-layer 0.3.3
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [95]
+    Files: LICENSE [99]
 
 tower-service 0.3.3
     Compiled into: the proxy
     Licence: MIT
-    Files: LICENSE [95]
+    Files: LICENSE [99]
 
 tungstenite 0.29.0
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [97]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [101]
 
 typenum 1.20.1
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE [98], LICENSE-APACHE [99], LICENSE-MIT [100]
+    Files: LICENSE [102], LICENSE-APACHE [103], LICENSE-MIT [104]
 
 unicase 2.10.0
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [49]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [52]
 
 unicode-ident 1.0.27
     Compiled into: the proxy and the browser's bundle
     Licence: (MIT OR Apache-2.0) AND Unicode-3.0
-    Files: LICENSE-APACHE [3], LICENSE-MIT [4], LICENSE-UNICODE [101]
+    Files: LICENSE-APACHE [3], LICENSE-MIT [4], LICENSE-UNICODE [105]
 
 untrusted 0.9.0
     Compiled into: the proxy and the browser's bundle
     Licence: ISC
-    Files: LICENSE.txt [102]
+    Files: LICENSE.txt [106]
 
 utf8parse 0.2.2
     Compiled into: the proxy
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [3], LICENSE-MIT [103]
+    Files: LICENSE-APACHE [3], LICENSE-MIT [107]
 
 wasm-bindgen 0.2.129
     Compiled into: the browser's bundle
@@ -692,17 +722,17 @@ web-sys 0.3.106
 web-time 1.1.0
     Compiled into: the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [104], LICENSE-MIT [105]
+    Files: LICENSE-APACHE [108], LICENSE-MIT [109]
 
 zerocopy 0.8.63
     Compiled into: the proxy
     Licence: BSD-2-Clause OR Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [106], LICENSE-BSD [107], LICENSE-MIT [108]
+    Files: LICENSE-APACHE [110], LICENSE-BSD [111], LICENSE-MIT [112]
 
 zeroize 1.9.1
     Compiled into: the proxy and the browser's bundle
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [21], LICENSE-MIT [54]
+    Files: LICENSE-APACHE [21], LICENSE-MIT [57]
 
 
 Rust standard library (13)
@@ -717,17 +747,17 @@ Rust standard library 1.99.1
         library/ directory
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: COPYRIGHT [109], LICENSE-APACHE [3], LICENSE-MIT [110]
+    Files: COPYRIGHT [113], LICENSE-APACHE [3], LICENSE-MIT [114]
 
 addr2line 0.27.1
     Compiled into: the proxy
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [5], LICENSE-MIT [111]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [115]
 
 adler2 2.0.1
     Compiled into: the proxy
     Licence: 0BSD OR MIT OR Apache-2.0
-    Files: LICENSE-0BSD [112], LICENSE-APACHE [113], LICENSE-MIT [4]
+    Files: LICENSE-0BSD [116], LICENSE-APACHE [117], LICENSE-MIT [4]
 
 cfg-if 1.0.4
     Compiled into: the proxy and the browser's bundle
@@ -738,7 +768,7 @@ compiler_builtins 0.1.160
     Includes: libm, the mathematics of the bundle
     Compiled into: the proxy and the browser's bundle
     Licence: MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)
-    Files: LICENSE.txt [114], libm/LICENSE.txt [115]
+    Files: LICENSE.txt [118], libm/LICENSE.txt [119]
 
 dlmalloc 0.2.14
     Compiled into: the browser's bundle
@@ -748,33 +778,33 @@ dlmalloc 0.2.14
 gimli 0.34.0
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [41]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [44]
 
 hashbrown 0.17.1
     Compiled into: the proxy and the browser's bundle
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [5], LICENSE-MIT [116]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [120]
 
 libc 0.2.189
     Compiled into: the proxy
     Licence: MIT OR Apache-2.0
-    Files: LICENSE-APACHE [3], LICENSE-MIT [56]
+    Files: LICENSE-APACHE [3], LICENSE-MIT [59]
 
 memchr 2.8.3
     Compiled into: the proxy
     Licence: Unlicense OR MIT
-    Files: COPYING [52], LICENSE-MIT [53]
+    Files: COPYING [55], LICENSE-MIT [56]
 
 miniz_oxide 0.9.1
     Compiled into: the proxy
     Licence: MIT OR Zlib OR Apache-2.0
-    Files: LICENSE [117], license-apache.md [66], license-mit.md [118],
-        license-zlib.md [119]
+    Files: LICENSE [121], license-apache.md [69], license-mit.md [122],
+        license-zlib.md [123]
 
 object 0.39.1
     Compiled into: the proxy
     Licence: Apache-2.0 OR MIT
-    Files: LICENSE-APACHE [5], LICENSE-MIT [120]
+    Files: LICENSE-APACHE [5], LICENSE-MIT [124]
 
 rustc-demangle 0.1.28
     Compiled into: the proxy
@@ -809,10 +839,10 @@ FreeRDP 3.33.1
         libusb/libusb_udevice.c, channels/urbdrc/common/urbdrc_types.h)
     Compiled into: the browser's bundle
     Licence: Apache-2.0
-    Files: LICENSE [21], copyright-notices [121]
+    Files: LICENSE [21], copyright-notices [125]
 
 
-Texts (121)
+Texts (125)
 -----------
 
 ==============================================================================
@@ -1238,7 +1268,7 @@ END OF TERMS AND CONDITIONS
 ==============================================================================
 [4] LICENSE-MIT of async-trait 0.1.92, atomic-waker 1.1.2, itoa 1.0.18,
     once_cell 1.21.4, pin-project-lite 0.2.17, proc-macro2 1.0.107,
-    quote 1.0.47, serde 1.0.229, serde_core 1.0.229,
+    quote 1.0.47, rsa 0.10.0, serde 1.0.229, serde_core 1.0.229,
     serde_path_to_error 0.1.20, syn 3.0.9, thiserror 2.0.21,
     thiserror-impl 2.0.21, unicode-ident 1.0.27, adler2 2.0.1
 ==============================================================================
@@ -1272,13 +1302,13 @@ DEALINGS IN THE SOFTWARE.
     bumpalo 3.20.3, cfg-if 1.0.5, console_log 1.1.0, errno 0.3.14,
     form_urlencoded 1.2.2, heck 0.5.0, httparse 1.10.1, js-sys 0.3.106,
     log 0.4.34, mime 0.3.17, num-traits 0.2.19, once_cell 1.21.4,
-    percent-encoding 2.3.2, rustls 0.23.46, signal-hook-registry 1.4.8,
-    smallvec 1.16.3, socket2 0.6.5, tungstenite 0.29.0, unicase 2.10.0,
-    wasm-bindgen 0.2.129, wasm-bindgen-futures 0.4.79,
-    wasm-bindgen-macro 0.2.129, wasm-bindgen-macro-support 0.2.129,
-    wasm-bindgen-shared 0.2.129, web-sys 0.3.106, addr2line 0.27.1,
-    cfg-if 1.0.4, dlmalloc 0.2.14, gimli 0.34.0, hashbrown 0.17.1,
-    object 0.39.1, rustc-demangle 0.1.28
+    percent-encoding 2.3.2, rsa 0.10.0, rustls 0.23.46,
+    signal-hook-registry 1.4.8, smallvec 1.16.3, socket2 0.6.5,
+    tungstenite 0.29.0, unicase 2.10.0, wasm-bindgen 0.2.129,
+    wasm-bindgen-futures 0.4.79, wasm-bindgen-macro 0.2.129,
+    wasm-bindgen-macro-support 0.2.129, wasm-bindgen-shared 0.2.129,
+    web-sys 0.3.106, addr2line 0.27.1, cfg-if 1.0.4, dlmalloc 0.2.14,
+    gimli 0.34.0, hashbrown 0.17.1, object 0.39.1, rustc-demangle 0.1.28
 ==============================================================================
 
                               Apache License
@@ -2181,11 +2211,12 @@ DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
 [13] LICENSE-APACHE of block-buffer 0.10.4, block-buffer 0.12.1, cipher 0.5.2,
-    const-oid 0.10.2, cpufeatures 0.2.17, cpufeatures 0.3.1,
-    crypto-common 0.1.7, crypto-common 0.2.2, digest 0.10.7, digest 0.11.3,
-    hmac 0.13.0, hybrid-array 0.4.15, inout 0.2.4, keccak 0.2.2, md-5 0.11.0,
-    md4 0.11.0, ml-kem 0.3.2, module-lattice 0.2.3, rc4 0.2.0, sha1 0.10.7,
-    sha2 0.11.1, sha3 0.11.0
+    const-oid 0.10.2, cpubits 0.1.1, cpufeatures 0.2.17, cpufeatures 0.3.1,
+    crypto-bigint 0.7.12, crypto-common 0.1.7, crypto-common 0.2.2,
+    digest 0.10.7, digest 0.11.3, hmac 0.13.0, hybrid-array 0.4.15,
+    inout 0.2.4, keccak 0.2.2, md-5 0.11.0, md4 0.11.0, ml-kem 0.3.2,
+    module-lattice 0.2.3, rc4 0.2.0, sha1 0.10.7, sha1 0.11.0, sha2 0.11.1,
+    sha3 0.11.0, signature 3.0.0
 ==============================================================================
 
                               Apache License
@@ -2782,8 +2813,8 @@ DEALINGS IN THE SOFTWARE.
    limitations under the License.
 
 ==============================================================================
-[21] LICENSE-APACHE of cmov 0.5.4, ctutils 0.4.7, zeroize 1.9.1; LICENSE of
-    FreeRDP 3.33.1
+[21] LICENSE-APACHE of cmov 0.5.4, crypto-primes 0.7.2, ctutils 0.4.9,
+    zeroize 1.9.1; LICENSE of FreeRDP 3.33.1
 ==============================================================================
 
                                  Apache License
@@ -3073,7 +3104,37 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[25] LICENSE-MIT of cpufeatures 0.2.17
+[25] LICENSE-MIT of cpubits 0.1.1
+==============================================================================
+
+Copyright (c) 2023-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[26] LICENSE-MIT of cpufeatures 0.2.17
 ==============================================================================
 
 Copyright (c) 2020-2025 The RustCrypto Project Developers
@@ -3103,7 +3164,37 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[26] LICENSE-MIT of crypto-common 0.1.7
+[27] LICENSE-MIT of crypto-bigint 0.7.12
+==============================================================================
+
+Copyright (c) 2021-2026 The RustCrypto Project Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[28] LICENSE-MIT of crypto-common 0.1.7
 ==============================================================================
 
 Copyright (c) 2021 RustCrypto Developers
@@ -3133,7 +3224,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[27] LICENSE-MIT of crypto-common 0.2.2, kem 0.3.0
+[29] LICENSE-MIT of crypto-common 0.2.2, kem 0.3.0
 ==============================================================================
 
 Copyright (c) 2021-2026 RustCrypto Developers
@@ -3163,7 +3254,19 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[28] LICENSE-MIT of ctutils 0.4.7
+[30] LICENSE-MIT of crypto-primes 0.7.2
+==============================================================================
+
+Copyright 2022-* Bogdan Opanchuk
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the “Software”), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[31] LICENSE-MIT of ctutils 0.4.9
 ==============================================================================
 
 Copyright (c) 2025-2026 The RustCrypto Project Developers
@@ -3193,7 +3296,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[29] LICENSE of data-encoding 2.11.1
+[32] LICENSE of data-encoding 2.11.1
 ==============================================================================
 
 The MIT License (MIT)
@@ -3220,7 +3323,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[30] LICENSE-MIT of digest 0.10.7, hmac 0.13.0
+[33] LICENSE-MIT of digest 0.10.7, hmac 0.13.0
 ==============================================================================
 
 Copyright (c) 2017 Artyom Pavlov
@@ -3250,7 +3353,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[31] LICENSE-MIT of digest 0.11.3
+[34] LICENSE-MIT of digest 0.11.3
 ==============================================================================
 
 Copyright (c) 2017-2025 RustCrypto Developers
@@ -3281,7 +3384,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[32] LICENSE-MIT of errno 0.3.14
+[35] LICENSE-MIT of errno 0.3.14
 ==============================================================================
 
 Copyright (c) 2014 Chris Wong
@@ -3311,7 +3414,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[33] LICENSE-MIT of form_urlencoded 1.2.2
+[36] LICENSE-MIT of form_urlencoded 1.2.2
 ==============================================================================
 
 Copyright (c) 2013-2016 The rust-url developers
@@ -3341,7 +3444,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[34] LICENSE-APACHE of futures-channel 0.3.34, futures-core 0.3.34,
+[37] LICENSE-APACHE of futures-channel 0.3.34, futures-core 0.3.34,
     futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34,
     futures-util 0.3.34
 ==============================================================================
@@ -3550,7 +3653,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[35] LICENSE-MIT of futures-channel 0.3.34, futures-core 0.3.34,
+[38] LICENSE-MIT of futures-channel 0.3.34, futures-core 0.3.34,
     futures-macro 0.3.34, futures-sink 0.3.34, futures-task 0.3.34,
     futures-util 0.3.34
 ==============================================================================
@@ -3583,7 +3686,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[36] LICENSE of generic-array 0.14.7
+[39] LICENSE of generic-array 0.14.7
 ==============================================================================
 
 The MIT License (MIT)
@@ -3609,7 +3712,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[37] LICENSE-APACHE of getrandom 0.2.17, getrandom 0.3.4, getrandom 0.4.3
+[40] LICENSE-APACHE of getrandom 0.2.17, getrandom 0.3.4, getrandom 0.4.3
 ==============================================================================
 
                               Apache License
@@ -3815,7 +3918,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[38] LICENSE-MIT of getrandom 0.2.17
+[41] LICENSE-MIT of getrandom 0.2.17
 ==============================================================================
 
 Copyright (c) 2018-2024 The rust-random Project Developers
@@ -3846,7 +3949,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[39] LICENSE-MIT of getrandom 0.3.4
+[42] LICENSE-MIT of getrandom 0.3.4
 ==============================================================================
 
 Copyright (c) 2018-2025 The rust-random Project Developers
@@ -3877,7 +3980,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[40] LICENSE-MIT of getrandom 0.4.3
+[43] LICENSE-MIT of getrandom 0.4.3
 ==============================================================================
 
 Copyright (c) 2018-2026 The rust-random Project Developers
@@ -3908,7 +4011,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[41] LICENSE-MIT of heck 0.5.0, gimli 0.34.0
+[44] LICENSE-MIT of heck 0.5.0, gimli 0.34.0
 ==============================================================================
 
 Copyright (c) 2015 The Rust Project Developers
@@ -3938,7 +4041,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[42] LICENSE-APACHE of http 1.5.0
+[45] LICENSE-APACHE of http 1.5.0
 ==============================================================================
 
                               Apache License
@@ -4144,7 +4247,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[43] LICENSE-MIT of http 1.5.0
+[46] LICENSE-MIT of http 1.5.0
 ==============================================================================
 
 Copyright (c) 2017 http-rs authors
@@ -4174,7 +4277,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[44] LICENSE of http-body 1.1.0, http-body-util 0.1.5
+[47] LICENSE of http-body 1.1.0, http-body-util 0.1.5
 ==============================================================================
 
 Copyright (c) 2019-2026 Sean McArthur & Hyper Contributors
@@ -4204,7 +4307,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[45] LICENSE of http-range-header 0.4.2
+[48] LICENSE of http-range-header 0.4.2
 ==============================================================================
 
 MIT License
@@ -4230,7 +4333,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[46] LICENSE-MIT of httparse 1.10.1
+[49] LICENSE-MIT of httparse 1.10.1
 ==============================================================================
 
 Copyright (c) 2015-2025 Sean McArthur
@@ -4254,7 +4357,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[47] LICENSE-APACHE of httpdate 1.0.3
+[50] LICENSE-APACHE of httpdate 1.0.3
 ==============================================================================
 
 Apache License
@@ -4460,7 +4563,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[48] LICENSE-MIT of httpdate 1.0.3
+[51] LICENSE-MIT of httpdate 1.0.3
 ==============================================================================
 
 Copyright (c) 2016 Pyfisch
@@ -4484,7 +4587,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[49] LICENSE of hyper 1.12.0; LICENSE-MIT of unicase 2.10.0
+[52] LICENSE of hyper 1.12.0; LICENSE-MIT of unicase 2.10.0
 ==============================================================================
 
 Copyright (c) 2014-2026 Sean McArthur
@@ -4508,7 +4611,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[50] LICENSE of hyper-util 0.1.21
+[53] LICENSE of hyper-util 0.1.21
 ==============================================================================
 
 Copyright (c) 2023-2025 Sean McArthur
@@ -4532,7 +4635,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[51] LICENSE-MIT of inout 0.2.4
+[54] LICENSE-MIT of inout 0.2.4
 ==============================================================================
 
 Copyright (c) 2022-2025 The RustCrypto Project Developers
@@ -4563,7 +4666,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[52] COPYING of jiff 0.2.38, jiff-core 0.1.1, memchr 2.8.3, memchr 2.8.3
+[55] COPYING of jiff 0.2.38, jiff-core 0.1.1, memchr 2.8.3, memchr 2.8.3
 ==============================================================================
 
 This project is dual-licensed under the Unlicense and MIT licenses.
@@ -4571,7 +4674,7 @@ This project is dual-licensed under the Unlicense and MIT licenses.
 You may use this code under the terms of either license.
 
 ==============================================================================
-[53] LICENSE-MIT of jiff 0.2.38, jiff-core 0.1.1, memchr 2.8.3, memchr 2.8.3
+[56] LICENSE-MIT of jiff 0.2.38, jiff-core 0.1.1, memchr 2.8.3, memchr 2.8.3
 ==============================================================================
 
 The MIT License (MIT)
@@ -4597,7 +4700,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[54] LICENSE-MIT of keccak 0.2.2, zeroize 1.9.1
+[57] LICENSE-MIT of keccak 0.2.2, zeroize 1.9.1
 ==============================================================================
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
@@ -4627,7 +4730,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[55] LICENSE-APACHE of kem 0.3.0
+[58] LICENSE-APACHE of kem 0.3.0
 ==============================================================================
 
 Copyright 2021 RustCrypto Developers
@@ -4645,7 +4748,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[56] LICENSE-MIT of libc 0.2.191, libc 0.2.189
+[59] LICENSE-MIT of libc 0.2.191, libc 0.2.189
 ==============================================================================
 
 Copyright (c) The Rust Project Developers
@@ -4675,7 +4778,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[57] LICENSE of matchit 0.8.4
+[60] LICENSE of matchit 0.8.4
 ==============================================================================
 
 MIT License
@@ -4701,7 +4804,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[58] LICENSE.httprouter of matchit 0.8.4
+[61] LICENSE.httprouter of matchit 0.8.4
 ==============================================================================
 
 BSD 3-Clause License
@@ -4735,7 +4838,7 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[59] LICENSE-MIT of md-5 0.11.0, sha2 0.11.1
+[62] LICENSE-MIT of md-5 0.11.0, sha1 0.11.0, sha2 0.11.1
 ==============================================================================
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -4768,7 +4871,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[60] LICENSE-MIT of md4 0.11.0
+[63] LICENSE-MIT of md4 0.11.0
 ==============================================================================
 
 Copyright (c) 2016-2026 The RustCrypto Project Developers
@@ -4799,7 +4902,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[61] LICENSE-MIT of mime 0.3.17
+[64] LICENSE-MIT of mime 0.3.17
 ==============================================================================
 
 Copyright (c) 2014 Sean McArthur
@@ -4823,7 +4926,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[62] LICENSE of mime_guess 2.0.5
+[65] LICENSE of mime_guess 2.0.5
 ==============================================================================
 
 The MIT License (MIT)
@@ -4849,7 +4952,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[63] LICENSE of mio 1.2.4
+[66] LICENSE of mio 1.2.4
 ==============================================================================
 
 Copyright (c) 2014 Carl Lerche and other MIO contributors
@@ -4873,7 +4976,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[64] LICENSE-MIT of ml-kem 0.3.2, module-lattice 0.2.3
+[67] LICENSE-MIT of ml-kem 0.3.2, module-lattice 0.2.3
 ==============================================================================
 
 Copyright (c) 2024-2026 RustCrypto Developers
@@ -4897,7 +5000,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[65] LICENSE-MIT of percent-encoding 2.3.2
+[68] LICENSE-MIT of percent-encoding 2.3.2
 ==============================================================================
 
 Copyright (c) 2013-2025 The rust-url developers
@@ -4927,7 +5030,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[66] LICENSE-APACHE of pin-project-lite 0.2.17; LICENSE of sync_wrapper 1.0.2;
+[69] LICENSE-APACHE of pin-project-lite 0.2.17; LICENSE of sync_wrapper 1.0.2;
     license-apache.md of miniz_oxide 0.9.1
 ==============================================================================
 
@@ -5109,7 +5212,7 @@ DEALINGS IN THE SOFTWARE.
    END OF TERMS AND CONDITIONS
 
 ==============================================================================
-[67] LICENSE-APACHE of ppv-lite86 0.2.21
+[70] LICENSE-APACHE of ppv-lite86 0.2.21
 ==============================================================================
 
                               Apache License
@@ -5315,7 +5418,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[68] LICENSE-MIT of ppv-lite86 0.2.21
+[71] LICENSE-MIT of ppv-lite86 0.2.21
 ==============================================================================
 
 Copyright (c) 2019 The CryptoCorrosion Contributors
@@ -5345,7 +5448,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[69] LICENSE-APACHE of rand 0.9.5, rand_chacha 0.9.0
+[72] LICENSE-APACHE of rand 0.9.5, rand_chacha 0.9.0
 ==============================================================================
 
                               Apache License
@@ -5526,7 +5629,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 END OF TERMS AND CONDITIONS
 
 ==============================================================================
-[70] LICENSE-MIT of rand 0.9.5, rand_chacha 0.9.0, rand_core 0.9.5
+[73] LICENSE-MIT of rand 0.9.5, rand_chacha 0.9.0, rand_core 0.9.5
 ==============================================================================
 
 Copyright 2018 Developers of the Rand project
@@ -5557,7 +5660,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[71] LICENSE-APACHE of rand_core 0.9.5, rand_core 0.10.1
+[74] LICENSE-APACHE of rand_core 0.9.5, rand_core 0.10.1
 ==============================================================================
 
                               Apache License
@@ -5749,7 +5852,7 @@ APPENDIX: How to apply the Apache License to your work.
    identification within third-party archives.
 
 ==============================================================================
-[72] LICENSE-MIT of rand_core 0.10.1
+[75] LICENSE-MIT of rand_core 0.10.1
 ==============================================================================
 
 Copyright (c) 2018-2026 The Rand Project Developers
@@ -5779,7 +5882,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[73] LICENSE of ring 0.17.14
+[76] LICENSE of ring 0.17.14
 ==============================================================================
 
 *ring* uses an "ISC" license, like BoringSSL used to use, for new code
@@ -5793,7 +5896,7 @@ See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 
 ==============================================================================
-[74] LICENSE-BoringSSL of ring 0.17.14
+[77] LICENSE-BoringSSL of ring 0.17.14
 ==============================================================================
 
                                  Apache License
@@ -6069,7 +6172,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[75] LICENSE-other-bits of ring 0.17.14
+[78] LICENSE-other-bits of ring 0.17.14
 ==============================================================================
 
 Copyright 2015-2025 Brian Smith.
@@ -6087,7 +6190,7 @@ OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-[76] LICENSE-ISC of rustls 0.23.46
+[79] LICENSE-ISC of rustls 0.23.46
 ==============================================================================
 
 ISC License (ISC)
@@ -6107,7 +6210,7 @@ ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
 ==============================================================================
-[77] LICENSE-MIT of rustls 0.23.46
+[80] LICENSE-MIT of rustls 0.23.46
 ==============================================================================
 
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
@@ -6137,7 +6240,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[78] LICENSE-APACHE of rustls-pki-types 1.15.1
+[81] LICENSE-APACHE of rustls-pki-types 1.15.1
 ==============================================================================
 
                               Apache License
@@ -6343,7 +6446,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[79] LICENSE-MIT of rustls-pki-types 1.15.1
+[82] LICENSE-MIT of rustls-pki-types 1.15.1
 ==============================================================================
 
 Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
@@ -6373,7 +6476,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[80] LICENSE of rustls-webpki 0.103.16
+[83] LICENSE of rustls-webpki 0.103.16
 ==============================================================================
 
 Except as otherwise noted, this project is licensed under the following
@@ -6397,7 +6500,7 @@ The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 
 ==============================================================================
-[81] LICENSE-BOOST of ryu 1.0.23
+[84] LICENSE-BOOST of ryu 1.0.23
 ==============================================================================
 
 Boost Software License - Version 1.0 - August 17th, 2003
@@ -6425,7 +6528,7 @@ ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[82] LICENSE-MIT of serde_urlencoded 0.7.1
+[85] LICENSE-MIT of serde_urlencoded 0.7.1
 ==============================================================================
 
 Copyright (c) 2016 Anthony Ramine
@@ -6455,7 +6558,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[83] LICENSE-MIT of sha1 0.10.7
+[86] LICENSE-MIT of sha1 0.10.7
 ==============================================================================
 
 Copyright (c) 2006-2009 Graydon Hoare
@@ -6487,7 +6590,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[84] LICENSE-MIT of sha3 0.11.0
+[87] LICENSE-MIT of sha3 0.11.0
 ==============================================================================
 
 Copyright (c) 2020-2026 The RustCrypto Project Developers
@@ -6521,7 +6624,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[85] LICENSE-MIT of signal-hook-registry 1.4.8
+[88] LICENSE-MIT of signal-hook-registry 1.4.8
 ==============================================================================
 
 Copyright (c) 2017 tokio-jsonrpc developers
@@ -6551,7 +6654,37 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[86] LICENSE of slab 0.4.12
+[89] LICENSE-MIT of signature 3.0.0
+==============================================================================
+
+Copyright (c) 2018-2026 RustCrypto Developers
+
+Permission is hereby granted, free of charge, to any
+person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the
+Software without restriction, including without
+limitation the rights to use, copy, modify, merge,
+publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software
+is furnished to do so, subject to the following
+conditions:
+
+The above copyright notice and this permission notice
+shall be included in all copies or substantial portions
+of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
+ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
+TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
+PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
+SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
+IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+DEALINGS IN THE SOFTWARE.
+
+==============================================================================
+[90] LICENSE of slab 0.4.12
 ==============================================================================
 
 Copyright (c) 2019 Carl Lerche
@@ -6581,7 +6714,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[87] LICENSE-MIT of smallvec 1.16.3
+[91] LICENSE-MIT of smallvec 1.16.3
 ==============================================================================
 
 Copyright (c) 2018 The Servo Project Developers
@@ -6611,7 +6744,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[88] LICENSE of strsim 0.11.1
+[92] LICENSE of strsim 0.11.1
 ==============================================================================
 
 The MIT License (MIT)
@@ -6639,7 +6772,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[89] LICENSE of subtle 2.6.1
+[93] LICENSE of subtle 2.6.1
 ==============================================================================
 
 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
@@ -6673,7 +6806,7 @@ NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[90] LICENSE of tokio 1.53.3, tokio-util 0.7.20
+[94] LICENSE of tokio 1.53.3, tokio-util 0.7.20
 ==============================================================================
 
 MIT License
@@ -6699,7 +6832,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[91] LICENSE of tokio-macros 2.7.2
+[95] LICENSE of tokio-macros 2.7.2
 ==============================================================================
 
 MIT License
@@ -6726,7 +6859,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[92] LICENSE-APACHE of tokio-rustls 0.26.6
+[96] LICENSE-APACHE of tokio-rustls 0.26.6
 ==============================================================================
 
                               Apache License
@@ -6932,7 +7065,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[93] LICENSE-MIT of tokio-rustls 0.26.6
+[97] LICENSE-MIT of tokio-rustls 0.26.6
 ==============================================================================
 
 Copyright (c) 2017 quininer kel
@@ -6962,7 +7095,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[94] LICENSE of tokio-tungstenite 0.29.0
+[98] LICENSE of tokio-tungstenite 0.29.0
 ==============================================================================
 
 Copyright (c) 2017 Daniel Abramov
@@ -6987,7 +7120,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[95] LICENSE of tower 0.5.3, tower-layer 0.3.3, tower-service 0.3.3
+[99] LICENSE of tower 0.5.3, tower-layer 0.3.3, tower-service 0.3.3
 ==============================================================================
 
 Copyright (c) 2019 Tower Contributors
@@ -7017,7 +7150,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[96] LICENSE of tower-http 0.7.1
+[100] LICENSE of tower-http 0.7.1
 ==============================================================================
 
 Copyright (c) 2019-2021 Tower Contributors
@@ -7047,7 +7180,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[97] LICENSE-MIT of tungstenite 0.29.0
+[101] LICENSE-MIT of tungstenite 0.29.0
 ==============================================================================
 
 Copyright (c) 2017 Alexey Galakhov
@@ -7072,13 +7205,13 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
 ==============================================================================
-[98] LICENSE of typenum 1.20.1
+[102] LICENSE of typenum 1.20.1
 ==============================================================================
 
 MIT OR Apache-2.0
 
 ==============================================================================
-[99] LICENSE-APACHE of typenum 1.20.1
+[103] LICENSE-APACHE of typenum 1.20.1
 ==============================================================================
 
                               Apache License
@@ -7284,7 +7417,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[100] LICENSE-MIT of typenum 1.20.1
+[104] LICENSE-MIT of typenum 1.20.1
 ==============================================================================
 
 The MIT License (MIT)
@@ -7310,7 +7443,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[101] LICENSE-UNICODE of unicode-ident 1.0.27
+[105] LICENSE-UNICODE of unicode-ident 1.0.27
 ==============================================================================
 
 UNICODE LICENSE V3
@@ -7354,7 +7487,7 @@ dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
 ==============================================================================
-[102] LICENSE.txt of untrusted 0.9.0
+[106] LICENSE.txt of untrusted 0.9.0
 ==============================================================================
 
 // Copyright 2015-2016 Brian Smith.
@@ -7372,7 +7505,7 @@ authorization of the copyright holder.
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-[103] LICENSE-MIT of utf8parse 0.2.2
+[107] LICENSE-MIT of utf8parse 0.2.2
 ==============================================================================
 
 Copyright (c) 2016 Joe Wilm
@@ -7402,7 +7535,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[104] LICENSE-APACHE of web-time 1.1.0
+[108] LICENSE-APACHE of web-time 1.1.0
 ==============================================================================
 
                                  Apache License
@@ -7608,7 +7741,7 @@ DEALINGS IN THE SOFTWARE.
    limitations under the License.
 
 ==============================================================================
-[105] LICENSE-MIT of web-time 1.1.0
+[109] LICENSE-MIT of web-time 1.1.0
 ==============================================================================
 
 MIT License
@@ -7634,7 +7767,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[106] LICENSE-APACHE of zerocopy 0.8.63
+[110] LICENSE-APACHE of zerocopy 0.8.63
 ==============================================================================
 
                                  Apache License
@@ -7840,7 +7973,7 @@ SOFTWARE.
    limitations under the License.
 
 ==============================================================================
-[107] LICENSE-BSD of zerocopy 0.8.63
+[111] LICENSE-BSD of zerocopy 0.8.63
 ==============================================================================
 
 Copyright 2019 The Fuchsia Authors.
@@ -7869,7 +8002,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ==============================================================================
-[108] LICENSE-MIT of zerocopy 0.8.63
+[112] LICENSE-MIT of zerocopy 0.8.63
 ==============================================================================
 
 Copyright 2023 The Fuchsia Authors
@@ -7899,7 +8032,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[109] COPYRIGHT of Rust standard library 1.99.1
+[113] COPYRIGHT of Rust standard library 1.99.1
 ==============================================================================
 
 Short version for non-lawyers:
@@ -7938,7 +8071,7 @@ covers the subset of source code used in the Rust Standard Library, as opposed
 to the toolchain as a whole.
 
 ==============================================================================
-[110] LICENSE-MIT of Rust standard library 1.99.1
+[114] LICENSE-MIT of Rust standard library 1.99.1
 ==============================================================================
 
 Copyright (c) The Rust Project Contributors
@@ -7968,7 +8101,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[111] LICENSE-MIT of addr2line 0.27.1
+[115] LICENSE-MIT of addr2line 0.27.1
 ==============================================================================
 
 Copyright (c) 2016-2018 The gimli Developers
@@ -7998,7 +8131,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[112] LICENSE-0BSD of adler2 2.0.1
+[116] LICENSE-0BSD of adler2 2.0.1
 ==============================================================================
 
 Copyright (C) Jonas Schievink <jonasschievink@gmail.com>
@@ -8015,7 +8148,7 @@ AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT
 OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
 ==============================================================================
-[113] LICENSE-APACHE of adler2 2.0.1
+[117] LICENSE-APACHE of adler2 2.0.1
 ==============================================================================
 
                               Apache License
@@ -8221,7 +8354,7 @@ See the License for the specific language governing permissions and
 limitations under the License.
 
 ==============================================================================
-[114] LICENSE.txt of compiler_builtins 0.1.160
+[118] LICENSE.txt of compiler_builtins 0.1.160
 ==============================================================================
 
 The compiler-builtins crate is available for use under both the MIT license
@@ -8501,7 +8634,7 @@ Additionally, some source files may contain comments with specific copyrights
 or licenses.
 
 ==============================================================================
-[115] libm/LICENSE.txt of compiler_builtins 0.1.160
+[119] libm/LICENSE.txt of compiler_builtins 0.1.160
 ==============================================================================
 
 rust-lang/libm as a whole is available for use under the MIT license:
@@ -8764,7 +8897,7 @@ have been licensed under extremely permissive terms.
 Copyright notices are retained in src/* files where relevant.
 
 ==============================================================================
-[116] LICENSE-MIT of hashbrown 0.17.1
+[120] LICENSE-MIT of hashbrown 0.17.1
 ==============================================================================
 
 Copyright (c) 2016 Amanieu d'Antras
@@ -8794,7 +8927,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[117] LICENSE of miniz_oxide 0.9.1
+[121] LICENSE of miniz_oxide 0.9.1
 ==============================================================================
 
 MIT License
@@ -8824,7 +8957,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[118] license-mit.md of miniz_oxide 0.9.1
+[122] license-mit.md of miniz_oxide 0.9.1
 ==============================================================================
 
 MIT License
@@ -8853,7 +8986,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-[119] license-zlib.md of miniz_oxide 0.9.1
+[123] license-zlib.md of miniz_oxide 0.9.1
 ==============================================================================
 
 Copyright 2013-2014 RAD Game Tools and Valve Software
@@ -8872,7 +9005,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 3. This notice may not be removed or altered from any source distribution.
 
 ==============================================================================
-[120] LICENSE-MIT of object 0.39.1
+[124] LICENSE-MIT of object 0.39.1
 ==============================================================================
 
 Copyright (c) 2015 The Gimli Developers
@@ -8902,7 +9035,7 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-[121] copyright-notices of FreeRDP 3.33.1
+[125] copyright-notices of FreeRDP 3.33.1
 ==============================================================================
 
 The copyright notices of the FreeRDP 3.33.1 source files that parts of remo's

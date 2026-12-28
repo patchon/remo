@@ -11,6 +11,7 @@ use crate::client::RdpEvent;
 #[cfg(doc)]
 use crate::client::RdpSession;
 use crate::protocol::cliprdr::{ClipboardControls, ClipboardDirection};
+use crate::protocol::lic::{License, LicenseDevice};
 use crate::protocol::rdpedisp::DisplayScale;
 use crate::protocol::redirection::{RedirectCredentials, ServerRedirection, REDIRECT_CREDENTIALS};
 use std::rc::Rc;
@@ -250,6 +251,10 @@ impl Stage {
 /// a redirected login's options carry it on.
 pub type StageSink = std::rc::Rc<dyn Fn(Stage)>;
 
+/// Where a licence a server issued goes (`LoginOptions::license_sink`): a
+/// frontend's closure, shared as the [`StageSink`] is.
+pub type LicenseSink = std::rc::Rc<dyn Fn(License)>;
+
 /// Where a session reports what it has heard of the network
 /// ([`NetworkSeen`](crate::protocol::autodetect::NetworkSeen)), each time a
 /// round-trip request or a Network Characteristics Result changes it, and
@@ -475,6 +480,22 @@ pub struct LoginOptions {
     /// [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
     /// [`rejoin`](Self::rejoin).
     pub drive: bool,
+    /// What this client is to a licence server (MS-RDPELE), for a Remote
+    /// Desktop Session Host that asks for a client access licence; `None`
+    /// refuses such a server. A licence server hands each device one licence
+    /// and finds it again by this, so a frontend gives the same value at
+    /// every login. `None` in [`LoginOptions::new`]; kept by
+    /// [`follow`](Self::follow) and [`rejoin`](Self::rejoin).
+    pub license_device: Option<LicenseDevice>,
+    /// The licences this device was issued at earlier logins, as the frontend
+    /// kept them: a server that asks for one of them is given it back.
+    /// Empty in [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
+    /// [`rejoin`](Self::rejoin).
+    pub licenses: Vec<License>,
+    /// Where a licence a server issues goes, for the frontend to keep and
+    /// hand to the next login, or `None` for nowhere. Carried as
+    /// [`license_device`](Self::license_device) is.
+    pub license_sink: Option<LicenseSink>,
     /// The frontend's [`Clock`], or `None`: then no clipboard request
     /// expires by age, every key or button event since the server answered
     /// the first Format List counts as the user's copy intent, and an offer
@@ -545,6 +566,9 @@ impl LoginOptions {
             usb: false,
             printer: false,
             drive: false,
+            license_device: None,
+            licenses: Vec::new(),
+            license_sink: None,
             clock: None,
             stage_sink: None,
             network_sink: None,
@@ -580,7 +604,8 @@ impl LoginOptions {
     /// size, keyboard layout, audio (and `audio_opus`), scale, monitors,
     /// `ack_frames_when_decoded`, the clipboard's direction,
     /// control-character mode, text limit, images, files and slices, the
-    /// devices (camera, microphone, USB, printer, folder) and the clock are kept.
+    /// devices (camera, microphone, USB, printer, folder), what this client
+    /// is to a licence server and the clock are kept.
     /// With `Original` the first login's username and password are kept.
     ///
     /// Crate-private on purpose: `caps.rs` always advertises the osType of

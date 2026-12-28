@@ -36,6 +36,10 @@ web-time = "1"
 # NTLM sealing and key exchange (MS-NLMP 3.4.5.2, 3.1.5.1.2); RustCrypto, and
 # it re-exports the `cipher` 0.5 traits its API needs (RA-02)
 rc4 = { version = "0.2", features = ["zeroize"] }
+# the licensing exchange's own cryptography (MS-RDPELE 5.1): SHA-1 in its key
+# derivation and MACs, and RSA with no padding, which `hazmat` is
+sha1 = "0.11"
+rsa = { version = "0.10", default-features = false, features = ["hazmat"] }
 # wipe the password and the session keys when their buffers are dropped
 # (SEC-18); the `rc4` zeroize feature does the same for the RC4 state
 zeroize = { workspace = true }
