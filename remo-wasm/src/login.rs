@@ -8,10 +8,13 @@
 
 use remo_core::display::dpi::PixelRatio;
 use remo_core::{
-    ClipboardControls, ClipboardDirection, Clock, Credentials, DisplayScale, LoginOptions, Monitor,
-    MonitorLayout, RdpError, ServerRedirection, StageSink,
+    ClipboardControls, ClipboardDirection, Clock, Credentials, DisplayScale, License,
+    LicenseDevice, LicenseNews, LicenseSink, LoginOptions, Monitor, MonitorLayout, RdpError,
+    ServerRedirection, StageSink,
 };
 use remo_tls::PolicyKind;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 /// The display scale a page's percent asks for at login, or `None` for an
 /// ordinary display.
@@ -114,6 +117,9 @@ pub struct SessionLogin {
     /// request core sent asked for ([`resize_sent`](Self::resize_sent)).
     /// `None` for none, which an ordinary display's login asks for.
     scale_asked: Option<DisplayScale>,
+    /// The licences issued since the options were last changed at a redirect
+    /// ([`set_license_sink`](Self::set_license_sink)).
+    issued: Rc<RefCell<Vec<License>>>,
 }
 
 impl SessionLogin {
@@ -134,6 +140,21 @@ impl SessionLogin {
     /// of the network ([`LoginOptions::network_sink`]).
     pub fn set_network_sink(&mut self, sink: remo_core::NetworkSink) {
         self.options.network_sink = Some(sink);
+    }
+
+    /// Where every login, a redirected one's included, says what it hears of
+    /// a licence ([`LoginOptions::license_sink`]). A licence issued is also
+    /// kept here for the logins after it, a farm's broker redirecting to a
+    /// server that asks for the same one, which a client holding it MUST be
+    /// given back (MS-RDPELE 3.3.5.1).
+    pub fn set_license_sink(&mut self, sink: LicenseSink) {
+        let issued = self.issued.clone();
+        self.options.license_sink = Some(Rc::new(move |news| {
+            if let LicenseNews::Issued(license) = &news {
+                issued.borrow_mut().push(license.clone());
+            }
+            sink(news);
+        }));
     }
 
     /// Lend every login of this session `clock`, the host's, when it shares
@@ -212,6 +233,10 @@ impl SessionLogin {
     /// session before it sent, so that is the scale a resize after it
     /// starts from.
     pub fn follow(&mut self, redirect: &ServerRedirection) {
+        for license in self.issued.take() {
+            let held = std::mem::take(&mut self.options.licenses);
+            self.options.licenses = license.kept_with(held);
+        }
         self.options = self.options.follow(redirect);
         self.scale_asked = self.options.scale;
     }
@@ -333,6 +358,7 @@ impl SessionLogin {
             scale_asked: options.scale,
             options,
             requested: None,
+            issued: Rc::default(),
         })
     }
 
@@ -473,6 +499,12 @@ pub struct LoginRequest {
     /// Whether the session may have a folder of this computer's
     /// (`connect()`'s `drive`; see `LoginOptions::drive`).
     pub drive: bool,
+    /// What this browser is to a licence server (`connect()`'s `license`;
+    /// see `LoginOptions::license_device`), or `None` to refuse a server
+    /// that asks for a licence.
+    pub license_device: Option<LicenseDevice>,
+    /// The licences this browser keeps (see `LoginOptions::licenses`).
+    pub licenses: Vec<License>,
 }
 
 impl LoginRequest {
@@ -537,6 +569,7 @@ impl LoginRequest {
             scale_asked: options.scale,
             options,
             requested,
+            issued: Rc::default(),
         })
     }
 
@@ -579,6 +612,10 @@ impl LoginRequest {
         // (docs/design/2026-12-28-a-folder-of-this-computers.md).
         options.printer = self.printer;
         options.drive = self.drive;
+        // Told to a server only once it asks for a licence
+        // (docs/design/2026-12-28-remote-desktop-licensing.md).
+        options.license_device = self.license_device.take();
+        options.licenses = std::mem::take(&mut self.licenses);
         // The page reads and writes `image/png` (the Clipboard API's
         // mandatory type), so images follow the clipboard switch and no
         // control of their own (D1 of docs/design/2026-10-17-clipboard-images.md).
@@ -630,6 +667,8 @@ mod tests {
             usb: false,
             printer: false,
             drive: false,
+            license_device: None,
+            licenses: Vec::new(),
             domain: "CORP".into(),
             user: "alice".into(),
             password: "hunter2".into(),
@@ -643,6 +682,47 @@ mod tests {
             clipboard_controls: ClipboardControls::Strip,
             clipboard_text_limit: remo_core::DEFAULT_CLIPBOARD_TEXT_BYTES,
             rejoin: None,
+        }
+    }
+
+    /// MS-RDPELE 3.3.5.1: a server a redirect leads to is given back the
+    /// licence the server before it issued, in the place of the one held for
+    /// the same product. Native alone, as core's `testing` is.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn a_redirected_login_holds_the_licence_the_one_before_was_issued() {
+        use remo_core::testing::license_information;
+        use remo_core::{License, LicenseDevice, LicenseNews};
+        let license = |version, bytes: &[u8]| {
+            License::from_bytes(license_information(version, b"example.net\0", bytes))
+                .expect("a licence")
+        };
+        let (old, other, new) = (license(1, b"old"), license(2, b"other"), license(1, b"new"));
+        let device = LicenseDevice {
+            hardware: [7; 16],
+            name: "remo-070707".into(),
+        };
+        let mut asked = request(100);
+        asked.license_device = Some(device.clone());
+        asked.licenses = vec![old, other.clone()];
+        let mut login = asked.session_login().expect("one desktop");
+        let heard = Rc::new(std::cell::RefCell::new(Vec::new()));
+        login.set_license_sink(Rc::new({
+            let heard = heard.clone();
+            move |news| heard.borrow_mut().push(news)
+        }));
+        let sink = login.options().license_sink.clone().expect("a sink");
+        sink(LicenseNews::Asked);
+        sink(LicenseNews::Issued(new.clone()));
+        assert_eq!(
+            *heard.borrow(),
+            [LicenseNews::Asked, LicenseNews::Issued(new.clone())]
+        );
+        for _ in 0..2 {
+            login.follow(&ServerRedirection::default());
+            assert_eq!(login.options().licenses, [other.clone(), new.clone()]);
+            assert_eq!(login.options().license_device, Some(device.clone()));
+            assert!(login.options().license_sink.is_some());
         }
     }
 

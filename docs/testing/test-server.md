@@ -184,6 +184,9 @@ variables are for one:
 | `RDP_LICENSE_DEVICE` | The hardware ID to ask with, 32 hexadecimal digits. Use the same one each time: the licence server gives each new ID a licence of its own. Without it the sign-in ends when the server asks. |
 | `RDP_LICENSE_FILE` | Where to keep the licence the server issues, and to read it from the next time. Without it none is kept. |
 
+The page's own check is in
+[checking Remote Desktop licences](licences.md).
+
 ### When a sign-in fails, read the server's side
 
 ```bash

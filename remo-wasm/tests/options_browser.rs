@@ -13,9 +13,10 @@
     reason = "a view over a buffer the test holds, with its SAFETY comment"
 )]
 
-use js_sys::{Function, Object, Reflect};
+use js_sys::{Array, Function, Object, Reflect, Uint8Array};
 use remo_core::{ClipboardControls, ClipboardDirection, DisplayScale};
 use remo_wasm::input::{input_channel, InputEvent};
+use remo_wasm::license::licenses_kept;
 use remo_wasm::login::MonitorRequest;
 use remo_wasm::options::ConnectOptions;
 use wasm_bindgen::{JsCast, JsValue};
@@ -477,6 +478,119 @@ fn a_folder_asked_for_needs_its_callback() {
     set(&o, "onDrive", Function::new_no_args("").into());
     let read = ConnectOptions::from_js(&o.into());
     assert!(read.ok().expect("a page that shares one").login.drive);
+}
+
+/// A licence as a server issues one, a New License Information (MS-RDPELE
+/// 2.2.2.6.1): the product's version, then the issuer, the company, the
+/// product and the licence, each behind its length. Core's `testing` has the
+/// same, and is for native tests alone.
+fn license_information(version: u32, issuer: &[u8], license: &[u8]) -> Vec<u8> {
+    let mut out = version.to_le_bytes().to_vec();
+    for field in [issuer, b"C\0\0\0", b"A\x000\x002\0\0\0", license] {
+        out.extend_from_slice(&u32::try_from(field.len()).unwrap().to_le_bytes());
+        out.extend_from_slice(field);
+    }
+    out
+}
+
+/// What this browser is to a licence server, with a licence it keeps and one
+/// its store lost to something else; and each mistake named.
+#[wasm_bindgen_test]
+fn a_licence_is_read_with_the_ones_held_and_needs_its_callback() {
+    let set = |o: &Object, k: &str, v: JsValue| {
+        Reflect::set(o, &JsValue::from_str(k), &v).unwrap();
+    };
+    let license = |hardware: usize, held: JsValue| {
+        let o = Object::new();
+        set(
+            &o,
+            "hardware",
+            Uint8Array::from(&vec![7; hardware][..]).into(),
+        );
+        set(&o, "name", JsValue::from_str("remo-070707"));
+        set(&o, "held", held);
+        JsValue::from(o)
+    };
+    let info = license_information(1, b"example.net\0", b"the licence");
+    let held = Array::of3(
+        &Uint8Array::from(&info[..]).into(),
+        &Uint8Array::from(&b"not a licence"[..]).into(),
+        &JsValue::from_str("nor this"),
+    );
+    let page = |license: JsValue, callback: bool| {
+        let o = complete();
+        set(&o, "license", license);
+        if callback {
+            set(&o, "onLicense", Function::new_no_args("").into());
+        }
+        ConnectOptions::from_js(&o.into())
+    };
+
+    let without = ConnectOptions::from_js(&complete().into());
+    assert_eq!(
+        without.ok().expect("a page with none").login.license_device,
+        None
+    );
+    let login = page(license(16, held.into()), true)
+        .ok()
+        .expect("read")
+        .login;
+    let device = login.license_device.clone().expect("a device");
+    assert_eq!(
+        (device.hardware, device.name.as_str()),
+        ([7; 16], "remo-070707")
+    );
+    assert_eq!(login.licenses.len(), 1);
+    assert_eq!(login.licenses[0].as_bytes(), info);
+
+    for (license, callback, said) in [
+        (
+            license(16, Array::new().into()),
+            false,
+            "connect: `onLicense` must be a function when `license` is given",
+        ),
+        (
+            license(15, Array::new().into()),
+            true,
+            "connect: `license.hardware` must be a Uint8Array of 16 bytes",
+        ),
+        (
+            license(16, JsValue::from_str("none")),
+            true,
+            "connect: `license.held` must be an array",
+        ),
+        (
+            JsValue::from_str("remo"),
+            true,
+            "connect: `license` must be an object",
+        ),
+    ] {
+        assert_eq!(page(license, callback).err().as_deref(), Some(said));
+    }
+}
+
+/// The page stores what comes back and reads nothing of it: the new licence
+/// in the old one's place, what is no licence dropped.
+#[wasm_bindgen_test]
+fn the_licences_to_keep_are_cores_to_say() {
+    let bytes = |version, license: &[u8]| {
+        Uint8Array::from(&license_information(version, b"example.net\0", license)[..])
+    };
+    let held = Array::of3(
+        &bytes(1, b"old").into(),
+        &JsValue::from_str("what"),
+        &bytes(2, b"other").into(),
+    );
+    let vecs = |list: &Array| -> Vec<Vec<u8>> {
+        list.iter()
+            .map(|v| v.unchecked_into::<Uint8Array>().to_vec())
+            .collect()
+    };
+    let (other, new) = (bytes(2, b"other").to_vec(), bytes(1, b"new").to_vec());
+    let kept = licenses_kept(&held, &bytes(1, b"new"));
+    assert_eq!(vecs(&kept), [other.clone(), new.clone()]);
+    let kept = licenses_kept(&kept, &Uint8Array::from(&b"no licence"[..]));
+    assert_eq!(vecs(&kept), [other, new]);
 }
 
 /// Not an object at all -- `connect()` with nothing, or with a string.

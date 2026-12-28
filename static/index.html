@@ -3543,6 +3543,8 @@
               <div class="boxed">
                 <div class="prow"><span class="rowtext"><span class="title">Saved connections and preferences</span>
                   <span class="subtitle">Names, addresses, user names and settings, in this browser alone</span></span></div>
+                <div class="prow"><span class="rowtext"><span class="title">Remote Desktop licences</span>
+                  <span class="subtitle">A random ID and what a company's server issued to it, once one has asked</span></span></div>
                 <div class="prow"><span class="rowtext"><span class="title">Never a password or what is on a clipboard</span>
                   <span class="subtitle">Your browser may keep a password itself, if you let it</span></span></div>
                 <!-- What a connection shares of this computer's devices is a
@@ -4281,7 +4283,7 @@
             dropSends, dropHintText, dropClicks, dragOverStage, dropEntries, remoteClip, clipboardSummary,
             dropPaste, dropPasteKeys, PASTE_FILES_UNSENDABLE, remoteAhead, watchFirstGesture } from './input.mjs';
     // What the page remembers between visits, and the parsing that guards it.
-    import { pageStorage, loadPrefs, savePrefs, normaliseTheme, normaliseLightDark, THEMES, allScreensTabHint, FILE_ARCHIVE_OPTIONS,
+    import { pageStorage, licenseKeeper, loadPrefs, savePrefs, normaliseTheme, normaliseLightDark, THEMES, allScreensTabHint, FILE_ARCHIVE_OPTIONS,
              DISPLAY_CHOICES, DEFAULT_DISPLAY, displaySize, densityFor, denseSize,
              loadConnections, saveConnections, updateConnection, withItems, nextConnectionId, recordLive, newEntrySettings, entryFor, targetKey,
              removeConnection, findConnection, connectionAddress,
@@ -4306,7 +4308,7 @@
              spectrumBands, bandShares, bandCount, bandColour, glowAlpha, easeLevels, channelPeak, soundVisualState,
              SOUND_QUIET_MS, SOUND_QUIET_PEAK, VIS_TUNING, visTuneText, SIDE_TUNING, sideTuneCss, sideTuneText, VISUALS, VIS_PRESETS, normaliseVisual, normalisePreset,
              presetValues, peakCaps, levelShare, mixColour, zoneColour, segmentsIn, sampleBands } from './input.mjs';
-    import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes } from './pkg/rdp_wasm.js';
+    import { clipboard_text_bytes, max_clipboard_image_bytes, max_clipboard_files, max_file_range_bytes, licenses_kept } from './pkg/rdp_wasm.js';
     import { folderShareName, folderLine, folderState, folderFailure } from './input.mjs';
     import { PRINTER_NAME, printerLine, printTray, printsTitle, printLine, printOpenLink, printCardPlace } from './input.mjs';
     import { cameraEncodes, deviceSupport, NO_DEVICES, deviceGroup, sharedAgainLine, sharedStartLine, notSharedLine, shareStartLine, deviceGone, devicesMarker, cameraTypesKept, cameraTypesOffered, sameCameraTypes, MIC_LISTENING_NEWS,
@@ -7636,6 +7638,13 @@
     // Read once, here: where site data is blocked the getter throws, and the
     // page runs without remembering anything (pageStorage).
     const storage = pageStorage(window);
+    // What this browser is to a company's Remote Desktop licence server, for
+    // a server that asks every client for a licence
+    // (docs/design/2026-12-28-remote-desktop-licensing.md).
+    const licences = licenseKeeper({
+      storage, random: (n) => crypto.getRandomValues(new Uint8Array(n)), kept: licenses_kept,
+    });
+    function onLicense(event) { licences.heard(event); }
     /// The prefs as stored now, with the platform bound: read here, and
     /// again under every save (storePrefs), so a save keeps what another tab
     /// of the page stored since this one loaded.
@@ -15227,6 +15236,7 @@
         // The kind of end beside the text (D-7), kept for an attempt's
         // failed(), which hears the same end as connect()'s rejection text.
         lastClosed = { text: detail, status: status && typeof status === 'object' ? status : null };
+        if (licences.ended(detail)) pageLog('info', "the licence kept from this server was no good to it; the next connection asks for one");
         pauseStream();
         hideLoading();
         // An ended connection is no quiet one: a reconnect says its own.
@@ -15995,9 +16005,11 @@
         printer: devices.printer,
         // And one for a folder, for the same reason.
         drive: devices.folder,
+        // For a server that asks for a licence, which alone is told it.
+        license: licences.identity(),
         onBitmap, onH264, onPicture, onAudio,
         onPointerHide, onPointerCached, onPointerUpdate,
-        onResize, onStatus, onClipboard, onCamera, onMicrophone, onUsb, onPrinter, onDrive,
+        onResize, onStatus, onClipboard, onCamera, onMicrophone, onUsb, onPrinter, onDrive, onLicense,
       }, {
         live(c) {
           controller = c;

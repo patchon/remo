@@ -21,7 +21,7 @@ use crate::core::lines::{log_per_message, PerMessage};
 use crate::error::RdpError;
 use crate::protocol::autodetect::AutoDetect;
 use crate::protocol::drdynvc::DrdynvcHandler;
-use crate::protocol::lic::{is_licensing_pdu, secured, Licensing, Step};
+use crate::protocol::lic::{is_licensing_pdu, secured, LicenseNews, Licensing, Step};
 use crate::protocol::nla::cssp::Cssp;
 use crate::protocol::pdu::caps::{build_all_capabilities, parse_demand_active, DemandActive};
 use crate::protocol::pdu::error_info::ErrorInfo;
@@ -432,6 +432,7 @@ impl<T: Transport> RdpSession<T> {
         // starts with a ShareControlHeader.
         let mut licensing =
             Licensing::new(options.license_device.as_ref(), &options.licenses, user);
+        let mut asked = false;
         let active = loop {
             let (channel, data) = mcs.recv_data().await?;
             // Lengths and ids only: this may be any channel's data, the
@@ -477,12 +478,17 @@ impl<T: Transport> RdpSession<T> {
                     match licensing.receive(&data[4..])? {
                         Step::Wait => {}
                         Step::Answer(message) => {
+                            // Before the first of them goes: it is what tells
+                            // the server who this device is.
+                            if !std::mem::replace(&mut asked, true) {
+                                say_license(options, LicenseNews::Asked);
+                            }
                             mcs.send_data(io_channel, &secured(&message)).await?;
                         }
                         Step::Done(issued) => {
                             log::debug!("[client] licensing done");
-                            if let (Some(license), Some(sink)) = (issued, &options.license_sink) {
-                                sink(license);
+                            if let Some(license) = issued {
+                                say_license(options, LicenseNews::Issued(license));
                             }
                         }
                         Step::Refuse(message, error) => {
@@ -900,6 +906,13 @@ impl<T: Transport> RdpSession<T> {
             _ => {}
         }
         Ok(false)
+    }
+}
+
+/// Tells the frontend what the login heard of a licence, if it listens.
+fn say_license(options: &LoginOptions, news: LicenseNews) {
+    if let Some(sink) = &options.license_sink {
+        sink(news);
     }
 }
 
@@ -2819,6 +2832,44 @@ mod tests {
         assert_eq!(sent[0][0], 0x13, "a Client New License Request");
         let name = [options.credentials.user.as_bytes(), b"\0\x10\0\x05\0remo\0"].concat();
         assert!(sent[0].ends_with(&name));
+    }
+
+    /// A frontend that made the device's identity up keeps it the moment a
+    /// server asks, before the server has been told it, and hears nothing of
+    /// a server that never asks.
+    #[test]
+    fn a_login_says_that_the_server_asks_before_it_answers() {
+        use std::cell::RefCell;
+        for asks in [true, false] {
+            let script = Script::default();
+            let mut bytes = script.until_joined();
+            if asks {
+                bytes.extend(licensing_message(LICENSE_REQUEST));
+                // Asked again (ST_RESEND_LAST_MESSAGE), answered again.
+                bytes.extend(licensing_message(&[
+                    0xFF, 3, 16, 0, 1, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0,
+                ]));
+            }
+            bytes.extend(license_valid_client());
+            bytes.extend(mcs_indication(IO_CHANNEL, &demand_active(0x0003_0003)));
+            bytes.extend(fontmap(0x0003_0003));
+            let (h, transport) = Harness::new(&bytes);
+            let h = std::rc::Rc::new(h);
+            let heard = std::rc::Rc::new(RefCell::new(Vec::new()));
+            let mut options = licensed_options();
+            options.license_sink = Some(std::rc::Rc::new({
+                let (h, heard) = (h.clone(), heard.clone());
+                move |news| heard.borrow_mut().push((news, licensing_sent(&h).len()))
+            }));
+            login_ready(transport, &options);
+            assert_eq!(licensing_sent(&h).len(), if asks { 2 } else { 0 });
+            let expected = if asks {
+                vec![(LicenseNews::Asked, 0)]
+            } else {
+                vec![]
+            };
+            assert_eq!(*heard.borrow(), expected);
+        }
     }
 
     /// MS-RDPELE 3.3.5.1: the server is told before the login ends.

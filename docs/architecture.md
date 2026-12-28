@@ -111,7 +111,8 @@ whole sign-in and returns a session that `recv_event` can read from:
 3. Network Level Authentication: CredSSP with NTLMv2, or RDSTLS on a
    redirected sign-in whose server chooses it.
 4. MCS and GCC, which set up the channels.
-5. Licensing.
+5. Licensing: most servers say at once that none is needed, and a Remote
+   Desktop Session Host asks for a licence ([below](#licences)).
 6. The capability exchange.
 7. Activation, ending with the server's Font Map PDU (MS-RDPBCGR 2.2.1.22)
    and a request for display updates (Suppress Output, 2.2.11.3.1).
@@ -119,6 +120,32 @@ whole sign-in and returns a session that `recv_event` can read from:
 Core sets no timer of its own, so `login_with_deadline` is the same sign-in
 raced against a future the caller supplies: a `setTimeout` wrapped in a
 future in the browser, and tokio's timer in the live checks.
+
+#### Licences
+
+A company's licence server counts its licences by an ID each client makes
+up, so the ID has to last where a login does not. The three layers share the
+work:
+
+- **Core** (`protocol/lic/`) speaks the protocol and keeps nothing. A login
+  is given the ID and a name (`LoginOptions::license_device`) and the
+  licences held (`licenses`), and says what happens through `license_sink`:
+  `Asked`, before anything of the ID is sent, and `Issued`, with the licence.
+  Without an ID it refuses a server that asks. `License::kept_with` is the one
+  rule for which licences to keep: one for each product and issuer, 16 at
+  most.
+- **remo-wasm** (`license.rs`) carries both ways, as `connect()`'s `license`
+  and `onLicense`. A redirected login gets what the login before it was
+  issued.
+- **The page** (`licenseKeeper` in `static/store.mjs`) has the browser's one
+  ID and its licences. The ID is random and stays in memory until a server
+  asks. Only then is it stored, so a server that never asks leaves nothing
+  behind. If a server ends the sign-in saying the stored licence is no good,
+  the licences go and the ID stays.
+
+The ID, the user name and the licence are in no log line, the transport's
+trace included. The [design](design/2026-12-28-remote-desktop-licensing.md)
+has what a real server did, run by run.
 
 ### The read loop
 

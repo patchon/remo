@@ -60,6 +60,12 @@ const PLATFORM_ID: u32 = 0x0800_0000;
 /// and a server that never stops asking would hold the login for ever.
 const MAX_REPEATS: u8 = 3;
 
+/// How many licences a frontend keeps ([`License::kept_with`]): one for each
+/// product and issuer, so for each company whose session hosts this device
+/// signs in to and each version of Windows Server they run. This client's own
+/// number, the specification naming none.
+pub const MAX_LICENSES: usize = 16;
+
 /// What this client is to a licence server, which knows a device by it
 /// (MS-RDPELE 2.2.2.3.1).
 ///
@@ -86,8 +92,7 @@ impl fmt::Debug for LicenseDevice {
 /// A licence a server issued to this device: the New License Information it
 /// came in (MS-RDPELE 2.2.2.6.1), which says what it is for as well as what
 /// it is. A frontend keeps it as the bytes it is and hands it to the next
-/// login; [`is_for_the_same`](Self::is_for_the_same) says which one a new one
-/// takes the place of.
+/// login; [`kept_with`](Self::kept_with) says which others it keeps.
 #[derive(Clone, PartialEq, Eq)]
 pub struct License(Vec<u8>);
 
@@ -104,10 +109,24 @@ impl License {
         &self.0
     }
 
-    /// Whether the two are for one product and one issuer, so that the later
-    /// of them "replaces the binary data of any previously held CAL"
-    /// (3.3.5.6).
-    pub fn is_for_the_same(&self, other: &Self) -> bool {
+    /// The licences to keep once `self` was issued, of the ones `held`: it
+    /// "replaces the binary data of any previously held CAL" for its product
+    /// and issuer (3.3.5.6), and of the others the [`MAX_LICENSES`] issued
+    /// last stay, since any server signed in to can issue one. The one
+    /// issued last is last.
+    #[must_use]
+    pub fn kept_with(self, held: Vec<Self>) -> Vec<Self> {
+        let mut kept: Vec<Self> = held
+            .into_iter()
+            .filter(|old| !old.is_for_the_same(&self))
+            .collect();
+        kept.push(self);
+        kept.drain(..kept.len().saturating_sub(MAX_LICENSES));
+        kept
+    }
+
+    /// Whether the two are for one product and one issuer.
+    fn is_for_the_same(&self, other: &Self) -> bool {
         match (Issued::parse(&self.0), Issued::parse(&other.0)) {
             (Ok(a), Ok(b)) => a.product == b.product && a.scope == b.scope,
             _ => false,
@@ -129,6 +148,18 @@ impl fmt::Debug for License {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "License({} bytes)", self.0.len())
     }
+}
+
+/// What a frontend hears of a login's licensing
+/// (`LoginOptions::license_sink`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LicenseNews {
+    /// The server asks for a licence and is about to be told this device's
+    /// identity: the moment for a frontend that made it up to keep it. Said
+    /// once a login, before anything of the device is sent.
+    Asked,
+    /// The server issued this licence.
+    Issued(License),
 }
 
 /// What a licensing PDU calls for.
@@ -542,12 +573,7 @@ mod tests {
 
     /// What the server of the specification's request issues, for its product.
     fn held(version: u32, scope: &[u8]) -> License {
-        let mut info = version.to_le_bytes().to_vec();
-        let company = &REQUEST[44..88];
-        for field in [scope, company, b"A\x000\x002\0\0\0", b"the licence"] {
-            info.extend_from_slice(&u32::try_from(field.len()).unwrap().to_le_bytes());
-            info.extend_from_slice(field);
-        }
+        let info = crate::testing::license_information(version, scope, b"the licence");
         License::from_bytes(info).unwrap()
     }
 
@@ -596,6 +622,29 @@ mod tests {
         assert_eq!(License::from_bytes(b"no licence".to_vec()), None);
         let theirs = held(0x0006_0000, b"microsoft.com\0");
         assert!(kept.is_for_the_same(&kept) && !kept.is_for_the_same(&theirs));
+    }
+
+    /// 3.3.5.6: a licence takes the place of the one held for its product and
+    /// issuer, and of no other; past the bound the oldest goes.
+    #[test]
+    fn a_new_licence_replaces_the_one_for_its_product_alone() {
+        let (a, b) = (held(1, b"a\0"), held(2, b"a\0"));
+        let other_issuer = held(1, b"b\0");
+        let mut newer = a.as_bytes().to_vec();
+        *newer.last_mut().unwrap() ^= 1;
+        let newer = License::from_bytes(newer).unwrap();
+        assert_eq!(
+            newer
+                .clone()
+                .kept_with(vec![a.clone(), b.clone(), other_issuer.clone()]),
+            [b, other_issuer, newer]
+        );
+        assert_eq!(a.clone().kept_with(Vec::new()), [a]);
+
+        let many = |n: u32| (0..n).map(|v| held(v, b"a\0")).collect::<Vec<_>>();
+        let full = u32::try_from(MAX_LICENSES).unwrap();
+        let kept = held(full, b"a\0").kept_with(many(full));
+        assert_eq!(kept, many(full + 1)[1..]);
     }
 
     /// A server whose licensing lets the client in without one ends the

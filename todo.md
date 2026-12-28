@@ -58,20 +58,12 @@ directly and weakens SEC-01's rule, so it needs its own design.
 
 ## Core
 
-### Remote Desktop licensing (MS-RDPELE)
-
-Approved by the maintainer on 2026-12-27. A Windows server set up as a Remote
-Desktop Session Host asks the client for a licence, and the page's logins are
-[refused there](docs/compatibility.md#remote-desktop-licensing-is-refused).
-Core can answer since 2026-12-28; the browser's half waits for the two
-choices of [the design](docs/design/2026-12-28-remote-desktop-licensing.md),
-section 4.
-
 ### Single applications, RemoteApp (MS-RDPERP)
 
-Approved the same day, after licensing, and the largest of the four: a window
-of one Windows program on this computer's page rather than a whole desktop.
-Lab questions and a design first, as above.
+Approved by the maintainer on 2026-12-27, the largest of that day's four asks
+and the last left: a window of one Windows program on this computer's page
+rather than a whole desktop. Lab questions and a design first, as the others
+had.
 
 ### AVC444 v1 chroma frames are refused, not combined
 

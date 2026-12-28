@@ -21,7 +21,7 @@ read. The one exception is the WebSocket between the two.
 | [MS-RDPBCGR](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/) | The connection, input and output, channels, [redirection](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/df3d59e6-30a8-4a36-bd2d-9d11bcd96c3e) and [RDSTLS](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpbcgr/1c38825f-e5dd-4e18-a1d7-0284dab92ec9) |
 | [MS-CSSP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-cssp/) | CredSSP: Network Level Authentication, bound to the server's key |
 | [MS-NLMP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nlmp/) | NTLMv2 inside CredSSP, with a message integrity code |
-| [MS-RDPELE](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpele/) | Licensing: a server that grants a licence straight away is accepted, and one that asks the client for a licence is refused, since the client's side of licensing is not implemented |
+| [MS-RDPELE](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpele/) | [Remote Desktop licences](#remote-desktop-licences), for a server that asks the client for one |
 | [MS-RDPEGFX](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpegfx/) | The graphics pipeline: surfaces, cache, H.264, frame acknowledgements, ZGFX |
 | [MS-RDPEDYC](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpedyc/) | Dynamic virtual channels |
 | [MS-RDPEDISP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-rdpedisp/) | Resolution, scale and monitor layout during a session |
@@ -50,6 +50,32 @@ read. The one exception is the WebSocket between the two.
 | [RFC 5280](https://datatracker.ietf.org/doc/html/rfc5280) | X.509 certificates |
 | [RFC 6716](https://datatracker.ietf.org/doc/html/rfc6716) | Opus audio |
 | [USB 2.0](https://www.usb.org/document-library/usb-20-specification), chapter 9 | A USB device's descriptors and standard requests |
+
+## Remote Desktop licences
+
+A Remote Desktop Session Host asks the client for a licence after the sign-in
+and before the desktop, inside TLS (MS-RDPELE). A server that needs none says
+so in its first message, and nothing more is sent.
+
+| Step | Message | What remo-client does |
+|---|---|---|
+| The server asks | Server License Request (2.2.2.1) | Reads the product, the issuers and the server's certificate: the proprietary kind, its signature checked, or an X.509 chain, for its last certificate's key |
+| With a licence for that product | Client License Information (2.2.2.3) | Gives it back, with the ID |
+| Without one | Client New License Request (2.2.2.2) | Asks for one, with the user name and the name `remo-` and the ID's first six digits |
+| The server checks | Server and Client Platform Challenge (2.2.2.4, 2.2.2.5) | Returns the challenge with the ID |
+| The server answers | Server New or Upgrade License (2.2.2.7, 2.2.2.6), or that none is needed (2.2.1.12.1.3 of MS-RDPBCGR) | Keeps the licence, or goes on |
+
+- **The ID** is the 16 random bytes after the platform in the Client Hardware
+  Identification (2.2.2.3.1).
+- **The keys** come of RSA with the certificate's key, MD5 and SHA-1, and the
+  messages are RC4 with a MAC (5.1), which is what the protocol has. They
+  protect nothing TLS has not already.
+- **A message that is malformed, out of order or whose MAC does not match**
+  ends the sign-in (3.3.5.8, 3.3.5.9).
+- **The name in the request is not the one a Windows Server 2025 lists.**
+  2.2.2.2 gives it for keeping track of licences, and that server lists the
+  computer name the connection starts with (`clientName`, MS-RDPBCGR
+  2.2.1.3.2), which is `remo` for every browser.
 
 ## Graphics
 

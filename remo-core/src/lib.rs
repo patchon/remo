@@ -105,7 +105,7 @@ pub use protocol::cliprdr::{
     DEFAULT_CLIPBOARD_TEXT_BYTES, MAX_CLIPBOARD_FILES, MAX_CLIPBOARD_IMAGE_BYTES,
     MAX_CLIPBOARD_TEXT_BYTES, MAX_FILE_RANGE_BYTES,
 };
-pub use protocol::lic::{License, LicenseDevice};
+pub use protocol::lic::{License, LicenseDevice, LicenseNews, MAX_LICENSES};
 pub use protocol::pdu::error_info::ErrorInfo;
 pub use protocol::pdu::input::{KBDFLAGS_EXTENDED, KBDFLAGS_EXTENDED1};
 pub use protocol::rdpedisp::{DisplayControl, DisplayScale, Monitor};

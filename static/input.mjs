@@ -1971,6 +1971,16 @@ const FAILURE_WORDS = [
     'It refused before your user name or password was sent. Its own log says why.'],
   [(t) => t.includes('the server refused the login'), "The server didn't accept the user name or password",
     'Check them and connect again.'],
+  // A Remote Desktop Session Host that gives this browser no licence and
+  // lets it in without none (MS-RDPELE 3.2.5.5, cases 2 and 3; core's
+  // licensing, held to its words by core's page_spellings): it reached no
+  // licence server, or the one it reached had none to give.
+  [(t) => t.includes('licensing failed: dwErrorCode=0x00000006'), "The remote desktop couldn't get a licence for this browser",
+    "It asks for a Remote Desktop licence, and its licence server couldn't be reached. Whoever runs the server can fix that."],
+  [(t) => t.includes('licensing failed: dwErrorCode=0x00000008'), 'The remote desktop has no licence for this browser',
+    'It asks for a Remote Desktop licence, and its licence server gave none. Whoever runs the server can add licences or take back unused ones.'],
+  [(t) => /\blicensing(?: failed)?: /.test(t), "The remote desktop's licence check went wrong",
+    'It asks for a Remote Desktop licence, and the exchange broke off. Details says where.'],
   // DEC-REQ-004: after one picture the page cannot read, every later one
   // would be wrong, so core ends the session; connectionLost leaves it to
   // the person, since what went wrong once would go wrong again.

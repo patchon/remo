@@ -11,7 +11,7 @@ use crate::client::RdpEvent;
 #[cfg(doc)]
 use crate::client::RdpSession;
 use crate::protocol::cliprdr::{ClipboardControls, ClipboardDirection};
-use crate::protocol::lic::{License, LicenseDevice};
+use crate::protocol::lic::{License, LicenseDevice, LicenseNews};
 use crate::protocol::rdpedisp::DisplayScale;
 use crate::protocol::redirection::{RedirectCredentials, ServerRedirection, REDIRECT_CREDENTIALS};
 use std::rc::Rc;
@@ -251,9 +251,9 @@ impl Stage {
 /// a redirected login's options carry it on.
 pub type StageSink = std::rc::Rc<dyn Fn(Stage)>;
 
-/// Where a licence a server issued goes (`LoginOptions::license_sink`): a
+/// Where a login's licensing is heard of (`LoginOptions::license_sink`): a
 /// frontend's closure, shared as the [`StageSink`] is.
-pub type LicenseSink = std::rc::Rc<dyn Fn(License)>;
+pub type LicenseSink = std::rc::Rc<dyn Fn(LicenseNews)>;
 
 /// Where a session reports what it has heard of the network
 /// ([`NetworkSeen`](crate::protocol::autodetect::NetworkSeen)), each time a
@@ -492,8 +492,9 @@ pub struct LoginOptions {
     /// Empty in [`LoginOptions::new`]; kept by [`follow`](Self::follow) and
     /// [`rejoin`](Self::rejoin).
     pub licenses: Vec<License>,
-    /// Where a licence a server issues goes, for the frontend to keep and
-    /// hand to the next login, or `None` for nowhere. Carried as
+    /// Where a server's asking for a licence and the licence it issues are
+    /// said, for the frontend to keep the device's identity and the licence
+    /// for the next login, or `None` for nowhere. Carried as
     /// [`license_device`](Self::license_device) is.
     pub license_sink: Option<LicenseSink>,
     /// The frontend's [`Clock`], or `None`: then no clipboard request

@@ -31,7 +31,7 @@ use remo_core::client::RdpSession;
 use remo_core::error::RdpError;
 use remo_core::protocol::spki::subject_public_key;
 use remo_core::protocol::Transport;
-use remo_core::{Credentials, License, LoginOptions, ServerRedirection};
+use remo_core::{Credentials, License, LicenseNews, LoginOptions, ServerRedirection};
 use remo_tls::{ConnectError, ServerStream};
 use std::error::Error;
 use std::future::poll_fn;
@@ -503,8 +503,10 @@ pub fn login_options(config: &LiveConfig, redirect: Option<&ServerRedirection>) 
             .licenses
             .extend(std::fs::read(path).ok().and_then(License::from_bytes));
         let path = path.clone();
-        options.license_sink = Some(std::rc::Rc::new(move |license| {
-            keep_license(&path, &license);
+        options.license_sink = Some(std::rc::Rc::new(move |news| {
+            if let LicenseNews::Issued(license) = news {
+                keep_license(&path, &license);
+            }
         }));
     }
     options.clipboard_images = config.clipboard.is_some();
